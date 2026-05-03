@@ -1,0 +1,25 @@
+[package]
+edition = "2024"
+name = "navix"
+readme = "README.md"
+version = "1.0.0"
+
+[dependencies]
+anyhow = "1"
+clap = {version = "4", features = ["derive"]}
+directories = "6"
+rolling-file = "0.2"
+serde = {version = "1", features = ["derive"]}
+serde-saphyr = "0.0"
+tracing = {version = "0.1", features = ["max_level_debug", "release_max_level_warn"]}
+tracing-appender = "0.2"
+tracing-subscriber = {version = "0.3", features = ["env-filter", "fmt"]}
+winit = "0.31.0-beta.2"
+
+[profile.release]
+codegen-units = 1
+debug = false
+debug-assertions = false
+lto = true
+panic = "abort"
+strip = true
