@@ -18,5 +18,7 @@ pub mod utils {
 
 pub mod gui {
     mod app;
+    mod renderer;
     pub use self::app::*;
+    pub use self::renderer::*;
 }

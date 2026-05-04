@@ -1,5 +1,5 @@
+use crate::gui::Renderer;
 use std::process;
-
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, KeyEvent, WindowEvent},
@@ -11,6 +11,7 @@ use winit::{
 pub struct Context {
     is_visible: bool,
     window: Box<dyn Window>,
+    renderer: Renderer,
 }
 
 #[derive(Default)]
@@ -36,7 +37,7 @@ impl ApplicationHandler for App {
     fn window_event(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
-        window_id: WindowId,
+        _window_id: WindowId,
         event: WindowEvent,
     ) {
         match event {
@@ -71,17 +72,22 @@ impl App {
 
 impl Context {
     fn new(event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
+        let window = event_loop.create_window(
+            WindowAttributes::default()
+                .with_title(env!("CARGO_PKG_NAME"))
+                .with_enabled_buttons(WindowButtons::empty())
+                .with_transparent(false)
+                .with_resizable(true)
+                .with_decorations(false)
+                .with_visible(false),
+        )?;
+        let renderer =
+            pollster::block_on(Renderer::new(event_loop.owned_display_handle(), &window))?;
+
         Ok(Self {
             is_visible: false,
-            window: event_loop.create_window(
-                WindowAttributes::default()
-                    .with_title(env!("CARGO_PKG_NAME"))
-                    .with_enabled_buttons(WindowButtons::empty())
-                    .with_transparent(false)
-                    .with_resizable(true)
-                    .with_decorations(false)
-                    .with_visible(false),
-            )?,
+            window,
+            renderer,
         })
     }
 }
