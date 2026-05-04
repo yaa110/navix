@@ -1,9 +1,10 @@
 use clap::Parser;
-use navix::{args::Args, config::Config};
+use navix::{args::Args, chrome::App, config::Config};
 use rolling_file::{BasicRollingFileAppender, RollingConditionBasic};
 use std::{fs, io, path::Path, process::ExitCode};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{fmt::Layer, layer::SubscriberExt, util::SubscriberInitExt};
+use winit::event_loop::{ControlFlow, EventLoop};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("This application only supports Linux and macOS.");
@@ -46,8 +47,9 @@ where
         );
     }
 
-    // TODO
-    Ok(())
+    let event_loop = EventLoop::new()?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+    Ok(event_loop.run_app(App::default())?)
 }
 
 fn setup_logger(path: &str) -> Option<WorkerGuard> {
