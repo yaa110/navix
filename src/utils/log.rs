@@ -1,0 +1,44 @@
+use rolling_file::{BasicRollingFileAppender, RollingConditionBasic};
+use std::{fs, io, path::Path};
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::{fmt::Layer, layer::SubscriberExt, util::SubscriberInitExt};
+
+pub struct Log;
+
+pub enum LogOutput<'a> {
+    File(Box<dyn AsRef<Path> + 'a>),
+    Stdout,
+    Stderr,
+}
+
+impl Log {
+    pub fn init(output: LogOutput) -> anyhow::Result<Option<WorkerGuard>> {
+        let (writer, guard) = match &output {
+            LogOutput::File(path) => {
+                if let Some(parent) = path.as_ref().as_ref().parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+
+                BasicRollingFileAppender::new(
+                    path.as_ref(),
+                    RollingConditionBasic::new().max_size(10 * 1024 * 1024),
+                    1,
+                )
+                .map(|writer| tracing_appender::non_blocking(writer))?
+            }
+            LogOutput::Stdout => tracing_appender::non_blocking(io::stdout()),
+            LogOutput::Stderr => tracing_appender::non_blocking(io::stderr()),
+        };
+
+        tracing_subscriber::registry()
+            .with(
+                Layer::default()
+                    .with_ansi(!matches!(output, LogOutput::File(_)))
+                    .with_level(true)
+                    .with_writer(writer),
+            )
+            .init();
+
+        Ok(Some(guard))
+    }
+}

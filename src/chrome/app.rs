@@ -27,7 +27,7 @@ impl ApplicationHandler for App {
                         .with_enabled_buttons(WindowButtons::empty())
                         .with_transparent(false)
                         .with_resizable(true)
-                        .with_decorations(false),
+                        .with_decorations(false), //TODO create an invisible window, render, then make it visible
                 )
                 .map_err(|err| {
                     tracing::error!(error = %err, "failed to create window");

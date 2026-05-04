@@ -6,6 +6,8 @@ use std::{env, fs, path::Path};
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
+    // one of: stderr, stdout, or a file path,
+    // set it as empty or "-" to disable logging.
     pub log: String,
 }
 
