@@ -1,6 +1,6 @@
 use crate::{
-    chrome::App,
     config::Config,
+    gui::App,
     utils::log::{Log, LogOutput},
 };
 use std::path::Path;

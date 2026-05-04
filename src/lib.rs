@@ -6,6 +6,7 @@ pub mod cmd {
     pub use self::terminal::*;
 }
 
+#[allow(clippy::module_inception)]
 pub mod config {
     mod config;
     pub use self::config::*;
@@ -15,7 +16,7 @@ pub mod utils {
     pub mod log;
 }
 
-pub mod chrome {
+pub mod gui {
     mod app;
     pub use self::app::*;
 }

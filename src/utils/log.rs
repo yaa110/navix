@@ -24,7 +24,7 @@ impl Log {
                     RollingConditionBasic::new().max_size(10 * 1024 * 1024),
                     1,
                 )
-                .map(|writer| tracing_appender::non_blocking(writer))?
+                .map(tracing_appender::non_blocking)?
             }
             LogOutput::Stdout => tracing_appender::non_blocking(io::stdout()),
             LogOutput::Stderr => tracing_appender::non_blocking(io::stderr()),

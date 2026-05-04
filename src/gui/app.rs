@@ -9,6 +9,7 @@ use winit::{
 };
 
 pub struct Context {
+    is_visible: bool,
     window: Box<dyn Window>,
 }
 
@@ -19,22 +20,17 @@ pub struct App {
 
 impl ApplicationHandler for App {
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
-        self.ctx = Some(Context {
-            window: event_loop
-                .create_window(
-                    WindowAttributes::default()
-                        .with_title(env!("CARGO_PKG_NAME"))
-                        .with_enabled_buttons(WindowButtons::empty())
-                        .with_transparent(false)
-                        .with_resizable(true)
-                        .with_decorations(false), //TODO create an invisible window, render, then make it visible
-                )
+        self.ctx = Some(
+            Context::new(event_loop)
                 .map_err(|err| {
-                    tracing::error!(error = %err, "failed to create window");
+                    tracing::error!(error = %err, "failed to create context");
                     process::exit(1);
                 })
                 .unwrap(),
-        });
+        );
+
+        // EXPLICITLY force the WindowEvent::RedrawRequested to fire.
+        self.ctx.as_ref().unwrap().window.request_redraw();
     }
 
     fn window_event(
@@ -54,7 +50,14 @@ impl ApplicationHandler for App {
 
 impl App {
     fn redraw(&mut self) {
-        self.ctx.as_ref().unwrap().window.request_redraw();
+        let ctx = self.ctx.as_mut().unwrap();
+
+        // TODO render should happen here
+
+        if !ctx.is_visible {
+            ctx.is_visible = true;
+            ctx.window.set_visible(true);
+        }
     }
 
     fn on_keyboard(&mut self, event_loop: &dyn ActiveEventLoop, event: KeyEvent) {
@@ -63,5 +66,22 @@ impl App {
         {
             event_loop.exit();
         }
+    }
+}
+
+impl Context {
+    fn new(event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
+        Ok(Self {
+            is_visible: false,
+            window: event_loop.create_window(
+                WindowAttributes::default()
+                    .with_title(env!("CARGO_PKG_NAME"))
+                    .with_enabled_buttons(WindowButtons::empty())
+                    .with_transparent(false)
+                    .with_resizable(true)
+                    .with_decorations(false)
+                    .with_visible(false),
+            )?,
+        })
     }
 }

@@ -38,7 +38,7 @@ impl Config {
     fn default_log() -> String {
         ProjectDirs::from("org", "navixterm", env!("CARGO_PKG_NAME"))
             .map(|dirs| dirs.data_local_dir().to_path_buf())
-            .unwrap_or_else(|| env::temp_dir())
+            .unwrap_or_else(env::temp_dir)
             .join(concat!(env!("CARGO_PKG_NAME"), ".log"))
             .to_str()
             .map(String::from)
