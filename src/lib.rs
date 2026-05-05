@@ -21,6 +21,18 @@ pub mod gui {
     mod app;
     mod context;
 
+    pub mod handlers {
+        mod close;
+        mod keyboard;
+        mod redraw;
+        mod scale_factor;
+
+        pub use self::close::*;
+        pub use self::keyboard::*;
+        pub use self::redraw::*;
+        pub use self::scale_factor::*;
+    }
+
     pub use self::app::*;
     pub use self::context::*;
 }

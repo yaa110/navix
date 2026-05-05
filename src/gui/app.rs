@@ -1,21 +1,25 @@
-use crate::gui::Context;
-use std::process;
+use crate::gui::{
+    Context,
+    handlers::{
+        CloseRequestedHandler, KeyboardInputHandler, RedrawRequestedHandler,
+        ScaleFactorChangedHandler,
+    },
+};
+use std::{
+    ops::{Deref, DerefMut},
+    process,
+};
 use winit::{
-    application::ApplicationHandler,
-    event::{ElementState, KeyEvent, SurfaceSizeWriter, WindowEvent},
-    event_loop::ActiveEventLoop,
-    keyboard::{Key, NamedKey},
+    application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop,
     window::WindowId,
 };
 
 #[derive(Default)]
-pub struct App {
-    ctx: Option<Context>,
-}
+pub struct App(Option<Context>);
 
 impl ApplicationHandler for App {
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
-        self.ctx = Some(
+        self.0 = Some(
             Context::new(event_loop)
                 .map_err(|err| {
                     tracing::error!(error = %err, "failed to create context");
@@ -25,7 +29,7 @@ impl ApplicationHandler for App {
         );
 
         // EXPLICITLY force the WindowEvent::RedrawRequested to fire.
-        self.ctx.as_ref().unwrap().window.request_redraw();
+        self.window.request_redraw();
     }
 
     fn window_event(
@@ -35,47 +39,30 @@ impl ApplicationHandler for App {
         event: WindowEvent,
     ) {
         match event {
-            WindowEvent::KeyboardInput { event, .. } => self.on_keyboard(event_loop, event),
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                KeyboardInputHandler::handle(self, event_loop, event)
+            }
+            WindowEvent::CloseRequested => CloseRequestedHandler::handle(self, event_loop),
+            WindowEvent::RedrawRequested => RedrawRequestedHandler::handle(self),
             WindowEvent::ScaleFactorChanged {
                 scale_factor,
                 surface_size_writer,
-            } => self.scale(scale_factor, surface_size_writer),
+            } => ScaleFactorChangedHandler::handle(self, scale_factor, surface_size_writer),
             _ => (),
         }
     }
 }
 
-impl App {
-    fn redraw(&mut self) {
-        let ctx = self.ctx.as_mut().unwrap();
+impl Deref for App {
+    type Target = Context;
 
-        // TODO render should happen here
-
-        if !ctx.is_visible {
-            ctx.is_visible = true;
-            ctx.window.set_visible(true);
-        }
+    fn deref(&self) -> &Self::Target {
+        unsafe { self.0.as_ref().unwrap_unchecked() }
     }
+}
 
-    fn scale(&mut self, scale_factor: f64, mut surface_size_writer: SurfaceSizeWriter) {
-        let ctx = self.ctx.as_mut().unwrap();
-        ctx.renderer.scale_factor = scale_factor;
-        if let Err(err) = surface_size_writer.request_surface_size(ctx.window.surface_size()) {
-            tracing::error!(
-                error = %err, scale_factor = scale_factor,
-                "failed to request new surface size"
-            );
-        }
-        ctx.window.request_redraw();
-    }
-
-    fn on_keyboard(&mut self, event_loop: &dyn ActiveEventLoop, event: KeyEvent) {
-        // TODO it is temp
-        if event.logical_key == Key::Named(NamedKey::Escape) && event.state == ElementState::Pressed
-        {
-            event_loop.exit();
-        }
+impl DerefMut for App {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        unsafe { self.0.as_mut().unwrap_unchecked() }
     }
 }
