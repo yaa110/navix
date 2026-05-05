@@ -10,6 +10,10 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 pub struct Renderer {
     pub device: Device,
     pub queue: Queue,
+    pub screen: Screen,
+}
+
+pub struct Screen {
     pub scale_factor: f64,
     pub width: u32,
     pub height: u32,
@@ -56,9 +60,11 @@ impl Renderer {
         Ok(Self {
             device,
             queue,
-            scale_factor: window.scale_factor(),
-            width: window.surface_size().width.max(1),
-            height: window.surface_size().height.max(1),
+            screen: Screen {
+                scale_factor: window.scale_factor(),
+                width: window.surface_size().width.max(1),
+                height: window.surface_size().height.max(1),
+            },
         })
     }
 }
