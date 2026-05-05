@@ -11,6 +11,8 @@ pub struct Renderer {
     pub device: Device,
     pub queue: Queue,
     pub scale_factor: f64,
+    pub width: u32,
+    pub height: u32,
 }
 
 impl Renderer {
@@ -55,6 +57,8 @@ impl Renderer {
             device,
             queue,
             scale_factor: window.scale_factor(),
+            width: window.surface_size().width.max(1),
+            height: window.surface_size().height.max(1),
         })
     }
 }

@@ -2,7 +2,7 @@ use crate::gui::{
     Context,
     handlers::{
         CloseRequestedHandler, KeyboardInputHandler, RedrawRequestedHandler,
-        ScaleFactorChangedHandler,
+        ScaleFactorChangedHandler, SurfaceResizedHandler,
     },
 };
 use std::{
@@ -44,6 +44,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CloseRequested => CloseRequestedHandler::handle(self, event_loop),
             WindowEvent::RedrawRequested => RedrawRequestedHandler::handle(self),
+            WindowEvent::SurfaceResized(size) => {
+                SurfaceResizedHandler::handle(self, size.width, size.height);
+            }
             WindowEvent::ScaleFactorChanged {
                 scale_factor,
                 surface_size_writer,

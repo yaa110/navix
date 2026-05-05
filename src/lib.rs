@@ -25,11 +25,13 @@ pub mod gui {
         mod close;
         mod keyboard;
         mod redraw;
+        mod resize;
         mod scale_factor;
 
         pub use self::close::*;
         pub use self::keyboard::*;
         pub use self::redraw::*;
+        pub use self::resize::*;
         pub use self::scale_factor::*;
     }
 
