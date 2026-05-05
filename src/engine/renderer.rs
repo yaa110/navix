@@ -10,6 +10,7 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 pub struct Renderer {
     pub device: Device,
     pub queue: Queue,
+    pub scale_factor: f64,
 }
 
 impl Renderer {
@@ -50,7 +51,11 @@ impl Renderer {
             })
             .await?;
 
-        Ok(Self { device, queue })
+        Ok(Self {
+            device,
+            queue,
+            scale_factor: window.scale_factor(),
+        })
     }
 }
 

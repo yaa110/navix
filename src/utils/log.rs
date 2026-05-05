@@ -1,7 +1,7 @@
 use rolling_file::{BasicRollingFileAppender, RollingConditionBasic};
 use std::{fs, io, path::Path};
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::{fmt::Layer, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{EnvFilter, fmt::Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 pub struct Log;
 
@@ -37,6 +37,11 @@ impl Log {
                     .with_level(true)
                     .with_writer(writer),
             )
+            .with(EnvFilter::new(if cfg!(debug_assertions) {
+                concat!["off,", env!("CARGO_PKG_NAME"), "=debug"]
+            } else {
+                concat!["off,", env!("CARGO_PKG_NAME"), "=warn"]
+            }))
             .init();
 
         Ok(Some(guard))

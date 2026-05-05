@@ -9,6 +9,7 @@ pub mod cmd {
 #[allow(clippy::module_inception)]
 pub mod config {
     mod config;
+
     pub use self::config::*;
 }
 
@@ -18,7 +19,14 @@ pub mod utils {
 
 pub mod gui {
     mod app;
-    mod renderer;
+    mod context;
+
     pub use self::app::*;
+    pub use self::context::*;
+}
+
+pub mod engine {
+    mod renderer;
+
     pub use self::renderer::*;
 }
