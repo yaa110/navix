@@ -1,0 +1,169 @@
+use crate::{
+    gui::{Screen, shaders::ColorUniform},
+    manifest::Theme,
+};
+use std::sync::Arc;
+use wgpu::{
+    Adapter, BackendOptions, Backends, BindGroup, BindGroupDescriptor, BindGroupEntry,
+    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, BufferBindingType, BufferUsages,
+    Device, ExperimentalFeatures, Features, FragmentState, Instance, InstanceDescriptor, Limits,
+    MemoryBudgetThresholds, MemoryHints, PipelineLayoutDescriptor, PowerPreference, Queue,
+    RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderStages, Surface,
+    TextureFormat, Trace, VertexState,
+    rwh::{DisplayHandle, HandleError, HasDisplayHandle},
+    util::{BufferInitDescriptor, DeviceExt},
+    wgt::{DeviceDescriptor, SurfaceConfiguration},
+};
+use winit::{event_loop::OwnedDisplayHandle, window::Window};
+
+pub struct Renderer {
+    pub adapter: Adapter,
+    pub device: Device,
+    pub queue: Queue,
+    pub surface: Surface<'static>,
+    pub config: SurfaceConfiguration<Vec<TextureFormat>>,
+    pub bind_group: BindGroup,
+    pub render_pipeline: RenderPipeline,
+}
+
+impl Renderer {
+    pub async fn new(
+        display_handle: OwnedDisplayHandle,
+        window: Arc<Box<dyn Window>>,
+        screen: &Screen,
+        theme: &Theme,
+    ) -> anyhow::Result<Self> {
+        let backends = if cfg!(target_os = "macos") {
+            Backends::METAL
+        } else {
+            Backends::VULKAN | Backends::GL
+        };
+
+        let instance = Instance::new(InstanceDescriptor {
+            backends,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: BackendOptions::default(),
+            memory_budget_thresholds: MemoryBudgetThresholds::default(),
+            display: Some(Box::new(ThreadSafeDisplayHandle(display_handle))),
+        });
+
+        let surface = instance.create_surface(window)?;
+
+        let adapter = instance
+            .request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+            })
+            .await?;
+
+        let config = surface
+            .get_default_config(&adapter, screen.width, screen.height)
+            .ok_or_else(|| anyhow::anyhow!("failed to get default config from the surface"))?;
+
+        let (device, queue) = adapter
+            .request_device(&DeviceDescriptor {
+                label: Some("terminal_device"),
+                required_features: Features::empty(),
+                required_limits: Limits::defaults(),
+                experimental_features: ExperimentalFeatures::disabled(),
+                memory_hints: MemoryHints::Performance,
+                trace: Trace::Off,
+            })
+            .await?;
+
+        surface.configure(&device, &config);
+
+        let primary_bg_buffer = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("surface.primary.background.buffer"),
+            contents: bytemuck::cast_slice(&[ColorUniform {
+                rgba: [
+                    theme.surface.primary.background.red,
+                    theme.surface.primary.background.green,
+                    theme.surface.primary.background.blue,
+                    1.0,
+                ],
+            }]),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+            label: None,
+        });
+
+        let bind_group = device.create_bind_group(&BindGroupDescriptor {
+            layout: &bind_group_layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: primary_bg_buffer.as_entire_binding(),
+            }],
+            label: None,
+        });
+
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/main.wgsl"));
+        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            ..Default::default()
+        });
+
+        let render_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&pipeline_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(config.format.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        Ok(Self {
+            surface,
+            adapter,
+            device,
+            queue,
+            config,
+            bind_group,
+            render_pipeline,
+        })
+    }
+
+    pub fn configure(&mut self, screen: &Screen) {
+        self.config.width = screen.width;
+        self.config.height = screen.height;
+        self.surface.configure(&self.device, &self.config);
+    }
+}
+
+#[derive(Debug)]
+struct ThreadSafeDisplayHandle(OwnedDisplayHandle);
+
+impl HasDisplayHandle for ThreadSafeDisplayHandle {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        self.0.display_handle()
+    }
+}
+
+unsafe impl Send for ThreadSafeDisplayHandle {}
+unsafe impl Sync for ThreadSafeDisplayHandle {}

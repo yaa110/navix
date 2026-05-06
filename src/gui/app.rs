@@ -2,8 +2,8 @@ use crate::{
     gui::{
         Context,
         handlers::{
-            CloseRequestedHandler, KeyboardInputHandler, RedrawRequestedHandler,
-            ScaleFactorChangedHandler, SurfaceResizedHandler,
+            CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, OccludedHandler,
+            RedrawRequestedHandler, ScaleFactorChangedHandler, SurfaceResizedHandler,
         },
     },
     manifest::{Config, Spec},
@@ -65,6 +65,8 @@ impl ApplicationHandler for App {
                 scale_factor,
                 surface_size_writer,
             } => ScaleFactorChangedHandler::handle(self, scale_factor, surface_size_writer),
+            WindowEvent::Occluded(occluded) => OccludedHandler::handle(self, occluded),
+            WindowEvent::Focused(focused) => FocusedHandler::handle(self, focused),
             _ => (),
         }
     }

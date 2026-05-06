@@ -25,28 +25,34 @@ pub mod utils {
 
 pub mod gui {
     mod app;
-    mod chrome;
     mod context;
     mod renderer;
-    mod shader;
+
+    pub mod shaders {
+        mod main;
+
+        pub use self::main::*;
+    }
 
     pub mod handlers {
         mod close;
+        mod focused;
         mod keyboard;
+        mod occluded;
         mod redraw;
         mod resize;
         mod scale_factor;
 
         pub use self::close::*;
+        pub use self::focused::*;
         pub use self::keyboard::*;
+        pub use self::occluded::*;
         pub use self::redraw::*;
         pub use self::resize::*;
         pub use self::scale_factor::*;
     }
 
     pub use self::app::*;
-    pub use self::chrome::*;
     pub use self::context::*;
     pub use self::renderer::*;
-    pub use self::shader::*;
 }
