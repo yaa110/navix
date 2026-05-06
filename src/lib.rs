@@ -6,11 +6,14 @@ pub mod cmd {
     pub use self::terminal::*;
 }
 
-#[allow(clippy::module_inception)]
-pub mod config {
+pub mod manifest {
     mod config;
+    mod kind;
+    mod spec;
 
     pub use self::config::*;
+    pub use self::kind::*;
+    pub use self::spec::*;
 }
 
 pub mod utils {

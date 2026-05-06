@@ -1,1 +1,4 @@
-log: stderr
+version: v1
+kind: Config
+spec:
+  log: stderr

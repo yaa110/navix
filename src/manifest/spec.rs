@@ -1,0 +1,41 @@
+use crate::manifest::Kind;
+use serde::Deserialize;
+use serde_saphyr::DuplicateKeyPolicy;
+use std::{fs, path::Path};
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+struct Manifest<T>
+where
+    T: Spec,
+{
+    pub version: String,
+    pub kind: Kind,
+    #[serde(bound = "")]
+    pub spec: T,
+}
+
+pub trait Spec: for<'a> Deserialize<'a> + Clone + Default {
+    fn kind() -> Kind;
+
+    fn new<P>(path: P) -> anyhow::Result<Self>
+    where
+        P: AsRef<Path>,
+    {
+        let content = fs::read_to_string(path)?;
+        let manifest: Manifest<Self> = serde_saphyr::from_str_with_options(
+            &content,
+            serde_saphyr::options! {
+                duplicate_keys: DuplicateKeyPolicy::LastWins,
+                legacy_octal_numbers: false,
+                strict_booleans: true,
+            },
+        )?;
+
+        if manifest.kind == Self::kind() {
+            Ok(manifest.spec)
+        } else {
+            Err(anyhow::anyhow!("kind must be {:?}", Self::kind()))
+        }
+    }
+}

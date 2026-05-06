@@ -1,7 +1,7 @@
+use crate::manifest::{Kind, Spec};
 use directories::ProjectDirs;
 use serde::Deserialize;
-use serde_saphyr::DuplicateKeyPolicy;
-use std::{env, fs, path::Path};
+use std::env;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -19,22 +19,13 @@ impl Default for Config {
     }
 }
 
-impl Config {
-    pub fn new<T>(path: T) -> anyhow::Result<Self>
-    where
-        T: AsRef<Path>,
-    {
-        let content = fs::read_to_string(path)?;
-        Ok(serde_saphyr::from_str_with_options(
-            content.as_str(),
-            serde_saphyr::options! {
-                duplicate_keys: DuplicateKeyPolicy::LastWins,
-                legacy_octal_numbers: false,
-                strict_booleans: true,
-            },
-        )?)
+impl Spec for Config {
+    fn kind() -> Kind {
+        Kind::Config
     }
+}
 
+impl Config {
     fn default_log() -> String {
         ProjectDirs::from("org", "navixterm", env!("CARGO_PKG_NAME"))
             .map(|dirs| dirs.data_local_dir().to_path_buf())

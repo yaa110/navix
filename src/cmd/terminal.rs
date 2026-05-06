@@ -1,6 +1,6 @@
 use crate::{
-    config::Config,
     gui::App,
+    manifest::{Config, Spec},
     utils::log::{Log, LogOutput},
 };
 use std::path::Path;
