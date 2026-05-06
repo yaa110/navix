@@ -1,9 +1,16 @@
 use serde::de::Error;
 use serde::{Deserialize, Serialize};
+use std::ops::Deref;
 use std::str::FromStr;
 
+#[derive(Debug, Clone)]
+pub enum Theme {
+    Builtin(&'static ThemeSpec),
+    Owned(ThemeSpec),
+}
+
 #[derive(Deserialize, Clone, Debug)]
-pub struct Theme {
+pub struct ThemeSpec {
     pub palettes: Palettes,
     pub surface: Surface,
 }
@@ -46,7 +53,7 @@ pub struct Color {
     pub blue: u8,
 }
 
-impl Default for Theme {
+impl Default for ThemeSpec {
     fn default() -> Self {
         Self {
             palettes: Palettes {
@@ -217,5 +224,22 @@ impl FromStr for Color {
             green: ((raw >> 8) & 0xFF) as u8,
             blue: (raw & 0xFF) as u8,
         })
+    }
+}
+
+impl Deref for Theme {
+    type Target = ThemeSpec;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Builtin(theme) => *theme,
+            Self::Owned(theme) => theme,
+        }
+    }
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::Owned(ThemeSpec::default())
     }
 }

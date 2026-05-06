@@ -8,7 +8,7 @@ include!("src/manifest/theme.rs");
 
 #[derive(serde::Deserialize)]
 struct ThemeFile {
-    spec: Theme,
+    spec: ThemeSpec,
 }
 
 fn main() {
@@ -32,7 +32,7 @@ fn generate_themes() {
         let path = entry.path();
 
         let ext = path.extension().and_then(|s| s.to_str());
-        if ext == Some("yaml") || ext == Some("yml") {
+        if ext == Some("yaml") {
             let original_name = path.file_stem().unwrap().to_str().unwrap().to_string();
 
             // Sanitize: Prefix with THEME_ to avoid identifiers starting with numbers
@@ -67,10 +67,13 @@ fn generate_themes() {
     let mut code = String::new();
 
     for (_, safe_name, struct_init) in &themes {
-        code.push_str(&format!("static {}: Theme = {};\n", safe_name, struct_init));
+        code.push_str(&format!(
+            "static {}: ThemeSpec = {};\n",
+            safe_name, struct_init
+        ));
     }
 
-    code.push_str("fn load_theme(name: &str) -> Option<&'static Theme> {\n");
+    code.push_str("fn load_theme(name: &str) -> Option<&'static ThemeSpec> {\n");
     code.push_str("match name {\n");
     for (original_name, safe_name, _) in &themes {
         code.push_str(&format!("\"{}\" => Some(&{}),\n", original_name, safe_name));

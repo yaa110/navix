@@ -1,20 +1,20 @@
-use crate::manifest::{Kind, Spec};
-use directories::ProjectDirs;
-use serde::Deserialize;
-use std::env;
+use std::path::Path;
+
+use crate::manifest::{Kind, Spec, Theme};
+use serde::{Deserialize, Deserializer};
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
-    // one of: stderr, stdout, or a file path,
-    // set it as empty or "-" to disable logging.
-    pub log: String,
+    // one of: builtin theme name or a file path.
+    #[serde(deserialize_with = "Config::deserialize_theme")]
+    pub theme: Theme,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            log: Self::default_log(),
+            theme: Theme::default(),
         }
     }
 }
@@ -26,13 +26,20 @@ impl Spec for Config {
 }
 
 impl Config {
-    fn default_log() -> String {
-        ProjectDirs::from("org", "navixterm", env!("CARGO_PKG_NAME"))
-            .map(|dirs| dirs.data_local_dir().to_path_buf())
-            .unwrap_or_else(env::temp_dir)
-            .join(concat!(env!("CARGO_PKG_NAME"), ".log"))
-            .to_str()
-            .map(String::from)
-            .unwrap_or_default()
+    fn deserialize_theme<'de, D>(deserializer: D) -> Result<Theme, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let name = String::deserialize(deserializer)?;
+        Ok(Theme::load(name.as_str()))
+    }
+
+    pub fn reload<P>(&mut self, path: P) -> anyhow::Result<()>
+    where
+        P: AsRef<Path>,
+    {
+        let conf = Self::new(path)?;
+        *self = conf;
+        Ok(())
     }
 }

@@ -1,5 +1,4 @@
 version: v1
 kind: Config
 spec:
-  log: stderr
   theme: "data/theme.yaml"

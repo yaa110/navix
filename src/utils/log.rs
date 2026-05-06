@@ -1,5 +1,6 @@
+use directories::ProjectDirs;
 use rolling_file::{BasicRollingFileAppender, RollingConditionBasic};
-use std::{fs, io, path::Path};
+use std::{env, fs, io, path::Path};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt::Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -12,7 +13,7 @@ pub enum LogOutput<'a> {
 }
 
 impl Log {
-    pub fn init(output: LogOutput) -> anyhow::Result<Option<WorkerGuard>> {
+    pub fn init(output: LogOutput) -> anyhow::Result<WorkerGuard> {
         let (writer, guard) = match &output {
             LogOutput::File(path) => {
                 if let Some(parent) = path.as_ref().as_ref().parent() {
@@ -44,6 +45,16 @@ impl Log {
             }))
             .init();
 
-        Ok(Some(guard))
+        Ok(guard)
+    }
+
+    pub fn path() -> String {
+        ProjectDirs::from("org", "navixterm", env!("CARGO_PKG_NAME"))
+            .map(|dirs| dirs.data_local_dir().to_path_buf())
+            .unwrap_or_else(env::temp_dir)
+            .join(concat!(env!("CARGO_PKG_NAME"), ".log"))
+            .to_str()
+            .map(String::from)
+            .unwrap_or_default()
     }
 }

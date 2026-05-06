@@ -13,7 +13,7 @@ fn main() -> ExitCode {
             // TODO
             Ok(())
         }
-        None => Terminal::run(args.config.as_str()),
+        None => Terminal::run(args.config),
     } {
         tracing::error!(error = %err, "failed to run the terminal");
         return ExitCode::FAILURE;

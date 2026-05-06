@@ -1,40 +1,29 @@
-use crate::manifest::{Color, Kind, Palette, Palettes, Spec, Surface, TextColor, Theme};
-use std::ops::Deref;
+use crate::manifest::{Color, Kind, Palette, Palettes, Spec, Surface, TextColor, Theme, ThemeSpec};
 
 include!(concat!(env!("OUT_DIR"), "/themes_generated.rs"));
 
-#[derive(Debug, Clone)]
-pub enum ThemeData {
-    Builtin(&'static Theme),
-    Custom(Theme),
-}
-
-impl Spec for Theme {
+impl Spec for ThemeSpec {
     fn kind() -> Kind {
         Kind::Theme
     }
 }
 
 impl Theme {
-    pub fn load(name: &str) -> anyhow::Result<ThemeData> {
+    pub fn load(name: &str) -> Theme {
         load_theme(name)
-            .map(ThemeData::Builtin)
-            .ok_or_else(|| anyhow::anyhow!("builtin theme not found, name={name}"))
-            .or_else(|_| Theme::new(name).map(ThemeData::Custom))
+            .map(Theme::Builtin)
+            .ok_or(())
+            .or_else(|_| ThemeSpec::new(name).map(Theme::Owned))
+            .map_err(|err| {
+                tracing::warn!(
+                    error = %err, name,
+                    "failed to load theme, falling back to the default theme"
+                );
+            })
+            .unwrap_or_else(|_| Theme::Owned(ThemeSpec::default()))
     }
 
     pub fn all() -> &'static [&'static str] {
         THEME_NAMES
-    }
-}
-
-impl Deref for ThemeData {
-    type Target = Theme;
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Builtin(theme) => *theme,
-            Self::Custom(theme) => theme,
-        }
     }
 }

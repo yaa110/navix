@@ -1,17 +1,25 @@
-use crate::engine::Renderer;
+use crate::{gui::Renderer, manifest::Config};
 use winit::{
     event_loop::ActiveEventLoop,
     window::{Window, WindowAttributes, WindowButtons},
 };
 
 pub struct Context {
+    pub config: Config,
     pub is_visible: bool,
     pub window: Box<dyn Window>,
     pub renderer: Renderer,
+    pub screen: Screen,
+}
+
+pub struct Screen {
+    pub scale_factor: f64,
+    pub width: u32,
+    pub height: u32,
 }
 
 impl Context {
-    pub fn new(event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
+    pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
         let window = event_loop.create_window(
             WindowAttributes::default()
                 .with_title(env!("CARGO_PKG_NAME"))
@@ -25,7 +33,13 @@ impl Context {
             pollster::block_on(Renderer::new(event_loop.owned_display_handle(), &window))?;
 
         Ok(Self {
+            config: conf,
             is_visible: false,
+            screen: Screen {
+                scale_factor: window.scale_factor(),
+                width: window.surface_size().width.max(1),
+                height: window.surface_size().height.max(1),
+            },
             window,
             renderer,
         })

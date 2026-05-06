@@ -22,7 +22,7 @@ spec:
       white:   "#b5bfe2"
   surface:
     primary:
-      background: "#303446"
+      background: "#00FF00"
       foreground: "#c6d0f5"
     selection:
       background: "#626880"

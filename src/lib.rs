@@ -25,7 +25,10 @@ pub mod utils {
 
 pub mod gui {
     mod app;
+    mod chrome;
     mod context;
+    mod renderer;
+    mod shader;
 
     pub mod handlers {
         mod close;
@@ -42,11 +45,8 @@ pub mod gui {
     }
 
     pub use self::app::*;
+    pub use self::chrome::*;
     pub use self::context::*;
-}
-
-pub mod engine {
-    mod renderer;
-
     pub use self::renderer::*;
+    pub use self::shader::*;
 }
