@@ -1,0 +1,18 @@
+{% for theme in themes %}
+static {{ theme.safe_name }}: ThemeSpec = {{ theme.struct_init }};
+{% endfor %}
+
+fn load_theme(name: &str) -> Option<&'static ThemeSpec> {
+    match name {
+        {% for theme in themes -%}
+        "{{ theme.original_name }}" => Some(&{{ theme.safe_name }}),
+        {% endfor -%}
+        _ => None,
+    }
+}
+
+const THEME_NAMES: &[&str] = &[
+    {% for theme in themes -%}
+    "{{ theme.original_name }}",
+    {% endfor -%}
+];
