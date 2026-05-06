@@ -1,0 +1,32 @@
+version: v1
+kind: Theme
+spec:
+  palettes:
+    normal:
+      black: "#191919"
+      red: "#bf091d"
+      green: "#3d9751"
+      yellow: "#f6bb34"
+      blue: "#17b2e0"
+      magenta: "#7830b0"
+      cyan: "#8bd2ed"
+      white: "#ffffff"
+    bright:
+      black: "#595959"
+      red: "#bf091d"
+      green: "#3d9751"
+      yellow: "#f6bb34"
+      blue: "#17b2e0"
+      magenta: "#7830b0"
+      cyan: "#8bd2ed"
+      white: "#ffffff"
+  surface:
+    primary:
+      background: "#262c35"
+      foreground: "#ebebeb"
+    selection:
+      background: "#1a4080"
+      foreground: "#ffffff"
+    cursor:
+      background: "#d9002f"
+      foreground: "#ffffff"
