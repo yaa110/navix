@@ -1,5 +1,5 @@
 struct ColorUniform {
-    color: vec4<f32>,
+    rgba: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -20,5 +20,5 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    return input_color.color;
+    return input_color.rgba;
 }

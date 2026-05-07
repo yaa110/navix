@@ -1,0 +1,64 @@
+#![allow(unused_variables, dead_code)]
+
+use serde::{Deserialize, Deserializer, de::Error};
+use std::str::FromStr;
+
+#[derive(Clone, Debug)]
+pub struct Color {
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+    pub alpha: f32,
+}
+
+impl Color {
+    pub fn new(red: u8, green: u8, blue: u8, alpha: f32) -> Self {
+        Self {
+            red: Self::srgb_to_linear(red),
+            green: Self::srgb_to_linear(green),
+            blue: Self::srgb_to_linear(blue),
+            alpha: alpha,
+        }
+    }
+
+    fn srgb_to_linear(c: u8) -> f32 {
+        let s = c as f32 / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+}
+
+impl FromStr for Color {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let hex = s.trim_start_matches('#');
+        if hex.len() != 6 {
+            return Err(anyhow::anyhow!("hex color must be 6 characters long"));
+        }
+
+        let raw =
+            u32::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("invalid hex string"))?;
+        Ok(Color::new(
+            ((raw >> 16) & 0xFF) as u8,
+            ((raw >> 8) & 0xFF) as u8,
+            (raw & 0xFF) as u8,
+            1.0,
+        ))
+    }
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(String::deserialize(deserializer)?
+            .as_str()
+            .parse()
+            .map_err(|err: anyhow::Error| D::Error::custom(err.to_string()))?)
+    }
+}

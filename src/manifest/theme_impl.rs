@@ -1,4 +1,5 @@
-use crate::manifest::{Color, Kind, Palette, Palettes, Spec, Surface, TextColor, Theme, ThemeSpec};
+use crate::color::Color;
+use crate::manifest::{Kind, Palette, Palettes, Spec, Surface, TextColor, Theme, ThemeSpec};
 
 include!(concat!(env!("OUT_DIR"), "/themes_generated.rs"));
 

@@ -19,10 +19,6 @@ pub mod manifest {
     pub use self::theme::*;
 }
 
-pub mod utils {
-    pub mod log;
-}
-
 pub mod gui {
     mod app;
     mod context;
@@ -56,3 +52,10 @@ pub mod gui {
     pub use self::context::*;
     pub use self::renderer::*;
 }
+
+mod utils {
+    pub mod color;
+    pub mod log;
+}
+
+pub use self::utils::*;

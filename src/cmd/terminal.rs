@@ -1,6 +1,6 @@
 use crate::{
     gui::App,
-    utils::log::{Log, LogOutput},
+    log::{Log, LogOutput},
 };
 use winit::event_loop::{ControlFlow, EventLoop};
 

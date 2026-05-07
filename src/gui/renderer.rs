@@ -57,9 +57,20 @@ impl Renderer {
             })
             .await?;
 
-        let config = surface
+        let caps = surface.get_capabilities(&adapter);
+        let mut config = surface
             .get_default_config(&adapter, screen.width, screen.height)
-            .ok_or_else(|| anyhow::anyhow!("failed to get default config from the surface"))?;
+            .unwrap_or_else(|| wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: TextureFormat::Bgra8UnormSrgb,
+                width: screen.width,
+                height: screen.height,
+                present_mode: caps.present_modes[0],
+                alpha_mode: caps.alpha_modes[0],
+                view_formats: vec![],
+                desired_maximum_frame_latency: 2,
+            });
+        config.format = TextureFormat::Bgra8UnormSrgb;
 
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {

@@ -1,9 +1,14 @@
+#[path = "src/manifest/theme.rs"]
+mod theme;
+
+#[path = "src/utils/color.rs"]
+mod color;
+
+use crate::theme::ThemeSpec;
 use askama::Template;
 use std::env;
 use std::fs;
 use std::path::Path;
-
-include!("src/manifest/theme.rs");
 
 #[derive(serde::Deserialize)]
 struct ThemeFile {
