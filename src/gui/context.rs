@@ -1,20 +1,19 @@
+use crate::manifest::{Appearance, Config};
 use std::sync::Arc;
-
-use crate::{gui::Renderer, manifest::Config};
 use winit::{
     event_loop::ActiveEventLoop,
-    window::{Window, WindowAttributes, WindowButtons},
+    window::{Theme, Window, WindowAttributes, WindowButtons},
 };
 
 pub struct Context {
     pub config: Config,
     pub window: Arc<Box<dyn Window>>,
-    pub renderer: Renderer,
     pub screen: Screen,
+    pub is_dark: bool,
 }
 
 pub struct Screen {
-    pub scale_factor: f64,
+    pub scale_factor: f32,
     pub width: u32,
     pub height: u32,
 }
@@ -28,28 +27,26 @@ impl Context {
                     .with_enabled_buttons(WindowButtons::empty())
                     .with_transparent(false)
                     .with_resizable(true)
+                    .with_enabled_buttons(WindowButtons::all())
                     .with_decorations(false),
             )?,
         );
 
         let screen = Screen {
-            scale_factor: window.scale_factor(),
+            scale_factor: (window.scale_factor() * conf.scale_factor) as _,
             width: window.surface_size().width.max(1),
             height: window.surface_size().height.max(1),
         };
 
-        let renderer = pollster::block_on(Renderer::new(
-            event_loop.owned_display_handle(),
-            window.clone(),
-            &screen,
-            &conf.theme,
-        ))?;
-
         Ok(Self {
+            is_dark: match conf.appearance {
+                Appearance::System => matches!(window.theme(), Some(Theme::Dark)),
+                Appearance::Light => false,
+                Appearance::Dark => true,
+            },
             config: conf,
             screen,
             window,
-            renderer,
         })
     }
 }

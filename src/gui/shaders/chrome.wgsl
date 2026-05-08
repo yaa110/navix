@@ -1,0 +1,96 @@
+struct StateUniform {
+    background_rgba: vec4<f32>,
+    mouse_position: vec2<f32>,
+    scale_factor: f32,
+    left_is_pressed: f32,
+};
+
+struct ButtonUniform {
+    rgba: vec4<f32>,
+    radius: f32,
+    margin: f32,
+    spacing: f32,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> state: StateUniform;
+
+@group(0) @binding(1)
+var<uniform> button: ButtonUniform;
+
+fn sd_circle(p: vec2<f32>, r: f32) -> f32 {
+    return length(p) - r;
+}
+
+fn sd_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let x = f32(i32(in_vertex_index & 1u) << 2u) - 1.0;
+    let y = f32(i32(in_vertex_index & 2u) << 1u) - 1.0;
+    out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    var color = state.background_rgba;
+    let p = in.clip_position.xy;
+    let s = state.scale_factor;
+
+    let margin = button.margin * s;
+    let radius = button.radius * s;
+    let spacing = button.spacing * s;
+    let margin_radius = margin + radius;
+
+    let buttons_hover_max_x = margin + (6.0 * radius) + (2.0 * spacing);
+    let buttons_hover_max_y = margin + (2.0 * radius);
+    let global_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, buttons_hover_max_x) * 
+                       step(margin, state.mouse_position.y) * step(state.mouse_position.y, buttons_hover_max_y);
+
+    for (var i = 0; i < 3; i++) {
+        let center = vec2<f32>(margin_radius + (f32(i) * spacing), margin_radius);
+        let dist = sd_circle(p - center, radius);
+
+        let circle_mask = 1.0 - smoothstep(-0.6, 0.6, dist);
+
+        let mouse_dist = sd_circle(state.mouse_position - center, radius);
+        let is_over_button = 1.0 - step(0.0, mouse_dist);
+
+        let click_mask = is_over_button * step(0.5, state.left_is_pressed);
+
+        var btn_color = button.rgba;
+        btn_color.a = btn_color.a * mix(1.0, 0.6, click_mask);
+
+        let lp = p - center;
+        let sz = 2.5 * s;
+        let th = 0.7 * s;
+
+        let icon_close = min(sd_segment(lp, vec2(-sz), vec2(sz)), sd_segment(lp, vec2(-sz, sz), vec2(sz, -sz)));
+
+        let icon_minimize = sd_segment(lp, vec2(-sz, 0.0), vec2(sz, 0.0));
+
+        let icon_maximize_diag = sd_segment(lp, vec2(-sz, sz), vec2(sz, -sz));
+        let icon_maximize_cap1 = min(sd_segment(lp, vec2(-sz, sz), vec2(-sz + 1.5 * s, sz)), sd_segment(lp, vec2(-sz, sz), vec2(-sz, sz - 1.5 * s)));
+        let icon_maximize_cap2 = min(sd_segment(lp, vec2(sz, -sz), vec2(sz - 1.5 * s, -sz)), sd_segment(lp, vec2(sz, -sz), vec2(sz, -sz + 1.5 * s)));
+        let icon_maximize = min(icon_maximize_diag, min(icon_maximize_cap1, icon_maximize_cap2));
+
+        let icon = select(select(icon_maximize, icon_minimize, i == 1), icon_close, i == 0);
+        let icon_mask = (1.0 - smoothstep(th - 0.5, th + 0.5, icon)) * global_hover;
+
+        let btn = mix(btn_color, vec4<f32>(0.0, 0.0, 0.0, 0.4), icon_mask);
+        color = mix(color, btn, circle_mask * btn.a);
+    }
+
+    return color;
+}

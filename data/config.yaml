@@ -2,3 +2,5 @@ version: v1
 kind: Config
 spec:
   theme: "data/theme.yaml"
+  appearance: system
+  scale_factor: 1.0

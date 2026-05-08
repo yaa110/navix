@@ -1088,6 +1088,7 @@ dependencies = [
  "bytemuck",
  "clap",
  "directories",
+ "navix-macros",
  "pollster",
  "rolling-file",
  "serde",
@@ -1097,6 +1098,14 @@ dependencies = [
  "tracing-subscriber",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "navix-macros"
+version = "1.0.0"
+dependencies = [
+ "quote",
+ "syn",
 ]
 
 [[package]]

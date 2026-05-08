@@ -1,20 +1,19 @@
 use crate::{
-    gui::{Screen, shaders::ColorUniform},
+    gui::{Chrome, Context, Screen},
     manifest::Theme,
 };
-use std::sync::Arc;
 use wgpu::{
     Adapter, BackendOptions, Backends, BindGroup, BindGroupDescriptor, BindGroupEntry,
-    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, BufferBindingType, BufferUsages,
-    Device, ExperimentalFeatures, Features, FragmentState, Instance, InstanceDescriptor, Limits,
-    MemoryBudgetThresholds, MemoryHints, PipelineLayoutDescriptor, PowerPreference, Queue,
-    RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderStages, Surface,
-    TextureFormat, Trace, VertexState,
+    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType,
+    BufferUsages, Device, ExperimentalFeatures, Features, FragmentState, Instance,
+    InstanceDescriptor, Limits, MemoryBudgetThresholds, MemoryHints, PipelineLayoutDescriptor,
+    PowerPreference, Queue, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions,
+    ShaderStages, Surface, TextureFormat, Trace, VertexState,
     rwh::{DisplayHandle, HandleError, HasDisplayHandle},
     util::{BufferInitDescriptor, DeviceExt},
     wgt::{DeviceDescriptor, SurfaceConfiguration},
 };
-use winit::{event_loop::OwnedDisplayHandle, window::Window};
+use winit::event_loop::OwnedDisplayHandle;
 
 pub struct Renderer {
     pub adapter: Adapter,
@@ -24,15 +23,17 @@ pub struct Renderer {
     pub config: SurfaceConfiguration<Vec<TextureFormat>>,
     pub bind_group: BindGroup,
     pub render_pipeline: RenderPipeline,
+    pub chrome: Chrome,
+    pub buffers: Buffers,
+}
+
+pub struct Buffers {
+    pub state: Buffer,
+    pub buttons: Buffer,
 }
 
 impl Renderer {
-    pub async fn new(
-        display_handle: OwnedDisplayHandle,
-        window: Arc<Box<dyn Window>>,
-        screen: &Screen,
-        theme: &Theme,
-    ) -> anyhow::Result<Self> {
+    pub async fn new(ctx: &Context, display_handle: OwnedDisplayHandle) -> anyhow::Result<Self> {
         let backends = if cfg!(target_os = "macos") {
             Backends::METAL
         } else {
@@ -47,7 +48,7 @@ impl Renderer {
             display: Some(Box::new(ThreadSafeDisplayHandle(display_handle))),
         });
 
-        let surface = instance.create_surface(window)?;
+        let surface = instance.create_surface(ctx.window.clone())?;
 
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
@@ -59,12 +60,12 @@ impl Renderer {
 
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
-            .get_default_config(&adapter, screen.width, screen.height)
+            .get_default_config(&adapter, ctx.screen.width, ctx.screen.height)
             .unwrap_or_else(|| wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: TextureFormat::Bgra8UnormSrgb,
-                width: screen.width,
-                height: screen.height,
+                width: ctx.screen.width,
+                height: ctx.screen.height,
                 present_mode: caps.present_modes[0],
                 alpha_mode: caps.alpha_modes[0],
                 view_formats: vec![],
@@ -85,43 +86,62 @@ impl Renderer {
 
         surface.configure(&device, &config);
 
-        let primary_bg_buffer = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some("surface.primary.background.buffer"),
-            contents: bytemuck::cast_slice(&[ColorUniform {
-                rgba: [
-                    theme.surface.primary.background.red,
-                    theme.surface.primary.background.green,
-                    theme.surface.primary.background.blue,
-                    1.0,
-                ],
-            }]),
+        let chrome = Chrome::new(ctx);
+
+        let state_buffer = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("state.buffer"),
+            contents: bytemuck::cast_slice(&[chrome.state]),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        });
+
+        let buttons_buffer = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("buttons.buffer"),
+            contents: bytemuck::cast_slice(&[chrome.button]),
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
 
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
             label: None,
         });
 
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             layout: &bind_group_layout,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: primary_bg_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: state_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: buttons_buffer.as_entire_binding(),
+                },
+            ],
             label: None,
         });
 
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/main.wgsl"));
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/chrome.wgsl"));
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             bind_group_layouts: &[Some(&bind_group_layout)],
             ..Default::default()
@@ -157,7 +177,54 @@ impl Renderer {
             config,
             bind_group,
             render_pipeline,
+            chrome,
+            buffers: Buffers {
+                state: state_buffer,
+                buttons: buttons_buffer,
+            },
         })
+    }
+
+    // TODO it should be called when conf.theme changes.
+    pub fn update_theme(&mut self, theme: &Theme) {
+        self.chrome.update_theme(theme);
+        self.update_state();
+    }
+
+    pub fn update_appearance(&mut self, is_dark: bool) {
+        self.chrome.update_appearance(is_dark);
+        self.update_buttons();
+    }
+
+    pub fn update_scale_factor(&mut self, scale_factor: f32) {
+        self.chrome.update_scale_factor(scale_factor);
+        self.update_state();
+    }
+
+    pub fn update_mouse_position(&mut self, x: f32, y: f32) {
+        self.chrome.update_mouse_position(x, y);
+        self.update_state();
+    }
+
+    pub fn update_mouse_pressed(&mut self, is_pressed: bool) {
+        self.chrome.update_mouse_pressed(is_pressed);
+        self.update_state();
+    }
+
+    fn update_state(&mut self) {
+        self.queue.write_buffer(
+            &self.buffers.state,
+            0,
+            bytemuck::cast_slice(&[self.chrome.state]),
+        );
+    }
+
+    fn update_buttons(&mut self) {
+        self.queue.write_buffer(
+            &self.buffers.buttons,
+            0,
+            bytemuck::cast_slice(&[self.chrome.button]),
+        );
     }
 
     pub fn configure(&mut self, screen: &Screen) {

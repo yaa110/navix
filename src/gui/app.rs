@@ -1,17 +1,15 @@
 use crate::{
     gui::{
-        Context,
+        Context, Renderer,
         handlers::{
             CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, OccludedHandler,
-            RedrawRequestedHandler, ScaleFactorChangedHandler, SurfaceResizedHandler,
+            PointerButtonHandler, PointerMovedHandler, RedrawRequestedHandler,
+            ScaleFactorChangedHandler, SurfaceResizedHandler, ThemeChangedHandler,
         },
     },
     manifest::{Config, Spec},
 };
-use std::{
-    ops::{Deref, DerefMut},
-    process,
-};
+use std::process;
 use winit::{
     application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop,
     window::WindowId,
@@ -19,6 +17,7 @@ use winit::{
 
 pub struct App {
     ctx: Option<Context>,
+    renderer: Option<Renderer>,
     conf_path: String,
 }
 
@@ -33,17 +32,23 @@ impl ApplicationHandler for App {
             })
             .unwrap_or_default();
 
-        self.ctx = Some(
-            Context::new(conf, event_loop)
-                .map_err(|err| {
-                    tracing::error!(error = %err, "failed to create context");
-                    process::exit(1);
-                })
-                .unwrap(),
-        );
+        let ctx = Context::new(conf, event_loop)
+            .map_err(|err| {
+                tracing::error!(error = %err, "failed to create context");
+                process::exit(1);
+            })
+            .unwrap();
 
-        // EXPLICITLY force the WindowEvent::RedrawRequested to fire.
-        self.window.request_redraw();
+        let renderer = pollster::block_on(Renderer::new(&ctx, event_loop.owned_display_handle()))
+            .map_err(|err| {
+                tracing::error!(error = %err, "failed to create renderer");
+                process::exit(1);
+            })
+            .unwrap();
+
+        self.ctx = Some(ctx);
+        self.renderer = Some(renderer);
+        AsRef::<Context>::as_ref(self).window.request_redraw();
     }
 
     fn window_event(
@@ -53,36 +58,44 @@ impl ApplicationHandler for App {
         event: WindowEvent,
     ) {
         match event {
-            WindowEvent::KeyboardInput { event, .. } => {
-                KeyboardInputHandler::handle(self, event_loop, event)
+            WindowEvent::PointerMoved { position, .. } => {
+                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
+                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
+                PointerMovedHandler::handle(ctx, renderer, position);
             }
-            WindowEvent::CloseRequested => CloseRequestedHandler::handle(self, event_loop),
-            WindowEvent::RedrawRequested => RedrawRequestedHandler::handle(self),
+            WindowEvent::PointerButton { state, button, .. } => {
+                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
+                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
+                PointerButtonHandler::handle(ctx, renderer, event_loop, state, button);
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                KeyboardInputHandler::handle(event_loop, event)
+            }
+            WindowEvent::CloseRequested => CloseRequestedHandler::handle(event_loop),
+            WindowEvent::RedrawRequested => RedrawRequestedHandler::handle(self.as_ref()),
             WindowEvent::SurfaceResized(size) => {
-                SurfaceResizedHandler::handle(self, size.width, size.height);
+                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
+                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
+                SurfaceResizedHandler::handle(ctx, renderer, size.width, size.height);
             }
             WindowEvent::ScaleFactorChanged {
                 scale_factor,
                 surface_size_writer,
-            } => ScaleFactorChangedHandler::handle(self, scale_factor, surface_size_writer),
-            WindowEvent::Occluded(occluded) => OccludedHandler::handle(self, occluded),
-            WindowEvent::Focused(focused) => FocusedHandler::handle(self, focused),
+            } => {
+                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
+                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
+                ScaleFactorChangedHandler::handle(ctx, renderer, scale_factor, surface_size_writer)
+            }
+            WindowEvent::Occluded(occluded) => OccludedHandler::handle(self.as_ref(), occluded),
+            WindowEvent::Focused(focused) => FocusedHandler::handle(self.as_ref(), focused),
+            WindowEvent::ThemeChanged(theme) => {
+                tracing::debug!(?theme, "system theme changed");
+                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
+                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
+                ThemeChangedHandler::handle(ctx, renderer, theme)
+            }
             _ => (),
         }
-    }
-}
-
-impl Deref for App {
-    type Target = Context;
-
-    fn deref(&self) -> &Self::Target {
-        unsafe { self.ctx.as_ref().unwrap_unchecked() }
-    }
-}
-
-impl DerefMut for App {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        unsafe { self.ctx.as_mut().unwrap_unchecked() }
     }
 }
 
@@ -90,7 +103,32 @@ impl App {
     pub fn new(conf_path: String) -> Self {
         Self {
             ctx: None,
+            renderer: None,
             conf_path,
         }
+    }
+}
+
+impl AsRef<Context> for App {
+    fn as_ref(&self) -> &Context {
+        unsafe { self.ctx.as_ref().unwrap_unchecked() }
+    }
+}
+
+impl AsMut<Context> for App {
+    fn as_mut(&mut self) -> &mut Context {
+        unsafe { self.ctx.as_mut().unwrap_unchecked() }
+    }
+}
+
+impl AsRef<Renderer> for App {
+    fn as_ref(&self) -> &Renderer {
+        unsafe { self.renderer.as_ref().unwrap_unchecked() }
+    }
+}
+
+impl AsMut<Renderer> for App {
+    fn as_mut(&mut self) -> &mut Renderer {
+        unsafe { self.renderer.as_mut().unwrap_unchecked() }
     }
 }

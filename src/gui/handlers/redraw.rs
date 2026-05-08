@@ -1,12 +1,12 @@
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
-use crate::gui::Context;
+use crate::gui::Renderer;
 
 pub struct RedrawRequestedHandler;
 
 impl RedrawRequestedHandler {
-    pub fn handle(ctx: &mut Context) {
-        let frame = match ctx.renderer.surface.get_current_texture() {
+    pub fn handle(renderer: &Renderer) {
+        let frame = match renderer.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
             }
@@ -16,8 +16,7 @@ impl RedrawRequestedHandler {
             }
         };
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
-        let mut encoder = ctx
-            .renderer
+        let mut encoder = renderer
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
@@ -34,12 +33,12 @@ impl RedrawRequestedHandler {
                 })],
                 ..Default::default()
             });
-            rpass.set_pipeline(&ctx.renderer.render_pipeline);
-            rpass.set_bind_group(0, &ctx.renderer.bind_group, &[]);
+            rpass.set_pipeline(&renderer.render_pipeline);
+            rpass.set_bind_group(0, &renderer.bind_group, &[]);
             rpass.draw(0..3, 0..1);
         }
 
-        ctx.renderer.queue.submit(Some(encoder.finish()));
+        renderer.queue.submit(Some(encoder.finish()));
         frame.present();
     }
 }

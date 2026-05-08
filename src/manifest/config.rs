@@ -9,12 +9,27 @@ pub struct Config {
     // one of: builtin theme name or a file path.
     #[serde(deserialize_with = "Config::deserialize_theme")]
     pub theme: Theme,
+    pub appearance: Appearance,
+    pub scale_factor: f64,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub enum Appearance {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "light")]
+    Light,
+    #[serde(rename = "dark")]
+    Dark,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            appearance: Appearance::default(),
+            scale_factor: 1.0,
         }
     }
 }
