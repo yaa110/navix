@@ -1,5 +1,6 @@
 [package]
 edition = "2024"
+license-file = "LICENSE"
 name = "navix"
 readme = "README.md"
 version = "1.0.0"
@@ -21,9 +22,9 @@ winit = "0.31.0-beta.2"
 
 [build-dependencies]
 anyhow = "1"
+askama = "0.16"
 serde = {version = "1", features = ["derive"]}
 serde-saphyr = "0.0"
-askama = "0.16"
 
 [profile.release]
 codegen-units = 1
