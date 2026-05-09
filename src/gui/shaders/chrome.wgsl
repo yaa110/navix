@@ -1,8 +1,11 @@
 struct StateUniform {
     background_rgba: vec4<f32>,
     mouse_position: vec2<f32>,
+    resolution: vec2<f32>,
+    window_radius: f32,
     scale_factor: f32,
     left_is_pressed: f32,
+    _padding: f32,
 };
 
 struct ButtonUniform {
@@ -10,10 +13,12 @@ struct ButtonUniform {
     radius: f32,
     margin: f32,
     spacing: f32,
+    _padding: f32,
 };
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
 };
 
 @group(0) @binding(0)
@@ -21,6 +26,11 @@ var<uniform> state: StateUniform;
 
 @group(0) @binding(1)
 var<uniform> button: ButtonUniform;
+
+fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - b + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - r;
+}
 
 fn sd_circle(p: vec2<f32>, r: f32) -> f32 {
     return length(p) - r;
@@ -39,14 +49,24 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
     let x = f32(i32(in_vertex_index & 1u) << 2u) - 1.0;
     let y = f32(i32(in_vertex_index & 2u) << 1u) - 1.0;
     out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
+    out.uv = vec2<f32>(x * 0.5 + 0.5, -y * 0.5 + 0.5);
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var color = state.background_rgba;
-    let p = in.clip_position.xy;
+    let res = state.resolution;
     let s = state.scale_factor;
+
+    let p = in.clip_position.xy;
+
+    let centered_p = in.uv * res - (res * 0.5);
+    let half_res = res * 0.5;
+    let r_pixel = state.window_radius * s;
+
+    let dist_to_window_edge = sd_rounded_box(centered_p, half_res, r_pixel);
+    let window_mask = 1.0 - smoothstep(-0.7, 0.7, dist_to_window_edge);
 
     let margin = button.margin * s;
     let radius = button.radius * s;
@@ -58,6 +78,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let global_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, buttons_hover_max_x) * 
                        step(margin, state.mouse_position.y) * step(state.mouse_position.y, buttons_hover_max_y);
 
+    // Render window buttons.
     for (var i = 0; i < 3; i++) {
         let center = vec2<f32>(margin_radius + (f32(i) * spacing), margin_radius);
         let dist = sd_circle(p - center, radius);
@@ -74,15 +95,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         let lp = p - center;
         let sz = 2.5 * s;
-        let th = 0.7 * s;
+        let th = 1.0 * s;
 
         let icon_close = min(sd_segment(lp, vec2(-sz), vec2(sz)), sd_segment(lp, vec2(-sz, sz), vec2(sz, -sz)));
 
         let icon_minimize = sd_segment(lp, vec2(-sz, 0.0), vec2(sz, 0.0));
 
         let icon_maximize_diag = sd_segment(lp, vec2(-sz, sz), vec2(sz, -sz));
-        let icon_maximize_cap1 = min(sd_segment(lp, vec2(-sz, sz), vec2(-sz + 1.5 * s, sz)), sd_segment(lp, vec2(-sz, sz), vec2(-sz, sz - 1.5 * s)));
-        let icon_maximize_cap2 = min(sd_segment(lp, vec2(sz, -sz), vec2(sz - 1.5 * s, -sz)), sd_segment(lp, vec2(sz, -sz), vec2(sz, -sz + 1.5 * s)));
+        let icon_maximize_cap1 = min(sd_segment(lp, vec2(-sz, sz), vec2(-sz + 2.5 * s, sz)), sd_segment(lp, vec2(-sz, sz), vec2(-sz, sz - 2.5 * s)));
+        let icon_maximize_cap2 = min(sd_segment(lp, vec2(sz, -sz), vec2(sz - 2.5 * s, -sz)), sd_segment(lp, vec2(sz, -sz), vec2(sz, -sz + 2.5 * s)));
         let icon_maximize = min(icon_maximize_diag, min(icon_maximize_cap1, icon_maximize_cap2));
 
         let icon = select(select(icon_maximize, icon_minimize, i == 1), icon_close, i == 0);
@@ -91,6 +112,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let btn = mix(btn_color, vec4<f32>(0.0, 0.0, 0.0, 0.4), icon_mask);
         color = mix(color, btn, circle_mask * btn.a);
     }
+
+    // Render window radius.
+    color.a = color.a * window_mask;
 
     return color;
 }

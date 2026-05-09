@@ -4,11 +4,12 @@ use crate::{
 };
 use wgpu::{
     Adapter, BackendOptions, Backends, BindGroup, BindGroupDescriptor, BindGroupEntry,
-    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType,
-    BufferUsages, Device, ExperimentalFeatures, Features, FragmentState, Instance,
-    InstanceDescriptor, Limits, MemoryBudgetThresholds, MemoryHints, PipelineLayoutDescriptor,
-    PowerPreference, Queue, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions,
-    ShaderStages, Surface, TextureFormat, Trace, VertexState,
+    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, BlendState, Buffer,
+    BufferBindingType, BufferUsages, ColorTargetState, ColorWrites, CompositeAlphaMode, Device,
+    ExperimentalFeatures, Features, FragmentState, Instance, InstanceDescriptor, Limits,
+    MemoryBudgetThresholds, MemoryHints, PipelineLayoutDescriptor, PowerPreference, Queue,
+    RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderStages, Surface,
+    TextureFormat, Trace, VertexState,
     rwh::{DisplayHandle, HandleError, HasDisplayHandle},
     util::{BufferInitDescriptor, DeviceExt},
     wgt::{DeviceDescriptor, SurfaceConfiguration},
@@ -59,19 +60,32 @@ impl Renderer {
             .await?;
 
         let caps = surface.get_capabilities(&adapter);
-        let mut config = surface
+        let alpha_mode = caps
+            .alpha_modes
+            .iter()
+            .copied()
+            .find(|&mode| {
+                matches!(mode, CompositeAlphaMode::PostMultiplied)
+                    || matches!(mode, CompositeAlphaMode::PreMultiplied)
+            })
+            .unwrap_or(caps.alpha_modes[0]);
+        let config = surface
             .get_default_config(&adapter, ctx.screen.width, ctx.screen.height)
+            .map(|mut config| {
+                config.alpha_mode = alpha_mode;
+                config.format = TextureFormat::Bgra8UnormSrgb;
+                config
+            })
             .unwrap_or_else(|| wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: TextureFormat::Bgra8UnormSrgb,
                 width: ctx.screen.width,
                 height: ctx.screen.height,
                 present_mode: caps.present_modes[0],
-                alpha_mode: caps.alpha_modes[0],
+                alpha_mode,
                 view_formats: vec![],
                 desired_maximum_frame_latency: 2,
             });
-        config.format = TextureFormat::Bgra8UnormSrgb;
 
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {
@@ -159,7 +173,11 @@ impl Renderer {
             fragment: Some(FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
-                targets: &[Some(config.format.into())],
+                targets: &[Some(ColorTargetState {
+                    format: config.format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState::default(),
@@ -196,8 +214,8 @@ impl Renderer {
         self.update_buttons();
     }
 
-    pub fn update_scale_factor(&mut self, scale_factor: f32) {
-        self.chrome.update_scale_factor(scale_factor);
+    pub fn update_scale_factor(&mut self, screen: &Screen) {
+        self.chrome.update_screen(screen);
         self.update_state();
     }
 

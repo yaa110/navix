@@ -27,7 +27,7 @@ impl RedrawRequestedHandler {
                     resolve_target: None,
                     depth_slice: None,
                     ops: Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

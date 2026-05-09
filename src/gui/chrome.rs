@@ -1,6 +1,6 @@
 use crate::{
     gui::{
-        Context,
+        Context, Screen,
         decorations::{ButtonUniform, StateUniform},
     },
     manifest::Theme,
@@ -21,10 +21,7 @@ pub enum ClickEvent {
 impl Chrome {
     pub fn new(ctx: &Context) -> Self {
         Self {
-            state: StateUniform::new(
-                &ctx.config.theme.surface.primary.background,
-                ctx.screen.scale_factor,
-            ),
+            state: StateUniform::new(&ctx.config.theme.surface.primary.background, &ctx.screen),
             button: ButtonUniform::new(ctx.is_dark),
         }
     }
@@ -33,8 +30,8 @@ impl Chrome {
         self.button.set_color(is_dark);
     }
 
-    pub fn update_scale_factor(&mut self, scale_factor: f32) {
-        self.state.scale_factor = scale_factor;
+    pub fn update_screen(&mut self, screen: &Screen) {
+        self.state.update_screen(screen);
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) {

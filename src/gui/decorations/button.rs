@@ -18,7 +18,7 @@ impl ButtonUniform {
         Self {
             rgba: [color.red, color.green, color.blue, color.alpha],
             radius: 7.0,
-            margin: 12.0,
+            margin: 14.0,
             spacing: 22.0,
             _padding: 0.0,
         }

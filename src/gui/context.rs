@@ -25,8 +25,9 @@ impl Context {
                 WindowAttributes::default()
                     .with_title(env!("CARGO_PKG_NAME"))
                     .with_enabled_buttons(WindowButtons::empty())
-                    .with_transparent(false)
+                    .with_transparent(true)
                     .with_resizable(true)
+                    .with_maximized(true)
                     .with_enabled_buttons(WindowButtons::all())
                     .with_decorations(false),
             )?,
