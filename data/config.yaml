@@ -4,3 +4,6 @@ spec:
   theme: "data/theme.yaml"
   appearance: system
   scale_factor: 1.0
+  toolbar_position: top
+  window:
+    maximized: true

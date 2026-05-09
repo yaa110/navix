@@ -2,6 +2,9 @@ use crate::color::Color;
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+pub const BUTTON_RADIUS: f32 = 7.0;
+pub const BUTTON_MARGIN: f32 = 14.0;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct ButtonUniform {
@@ -17,8 +20,8 @@ impl ButtonUniform {
         let color = Self::color(is_dark);
         Self {
             rgba: [color.red, color.green, color.blue, color.alpha],
-            radius: 7.0,
-            margin: 14.0,
+            radius: BUTTON_RADIUS,
+            margin: BUTTON_MARGIN,
             spacing: 22.0,
             _padding: 0.0,
         }

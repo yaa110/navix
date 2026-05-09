@@ -16,9 +16,16 @@ struct ButtonUniform {
     _padding: f32,
 };
 
+struct ToolbarUniform {
+    rgba: vec4<f32>,
+    border_rgba: vec4<f32>,
+    height: f32,
+    border_thickness: f32,
+    _padding: vec2<f32>,
+};
+
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
 };
 
 @group(0) @binding(0)
@@ -26,6 +33,9 @@ var<uniform> state: StateUniform;
 
 @group(0) @binding(1)
 var<uniform> button: ButtonUniform;
+
+@group(0) @binding(2)
+var<uniform> toolbar: ToolbarUniform;
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
@@ -49,7 +59,6 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
     let x = f32(i32(in_vertex_index & 1u) << 2u) - 1.0;
     let y = f32(i32(in_vertex_index & 2u) << 1u) - 1.0;
     out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
-    out.uv = vec2<f32>(x * 0.5 + 0.5, -y * 0.5 + 0.5);
     return out;
 }
 
@@ -61,22 +70,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let p = in.clip_position.xy;
 
-    let centered_p = in.uv * res - (res * 0.5);
+    let centered_p = p - (res * 0.5);
     let half_res = res * 0.5;
     let r_pixel = state.window_radius * s;
 
     let dist_to_window_edge = sd_rounded_box(centered_p, half_res, r_pixel);
     let window_mask = 1.0 - smoothstep(-0.7, 0.7, dist_to_window_edge);
 
+    let toolbar_height = toolbar.height * s;
+    let toolbar_border_th = toolbar.border_thickness * s;
+    let toolbar_mask = 1.0 - step(toolbar_height, p.y);
+    let toolbar_border_mask = step(toolbar_height - toolbar_border_th, p.y) * toolbar_mask;
+
     let margin = button.margin * s;
     let radius = button.radius * s;
     let spacing = button.spacing * s;
     let margin_radius = margin + radius;
 
-    let buttons_hover_max_x = margin + (6.0 * radius) + (2.0 * spacing);
+    let buttons_hover_max_x = margin + (2.0 * radius) + (2.0 * spacing);
     let buttons_hover_max_y = margin + (2.0 * radius);
     let global_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, buttons_hover_max_x) * 
                        step(margin, state.mouse_position.y) * step(state.mouse_position.y, buttons_hover_max_y);
+
+    let toolbar_color = mix(toolbar.rgba, toolbar.border_rgba, toolbar_border_mask);
+    color = mix(color, toolbar_color, toolbar_mask * toolbar_color.a);
 
     // Render window buttons.
     for (var i = 0; i < 3; i++) {

@@ -27,7 +27,7 @@ impl Context {
                     .with_enabled_buttons(WindowButtons::empty())
                     .with_transparent(true)
                     .with_resizable(true)
-                    .with_maximized(true)
+                    .with_maximized(conf.window.maximized)
                     .with_enabled_buttons(WindowButtons::all())
                     .with_decorations(false),
             )?,

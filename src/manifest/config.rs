@@ -11,6 +11,12 @@ pub struct Config {
     pub theme: Theme,
     pub appearance: Appearance,
     pub scale_factor: f64,
+    pub window: Window,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Window {
+    pub maximized: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -30,6 +36,7 @@ impl Default for Config {
             theme: Theme::default(),
             appearance: Appearance::default(),
             scale_factor: 1.0,
+            window: Window { maximized: true },
         }
     }
 }

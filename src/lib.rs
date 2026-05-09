@@ -50,9 +50,11 @@ pub mod gui {
     pub mod decorations {
         mod button;
         mod state;
+        mod toolbar;
 
         pub use self::button::*;
         pub use self::state::*;
+        pub use self::toolbar::*;
     }
 
     pub use self::app::*;

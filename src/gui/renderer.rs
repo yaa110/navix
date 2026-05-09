@@ -31,6 +31,7 @@ pub struct Renderer {
 pub struct Buffers {
     pub state: Buffer,
     pub buttons: Buffer,
+    pub toolbar: Buffer,
 }
 
 impl Renderer {
@@ -101,18 +102,7 @@ impl Renderer {
         surface.configure(&device, &config);
 
         let chrome = Chrome::new(ctx);
-
-        let state_buffer = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some("state.buffer"),
-            contents: bytemuck::cast_slice(&[chrome.state]),
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        });
-
-        let buttons_buffer = device.create_buffer_init(&BufferInitDescriptor {
-            label: Some("buttons.buffer"),
-            contents: bytemuck::cast_slice(&[chrome.button]),
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        });
+        let buffers = Buffers::new(&device, &chrome);
 
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             entries: &[
@@ -136,6 +126,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
             label: None,
         });
@@ -145,11 +145,15 @@ impl Renderer {
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: state_buffer.as_entire_binding(),
+                    resource: buffers.state.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: buttons_buffer.as_entire_binding(),
+                    resource: buffers.buttons.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: buffers.toolbar.as_entire_binding(),
                 },
             ],
             label: None,
@@ -196,10 +200,7 @@ impl Renderer {
             bind_group,
             render_pipeline,
             chrome,
-            buffers: Buffers {
-                state: state_buffer,
-                buttons: buttons_buffer,
-            },
+            buffers,
         })
     }
 
@@ -212,6 +213,7 @@ impl Renderer {
     pub fn update_appearance(&mut self, is_dark: bool) {
         self.chrome.update_appearance(is_dark);
         self.update_buttons();
+        self.update_toolbar();
     }
 
     pub fn update_scale_factor(&mut self, screen: &Screen) {
@@ -245,10 +247,40 @@ impl Renderer {
         );
     }
 
+    fn update_toolbar(&mut self) {
+        self.queue.write_buffer(
+            &self.buffers.toolbar,
+            0,
+            bytemuck::cast_slice(&[self.chrome.toolbar]),
+        );
+    }
+
     pub fn configure(&mut self, screen: &Screen) {
         self.config.width = screen.width;
         self.config.height = screen.height;
         self.surface.configure(&self.device, &self.config);
+    }
+}
+
+impl Buffers {
+    pub fn new(device: &Device, chrome: &Chrome) -> Self {
+        Self {
+            state: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("state.buffer"),
+                contents: bytemuck::cast_slice(&[chrome.state]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            buttons: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("buttons.buffer"),
+                contents: bytemuck::cast_slice(&[chrome.button]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            toolbar: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("toolbar.buffer"),
+                contents: bytemuck::cast_slice(&[chrome.toolbar]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 use crate::{
     gui::{
         Context, Screen,
-        decorations::{ButtonUniform, StateUniform},
+        decorations::{ButtonUniform, StateUniform, ToolbarUniform},
     },
     manifest::Theme,
 };
@@ -9,13 +9,15 @@ use crate::{
 pub struct Chrome {
     pub state: StateUniform,
     pub button: ButtonUniform,
+    pub toolbar: ToolbarUniform,
 }
 
-pub enum ClickEvent {
+pub enum HitObject {
     None,
-    Close,
-    Minimize,
-    Maximize,
+    CloseButton,
+    MinimizeButton,
+    MaximizeButton,
+    Toolbar,
 }
 
 impl Chrome {
@@ -23,11 +25,14 @@ impl Chrome {
         Self {
             state: StateUniform::new(&ctx.config.theme.surface.primary.background, &ctx.screen),
             button: ButtonUniform::new(ctx.is_dark),
+            toolbar: ToolbarUniform::new(ctx.is_dark),
         }
     }
 
     pub fn update_appearance(&mut self, is_dark: bool) {
         self.button.set_color(is_dark);
+        self.toolbar.set_color(is_dark);
+        self.toolbar.set_border_color(is_dark);
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
@@ -46,16 +51,25 @@ impl Chrome {
         self.state.set_color(&theme.surface.primary.background);
     }
 
-    pub fn hit_test(&self) -> ClickEvent {
+    pub fn hit_test(&self) -> HitObject {
         match self.button.hit_test(
             self.state.scale_factor,
             self.state.mouse_position[0],
             self.state.mouse_position[1],
         ) {
-            1 => ClickEvent::Close,
-            2 => ClickEvent::Minimize,
-            3 => ClickEvent::Maximize,
-            _ => ClickEvent::None,
+            1 => HitObject::CloseButton,
+            2 => HitObject::MinimizeButton,
+            3 => HitObject::MaximizeButton,
+            _ => {
+                if self
+                    .toolbar
+                    .hit_test(self.state.scale_factor, self.state.mouse_position[1])
+                {
+                    HitObject::Toolbar
+                } else {
+                    HitObject::None
+                }
+            }
         }
     }
 }
