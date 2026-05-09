@@ -49,10 +49,12 @@ pub mod gui {
 
     pub mod decorations {
         mod button;
+        mod overflow;
         mod state;
         mod toolbar;
 
         pub use self::button::*;
+        pub use self::overflow::*;
         pub use self::state::*;
         pub use self::toolbar::*;
     }

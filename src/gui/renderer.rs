@@ -32,6 +32,7 @@ pub struct Buffers {
     pub state: Buffer,
     pub buttons: Buffer,
     pub toolbar: Buffer,
+    pub overflow: Buffer,
 }
 
 impl Renderer {
@@ -136,6 +137,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
             label: None,
         });
@@ -154,6 +165,10 @@ impl Renderer {
                 BindGroupEntry {
                     binding: 2,
                     resource: buffers.toolbar.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: buffers.overflow.as_entire_binding(),
                 },
             ],
             label: None,
@@ -220,6 +235,7 @@ impl Renderer {
         self.chrome.update_appearance(is_dark);
         self.update_buttons();
         self.update_toolbar();
+        self.update_overflow();
     }
 
     pub fn update_scale_factor(&mut self, screen: &Screen) {
@@ -261,6 +277,14 @@ impl Renderer {
         );
     }
 
+    fn update_overflow(&mut self) {
+        self.queue.write_buffer(
+            &self.buffers.overflow,
+            0,
+            bytemuck::cast_slice(&[self.chrome.overflow]),
+        );
+    }
+
     pub fn configure(&mut self, screen: &Screen) {
         self.config.width = screen.width;
         self.config.height = screen.height;
@@ -284,6 +308,11 @@ impl Buffers {
             toolbar: device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("toolbar.buffer"),
                 contents: bytemuck::cast_slice(&[chrome.toolbar]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            overflow: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("overflow.buffer"),
+                contents: bytemuck::cast_slice(&[chrome.overflow]),
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             }),
         }

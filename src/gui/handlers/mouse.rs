@@ -55,6 +55,7 @@ impl PointerButtonHandler {
             HitObject::CloseButton => event_loop.exit(),
             HitObject::MinimizeButton => ctx.window.set_minimized(true),
             HitObject::MaximizeButton => ctx.window.set_maximized(!ctx.window.is_maximized()),
+            HitObject::Overflow => (), // TODO
             _ => (),
         }
     }

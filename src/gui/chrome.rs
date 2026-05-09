@@ -1,7 +1,7 @@
 use crate::{
     gui::{
         Context, Screen,
-        decorations::{ButtonUniform, StateUniform, ToolbarUniform},
+        decorations::{ButtonUniform, OverflowUniform, StateUniform, ToolbarUniform},
     },
     manifest::{Config, Theme},
 };
@@ -10,6 +10,7 @@ pub struct Chrome {
     pub state: StateUniform,
     pub button: ButtonUniform,
     pub toolbar: ToolbarUniform,
+    pub overflow: OverflowUniform,
 }
 
 pub enum HitObject {
@@ -18,6 +19,7 @@ pub enum HitObject {
     MinimizeButton,
     MaximizeButton,
     Toolbar,
+    Overflow,
 }
 
 impl Chrome {
@@ -31,6 +33,7 @@ impl Chrome {
             ),
             button: ButtonUniform::new(ctx.is_dark),
             toolbar: ToolbarUniform::new(ctx.is_dark),
+            overflow: OverflowUniform::new(ctx.is_dark),
         }
     }
 
@@ -41,7 +44,7 @@ impl Chrome {
     pub fn update_appearance(&mut self, is_dark: bool) {
         self.button.set_color(is_dark);
         self.toolbar.set_color(is_dark);
-        self.toolbar.set_border_color(is_dark);
+        self.overflow.set_color(is_dark);
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
@@ -75,6 +78,16 @@ impl Chrome {
         }
 
         if conf.window.decorations {
+            if self.overflow.hit_test(
+                self.state.scale_factor,
+                self.state.resolution[0],
+                self.toolbar.height,
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            ) {
+                return HitObject::Overflow;
+            }
+
             if self
                 .toolbar
                 .hit_test(self.state.scale_factor, self.state.mouse_position[1])

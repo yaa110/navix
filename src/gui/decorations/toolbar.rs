@@ -39,12 +39,14 @@ impl ToolbarUniform {
 
     pub fn set_color(&mut self, is_dark: bool) {
         let color = Self::color(is_dark);
+        let border_color = Self::border_color(is_dark);
         self.rgba = [color.red, color.green, color.blue, color.alpha];
-    }
-
-    pub fn set_border_color(&mut self, is_dark: bool) {
-        let color = Self::border_color(is_dark);
-        self.border_rgba = [color.red, color.green, color.blue, color.alpha];
+        self.border_rgba = [
+            border_color.red,
+            border_color.green,
+            border_color.blue,
+            border_color.alpha,
+        ];
     }
 
     fn color(is_dark: bool) -> Color {
