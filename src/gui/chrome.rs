@@ -3,7 +3,7 @@ use crate::{
         Context, Screen,
         decorations::{ButtonUniform, StateUniform, ToolbarUniform},
     },
-    manifest::Theme,
+    manifest::{Config, Theme},
 };
 
 pub struct Chrome {
@@ -23,10 +23,19 @@ pub enum HitObject {
 impl Chrome {
     pub fn new(ctx: &Context) -> Self {
         Self {
-            state: StateUniform::new(&ctx.config.theme.surface.primary.background, &ctx.screen),
+            state: StateUniform::new(
+                &ctx.config.theme.surface.primary.background,
+                &ctx.screen,
+                ctx.config.window.buttons,
+                ctx.config.window.decorations,
+            ),
             button: ButtonUniform::new(ctx.is_dark),
             toolbar: ToolbarUniform::new(ctx.is_dark),
         }
+    }
+
+    pub fn update_visibility(&mut self, buttons: bool, decorations: bool) {
+        self.state.set_visiblity(buttons, decorations);
     }
 
     pub fn update_appearance(&mut self, is_dark: bool) {
@@ -51,25 +60,29 @@ impl Chrome {
         self.state.set_color(&theme.surface.primary.background);
     }
 
-    pub fn hit_test(&self) -> HitObject {
-        match self.button.hit_test(
-            self.state.scale_factor,
-            self.state.mouse_position[0],
-            self.state.mouse_position[1],
-        ) {
-            1 => HitObject::CloseButton,
-            2 => HitObject::MinimizeButton,
-            3 => HitObject::MaximizeButton,
-            _ => {
-                if self
-                    .toolbar
-                    .hit_test(self.state.scale_factor, self.state.mouse_position[1])
-                {
-                    HitObject::Toolbar
-                } else {
-                    HitObject::None
-                }
+    pub fn hit_test(&self, conf: &Config) -> HitObject {
+        if conf.window.buttons {
+            match self.button.hit_test(
+                self.state.scale_factor,
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            ) {
+                1 => return HitObject::CloseButton,
+                2 => return HitObject::MinimizeButton,
+                3 => return HitObject::MaximizeButton,
+                _ => (),
+            };
+        }
+
+        if conf.window.decorations {
+            if self
+                .toolbar
+                .hit_test(self.state.scale_factor, self.state.mouse_position[1])
+            {
+                return HitObject::Toolbar;
             }
         }
+
+        HitObject::None
     }
 }

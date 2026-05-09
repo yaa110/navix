@@ -6,4 +6,6 @@ spec:
   scale_factor: 1.0
   toolbar_position: top
   window:
+    buttons: true
+    decorations: true
     maximized: true

@@ -11,20 +11,29 @@ pub struct StateUniform {
     pub window_radius: f32,
     pub scale_factor: f32,
     pub left_is_pressed: f32,
-    pub _padding: f32,
+    pub show_buttons: f32,
+    pub _padding: [f32; 3],
+    pub show_decorations: f32,
 }
 
 impl StateUniform {
-    pub fn new(color: &Color, screen: &Screen) -> Self {
+    pub fn new(color: &Color, screen: &Screen, show_buttons: bool, show_decorations: bool) -> Self {
         Self {
             background_rgba: [color.red, color.green, color.blue, color.alpha],
             mouse_position: [0.0; 2],
             resolution: [screen.width as _, screen.height as _],
-            window_radius: 22.0,
+            window_radius: 20.0,
             scale_factor: screen.scale_factor,
             left_is_pressed: 0.0,
-            _padding: 0.0,
+            show_buttons: if show_buttons { 1.0 } else { 0.0 },
+            show_decorations: if show_decorations { 1.0 } else { 0.0 },
+            _padding: [0.0; 3],
         }
+    }
+
+    pub fn set_visiblity(&mut self, buttons: bool, decorations: bool) {
+        self.show_buttons = if buttons { 1.0 } else { 0.0 };
+        self.show_decorations = if decorations { 1.0 } else { 0.0 };
     }
 
     pub fn set_color(&mut self, color: &Color) {

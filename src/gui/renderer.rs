@@ -210,6 +210,12 @@ impl Renderer {
         self.update_state();
     }
 
+    // TODO it should be called when conf.window.buttons or conf.window.decorations changes.
+    pub fn update_visibility(&mut self, buttons: bool, decorations: bool) {
+        self.chrome.update_visibility(buttons, decorations);
+        self.update_state();
+    }
+
     pub fn update_appearance(&mut self, is_dark: bool) {
         self.chrome.update_appearance(is_dark);
         self.update_buttons();

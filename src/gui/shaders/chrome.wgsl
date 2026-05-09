@@ -5,7 +5,9 @@ struct StateUniform {
     window_radius: f32,
     scale_factor: f32,
     left_is_pressed: f32,
-    _padding: f32,
+    show_buttons: f32,
+    _padding: vec3<f32>,
+    show_decorations: f32,
 };
 
 struct ButtonUniform {
@@ -79,7 +81,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let toolbar_height = toolbar.height * s;
     let toolbar_border_th = toolbar.border_thickness * s;
-    let toolbar_mask = 1.0 - step(toolbar_height, p.y);
+    let toolbar_mask = (1.0 - step(toolbar_height, p.y)) * state.show_decorations;
     let toolbar_border_mask = step(toolbar_height - toolbar_border_th, p.y) * toolbar_mask;
 
     let margin = button.margin * s;
@@ -89,8 +91,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let buttons_hover_max_x = margin + (2.0 * radius) + (2.0 * spacing);
     let buttons_hover_max_y = margin + (2.0 * radius);
-    let global_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, buttons_hover_max_x) * 
-                       step(margin, state.mouse_position.y) * step(state.mouse_position.y, buttons_hover_max_y);
+    let buttons_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, buttons_hover_max_x) * 
+                       step(margin, state.mouse_position.y) * step(state.mouse_position.y, buttons_hover_max_y) *
+                       state.show_buttons;
 
     let toolbar_color = mix(toolbar.rgba, toolbar.border_rgba, toolbar_border_mask);
     color = mix(color, toolbar_color, toolbar_mask * toolbar_color.a);
@@ -100,7 +103,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let center = vec2<f32>(margin_radius + (f32(i) * spacing), margin_radius);
         let dist = sd_circle(p - center, radius);
 
-        let circle_mask = 1.0 - smoothstep(-0.6, 0.6, dist);
+        let circle_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * state.show_buttons;
 
         let mouse_dist = sd_circle(state.mouse_position - center, radius);
         let is_over_button = 1.0 - step(0.0, mouse_dist);
@@ -124,7 +127,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let icon_maximize = min(icon_maximize_diag, min(icon_maximize_cap1, icon_maximize_cap2));
 
         let icon = select(select(icon_maximize, icon_minimize, i == 1), icon_close, i == 0);
-        let icon_mask = (1.0 - smoothstep(th - 0.5, th + 0.5, icon)) * global_hover;
+        let icon_mask = (1.0 - smoothstep(th - 0.5, th + 0.5, icon)) * buttons_hover;
 
         let btn = mix(btn_color, vec4<f32>(0.0, 0.0, 0.0, 0.4), icon_mask);
         color = mix(color, btn, circle_mask * btn.a);

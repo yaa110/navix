@@ -16,6 +16,8 @@ pub struct Config {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Window {
+    pub buttons: bool,
+    pub decorations: bool,
     pub maximized: bool,
 }
 
@@ -36,7 +38,11 @@ impl Default for Config {
             theme: Theme::default(),
             appearance: Appearance::default(),
             scale_factor: 1.0,
-            window: Window { maximized: true },
+            window: Window {
+                buttons: true,
+                decorations: true,
+                maximized: true,
+            },
         }
     }
 }
