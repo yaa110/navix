@@ -12,6 +12,7 @@ struct VertexOutput {
 
 struct ScreenUniform {
     res: vec2<f32>,
+    _padding: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;
@@ -31,7 +32,9 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Extract alpha data from R8Unorm atlas.
-    let alpha = textureSample(font_texture, font_sampler, in.uv).r;
-    return vec4<f32>(in.color.rgb, in.color.a * alpha);
+    let is_text = step(0.0, in.uv.x);
+    let safe_uv = max(in.uv, vec2<f32>(0.0));
+    let sampled_color = textureSample(font_texture, font_sampler, safe_uv);
+    let sample = mix(vec4<f32>(1.0), sampled_color, is_text);
+    return sample * in.color;
 }

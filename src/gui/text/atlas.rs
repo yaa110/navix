@@ -1,9 +1,10 @@
-use cosmic_text::{CacheKey, FontSystem};
+use core::f32;
+use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, SwashContent};
 use etagere::{AtlasAllocator, Size};
 use std::collections::HashMap;
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
-    zeno::Format,
+    zeno::{Format, Vector},
 };
 use wgpu::{
     Device, Extent3d, Origin3d, Queue, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
@@ -23,6 +24,7 @@ pub struct Glyph {
     pub uv: [f32; 4], // u_min, v_min, u_max, v_max
     pub offset: [i32; 2],
     pub size: [u32; 2],
+    pub is_color: bool, // For colored emojis
 }
 
 impl Atlas {
@@ -39,7 +41,7 @@ impl Atlas {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::R8Unorm,
+                format: TextureFormat::Rgba8UnormSrgb,
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                 view_formats: &[],
             }),
@@ -71,8 +73,8 @@ impl Atlas {
         let mut scaler = self
             .scale_ctx
             .builder(font.as_swash())
-            .size(key.font_size_bits as f32)
-            .hint(true)
+            .size(f32::from_bits(key.font_size_bits))
+            .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING))
             .build();
 
         let rasterized = Render::new(&[
@@ -80,7 +82,8 @@ impl Atlas {
             Source::ColorBitmap(StrikeWith::BestFit),
             Source::Outline,
         ])
-        .format(Format::Alpha) // R8
+        .format(Format::Alpha)
+        .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
         .render(&mut scaler, key.glyph_id)?;
 
         let width = rasterized.placement.width;
@@ -89,7 +92,29 @@ impl Atlas {
             return None;
         }
 
-        let alloc = self.alloc.allocate(Size::new(width as _, height as _))?;
+        let alloc = self
+            .alloc
+            .allocate(Size::new((width + 2) as _, (height + 2) as _))?;
+
+        let is_color = matches!(rasterized.content, SwashContent::Color);
+        let data = match rasterized.content {
+            SwashContent::Mask => {
+                let mut rgba = Vec::with_capacity(rasterized.data.len() * 4);
+                for alpha in rasterized.data {
+                    rgba.extend_from_slice(&[255, 255, 255, alpha]);
+                }
+                rgba
+            }
+            SwashContent::SubpixelMask => {
+                let mut rgba = Vec::with_capacity((rasterized.data.len() / 3) * 4);
+                for chunk in rasterized.data.chunks_exact(3) {
+                    // Use green channel as alpha (RGB -> RGBA).
+                    rgba.extend_from_slice(&[255, 255, 255, chunk[1]]);
+                }
+                rgba
+            }
+            SwashContent::Color => rasterized.data, // Emojis
+        };
 
         // Upload rasterized bitmap to texture
         queue.write_texture(
@@ -103,10 +128,10 @@ impl Atlas {
                 },
                 aspect: TextureAspect::All,
             },
-            &rasterized.data,
+            &data,
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(width),
+                bytes_per_row: Some(width * 4), // 4 bytes per pixel
                 rows_per_image: Some(height),
             },
             Extent3d {
@@ -116,15 +141,22 @@ impl Atlas {
             },
         );
 
+        // The allocated rect is (width + 2) × (height + 2) so neighboring
+        // glyphs don't bleed into each other under linear filtering. The
+        // bitmap itself is only width × height pixels, written at the rect's
+        // min corner — so UVs must map to that bitmap region exactly, NOT the
+        // padded allocation, otherwise each glyph samples 2 stray rows/cols
+        // from adjacent atlas entries and renders distorted.
         let glyph = Glyph {
             uv: [
                 alloc.rectangle.min.x as f32 / self.size as f32,
                 alloc.rectangle.min.y as f32 / self.size as f32,
-                alloc.rectangle.max.x as f32 / self.size as f32,
-                alloc.rectangle.max.y as f32 / self.size as f32,
+                (alloc.rectangle.min.x as u32 + width) as f32 / self.size as f32,
+                (alloc.rectangle.min.y as u32 + height) as f32 / self.size as f32,
             ],
             offset: [rasterized.placement.left, rasterized.placement.top],
             size: [width, height],
+            is_color,
         };
 
         self.cache.insert(key, glyph.clone());

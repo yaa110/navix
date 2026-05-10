@@ -1,8 +1,12 @@
-use crate::gui::{Context, HitObject, Renderer};
+use crate::gui::{
+    Context, HitObject, Renderer,
+    widgets::{MenuID, MenuItem},
+};
 use winit::{
     dpi::PhysicalPosition,
     event::{ButtonSource, ElementState, MouseButton},
     event_loop::ActiveEventLoop,
+    monitor::Fullscreen,
 };
 
 pub struct PointerMovedHandler;
@@ -12,6 +16,15 @@ pub struct PointerButtonHandler;
 impl PointerMovedHandler {
     pub fn handle(ctx: &mut Context, renderer: &mut Renderer, position: PhysicalPosition<f64>) {
         renderer.update_mouse_position(position.x as _, position.y as _);
+
+        if renderer.chrome.menu.is_visible {
+            renderer.chrome.menu.update_hover(
+                position.x as f32 / ctx.screen.scale_factor,
+                position.y as f32 / ctx.screen.scale_factor,
+            );
+            renderer.update_menu();
+        }
+
         ctx.window.request_redraw();
     }
 }
@@ -55,8 +68,46 @@ impl PointerButtonHandler {
             HitObject::CloseButton => event_loop.exit(),
             HitObject::MinimizeButton => ctx.window.set_minimized(true),
             HitObject::MaximizeButton => ctx.window.set_maximized(!ctx.window.is_maximized()),
-            HitObject::Overflow => (), // TODO
+            HitObject::Overflow => {
+                renderer.chrome.menu.set_items(MenuItem::overflow_items());
+                renderer.chrome.menu.show(
+                    &ctx.screen,
+                    ctx.screen.logical_width(),
+                    renderer.chrome.toolbar.height - renderer.chrome.overflow.line_gap,
+                );
+                renderer.render_menu();
+                ctx.window.request_redraw();
+            }
+            HitObject::MenuAction(id) => {
+                renderer.chrome.menu.hide();
+                renderer.render_menu();
+                ctx.window.request_redraw();
+                Self::on_menu(ctx, event_loop, id);
+            }
+            HitObject::MenuSplitter => (),
+            HitObject::MenuOutside => {
+                renderer.chrome.menu.hide();
+                renderer.render_menu();
+                ctx.window.request_redraw();
+            }
             _ => (),
+        }
+    }
+
+    fn on_menu(ctx: &Context, event_loop: &dyn ActiveEventLoop, id: MenuID) {
+        match id {
+            MenuID::About => (), // TODO
+            MenuID::FullScreen => ctx
+                .window
+                .set_fullscreen(if ctx.window.fullscreen().is_some() {
+                    None
+                } else {
+                    Some(Fullscreen::Borderless(None))
+                }),
+            MenuID::Quit => event_loop.exit(),
+            MenuID::Screenshot => (),   // TODO
+            MenuID::Settings => (),     // TODO
+            MenuID::ReloadConfig => (), // TODO
         }
     }
 }

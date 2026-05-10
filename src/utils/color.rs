@@ -62,3 +62,15 @@ impl<'de> Deserialize<'de> for Color {
             .map_err(|err: anyhow::Error| D::Error::custom(err.to_string()))?)
     }
 }
+
+impl From<Color> for [f32; 4] {
+    fn from(c: Color) -> Self {
+        [c.red, c.green, c.blue, c.alpha]
+    }
+}
+
+impl From<&Color> for [f32; 4] {
+    fn from(c: &Color) -> Self {
+        [c.red, c.green, c.blue, c.alpha]
+    }
+}

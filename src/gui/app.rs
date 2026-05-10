@@ -87,7 +87,11 @@ impl ApplicationHandler for App {
                 ScaleFactorChangedHandler::handle(ctx, renderer, scale_factor, surface_size_writer)
             }
             WindowEvent::Occluded(occluded) => OccludedHandler::handle(self.as_ref(), occluded),
-            WindowEvent::Focused(focused) => FocusedHandler::handle(self.as_ref(), focused),
+            WindowEvent::Focused(focused) => {
+                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
+                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
+                FocusedHandler::handle(ctx, renderer, focused)
+            }
             WindowEvent::ThemeChanged(theme) => {
                 tracing::debug!(?theme, "system theme changed");
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };

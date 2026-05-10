@@ -1,6 +1,6 @@
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
-use crate::gui::Renderer;
+use crate::gui::{Renderer, text::TextDrawer};
 
 pub struct RedrawRequestedHandler;
 
@@ -33,9 +33,20 @@ impl RedrawRequestedHandler {
                 })],
                 ..Default::default()
             });
+
+            // Pass 1: Chrome
             pass.set_pipeline(&renderer.render_pipeline);
             pass.set_bind_group(0, &renderer.bind_group, &[]);
             pass.draw(0..3, 0..1);
+
+            // Pass 2: Menu Text
+            if renderer.text.menu_vertex.count > 0 {
+                pass.draw_text(
+                    &renderer.text.pipeline,
+                    &renderer.text.menu_vertex.buffer,
+                    renderer.text.menu_vertex.count,
+                );
+            }
         }
 
         renderer.queue.submit(Some(encoder.finish()));

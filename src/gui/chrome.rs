@@ -2,6 +2,7 @@ use crate::{
     gui::{
         Context, Screen,
         uniforms::{ButtonUniform, OverflowUniform, StateUniform, ToolbarUniform},
+        widgets::{Menu, MenuID},
     },
     manifest::{Config, Theme},
 };
@@ -11,6 +12,7 @@ pub struct Chrome {
     pub button: ButtonUniform,
     pub toolbar: ToolbarUniform,
     pub overflow: OverflowUniform,
+    pub menu: Menu,
 }
 
 pub enum HitObject {
@@ -20,6 +22,9 @@ pub enum HitObject {
     MaximizeButton,
     Toolbar,
     Overflow,
+    MenuAction(MenuID),
+    MenuSplitter,
+    MenuOutside,
 }
 
 impl Chrome {
@@ -34,6 +39,7 @@ impl Chrome {
             button: ButtonUniform::new(ctx.is_dark),
             toolbar: ToolbarUniform::new(ctx.is_dark),
             overflow: OverflowUniform::new(ctx.is_dark),
+            menu: Menu::new(ctx.is_dark),
         }
     }
 
@@ -45,6 +51,7 @@ impl Chrome {
         self.button.set_color(is_dark);
         self.toolbar.set_color(is_dark);
         self.overflow.set_color(is_dark);
+        self.menu.uniform.set_color(is_dark);
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
@@ -56,7 +63,7 @@ impl Chrome {
     }
 
     pub fn update_mouse_pressed(&mut self, is_pressed: bool) {
-        self.state.left_is_pressed = if is_pressed { 1.0 } else { 0.0 };
+        self.state.left_is_pressed = is_pressed.into();
     }
 
     pub fn update_theme(&mut self, theme: &Theme) {
@@ -64,6 +71,20 @@ impl Chrome {
     }
 
     pub fn hit_test(&self, conf: &Config) -> HitObject {
+        if self.menu.is_visible {
+            return self
+                .menu
+                .hit_test(
+                    self.state.mouse_position[0] / self.state.scale_factor,
+                    self.state.mouse_position[1] / self.state.scale_factor,
+                )
+                .map(|id| {
+                    id.map(HitObject::MenuAction)
+                        .unwrap_or(HitObject::MenuSplitter)
+                })
+                .unwrap_or(HitObject::MenuOutside);
+        }
+
         if conf.window.buttons {
             match self.button.hit_test(
                 self.state.scale_factor,

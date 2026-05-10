@@ -4,6 +4,7 @@ use directories::ProjectDirs;
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
 pub struct Args {
+    #[cfg(debug_assertions)]
     #[arg(short, long, value_name = "PATH", default_value_t = Self::default_config_path())]
     pub config: String,
 
@@ -17,9 +18,14 @@ pub enum Commands {
 }
 
 impl Args {
-    fn default_config_path() -> String {
+    pub fn default_config_path() -> String {
         ProjectDirs::from("org", "navixterm", env!("CARGO_PKG_NAME"))
-            .and_then(|dirs| dirs.config_dir().to_str().map(String::from))
+            .and_then(|dirs| {
+                dirs.config_dir()
+                    .join(concat![env!("CARGO_PKG_NAME"), ".yaml"])
+                    .to_str()
+                    .map(String::from)
+            })
             .unwrap_or_default()
     }
 }

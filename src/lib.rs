@@ -25,6 +25,12 @@ pub mod gui {
     mod context;
     mod renderer;
 
+    pub mod widgets {
+        mod menu;
+
+        pub use self::menu::*;
+    }
+
     pub mod handlers {
         mod appearance;
         mod close;
@@ -50,20 +56,24 @@ pub mod gui {
     pub mod text {
         mod atlas;
         mod pipeline;
+        mod renderer;
         mod vertex;
 
         pub use self::atlas::*;
         pub use self::pipeline::*;
+        pub use self::renderer::*;
         pub use self::vertex::*;
     }
 
     pub mod uniforms {
         mod button;
+        mod menu;
         mod overflow;
         mod state;
         mod toolbar;
 
         pub use self::button::*;
+        pub use self::menu::*;
         pub use self::overflow::*;
         pub use self::state::*;
         pub use self::toolbar::*;

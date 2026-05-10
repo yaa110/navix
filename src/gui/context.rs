@@ -51,3 +51,13 @@ impl Context {
         })
     }
 }
+
+impl Screen {
+    pub fn logical_width(&self) -> f32 {
+        self.width as f32 / self.scale_factor
+    }
+
+    pub fn logical_height(&self) -> f32 {
+        self.height as f32 / self.scale_factor
+    }
+}

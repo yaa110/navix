@@ -1,5 +1,5 @@
 use crate::{
-    gui::{Chrome, Context, Screen},
+    gui::{Chrome, Context, Screen, text::TextRenderer},
     manifest::Theme,
 };
 use wgpu::{
@@ -18,21 +18,23 @@ use winit::event_loop::OwnedDisplayHandle;
 
 pub struct Renderer {
     pub adapter: Adapter,
+    pub bind_group: BindGroup,
+    pub buffers: Buffers,
+    pub chrome: Chrome,
+    pub config: SurfaceConfiguration<Vec<TextureFormat>>,
     pub device: Device,
     pub queue: Queue,
-    pub surface: Surface<'static>,
-    pub config: SurfaceConfiguration<Vec<TextureFormat>>,
-    pub bind_group: BindGroup,
     pub render_pipeline: RenderPipeline,
-    pub chrome: Chrome,
-    pub buffers: Buffers,
+    pub surface: Surface<'static>,
+    pub text: TextRenderer,
 }
 
 pub struct Buffers {
-    pub state: Buffer,
     pub buttons: Buffer,
-    pub toolbar: Buffer,
+    pub menu: Buffer,
     pub overflow: Buffer,
+    pub state: Buffer,
+    pub toolbar: Buffer,
 }
 
 impl Renderer {
@@ -62,6 +64,13 @@ impl Renderer {
             .await?;
 
         let caps = surface.get_capabilities(&adapter);
+
+        let surface_format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .unwrap_or(caps.formats[0]);
         let alpha_mode = caps
             .alpha_modes
             .iter()
@@ -71,16 +80,17 @@ impl Renderer {
                     || matches!(mode, CompositeAlphaMode::PreMultiplied)
             })
             .unwrap_or(caps.alpha_modes[0]);
+
         let config = surface
             .get_default_config(&adapter, ctx.screen.width, ctx.screen.height)
             .map(|mut config| {
                 config.alpha_mode = alpha_mode;
-                config.format = TextureFormat::Bgra8UnormSrgb;
+                config.format = surface_format;
                 config
             })
             .unwrap_or_else(|| wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format: TextureFormat::Bgra8UnormSrgb,
+                format: surface_format,
                 width: ctx.screen.width,
                 height: ctx.screen.height,
                 present_mode: caps.present_modes[0],
@@ -147,6 +157,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
             label: None,
         });
@@ -169,6 +189,10 @@ impl Renderer {
                 BindGroupEntry {
                     binding: 3,
                     resource: buffers.overflow.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: buffers.menu.as_entire_binding(),
                 },
             ],
             label: None,
@@ -206,6 +230,9 @@ impl Renderer {
             cache: None,
         });
 
+        let mut text = TextRenderer::new(&device, config.format)?;
+        text.configure(&queue, &ctx.screen);
+
         Ok(Self {
             surface,
             adapter,
@@ -216,6 +243,7 @@ impl Renderer {
             render_pipeline,
             chrome,
             buffers,
+            text,
         })
     }
 
@@ -236,10 +264,12 @@ impl Renderer {
         self.update_buttons();
         self.update_toolbar();
         self.update_overflow();
+        self.render_menu();
     }
 
     pub fn update_scale_factor(&mut self, screen: &Screen) {
         self.chrome.update_screen(screen);
+        self.text.configure(&self.queue, screen);
         self.update_state();
     }
 
@@ -285,10 +315,28 @@ impl Renderer {
         );
     }
 
+    pub fn update_menu(&mut self) {
+        self.queue.write_buffer(
+            &self.buffers.menu,
+            0,
+            bytemuck::cast_slice(&[self.chrome.menu.uniform]),
+        );
+    }
+
+    pub fn render_menu(&mut self) {
+        self.update_menu();
+        self.text.render_menu(
+            &self.queue,
+            &self.chrome.menu,
+            self.chrome.state.scale_factor,
+        );
+    }
+
     pub fn configure(&mut self, screen: &Screen) {
         self.config.width = screen.width;
         self.config.height = screen.height;
         self.surface.configure(&self.device, &self.config);
+        self.text.configure(&self.queue, screen);
     }
 }
 
@@ -313,6 +361,11 @@ impl Buffers {
             overflow: device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("overflow.buffer"),
                 contents: bytemuck::cast_slice(&[chrome.overflow]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            menu: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("menu.buffer"),
+                contents: bytemuck::cast_slice(&[chrome.menu.uniform]),
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             }),
         }

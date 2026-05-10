@@ -39,7 +39,7 @@ impl Default for Config {
             appearance: Appearance::default(),
             scale_factor: 1.0,
             window: Window {
-                buttons: true,
+                buttons: true, // TODO: enum: native, custom, hidden
                 decorations: true,
                 maximized: true,
             },

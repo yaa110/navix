@@ -8,25 +8,18 @@ use navix_macros::Std140;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct ToolbarUniform {
-    pub rgba: [f32; 4],
-    pub border_rgba: [f32; 4],
+    rgba: [f32; 4],
+    border_rgba: [f32; 4],
     pub height: f32,
-    pub border_thickness: f32,
-    pub _padding: [f32; 2],
+    border_thickness: f32,
+    _padding: [f32; 2],
 }
 
 impl ToolbarUniform {
     pub fn new(is_dark: bool) -> Self {
-        let color = Self::color(is_dark);
-        let border_color = Self::border_color(is_dark);
         Self {
-            rgba: [color.red, color.green, color.blue, color.alpha],
-            border_rgba: [
-                border_color.red,
-                border_color.green,
-                border_color.blue,
-                border_color.alpha,
-            ],
+            rgba: Self::color(is_dark),
+            border_rgba: Self::border_color(is_dark),
             height: (BUTTON_MARGIN + BUTTON_RADIUS) * 2.0,
             border_thickness: 1.0,
             _padding: [0.0; 2],
@@ -38,30 +31,25 @@ impl ToolbarUniform {
     }
 
     pub fn set_color(&mut self, is_dark: bool) {
-        let color = Self::color(is_dark);
-        let border_color = Self::border_color(is_dark);
-        self.rgba = [color.red, color.green, color.blue, color.alpha];
-        self.border_rgba = [
-            border_color.red,
-            border_color.green,
-            border_color.blue,
-            border_color.alpha,
-        ];
+        self.rgba = Self::color(is_dark);
+        self.border_rgba = Self::border_color(is_dark);
     }
 
-    fn color(is_dark: bool) -> Color {
+    fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(30, 30, 30, 1.0)
         } else {
             Color::new(245, 245, 245, 1.0)
         }
+        .into()
     }
 
-    fn border_color(is_dark: bool) -> Color {
+    fn border_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(20, 20, 20, 1.0)
         } else {
             Color::new(255, 255, 255, 1.0)
         }
+        .into()
     }
 }

@@ -38,6 +38,12 @@ impl TextVertex {
                 let w = glyph.size[0] as f32;
                 let h = glyph.size[1] as f32;
 
+                let color = if glyph.is_color {
+                    [1.0, 1.0, 1.0, color[3]]
+                } else {
+                    color
+                };
+
                 let [u_min, v_min, u_max, v_max] = glyph.uv;
                 // Add two triangles
                 vertices.extend_from_slice(&[

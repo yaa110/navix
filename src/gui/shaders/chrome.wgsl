@@ -38,6 +38,20 @@ struct OverflowUniform {
     _padding: vec2<f32>,
 };
 
+struct MenuUniform {
+    rgba: vec4<f32>,
+    border_rgba: vec4<f32>,
+    shadow_rgba: vec4<f32>,
+    hover_rgba: vec4<f32>,
+    text_rgba: vec4<f32>,
+    bounds: vec4<f32>,
+    hover_bounds: vec4<f32>,
+    is_visible: f32,
+    radius: f32,
+    border_thickness: f32,
+    shadow_softness: f32,
+};
+
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
 };
@@ -46,6 +60,7 @@ struct VertexOutput {
 @group(0) @binding(1) var<uniform> button: ButtonUniform;
 @group(0) @binding(2) var<uniform> toolbar: ToolbarUniform;
 @group(0) @binding(3) var<uniform> overflow: OverflowUniform;
+@group(0) @binding(4) var<uniform> menu: MenuUniform;
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
@@ -144,6 +159,43 @@ fn button_color(color: vec4<f32>, p: vec2<f32>, i: i32, s: f32, margin_radius: f
     return mix(color, btn, circle_mask * btn.a);
 }
 
+fn menu_color(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
+    let bounds = menu.bounds * s;
+    let center = bounds.xy + bounds.zw * 0.5;
+    let half_size = bounds.zw * 0.5;
+    let radius = menu.radius * s;
+    let lp = p - center;
+    let dist = sd_rounded_box(lp, half_size, radius);
+
+    // Compose RGB only — output alpha is pinned to the incoming pixel so the
+    // menu's translucency reads against the chrome behind it, not against the
+    // desktop. Mixing the alpha channel here would punch a translucent hole
+    // through the whole window.
+    var rgb = color.rgb;
+
+    // Shadow.
+    let shadow_softness = menu.shadow_softness * s;
+    let shadow_mask = (1.0 - smoothstep(-shadow_softness, shadow_softness, dist)) * 0.4 * menu.is_visible;
+    rgb = mix(rgb, menu.shadow_rgba.rgb, shadow_mask * menu.shadow_rgba.a);
+
+    // Body fill.
+    let fill_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * menu.is_visible;
+    rgb = mix(rgb, menu.rgba.rgb, fill_mask * menu.rgba.a);
+
+    // Hover row (only inside the body).
+    let hover_bounds = menu.hover_bounds * s;
+    let hover_lp = p - (hover_bounds.xy + hover_bounds.zw * 0.5);
+    let hover_dist = sd_rounded_box(hover_lp, hover_bounds.zw * 0.5, 4.0 * s);
+    let hover_mask = (1.0 - smoothstep(-0.6, 0.6, hover_dist)) * step(0.1, menu.hover_bounds.z);
+    rgb = mix(rgb, menu.hover_rgba.rgb, hover_mask * menu.hover_rgba.a * fill_mask);
+
+    // Border.
+    let border_mask = (1.0 - smoothstep(0.0, 1.0 * s, abs(dist))) * menu.is_visible;
+    rgb = mix(rgb, menu.border_rgba.rgb, border_mask * menu.border_rgba.a);
+
+    return vec4<f32>(rgb, color.a);
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
     var out: VertexOutput;
@@ -177,6 +229,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     for (var i = 0; i < 3; i++) {
         color = button_color(color, p, i, s, margin_radius, radius, spacing, buttons_hover);
     }
+
+    // Render menu.
+    color = menu_color(color, p, s);
 
     // Render window radius.
     color.a *= window_mask(p, res, s);
