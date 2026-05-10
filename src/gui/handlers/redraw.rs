@@ -21,7 +21,7 @@ impl RedrawRequestedHandler {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
         {
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -33,9 +33,9 @@ impl RedrawRequestedHandler {
                 })],
                 ..Default::default()
             });
-            rpass.set_pipeline(&renderer.render_pipeline);
-            rpass.set_bind_group(0, &renderer.bind_group, &[]);
-            rpass.draw(0..3, 0..1);
+            pass.set_pipeline(&renderer.render_pipeline);
+            pass.set_bind_group(0, &renderer.bind_group, &[]);
+            pass.draw(0..3, 0..1);
         }
 
         renderer.queue.submit(Some(encoder.finish()));

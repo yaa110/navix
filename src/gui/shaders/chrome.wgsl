@@ -42,17 +42,10 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
 };
 
-@group(0) @binding(0)
-var<uniform> state: StateUniform;
-
-@group(0) @binding(1)
-var<uniform> button: ButtonUniform;
-
-@group(0) @binding(2)
-var<uniform> toolbar: ToolbarUniform;
-
-@group(0) @binding(3)
-var<uniform> overflow: OverflowUniform;
+@group(0) @binding(0) var<uniform> state: StateUniform;
+@group(0) @binding(1) var<uniform> button: ButtonUniform;
+@group(0) @binding(2) var<uniform> toolbar: ToolbarUniform;
+@group(0) @binding(3) var<uniform> overflow: OverflowUniform;
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;

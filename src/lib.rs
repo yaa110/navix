@@ -47,6 +47,16 @@ pub mod gui {
         pub use self::scale_factor::*;
     }
 
+    pub mod text {
+        mod atlas;
+        mod vertex;
+        mod pipeline;
+
+        pub use self::atlas::*;
+        pub use self::vertex::*;
+        pub use self::pipeline::*;
+    }
+
     pub mod decorations {
         mod button;
         mod overflow;
