@@ -1,6 +1,6 @@
 use crate::{
     color::Color,
-    gui::decorations::{BUTTON_MARGIN, BUTTON_RADIUS},
+    gui::uniforms::{BUTTON_MARGIN, BUTTON_RADIUS},
 };
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;

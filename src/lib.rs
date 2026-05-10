@@ -49,15 +49,15 @@ pub mod gui {
 
     pub mod text {
         mod atlas;
-        mod vertex;
         mod pipeline;
+        mod vertex;
 
         pub use self::atlas::*;
-        pub use self::vertex::*;
         pub use self::pipeline::*;
+        pub use self::vertex::*;
     }
 
-    pub mod decorations {
+    pub mod uniforms {
         mod button;
         mod overflow;
         mod state;

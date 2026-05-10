@@ -1,7 +1,7 @@
 use crate::{
     gui::{
         Context, Screen,
-        decorations::{ButtonUniform, OverflowUniform, StateUniform, ToolbarUniform},
+        uniforms::{ButtonUniform, OverflowUniform, StateUniform, ToolbarUniform},
     },
     manifest::{Config, Theme},
 };
