@@ -1,6 +1,6 @@
 use crate::{
     gui::{
-        Context, Renderer,
+        Context, Engine,
         handlers::{
             CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, OccludedHandler,
             PointerButtonHandler, PointerMovedHandler, RedrawRequestedHandler,
@@ -17,7 +17,7 @@ use winit::{
 
 pub struct App {
     ctx: Option<Context>,
-    renderer: Option<Renderer>,
+    engine: Option<Engine>,
     conf_path: String,
 }
 
@@ -39,15 +39,15 @@ impl ApplicationHandler for App {
             })
             .unwrap();
 
-        let renderer = pollster::block_on(Renderer::new(&ctx, event_loop.owned_display_handle()))
+        let engine = pollster::block_on(Engine::new(&ctx, event_loop.owned_display_handle()))
             .map_err(|err| {
-                tracing::error!(error = %err, "failed to create renderer");
+                tracing::error!(error = %err, "failed to create engine");
                 process::exit(1);
             })
             .unwrap();
 
         self.ctx = Some(ctx);
-        self.renderer = Some(renderer);
+        self.engine = Some(engine);
         AsRef::<Context>::as_ref(self).window.request_redraw();
     }
 
@@ -60,13 +60,13 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::PointerMoved { position, .. } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
-                PointerMovedHandler::handle(ctx, renderer, position);
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                PointerMovedHandler::handle(ctx, engine, position);
             }
             WindowEvent::PointerButton { state, button, .. } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
-                PointerButtonHandler::handle(ctx, renderer, event_loop, state, button);
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                PointerButtonHandler::handle(ctx, engine, event_loop, state, button);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 KeyboardInputHandler::handle(event_loop, event)
@@ -77,28 +77,28 @@ impl ApplicationHandler for App {
             }
             WindowEvent::SurfaceResized(size) => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
-                SurfaceResizedHandler::handle(ctx, renderer, size.width, size.height);
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                SurfaceResizedHandler::handle(ctx, engine, size.width, size.height);
             }
             WindowEvent::ScaleFactorChanged {
                 scale_factor,
                 surface_size_writer,
             } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
-                ScaleFactorChangedHandler::handle(ctx, renderer, scale_factor, surface_size_writer)
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                ScaleFactorChangedHandler::handle(ctx, engine, scale_factor, surface_size_writer)
             }
             WindowEvent::Occluded(occluded) => OccludedHandler::handle(self.as_ref(), occluded),
             WindowEvent::Focused(focused) => {
                 let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
-                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
-                FocusedHandler::handle(ctx, renderer, focused)
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                FocusedHandler::handle(ctx, engine, focused)
             }
             WindowEvent::ThemeChanged(theme) => {
                 tracing::debug!(?theme, "system theme changed");
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };
-                ThemeChangedHandler::handle(ctx, renderer, theme)
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                ThemeChangedHandler::handle(ctx, engine, theme)
             }
             _ => (),
         }
@@ -109,7 +109,7 @@ impl App {
     pub fn new(conf_path: String) -> Self {
         Self {
             ctx: None,
-            renderer: None,
+            engine: None,
             conf_path,
         }
     }
@@ -127,14 +127,14 @@ impl AsMut<Context> for App {
     }
 }
 
-impl AsRef<Renderer> for App {
-    fn as_ref(&self) -> &Renderer {
-        unsafe { self.renderer.as_ref().unwrap_unchecked() }
+impl AsRef<Engine> for App {
+    fn as_ref(&self) -> &Engine {
+        unsafe { self.engine.as_ref().unwrap_unchecked() }
     }
 }
 
-impl AsMut<Renderer> for App {
-    fn as_mut(&mut self) -> &mut Renderer {
-        unsafe { self.renderer.as_mut().unwrap_unchecked() }
+impl AsMut<Engine> for App {
+    fn as_mut(&mut self) -> &mut Engine {
+        unsafe { self.engine.as_mut().unwrap_unchecked() }
     }
 }

@@ -24,11 +24,11 @@ pub enum MenuID {
 #[derive(Debug, Clone)]
 pub struct Menu {
     pub items: Vec<MenuItem>,
-    pub height: f32,
+    height: f32,
     pub is_visible: bool,
     pub x: f32,
     pub y: f32,
-    pub hover_bounds: Option<[f32; 4]>, // (x, y, w, h)
+    hover_bounds: Option<[f32; 4]>, // (x, y, w, h)
     pub uniform: MenuUniform,
 }
 
@@ -87,19 +87,21 @@ impl Menu {
         self.uniform.is_visible = 0.0;
     }
 
-    pub fn update_hover(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
+    pub fn update_hover(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) -> bool {
+        let old = self.hover_bounds;
         self.hover_bounds = self
             .find_hit_item(logical_mouse_x, logical_mouse_y)
             .and_then(|(item, (top, bottom))| match item {
                 MenuItem::Action { .. } => Some([
-                    (self.x + MENU_PADDING),
+                    self.x + MENU_PADDING,
                     top,
-                    (MENU_WIDTH - MENU_PADDING * 2.0),
+                    MENU_WIDTH - MENU_PADDING * 2.0,
                     bottom - top,
                 ]),
                 MenuItem::Splitter => None,
             });
         self.uniform.hover_bounds = self.hover_bounds.unwrap_or_default();
+        self.hover_bounds != old
     }
 
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> Option<Option<MenuID>> {
@@ -110,17 +112,8 @@ impl Menu {
             })
     }
 
-    // Returns true if a point is inside the menu.
-    pub fn contains(&self, px: f32, py: f32) -> bool {
-        if !self.is_visible {
-            return false;
-        }
-
-        px >= self.x && px <= self.x + MENU_WIDTH && py >= self.y && py <= self.y + self.height
-    }
-
     fn find_hit_item(&self, mouse_x: f32, mouse_y: f32) -> Option<(&MenuItem, (f32, f32))> {
-        if !self.contains(mouse_x, mouse_y) {
+        if !self.in_zone(mouse_x, mouse_y) {
             return None;
         }
 
@@ -133,6 +126,14 @@ impl Menu {
                 Some((item, bounds))
             })
             .find(|(_, (top, bottom))| mouse_y >= *top && mouse_y <= *bottom)
+    }
+
+    fn in_zone(&self, px: f32, py: f32) -> bool {
+        if !self.is_visible {
+            return false;
+        }
+
+        px >= self.x && px <= self.x + MENU_WIDTH && py >= self.y && py <= self.y + self.height
     }
 }
 

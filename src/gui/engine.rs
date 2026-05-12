@@ -1,0 +1,202 @@
+use crate::{
+    gui::{Context, Screen, chrome::ChromeRenderer, text::TextRenderer},
+    manifest::Theme,
+};
+use wgpu::{
+    BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
+    InstanceDescriptor, Limits, MemoryBudgetThresholds, MemoryHints, PowerPreference, Queue,
+    RequestAdapterOptions, Surface, TextureFormat, Trace,
+    rwh::{DisplayHandle, HandleError, HasDisplayHandle},
+    wgt::{DeviceDescriptor, SurfaceConfiguration},
+};
+use winit::event_loop::OwnedDisplayHandle;
+
+pub struct Engine {
+    config: SurfaceConfiguration<Vec<TextureFormat>>,
+    pub device: Device,
+    pub queue: Queue,
+    pub surface: Surface<'static>,
+    pub renderer: Renderer,
+}
+
+pub struct Renderer {
+    pub chrome: ChromeRenderer,
+    pub text: TextRenderer,
+}
+
+impl Engine {
+    pub async fn new(ctx: &Context, display_handle: OwnedDisplayHandle) -> anyhow::Result<Self> {
+        let backends = if cfg!(target_os = "macos") {
+            Backends::METAL
+        } else {
+            Backends::VULKAN | Backends::GL
+        };
+
+        let instance = Instance::new(InstanceDescriptor {
+            backends,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: BackendOptions::default(),
+            memory_budget_thresholds: MemoryBudgetThresholds::default(),
+            display: Some(Box::new(ThreadSafeDisplayHandle(display_handle))),
+        });
+
+        let surface = instance.create_surface(ctx.window.clone())?;
+
+        let adapter = instance
+            .request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+            })
+            .await?;
+
+        let caps = surface.get_capabilities(&adapter);
+
+        let surface_format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+        let alpha_mode = caps
+            .alpha_modes
+            .iter()
+            .copied()
+            .find(|&m| matches!(m, CompositeAlphaMode::PreMultiplied))
+            .or_else(|| {
+                caps.alpha_modes
+                    .iter()
+                    .copied()
+                    .find(|&m| matches!(m, CompositeAlphaMode::PostMultiplied))
+            })
+            .unwrap_or(caps.alpha_modes[0]);
+
+        let config = surface
+            .get_default_config(&adapter, ctx.screen.width, ctx.screen.height)
+            .map(|mut config| {
+                config.alpha_mode = alpha_mode;
+                config.format = surface_format;
+                config
+            })
+            .unwrap_or_else(|| wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: surface_format,
+                width: ctx.screen.width,
+                height: ctx.screen.height,
+                present_mode: caps.present_modes[0],
+                alpha_mode,
+                view_formats: vec![],
+                desired_maximum_frame_latency: 1,
+            });
+
+        let (device, queue) = adapter
+            .request_device(&DeviceDescriptor {
+                label: Some("terminal_device"),
+                required_features: Features::empty(),
+                required_limits: Limits::defaults(),
+                experimental_features: ExperimentalFeatures::disabled(),
+                memory_hints: MemoryHints::Performance,
+                trace: Trace::Off,
+            })
+            .await?;
+
+        surface.configure(&device, &config);
+
+        Ok(Self {
+            renderer: Renderer::new(ctx, &device, &queue, &config),
+            surface,
+            device,
+            queue,
+            config,
+        })
+    }
+
+    pub fn scale_factor(&self) -> f32 {
+        self.renderer.chrome.scale_factor()
+    }
+
+    // TODO it should be called when conf.theme changes.
+    pub fn update_theme(&mut self, theme: &Theme) {
+        self.renderer.chrome.update_theme(&self.queue, theme);
+    }
+
+    // TODO it should be called when conf.window.buttons or conf.window.decorations changes.
+    pub fn update_visibility(&mut self, buttons: bool, decorations: bool) {
+        self.renderer
+            .chrome
+            .update_visibility(&self.queue, buttons, decorations);
+    }
+
+    pub fn update_appearance(&mut self, is_dark: bool) {
+        self.renderer.chrome.update_appearance(&self.queue, is_dark);
+        self.render_menu();
+    }
+
+    pub fn update_scale_factor(&mut self, screen: &Screen) {
+        self.renderer
+            .chrome
+            .update_scale_factor(&self.queue, screen);
+        self.renderer.text.configure(&self.queue, screen);
+    }
+
+    pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
+        self.renderer
+            .chrome
+            .update_mouse_position(&self.queue, x, y)
+    }
+
+    pub fn update_mouse_pressed(&mut self, is_pressed: bool) {
+        self.renderer
+            .chrome
+            .update_mouse_pressed(&self.queue, is_pressed);
+    }
+
+    pub fn update_menu(&mut self) {
+        self.renderer.chrome.update_menu(&self.queue);
+    }
+
+    pub fn render_menu(&mut self) {
+        self.renderer.chrome.update_menu(&self.queue);
+        self.renderer.text.render_menu(
+            &self.queue,
+            &self.renderer.chrome.pipeline.bindings.menu,
+            self.scale_factor(),
+        );
+    }
+
+    pub fn configure(&mut self, screen: &Screen) {
+        self.config.width = screen.width;
+        self.config.height = screen.height;
+        self.surface.configure(&self.device, &self.config);
+        self.renderer.text.configure(&self.queue, screen);
+    }
+}
+
+impl Renderer {
+    pub fn new(
+        ctx: &Context,
+        device: &Device,
+        queue: &Queue,
+        config: &SurfaceConfiguration<Vec<TextureFormat>>,
+    ) -> Self {
+        let mut text = TextRenderer::new(&device, config.format);
+        text.configure(queue, &ctx.screen);
+
+        Self {
+            chrome: ChromeRenderer::new(ctx, device, config),
+            text,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ThreadSafeDisplayHandle(OwnedDisplayHandle);
+
+impl HasDisplayHandle for ThreadSafeDisplayHandle {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        self.0.display_handle()
+    }
+}
+
+unsafe impl Send for ThreadSafeDisplayHandle {}
+unsafe impl Sync for ThreadSafeDisplayHandle {}

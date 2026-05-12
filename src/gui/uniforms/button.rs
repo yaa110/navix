@@ -53,6 +53,16 @@ impl ButtonUniform {
         0
     }
 
+    pub fn in_zone(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> bool {
+        let margin = self.margin * scale_factor;
+        let radius = self.radius * scale_factor;
+        let spacing = self.spacing * scale_factor;
+        mouse_x >= margin
+            && mouse_x <= margin + 2.0 * radius + 2.0 * spacing
+            && mouse_y >= margin
+            && mouse_y <= margin + 2.0 * radius
+    }
+
     fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(140, 140, 140, 1.0)

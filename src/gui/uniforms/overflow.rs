@@ -54,7 +54,7 @@ impl OverflowUniform {
         self.hover_rgba = Self::hover_color(is_dark);
     }
 
-    pub fn hit_test(
+    pub fn in_zone(
         &self,
         scale_factor: f32,
         resolution_x: f32,

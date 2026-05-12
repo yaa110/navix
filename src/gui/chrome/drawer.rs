@@ -1,0 +1,14 @@
+use crate::gui::chrome::ChromePipeline;
+use wgpu::RenderPass;
+
+pub trait ChromeDrawer<'a> {
+    fn draw_chrome(&mut self, pipeline: &'a ChromePipeline);
+}
+
+impl<'a> ChromeDrawer<'a> for RenderPass<'a> {
+    fn draw_chrome(&mut self, pipeline: &'a ChromePipeline) {
+        self.set_pipeline(&pipeline.render_pipeline);
+        self.set_bind_group(0, &pipeline.bind_group, &[]);
+        self.draw(0..3, 0..1);
+    }
+}

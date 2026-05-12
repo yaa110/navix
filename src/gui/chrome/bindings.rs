@@ -7,12 +7,13 @@ use crate::{
     manifest::{Config, Theme},
 };
 
-pub struct Chrome {
+pub struct ChromeBindings {
     pub state: StateUniform,
     pub button: ButtonUniform,
     pub toolbar: ToolbarUniform,
     pub overflow: OverflowUniform,
     pub menu: Menu,
+    prev_hover_class: u8,
 }
 
 pub enum HitObject {
@@ -27,7 +28,7 @@ pub enum HitObject {
     MenuOutside,
 }
 
-impl Chrome {
+impl ChromeBindings {
     pub fn new(ctx: &Context) -> Self {
         Self {
             state: StateUniform::new(
@@ -40,6 +41,7 @@ impl Chrome {
             toolbar: ToolbarUniform::new(ctx.is_dark),
             overflow: OverflowUniform::new(ctx.is_dark),
             menu: Menu::new(ctx.is_dark),
+            prev_hover_class: 0,
         }
     }
 
@@ -58,8 +60,12 @@ impl Chrome {
         self.state.update_screen(screen);
     }
 
-    pub fn update_mouse_position(&mut self, x: f32, y: f32) {
+    pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
         self.state.mouse_position = [x, y];
+        let new_hover_class = self.hover_class();
+        let dirty = new_hover_class != self.prev_hover_class;
+        self.prev_hover_class = new_hover_class;
+        dirty
     }
 
     pub fn update_mouse_pressed(&mut self, is_pressed: bool) {
@@ -99,7 +105,7 @@ impl Chrome {
         }
 
         if conf.window.decorations {
-            if self.overflow.hit_test(
+            if self.overflow.in_zone(
                 self.state.scale_factor,
                 self.state.resolution[0],
                 self.toolbar.height,
@@ -118,5 +124,31 @@ impl Chrome {
         }
 
         HitObject::None
+    }
+
+    fn hover_class(&self) -> u8 {
+        if self.state.show_buttons > 0.5
+            && self.button.in_zone(
+                self.state.scale_factor,
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            )
+        {
+            return 1;
+        }
+
+        if self.state.show_decorations > 0.5
+            && self.overflow.in_zone(
+                self.state.scale_factor,
+                self.state.resolution[0],
+                self.toolbar.height,
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            )
+        {
+            return 2;
+        }
+
+        0
     }
 }

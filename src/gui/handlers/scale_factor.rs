@@ -1,4 +1,4 @@
-use crate::gui::{Context, Renderer};
+use crate::gui::{Context, Engine};
 use winit::event::SurfaceSizeWriter;
 
 pub struct ScaleFactorChangedHandler;
@@ -6,7 +6,7 @@ pub struct ScaleFactorChangedHandler;
 impl ScaleFactorChangedHandler {
     pub fn handle(
         ctx: &mut Context,
-        renderer: &mut Renderer,
+        engine: &mut Engine,
         scale_factor: f64,
         mut surface_size_writer: SurfaceSizeWriter,
     ) {
@@ -17,7 +17,7 @@ impl ScaleFactorChangedHandler {
                 "failed to request new surface size"
             );
         }
-        renderer.update_scale_factor(&ctx.screen);
+        engine.update_scale_factor(&ctx.screen);
         ctx.window.request_redraw();
     }
 }

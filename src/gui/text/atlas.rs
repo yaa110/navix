@@ -16,7 +16,7 @@ pub struct Atlas {
     scale_ctx: ScaleContext,
     cache: HashMap<CacheKey, Glyph>,
     pub texture: Texture,
-    pub size: u32,
+    size: u32,
 }
 
 #[derive(Clone)]

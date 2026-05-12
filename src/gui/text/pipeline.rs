@@ -1,39 +1,31 @@
-use crate::gui::text::{Atlas, TextVertex};
+use crate::gui::text::{Atlas, TextBindings, TextVertex};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendState, Buffer, BufferBindingType,
-    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, Device, FilterMode,
-    FragmentState, MultisampleState, PipelineLayoutDescriptor, PrimitiveState, RenderPass,
-    RenderPipeline, RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages,
-    TextureFormat, TextureSampleType, TextureViewDimension, VertexState,
+    BufferUsages, ColorTargetState, ColorWrites, Device, FilterMode, FragmentState,
+    MultisampleState, PipelineLayoutDescriptor, PrimitiveState, RenderPipeline,
+    RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages, TextureFormat,
+    TextureSampleType, TextureViewDimension, VertexState,
+    util::{BufferInitDescriptor, DeviceExt},
 };
 
 pub struct TextPipeline {
     pub render_pipeline: RenderPipeline,
     pub screen_bind_group: BindGroup,
     pub atlas_bind_group: BindGroup,
-    pub screen_buffer: Buffer,
+    pub bindings: TextBindings,
+    pub buffers: Buffers,
 }
 
-pub trait TextDrawer<'a> {
-    fn draw_text(
-        &mut self,
-        pipeline: &'a TextPipeline,
-        vertex_buffer: &'a Buffer,
-        num_vertices: u32,
-    );
+pub struct Buffers {
+    pub screen: Buffer,
 }
 
 impl TextPipeline {
     pub fn new(device: &Device, format: TextureFormat, atlas: &Atlas) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/text.wgsl"));
-
-        let screen_buffer = device.create_buffer(&BufferDescriptor {
-            label: Some("text.screen.buffer"),
-            size: 16, // ScreenUniform.res + _padding in text.wgsl
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let bindings = TextBindings::new(device);
+        let buffers = Buffers::new(device, &bindings);
 
         let screen_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("text.screen.layout"),
@@ -53,7 +45,7 @@ impl TextPipeline {
             layout: &screen_layout,
             entries: &[BindGroupEntry {
                 binding: 0,
-                resource: screen_buffer.as_entire_binding(),
+                resource: buffers.screen.as_entire_binding(),
             }],
         });
 
@@ -135,22 +127,20 @@ impl TextPipeline {
             render_pipeline,
             screen_bind_group,
             atlas_bind_group,
-            screen_buffer,
+            buffers,
+            bindings,
         }
     }
 }
 
-impl<'a> TextDrawer<'a> for RenderPass<'a> {
-    fn draw_text(
-        &mut self,
-        pipeline: &'a TextPipeline,
-        vertex_buffer: &'a Buffer,
-        num_vertices: u32,
-    ) {
-        self.set_pipeline(&pipeline.render_pipeline);
-        self.set_bind_group(0, &pipeline.screen_bind_group, &[]);
-        self.set_bind_group(1, &pipeline.atlas_bind_group, &[]);
-        self.set_vertex_buffer(0, vertex_buffer.slice(..));
-        self.draw(0..num_vertices, 0..1);
+impl Buffers {
+    pub fn new(device: &Device, bindings: &TextBindings) -> Self {
+        Self {
+            screen: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("text.screen.buffer"),
+                contents: bytemuck::cast_slice(&[bindings.screen]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+        }
     }
 }

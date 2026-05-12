@@ -11,7 +11,7 @@ struct VertexOutput {
 };
 
 struct ScreenUniform {
-    res: vec2<f32>,
+    resolution: vec2<f32>,
     _padding: vec2<f32>,
 };
 
@@ -23,7 +23,7 @@ struct ScreenUniform {
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     // Convert poition to NDC (-1, 1).
-    var pos = (in.position / screen.res) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+    var pos = (in.position / screen.resolution) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
     out.clip_position = vec4<f32>(pos, 0.0, 1.0);
     out.uv = in.uv;
     out.color = in.color;

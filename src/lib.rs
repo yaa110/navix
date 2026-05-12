@@ -21,9 +21,8 @@ pub mod manifest {
 
 pub mod gui {
     mod app;
-    mod chrome;
     mod context;
-    mod renderer;
+    mod engine;
 
     pub mod widgets {
         mod menu;
@@ -55,34 +54,53 @@ pub mod gui {
 
     pub mod text {
         mod atlas;
+        mod bindings;
+        mod drawer;
+        mod menu;
         mod pipeline;
         mod renderer;
         mod vertex;
 
         pub use self::atlas::*;
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::menu::*;
         pub use self::pipeline::*;
         pub use self::renderer::*;
         pub use self::vertex::*;
+    }
+
+    pub mod chrome {
+        mod bindings;
+        mod drawer;
+        mod pipeline;
+        mod renderer;
+
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::pipeline::*;
+        pub use self::renderer::*;
     }
 
     pub mod uniforms {
         mod button;
         mod menu;
         mod overflow;
+        mod screen;
         mod state;
         mod toolbar;
 
         pub use self::button::*;
         pub use self::menu::*;
         pub use self::overflow::*;
+        pub use self::screen::*;
         pub use self::state::*;
         pub use self::toolbar::*;
     }
 
     pub use self::app::*;
-    pub use self::chrome::*;
     pub use self::context::*;
-    pub use self::renderer::*;
+    pub use self::engine::*;
 }
 
 mod utils {

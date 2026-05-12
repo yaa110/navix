@@ -11,9 +11,9 @@ pub struct StateUniform {
     window_radius: f32,
     pub scale_factor: f32,
     pub left_is_pressed: f32,
-    show_buttons: f32,
+    pub show_buttons: f32,
     _padding: [f32; 3],
-    show_decorations: f32,
+    pub show_decorations: f32,
 }
 
 impl StateUniform {

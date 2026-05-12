@@ -1,5 +1,6 @@
 use crate::gui::{
-    Context, HitObject, Renderer,
+    Context, Engine,
+    chrome::HitObject,
     widgets::{MenuID, MenuItem},
 };
 use winit::{
@@ -14,25 +15,37 @@ pub struct PointerMovedHandler;
 pub struct PointerButtonHandler;
 
 impl PointerMovedHandler {
-    pub fn handle(ctx: &mut Context, renderer: &mut Renderer, position: PhysicalPosition<f64>) {
-        renderer.update_mouse_position(position.x as _, position.y as _);
+    pub fn handle(ctx: &mut Context, engine: &mut Engine, position: PhysicalPosition<f64>) {
+        let x = position.x as f32;
+        let y = position.y as f32;
+        let mut dirty = false;
 
-        if renderer.chrome.menu.is_visible {
-            renderer.chrome.menu.update_hover(
-                position.x as f32 / ctx.screen.scale_factor,
-                position.y as f32 / ctx.screen.scale_factor,
-            );
-            renderer.update_menu();
+        if engine.renderer.chrome.pipeline.bindings.menu.is_visible {
+            let sf = ctx.screen.scale_factor;
+            dirty = engine
+                .renderer
+                .chrome
+                .pipeline
+                .bindings
+                .menu
+                .update_hover(x / sf, y / sf);
+            if dirty {
+                engine.update_menu();
+            }
         }
 
-        ctx.window.request_redraw();
+        dirty |= engine.update_mouse_position(x, y);
+
+        if dirty {
+            ctx.window.request_redraw();
+        }
     }
 }
 
 impl PointerButtonHandler {
     pub fn handle(
         ctx: &Context,
-        renderer: &mut Renderer,
+        engine: &mut Engine,
         event_loop: &dyn ActiveEventLoop,
         state: ElementState,
         button: ButtonSource,
@@ -40,20 +53,26 @@ impl PointerButtonHandler {
         let is_pressed = matches!(state, ElementState::Pressed);
         if is_pressed {
             if matches!(button, ButtonSource::Mouse(MouseButton::Left)) {
-                Self::on_press(ctx, renderer);
+                Self::on_press(ctx, engine);
             }
         } else {
             match button {
-                ButtonSource::Mouse(MouseButton::Left) => Self::on_click(ctx, renderer, event_loop),
+                ButtonSource::Mouse(MouseButton::Left) => Self::on_click(ctx, engine, event_loop),
                 _ => (),
             };
         }
-        renderer.update_mouse_pressed(is_pressed);
+        engine.update_mouse_pressed(is_pressed);
         ctx.window.request_redraw();
     }
 
-    fn on_press(ctx: &Context, renderer: &mut Renderer) {
-        match renderer.chrome.hit_test(&ctx.config) {
+    fn on_press(ctx: &Context, engine: &mut Engine) {
+        match engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .hit_test(&ctx.config)
+        {
             HitObject::Toolbar => {
                 let _ = ctx.window.drag_window().map_err(|err| {
                     tracing::error!(error = %err, "failed to drag window");
@@ -63,31 +82,44 @@ impl PointerButtonHandler {
         }
     }
 
-    fn on_click(ctx: &Context, renderer: &mut Renderer, event_loop: &dyn ActiveEventLoop) {
-        match renderer.chrome.hit_test(&ctx.config) {
+    fn on_click(ctx: &Context, engine: &mut Engine, event_loop: &dyn ActiveEventLoop) {
+        match engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .hit_test(&ctx.config)
+        {
             HitObject::CloseButton => event_loop.exit(),
             HitObject::MinimizeButton => ctx.window.set_minimized(true),
             HitObject::MaximizeButton => ctx.window.set_maximized(!ctx.window.is_maximized()),
             HitObject::Overflow => {
-                renderer.chrome.menu.set_items(MenuItem::overflow_items());
-                renderer.chrome.menu.show(
+                engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .menu
+                    .set_items(MenuItem::overflow_items());
+                engine.renderer.chrome.pipeline.bindings.menu.show(
                     &ctx.screen,
                     ctx.screen.logical_width(),
-                    renderer.chrome.toolbar.height - renderer.chrome.overflow.line_gap,
+                    engine.renderer.chrome.pipeline.bindings.toolbar.height
+                        - engine.renderer.chrome.pipeline.bindings.overflow.line_gap,
                 );
-                renderer.render_menu();
+                engine.render_menu();
                 ctx.window.request_redraw();
             }
             HitObject::MenuAction(id) => {
-                renderer.chrome.menu.hide();
-                renderer.render_menu();
+                engine.renderer.chrome.pipeline.bindings.menu.hide();
+                engine.render_menu();
                 ctx.window.request_redraw();
                 Self::on_menu(ctx, event_loop, id);
             }
             HitObject::MenuSplitter => (),
             HitObject::MenuOutside => {
-                renderer.chrome.menu.hide();
-                renderer.render_menu();
+                engine.renderer.chrome.pipeline.bindings.menu.hide();
+                engine.render_menu();
                 ctx.window.request_redraw();
             }
             _ => (),

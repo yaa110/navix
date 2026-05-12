@@ -1,11 +1,11 @@
-use crate::gui::{Context, Renderer, text::TextDrawer};
+use crate::gui::{Context, Engine, chrome::ChromeDrawer, text::TextDrawer};
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
 pub struct RedrawRequestedHandler;
 
 impl RedrawRequestedHandler {
-    pub fn handle(ctx: &Context, renderer: &Renderer) {
-        let frame = match renderer.surface.get_current_texture() {
+    pub fn handle(ctx: &Context, engine: &Engine) {
+        let frame = match engine.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
             }
@@ -15,7 +15,7 @@ impl RedrawRequestedHandler {
             }
         };
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
-        let mut encoder = renderer
+        let mut encoder = engine
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
@@ -33,22 +33,20 @@ impl RedrawRequestedHandler {
                 ..Default::default()
             });
 
-            // Pass 1: Chrome
-            pass.set_pipeline(&renderer.render_pipeline);
-            pass.set_bind_group(0, &renderer.bind_group, &[]);
-            pass.draw(0..3, 0..1);
+            // Pass 1: ChromeUniforms
+            pass.draw_chrome(&engine.renderer.chrome.pipeline);
 
             // Pass 2: Menu Text
-            if renderer.text.menu_vertex.count > 0 {
+            if engine.renderer.text.pipeline.bindings.menu.should_render() {
                 pass.draw_text(
-                    &renderer.text.pipeline,
-                    &renderer.text.menu_vertex.buffer,
-                    renderer.text.menu_vertex.count,
+                    &engine.renderer.text.pipeline,
+                    &engine.renderer.text.pipeline.bindings.menu.buffer,
+                    engine.renderer.text.pipeline.bindings.menu.count,
                 );
             }
         }
 
-        renderer.queue.submit(Some(encoder.finish()));
+        engine.queue.submit(Some(encoder.finish()));
         ctx.window.pre_present_notify();
         frame.present();
     }
