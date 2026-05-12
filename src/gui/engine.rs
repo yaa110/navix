@@ -120,11 +120,19 @@ impl Engine {
         self.renderer.chrome.update_theme(&self.queue, theme);
     }
 
-    // TODO it should be called when conf.window.buttons or conf.window.decorations changes.
-    pub fn update_visibility(&mut self, buttons: bool, decorations: bool) {
-        self.renderer
-            .chrome
-            .update_visibility(&self.queue, buttons, decorations);
+    // TODO it should be called when conf.window.buttons or conf.window.toolbar changes.
+    pub fn update_visibility(
+        &mut self,
+        native_decorations: bool,
+        custom_buttons: bool,
+        show_toolbar: bool,
+    ) {
+        self.renderer.chrome.update_visibility(
+            &self.queue,
+            native_decorations,
+            custom_buttons,
+            show_toolbar,
+        );
     }
 
     pub fn update_appearance(&mut self, is_dark: bool) {

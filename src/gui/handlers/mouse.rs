@@ -66,13 +66,7 @@ impl PointerButtonHandler {
     }
 
     fn on_press(ctx: &Context, engine: &mut Engine) {
-        match engine
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .hit_test(&ctx.config)
-        {
+        match engine.renderer.chrome.pipeline.bindings.hit_test() {
             HitObject::Toolbar => {
                 let _ = ctx.window.drag_window().map_err(|err| {
                     tracing::error!(error = %err, "failed to drag window");
@@ -83,13 +77,7 @@ impl PointerButtonHandler {
     }
 
     fn on_click(ctx: &Context, engine: &mut Engine, event_loop: &dyn ActiveEventLoop) {
-        match engine
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .hit_test(&ctx.config)
-        {
+        match engine.renderer.chrome.pipeline.bindings.hit_test() {
             HitObject::CloseButton => event_loop.exit(),
             HitObject::MinimizeButton => ctx.window.set_minimized(true),
             HitObject::MaximizeButton => ctx.window.set_maximized(!ctx.window.is_maximized()),

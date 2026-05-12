@@ -2,12 +2,13 @@ struct StateUniform {
     background_rgba: vec4<f32>,
     mouse_position: vec2<f32>,
     resolution: vec2<f32>,
+    _padding: vec2<f32>,
     window_radius: f32,
     scale_factor: f32,
     left_is_pressed: f32,
-    show_buttons: f32,
-    _padding: vec3<f32>,
-    show_decorations: f32,
+    native_decorations: f32,
+    custom_buttons: f32,
+    show_toolbar: f32,
 };
 
 struct ButtonUniform {
@@ -89,7 +90,7 @@ fn window_mask(p: vec2<f32>, res: vec2<f32>, s: f32) -> f32 {
 fn toolbar_color(color: vec4<f32>, py: f32, s: f32) -> vec4<f32> {
     let height = toolbar.height * s;
     let border_th = toolbar.border_thickness * s;
-    let mask = (1.0 - step(height, py)) * state.show_decorations;
+    let mask = (1.0 - step(height, py)) * state.show_toolbar;
     let border_mask = step(height - border_th, py) * mask;
     let toolbar_color = mix(toolbar.rgba, toolbar.border_rgba, border_mask);
     let cov = mask * toolbar_color.a;
@@ -105,7 +106,7 @@ fn overflow_masks(p: vec2<f32>, s: f32, res_x: f32) -> vec2<f32> {
 
     let mouse_dist = sd_rounded_box(state.mouse_position - center, half_size, radius);
 
-    let hover_mask = (1.0 - step(0.0, mouse_dist)) * (1.0 - smoothstep(-0.6, 0.6, sd_rounded_box(lp, half_size, radius))) * state.show_decorations;
+    let hover_mask = (1.0 - step(0.0, mouse_dist)) * (1.0 - smoothstep(-0.6, 0.6, sd_rounded_box(lp, half_size, radius))) * state.show_toolbar;
 
     let th = overflow.line_thickness * s;
     let w = overflow.line_width * s;
@@ -115,7 +116,7 @@ fn overflow_masks(p: vec2<f32>, s: f32, res_x: f32) -> vec2<f32> {
     let mid_line = sd_segment(lp, vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
     let bot_line = sd_segment(lp - vec2<f32>(0.0, gap), vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
 
-    return vec2<f32>(hover_mask, (1.0 - smoothstep(th - 0.5, th + 0.5, min(mid_line, min(top_line, bot_line)))) * state.show_decorations);
+    return vec2<f32>(hover_mask, (1.0 - smoothstep(th - 0.5, th + 0.5, min(mid_line, min(top_line, bot_line)))) * state.show_toolbar);
 }
 
 fn buttons_hover_mask(s: f32, margin: f32, radius: f32, spacing: f32) -> f32 {
@@ -123,13 +124,13 @@ fn buttons_hover_mask(s: f32, margin: f32, radius: f32, spacing: f32) -> f32 {
     let hover_max_y = margin + (2.0 * radius);
     return step(margin, state.mouse_position.x) * step(state.mouse_position.x, hover_max_x) * 
            step(margin, state.mouse_position.y) * step(state.mouse_position.y, hover_max_y) *
-           state.show_buttons;
+           state.custom_buttons;
 }
 
 fn button_color(color: vec4<f32>, p: vec2<f32>, i: i32, s: f32, margin_radius: f32, radius: f32, spacing: f32, buttons_hover: f32) -> vec4<f32> {
     let center = vec2<f32>(margin_radius + f32(i) * spacing, margin_radius);
     let dist = sd_circle(p - center, radius);
-    let circle_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * state.show_buttons;
+    let circle_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * state.custom_buttons;
 
     let mouse_dist = sd_circle(state.mouse_position - center, radius);
     let is_over_button = 1.0 - step(0.0, mouse_dist);
@@ -233,7 +234,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Render menu.
     color = menu_color(color, p, s);
 
-    // Render window radius.
-    let alpha = color.a * window_mask(p, res, s);
+    // Render window radius if not native_decorations.
+    let alpha = color.a * mix(window_mask(p, res, s), 1.0, state.native_decorations);
     return vec4<f32>(color.rgb * alpha, alpha);
 }

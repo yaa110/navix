@@ -16,8 +16,8 @@ pub struct Config {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Window {
-    pub buttons: bool,
-    pub decorations: bool,
+    pub decorations: Decorations,
+    pub toolbar: bool,
     pub maximized: bool,
 }
 
@@ -32,6 +32,17 @@ pub enum Appearance {
     Dark,
 }
 
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub enum Decorations {
+    #[default]
+    #[serde(rename = "custom")]
+    Custom,
+    #[serde(rename = "native")]
+    Native,
+    #[serde(rename = "hidden")]
+    Hidden,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -39,8 +50,8 @@ impl Default for Config {
             appearance: Appearance::default(),
             scale_factor: 1.0,
             window: Window {
-                buttons: true, // TODO: enum: native, custom, hidden
-                decorations: true,
+                decorations: Decorations::default(),
+                toolbar: true,
                 maximized: true,
             },
         }

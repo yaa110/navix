@@ -8,16 +8,23 @@ pub struct StateUniform {
     background_rgba: [f32; 4],
     pub mouse_position: [f32; 2],
     pub resolution: [f32; 2],
+    _padding: [f32; 2],
     window_radius: f32,
     pub scale_factor: f32,
     pub left_is_pressed: f32,
-    pub show_buttons: f32,
-    _padding: [f32; 3],
-    pub show_decorations: f32,
+    pub native_decorations: f32,
+    pub custom_buttons: f32,
+    pub show_toolbar: f32,
 }
 
 impl StateUniform {
-    pub fn new(color: &Color, screen: &Screen, show_buttons: bool, show_decorations: bool) -> Self {
+    pub fn new(
+        color: &Color,
+        screen: &Screen,
+        native_decorations: bool,
+        custom_buttons: bool,
+        show_toolbar: bool,
+    ) -> Self {
         Self {
             background_rgba: color.into(),
             mouse_position: [0.0; 2],
@@ -25,15 +32,22 @@ impl StateUniform {
             window_radius: 20.0,
             scale_factor: screen.scale_factor,
             left_is_pressed: 0.0,
-            show_buttons: show_buttons.into(),
-            show_decorations: show_decorations.into(),
-            _padding: [0.0; 3],
+            native_decorations: native_decorations.into(),
+            custom_buttons: custom_buttons.into(),
+            show_toolbar: show_toolbar.into(),
+            _padding: [0.0; 2],
         }
     }
 
-    pub fn set_visiblity(&mut self, buttons: bool, decorations: bool) {
-        self.show_buttons = buttons.into();
-        self.show_decorations = decorations.into();
+    pub fn set_visiblity(
+        &mut self,
+        native_decorations: bool,
+        custom_buttons: bool,
+        show_toolbar: bool,
+    ) {
+        self.custom_buttons = custom_buttons.into();
+        self.show_toolbar = show_toolbar.into();
+        self.native_decorations = native_decorations.into();
     }
 
     pub fn set_color(&mut self, color: &Color) {

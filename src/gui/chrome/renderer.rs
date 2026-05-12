@@ -28,10 +28,16 @@ impl ChromeRenderer {
         self.update_state(queue);
     }
 
-    pub fn update_visibility(&mut self, queue: &Queue, buttons: bool, decorations: bool) {
+    pub fn update_visibility(
+        &mut self,
+        queue: &Queue,
+        native_decorations: bool,
+        custom_buttons: bool,
+        show_toolbar: bool,
+    ) {
         self.pipeline
             .bindings
-            .update_visibility(buttons, decorations);
+            .update_visibility(native_decorations, custom_buttons, show_toolbar);
         self.update_state(queue);
     }
 

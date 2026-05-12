@@ -1,4 +1,4 @@
-use crate::manifest::{Appearance, Config};
+use crate::manifest::{Appearance, Config, Decorations};
 use std::sync::Arc;
 use winit::{
     event_loop::ActiveEventLoop,
@@ -20,16 +20,17 @@ pub struct Screen {
 
 impl Context {
     pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
+        let native_decorations = matches!(conf.window.decorations, Decorations::Native);
         let window = Arc::new(
             event_loop.create_window(
                 WindowAttributes::default()
                     .with_title(env!("CARGO_PKG_NAME"))
-                    .with_enabled_buttons(WindowButtons::empty())
                     .with_transparent(true)
                     .with_resizable(true)
+                    .with_visible(!native_decorations)
                     .with_maximized(conf.window.maximized)
                     .with_enabled_buttons(WindowButtons::all())
-                    .with_decorations(false),
+                    .with_decorations(native_decorations),
             )?,
         );
 

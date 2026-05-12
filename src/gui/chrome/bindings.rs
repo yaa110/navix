@@ -4,7 +4,7 @@ use crate::{
         uniforms::{ButtonUniform, OverflowUniform, StateUniform, ToolbarUniform},
         widgets::{Menu, MenuID},
     },
-    manifest::{Config, Theme},
+    manifest::{Decorations, Theme},
 };
 
 pub struct ChromeBindings {
@@ -34,8 +34,9 @@ impl ChromeBindings {
             state: StateUniform::new(
                 &ctx.config.theme.surface.primary.background,
                 &ctx.screen,
-                ctx.config.window.buttons,
-                ctx.config.window.decorations,
+                matches!(ctx.config.window.decorations, Decorations::Native),
+                matches!(ctx.config.window.decorations, Decorations::Custom),
+                ctx.config.window.toolbar,
             ),
             button: ButtonUniform::new(ctx.is_dark),
             toolbar: ToolbarUniform::new(ctx.is_dark),
@@ -45,8 +46,14 @@ impl ChromeBindings {
         }
     }
 
-    pub fn update_visibility(&mut self, buttons: bool, decorations: bool) {
-        self.state.set_visiblity(buttons, decorations);
+    pub fn update_visibility(
+        &mut self,
+        native_decorations: bool,
+        custom_buttons: bool,
+        show_toolbar: bool,
+    ) {
+        self.state
+            .set_visiblity(native_decorations, custom_buttons, show_toolbar);
     }
 
     pub fn update_appearance(&mut self, is_dark: bool) {
@@ -76,7 +83,7 @@ impl ChromeBindings {
         self.state.set_color(&theme.surface.primary.background);
     }
 
-    pub fn hit_test(&self, conf: &Config) -> HitObject {
+    pub fn hit_test(&self) -> HitObject {
         if self.menu.is_visible {
             return self
                 .menu
@@ -91,7 +98,7 @@ impl ChromeBindings {
                 .unwrap_or(HitObject::MenuOutside);
         }
 
-        if conf.window.buttons {
+        if self.state.custom_buttons > 0.5 {
             match self.button.hit_test(
                 self.state.scale_factor,
                 self.state.mouse_position[0],
@@ -104,7 +111,7 @@ impl ChromeBindings {
             };
         }
 
-        if conf.window.decorations {
+        if self.state.show_toolbar > 0.5 {
             if self.overflow.in_zone(
                 self.state.scale_factor,
                 self.state.resolution[0],
@@ -127,7 +134,7 @@ impl ChromeBindings {
     }
 
     fn hover_class(&self) -> u8 {
-        if self.state.show_buttons > 0.5
+        if self.state.custom_buttons > 0.5
             && self.button.in_zone(
                 self.state.scale_factor,
                 self.state.mouse_position[0],
@@ -137,7 +144,7 @@ impl ChromeBindings {
             return 1;
         }
 
-        if self.state.show_decorations > 0.5
+        if self.state.show_toolbar > 0.5
             && self.overflow.in_zone(
                 self.state.scale_factor,
                 self.state.resolution[0],
