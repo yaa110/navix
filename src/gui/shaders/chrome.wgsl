@@ -92,7 +92,8 @@ fn toolbar_color(color: vec4<f32>, py: f32, s: f32) -> vec4<f32> {
     let mask = (1.0 - step(height, py)) * state.show_decorations;
     let border_mask = step(height - border_th, py) * mask;
     let toolbar_color = mix(toolbar.rgba, toolbar.border_rgba, border_mask);
-    return mix(color, toolbar_color, mask * toolbar_color.a);
+    let cov = mask * toolbar_color.a;
+    return vec4<f32>(mix(color.rgb, toolbar_color.rgb, cov), cov + color.a * (1.0 - cov));
 }
 
 fn overflow_masks(p: vec2<f32>, s: f32, res_x: f32) -> vec2<f32> {
@@ -126,37 +127,38 @@ fn buttons_hover_mask(s: f32, margin: f32, radius: f32, spacing: f32) -> f32 {
 }
 
 fn button_color(color: vec4<f32>, p: vec2<f32>, i: i32, s: f32, margin_radius: f32, radius: f32, spacing: f32, buttons_hover: f32) -> vec4<f32> {
-    let center = vec2<f32>(margin_radius + (f32(i) * spacing), margin_radius);
+    let center = vec2<f32>(margin_radius + f32(i) * spacing, margin_radius);
     let dist = sd_circle(p - center, radius);
-
     let circle_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * state.show_buttons;
 
     let mouse_dist = sd_circle(state.mouse_position - center, radius);
     let is_over_button = 1.0 - step(0.0, mouse_dist);
-
     let click_mask = is_over_button * step(0.5, state.left_is_pressed);
-
-    var btn_color = button.rgba;
-    btn_color.a = btn_color.a * mix(1.0, 0.6, click_mask);
 
     let lp = p - center;
     let sz = 2.5 * s;
     let th = 1.0 * s;
 
-    let icon_close = min(sd_segment(lp, vec2(-sz), vec2(sz)), sd_segment(lp, vec2(-sz, sz), vec2(sz, -sz)));
-
-    let icon_minimize = sd_segment(lp, vec2(-sz, 0.0), vec2(sz, 0.0));
-
     let icon_maximize_diag = sd_segment(lp, vec2(-sz, sz), vec2(sz, -sz));
     let icon_maximize_cap1 = min(sd_segment(lp, vec2(-sz, sz), vec2(-sz + 2.5 * s, sz)), sd_segment(lp, vec2(-sz, sz), vec2(-sz, sz - 2.5 * s)));
     let icon_maximize_cap2 = min(sd_segment(lp, vec2(sz, -sz), vec2(sz - 2.5 * s, -sz)), sd_segment(lp, vec2(sz, -sz), vec2(sz, -sz + 2.5 * s)));
     let icon_maximize = min(icon_maximize_diag, min(icon_maximize_cap1, icon_maximize_cap2));
-
-    let icon = select(select(icon_maximize, icon_minimize, i == 1), icon_close, i == 0);
+    let icon_close = min(sd_segment(lp, vec2(-sz), vec2(sz)), sd_segment(lp, vec2(-sz, sz), vec2(sz, -sz)));
+    let icon_minimize = sd_segment(lp, vec2(-sz, 0.0), vec2(sz, 0.0));
+    let icon = select(
+        select(icon_maximize, icon_minimize, i == 1),
+        icon_close, i == 0,
+    );
     let icon_mask = (1.0 - smoothstep(th - 0.5, th + 0.5, icon)) * buttons_hover;
 
-    let btn = mix(btn_color, vec4<f32>(0.0, 0.0, 0.0, 0.4), icon_mask);
-    return mix(color, btn, circle_mask * btn.a);
+    let btn_rgb = mix(button.rgba.rgb, vec3<f32>(0.0), icon_mask);
+    let btn_alpha = button.rgba.a * mix(1.0, 0.6, click_mask);
+
+    let cov = circle_mask * btn_alpha;
+    let rgb = mix(color.rgb, btn_rgb, cov);
+    let alpha = cov + color.a * (1.0 - cov);
+
+    return vec4<f32>(rgb, alpha);
 }
 
 fn menu_color(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
@@ -167,10 +169,6 @@ fn menu_color(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
     let lp = p - center;
     let dist = sd_rounded_box(lp, half_size, radius);
 
-    // Compose RGB only — output alpha is pinned to the incoming pixel so the
-    // menu's translucency reads against the chrome behind it, not against the
-    // desktop. Mixing the alpha channel here would punch a translucent hole
-    // through the whole window.
     var rgb = color.rgb;
 
     // Shadow.
@@ -217,8 +215,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Render overflow button.
     let overflow_masks = overflow_masks(p, s, res.x);
-    color = mix(color, overflow.hover_rgba, overflow_masks.x * overflow.hover_rgba.a);
-    color = mix(color, overflow.icon_rgba, overflow_masks.y * overflow.icon_rgba.a);
+    let hover_cov = overflow_masks.x * overflow.hover_rgba.a;
+    color = vec4<f32>(mix(color.rgb, overflow.hover_rgba.rgb, hover_cov), hover_cov + color.a * (1.0 - hover_cov));
+    let icon_cov = overflow_masks.y * overflow.icon_rgba.a;
+    color = vec4<f32>(mix(color.rgb, overflow.icon_rgba.rgb, icon_cov), icon_cov + color.a * (1.0 - icon_cov));
 
     // Render window buttons.
     let margin = button.margin * s;
@@ -234,7 +234,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     color = menu_color(color, p, s);
 
     // Render window radius.
-    color.a *= window_mask(p, res, s);
-
-    return color;
+    let alpha = color.a * window_mask(p, res, s);
+    return vec4<f32>(color.rgb * alpha, alpha);
 }

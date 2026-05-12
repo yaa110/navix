@@ -2,9 +2,9 @@ use crate::gui::{
     Screen,
     text::{Atlas, TextPipeline, TextVertex},
     widgets::{
-        MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_ICON_SIZE, MENU_ITEM_HEIGHT,
-        MENU_LABEL_CAP_HEIGHT, MENU_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS,
-        MENU_TEXT_PADDING_X, MENU_WIDTH, Menu, MenuItem,
+        MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT,
+        MENU_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X,
+        MENU_WIDTH, Menu, MenuItem,
     },
 };
 use cosmic_text::{Attrs, Family, FontSystem, Metrics, Shaping};
@@ -160,9 +160,25 @@ impl TextRenderer {
 // uv = (-1, -1) signals "solid color, skip texture sample" to the fragment shader.
 fn push_quad(out: &mut Vec<TextVertex>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
     let solid = [-1.0, -1.0];
-    let tl = TextVertex { position: [x, y], uv: solid, color };
-    let bl = TextVertex { position: [x, y + h], uv: solid, color };
-    let br = TextVertex { position: [x + w, y + h], uv: solid, color };
-    let tr = TextVertex { position: [x + w, y], uv: solid, color };
+    let tl = TextVertex {
+        position: [x, y],
+        uv: solid,
+        color,
+    };
+    let bl = TextVertex {
+        position: [x, y + h],
+        uv: solid,
+        color,
+    };
+    let br = TextVertex {
+        position: [x + w, y + h],
+        uv: solid,
+        color,
+    };
+    let tr = TextVertex {
+        position: [x + w, y],
+        uv: solid,
+        color,
+    };
     out.extend_from_slice(&[tl, bl, br, tl, br, tr]);
 }

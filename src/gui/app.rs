@@ -72,7 +72,9 @@ impl ApplicationHandler for App {
                 KeyboardInputHandler::handle(event_loop, event)
             }
             WindowEvent::CloseRequested => CloseRequestedHandler::handle(event_loop),
-            WindowEvent::RedrawRequested => RedrawRequestedHandler::handle(self.as_ref()),
+            WindowEvent::RedrawRequested => {
+                RedrawRequestedHandler::handle(self.as_ref(), self.as_ref())
+            }
             WindowEvent::SurfaceResized(size) => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let renderer = unsafe { self.renderer.as_mut().unwrap_unchecked() };

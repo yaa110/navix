@@ -75,9 +75,12 @@ impl Renderer {
             .alpha_modes
             .iter()
             .copied()
-            .find(|&mode| {
-                matches!(mode, CompositeAlphaMode::PostMultiplied)
-                    || matches!(mode, CompositeAlphaMode::PreMultiplied)
+            .find(|&m| matches!(m, CompositeAlphaMode::PreMultiplied))
+            .or_else(|| {
+                caps.alpha_modes
+                    .iter()
+                    .copied()
+                    .find(|&m| matches!(m, CompositeAlphaMode::PostMultiplied))
             })
             .unwrap_or(caps.alpha_modes[0]);
 
@@ -96,7 +99,7 @@ impl Renderer {
                 present_mode: caps.present_modes[0],
                 alpha_mode,
                 view_formats: vec![],
-                desired_maximum_frame_latency: 2,
+                desired_maximum_frame_latency: 1,
             });
 
         let (device, queue) = adapter
@@ -218,7 +221,7 @@ impl Renderer {
                 entry_point: Some("fs_main"),
                 targets: &[Some(ColorTargetState {
                     format: config.format,
-                    blend: Some(BlendState::ALPHA_BLENDING),
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),

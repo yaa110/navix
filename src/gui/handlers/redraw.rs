@@ -1,11 +1,10 @@
+use crate::gui::{Context, Renderer, text::TextDrawer};
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
-
-use crate::gui::{Renderer, text::TextDrawer};
 
 pub struct RedrawRequestedHandler;
 
 impl RedrawRequestedHandler {
-    pub fn handle(renderer: &Renderer) {
+    pub fn handle(ctx: &Context, renderer: &Renderer) {
         let frame = match renderer.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
@@ -50,6 +49,7 @@ impl RedrawRequestedHandler {
         }
 
         renderer.queue.submit(Some(encoder.finish()));
+        ctx.window.pre_present_notify();
         frame.present();
     }
 }
