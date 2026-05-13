@@ -17,7 +17,7 @@ impl Color {
             red: Self::srgb_to_linear(red),
             green: Self::srgb_to_linear(green),
             blue: Self::srgb_to_linear(blue),
-            alpha: alpha,
+            alpha,
         }
     }
 
@@ -56,10 +56,10 @@ impl<'de> Deserialize<'de> for Color {
     where
         D: Deserializer<'de>,
     {
-        Ok(String::deserialize(deserializer)?
+        String::deserialize(deserializer)?
             .as_str()
             .parse()
-            .map_err(|err: anyhow::Error| D::Error::custom(err.to_string()))?)
+            .map_err(|err: anyhow::Error| D::Error::custom(err.to_string()))
     }
 }
 

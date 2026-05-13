@@ -48,7 +48,7 @@ impl ChromeRenderer {
         self.update_overflow(queue);
     }
 
-    pub fn update_scale_factor(&mut self, queue: &Queue, screen: &Screen) {
+    pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);
         self.update_state(queue);
     }

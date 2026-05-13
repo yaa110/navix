@@ -31,7 +31,7 @@ impl ChromePipeline {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/chrome.wgsl"));
         let bindings = ChromeBindings::new(ctx);
-        let buffers = Buffers::new(&device, &bindings);
+        let buffers = Buffers::new(device, &bindings);
 
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             entries: &[

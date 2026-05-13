@@ -7,7 +7,7 @@ use crate::{
             ScaleFactorChangedHandler, SurfaceResizedHandler, ThemeChangedHandler,
         },
     },
-    manifest::{Config, Decorations, Spec},
+    manifest::{Config, Spec},
 };
 use std::process;
 use winit::{
@@ -32,8 +32,6 @@ impl ApplicationHandler for App {
             })
             .unwrap_or_default();
 
-        let native_decorations = matches!(conf.window.decorations, Decorations::Native);
-
         let ctx = Context::new(conf, event_loop)
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create context");
@@ -51,10 +49,7 @@ impl ApplicationHandler for App {
         self.ctx = Some(ctx);
         self.engine = Some(engine);
         RedrawRequestedHandler::handle(self.as_ref(), self.as_ref());
-
-        if native_decorations {
-            AsRef::<Context>::as_ref(self).window.set_visible(true);
-        }
+        AsRef::<Context>::as_ref(self).window.set_visible(true);
     }
 
     fn window_event(

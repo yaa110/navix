@@ -8,7 +8,7 @@ impl FocusedHandler {
             // Click outside the window dismisses any open popup menu.
             engine.renderer.chrome.pipeline.bindings.menu.hide();
             engine.render_menu();
+            ctx.window.request_redraw();
         }
-        ctx.window.request_redraw();
     }
 }

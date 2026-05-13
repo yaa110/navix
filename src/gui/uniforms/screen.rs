@@ -8,6 +8,12 @@ pub struct ScreenUniform {
     _padding: [f32; 2],
 }
 
+impl Default for ScreenUniform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScreenUniform {
     pub fn new() -> Self {
         Self {

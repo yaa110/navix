@@ -7,7 +7,7 @@ use std::ops::Deref;
 #[derive(Debug, Clone)]
 pub enum Theme {
     Builtin(&'static ThemeSpec),
-    Owned(ThemeSpec),
+    Owned(Box<ThemeSpec>),
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -95,7 +95,7 @@ impl Deref for Theme {
 
     fn deref(&self) -> &Self::Target {
         match self {
-            Self::Builtin(theme) => *theme,
+            Self::Builtin(theme) => theme,
             Self::Owned(theme) => theme,
         }
     }
@@ -103,6 +103,6 @@ impl Deref for Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::Owned(ThemeSpec::default())
+        Self::Owned(Box::default())
     }
 }

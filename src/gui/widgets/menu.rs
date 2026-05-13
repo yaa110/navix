@@ -21,9 +21,17 @@ pub enum MenuID {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+pub enum MenuCacheKey {
+    OverflowMenu,
+    ContextMenu,
+    None,
+}
+
 #[derive(Debug, Clone)]
 pub struct Menu {
     pub items: Vec<MenuItem>,
+    pub cache_key: MenuCacheKey,
     height: f32,
     pub is_visible: bool,
     pub x: f32,
@@ -47,6 +55,7 @@ impl Menu {
     pub fn new(is_dark: bool) -> Self {
         Self {
             items: Vec::new(),
+            cache_key: MenuCacheKey::None,
             height: 0.0,
             is_visible: false,
             x: 0.0,
@@ -56,7 +65,8 @@ impl Menu {
         }
     }
 
-    pub fn set_items(&mut self, items: Vec<MenuItem>) {
+    pub fn set_items(&mut self, cache_key: MenuCacheKey, items: Vec<MenuItem>) {
+        self.cache_key = cache_key;
         self.height = items
             .iter()
             .fold(MENU_PADDING * 2.0, |acc, item| acc + item.height());
@@ -106,9 +116,9 @@ impl Menu {
 
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> Option<Option<MenuID>> {
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
-            .and_then(|(item, _)| match item {
-                MenuItem::Action { id, .. } => Some(Some(*id)),
-                MenuItem::Splitter => Some(None),
+            .map(|(item, _)| match item {
+                MenuItem::Action { id, .. } => Some(*id),
+                MenuItem::Splitter => None,
             })
     }
 

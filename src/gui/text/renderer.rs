@@ -13,7 +13,7 @@ pub struct TextRenderer {
 }
 
 impl TextRenderer {
-    pub fn new(device: &Device, format: TextureFormat) -> Self {
+    pub fn new(device: &Device, format: TextureFormat, scale_factor: f32) -> Self {
         let mut font_system = FontSystem::new();
         font_system
             .db_mut()
@@ -22,10 +22,10 @@ impl TextRenderer {
             .db_mut()
             .load_font_data(include_bytes!("../../../fonts/inter/Inter-Regular.ttf").into());
 
-        let atlas = Atlas::new(device, 2048);
+        let atlas = Atlas::new(device, 4096);
 
         Self {
-            pipeline: TextPipeline::new(device, format, &atlas),
+            pipeline: TextPipeline::new(device, format, &atlas, scale_factor),
             atlas,
             font_system,
         }
@@ -42,7 +42,7 @@ impl TextRenderer {
     }
 
     pub fn configure(&mut self, queue: &Queue, screen: &Screen) {
-        self.pipeline.bindings.update_resolution(screen);
+        self.pipeline.bindings.update_screen(screen);
         queue.write_buffer(
             &self.pipeline.buffers.screen,
             0,

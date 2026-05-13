@@ -7,14 +7,15 @@ pub struct TextBindings {
 }
 
 impl TextBindings {
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             screen: ScreenUniform::new(),
-            menu: MenuVertex::new(device),
+            menu: MenuVertex::new(device, scale_factor),
         }
     }
 
-    pub fn update_resolution(&mut self, screen: &Screen) {
+    pub fn update_screen(&mut self, screen: &Screen) {
+        self.menu.invalidate_cache(screen.scale_factor);
         self.screen.resolution = [screen.width as f32, screen.height as f32];
     }
 }

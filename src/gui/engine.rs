@@ -140,10 +140,8 @@ impl Engine {
         self.render_menu();
     }
 
-    pub fn update_scale_factor(&mut self, screen: &Screen) {
-        self.renderer
-            .chrome
-            .update_scale_factor(&self.queue, screen);
+    pub fn update_screen(&mut self, screen: &Screen) {
+        self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
     }
 
@@ -187,7 +185,7 @@ impl Renderer {
         queue: &Queue,
         config: &SurfaceConfiguration<Vec<TextureFormat>>,
     ) -> Self {
-        let mut text = TextRenderer::new(&device, config.format);
+        let mut text = TextRenderer::new(device, config.format, ctx.screen.scale_factor);
         text.configure(queue, &ctx.screen);
 
         Self {

@@ -1,7 +1,7 @@
 use crate::gui::{
     Context, Engine,
     chrome::HitObject,
-    widgets::{MenuID, MenuItem},
+    widgets::{MenuCacheKey, MenuID, MenuItem},
 };
 use winit::{
     dpi::PhysicalPosition,
@@ -56,9 +56,8 @@ impl PointerButtonHandler {
                 Self::on_press(ctx, engine);
             }
         } else {
-            match button {
-                ButtonSource::Mouse(MouseButton::Left) => Self::on_click(ctx, engine, event_loop),
-                _ => (),
+            if let ButtonSource::Mouse(MouseButton::Left) = button {
+                Self::on_click(ctx, engine, event_loop)
             };
         }
         engine.update_mouse_pressed(is_pressed);
@@ -66,13 +65,10 @@ impl PointerButtonHandler {
     }
 
     fn on_press(ctx: &Context, engine: &mut Engine) {
-        match engine.renderer.chrome.pipeline.bindings.hit_test() {
-            HitObject::Toolbar => {
-                let _ = ctx.window.drag_window().map_err(|err| {
-                    tracing::error!(error = %err, "failed to drag window");
-                });
-            }
-            _ => (),
+        if let HitObject::Toolbar = engine.renderer.chrome.pipeline.bindings.hit_test() {
+            let _ = ctx.window.drag_window().map_err(|err| {
+                tracing::error!(error = %err, "failed to drag window");
+            });
         }
     }
 
@@ -88,7 +84,7 @@ impl PointerButtonHandler {
                     .pipeline
                     .bindings
                     .menu
-                    .set_items(MenuItem::overflow_items());
+                    .set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items());
                 engine.renderer.chrome.pipeline.bindings.menu.show(
                     &ctx.screen,
                     ctx.screen.logical_width(),

@@ -1,6 +1,6 @@
 use core::f32;
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, SwashContent};
-use etagere::{AtlasAllocator, Size};
+use etagere::{AllocId, AtlasAllocator, Size};
 use std::collections::HashMap;
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
@@ -17,6 +17,7 @@ pub struct Atlas {
     cache: HashMap<CacheKey, Glyph>,
     pub texture: Texture,
     size: u32,
+    access_counter: u64,
 }
 
 #[derive(Clone)]
@@ -24,7 +25,9 @@ pub struct Glyph {
     pub uv: [f32; 4], // u_min, v_min, u_max, v_max
     pub offset: [i32; 2],
     pub size: [u32; 2],
-    pub is_color: bool, // For colored emojis
+    pub is_color: bool,
+    alloc_id: AllocId,
+    last_used: u64,
 }
 
 impl Atlas {
@@ -48,6 +51,7 @@ impl Atlas {
             size,
             scale_ctx: ScaleContext::new(),
             cache: HashMap::new(),
+            access_counter: 0,
         }
     }
 
@@ -57,10 +61,15 @@ impl Atlas {
         font_system: &mut FontSystem,
         key: CacheKey,
     ) -> Option<Glyph> {
-        self.cache
-            .get(&key)
-            .cloned()
-            .or_else(|| self.insert(queue, font_system, key))
+        self.access_counter += 1;
+        let counter = self.access_counter;
+
+        if let Some(glyph) = self.cache.get_mut(&key) {
+            glyph.last_used = counter;
+            return Some(glyph.clone());
+        }
+
+        self.insert(queue, font_system, key)
     }
 
     fn insert(
@@ -92,10 +101,6 @@ impl Atlas {
             return None;
         }
 
-        let alloc = self
-            .alloc
-            .allocate(Size::new((width + 2) as _, (height + 2) as _))?;
-
         let is_color = matches!(rasterized.content, SwashContent::Color);
         let data = match rasterized.content {
             SwashContent::Mask => {
@@ -108,15 +113,27 @@ impl Atlas {
             SwashContent::SubpixelMask => {
                 let mut rgba = Vec::with_capacity((rasterized.data.len() / 3) * 4);
                 for chunk in rasterized.data.chunks_exact(3) {
-                    // Use green channel as alpha (RGB -> RGBA).
-                    rgba.extend_from_slice(&[255, 255, 255, chunk[1]]);
+                    let alpha = ((chunk[0] as u16 + chunk[1] as u16 + chunk[2] as u16) / 3) as u8;
+                    rgba.extend_from_slice(&[255, 255, 255, alpha]);
                 }
                 rgba
             }
-            SwashContent::Color => rasterized.data, // Emojis
+            SwashContent::Color => rasterized.data,
         };
 
-        // Upload rasterized bitmap to texture
+        // Allocate with 1-pixel padding on each side so neighboring glyphs
+        // don't bleed under linear filtering. Evict LRU entries if the atlas
+        // is full, retrying until space is found or the cache is exhausted.
+        let padded = Size::new((width + 2) as _, (height + 2) as _);
+        let alloc = loop {
+            if let Some(a) = self.alloc.allocate(padded) {
+                break a;
+            }
+            if !self.evict_lru() {
+                return None;
+            }
+        };
+
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -131,7 +148,7 @@ impl Atlas {
             &data,
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(width * 4), // 4 bytes per pixel
+                bytes_per_row: Some(width * 4),
                 rows_per_image: Some(height),
             },
             Extent3d {
@@ -141,12 +158,7 @@ impl Atlas {
             },
         );
 
-        // The allocated rect is (width + 2) × (height + 2) so neighboring
-        // glyphs don't bleed into each other under linear filtering. The
-        // bitmap itself is only width × height pixels, written at the rect's
-        // min corner — so UVs must map to that bitmap region exactly, NOT the
-        // padded allocation, otherwise each glyph samples 2 stray rows/cols
-        // from adjacent atlas entries and renders distorted.
+        // UVs map to the bitmap region only, not the padded allocation.
         let glyph = Glyph {
             uv: [
                 alloc.rectangle.min.x as f32 / self.size as f32,
@@ -157,9 +169,20 @@ impl Atlas {
             offset: [rasterized.placement.left, rasterized.placement.top],
             size: [width, height],
             is_color,
+            alloc_id: alloc.id,
+            last_used: self.access_counter,
         };
 
         self.cache.insert(key, glyph.clone());
         Some(glyph)
+    }
+
+    fn evict_lru(&mut self) -> bool {
+        let Some((&key, _)) = self.cache.iter().min_by_key(|(_, g)| g.last_used) else {
+            return false;
+        };
+        let glyph = self.cache.remove(&key).unwrap();
+        self.alloc.deallocate(glyph.alloc_id);
+        true
     }
 }

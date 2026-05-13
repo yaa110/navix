@@ -17,7 +17,7 @@ impl ScaleFactorChangedHandler {
                 "failed to request new surface size"
             );
         }
-        engine.update_scale_factor(&ctx.screen);
+        engine.update_screen(&ctx.screen);
         ctx.window.request_redraw();
     }
 }

@@ -22,9 +22,9 @@ pub struct Buffers {
 }
 
 impl TextPipeline {
-    pub fn new(device: &Device, format: TextureFormat, atlas: &Atlas) -> Self {
+    pub fn new(device: &Device, format: TextureFormat, atlas: &Atlas, scale_factor: f32) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/text.wgsl"));
-        let bindings = TextBindings::new(device);
+        let bindings = TextBindings::new(device, scale_factor);
         let buffers = Buffers::new(device, &bindings);
 
         let screen_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
