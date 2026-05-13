@@ -7,8 +7,8 @@ use navix_macros::Std140;
 pub struct OverflowUniform {
     icon_rgba: [f32; 4],
     hover_rgba: [f32; 4],
-    size: f32,
-    margin_right: f32,
+    pub size: f32,
+    pub margin_right: f32,
     line_thickness: f32,
     line_width: f32,
     pub line_gap: f32,

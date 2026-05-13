@@ -1,7 +1,8 @@
 use crate::gui::{
     Screen,
     text::{Atlas, TextPipeline},
-    widgets::Menu,
+    uniforms::TabUniform,
+    widgets::{Menu, TabBar},
 };
 use cosmic_text::FontSystem;
 use wgpu::{Device, Queue, TextureFormat};
@@ -37,6 +38,23 @@ impl TextRenderer {
             &mut self.atlas,
             &mut self.font_system,
             menu,
+            scale_factor,
+        );
+    }
+
+    pub fn render_tabs(
+        &mut self,
+        queue: &Queue,
+        tab_bar: &TabBar,
+        uniform: &TabUniform,
+        scale_factor: f32,
+    ) {
+        self.pipeline.bindings.tab.render(
+            queue,
+            &mut self.atlas,
+            &mut self.font_system,
+            tab_bar,
+            uniform,
             scale_factor,
         );
     }

@@ -13,7 +13,7 @@ impl ThemeChangedHandler {
             Appearance::Light => false,
             Appearance::Dark => true,
         };
-        engine.update_appearance(ctx.is_dark);
+        engine.update_appearance(ctx.is_dark, &ctx.config.theme);
         ctx.window.request_redraw();
     }
 }

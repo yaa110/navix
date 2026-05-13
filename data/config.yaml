@@ -9,3 +9,5 @@ spec:
     decorations: custom
     toolbar: true
     maximized: true
+  tab:
+    new_position: next

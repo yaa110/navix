@@ -26,8 +26,12 @@ pub mod gui {
 
     pub mod widgets {
         mod menu;
+        mod pane;
+        mod tab;
 
         pub use self::menu::*;
+        pub use self::pane::*;
+        pub use self::tab::*;
     }
 
     pub mod handlers {
@@ -59,6 +63,7 @@ pub mod gui {
         mod menu;
         mod pipeline;
         mod renderer;
+        mod tab;
         mod vertex;
 
         pub use self::atlas::*;
@@ -67,6 +72,7 @@ pub mod gui {
         pub use self::menu::*;
         pub use self::pipeline::*;
         pub use self::renderer::*;
+        pub use self::tab::*;
         pub use self::vertex::*;
     }
 
@@ -82,12 +88,27 @@ pub mod gui {
         pub use self::renderer::*;
     }
 
+    pub mod tab {
+        mod bindings;
+        mod drawer;
+        mod pipeline;
+        mod renderer;
+        mod vertex;
+
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::pipeline::*;
+        pub use self::renderer::*;
+        pub use self::vertex::*;
+    }
+
     pub mod uniforms {
         mod button;
         mod menu;
         mod overflow;
         mod screen;
         mod state;
+        mod tab;
         mod toolbar;
 
         pub use self::button::*;
@@ -95,6 +116,7 @@ pub mod gui {
         pub use self::overflow::*;
         pub use self::screen::*;
         pub use self::state::*;
+        pub use self::tab::*;
         pub use self::toolbar::*;
     }
 

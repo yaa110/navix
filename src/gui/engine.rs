@@ -1,5 +1,5 @@
 use crate::{
-    gui::{Context, Screen, chrome::ChromeRenderer, text::TextRenderer},
+    gui::{Context, Screen, chrome::ChromeRenderer, tab::TabRenderer, text::TextRenderer},
     manifest::Theme,
 };
 use wgpu::{
@@ -22,6 +22,7 @@ pub struct Engine {
 pub struct Renderer {
     pub chrome: ChromeRenderer,
     pub text: TextRenderer,
+    pub tab: TabRenderer,
 }
 
 impl Engine {
@@ -118,8 +119,12 @@ impl Engine {
     }
 
     // TODO it should be called when conf.theme changes.
-    pub fn update_theme(&mut self, theme: &Theme) {
+    pub fn update_theme(&mut self, is_dark: bool, theme: &Theme) {
         self.renderer.chrome.update_theme(&self.queue, theme);
+        self.renderer
+            .tab
+            .update_appearance(&self.queue, is_dark, theme);
+        self.render_tabs();
     }
 
     // TODO it should be called when conf.window.buttons or conf.window.toolbar changes.
@@ -135,16 +140,23 @@ impl Engine {
             custom_buttons,
             show_toolbar,
         );
+        self.render_tabs();
     }
 
-    pub fn update_appearance(&mut self, is_dark: bool) {
+    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
         self.renderer.chrome.update_appearance(&self.queue, is_dark);
+        self.renderer
+            .tab
+            .update_appearance(&self.queue, is_dark, theme);
         self.render_menu();
+        self.render_tabs();
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
+        self.renderer.tab.update_screen(&self.queue, screen);
+        self.render_tabs();
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
@@ -178,6 +190,55 @@ impl Engine {
         self.surface.configure(&self.device, &self.config);
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
+        self.renderer.tab.update_screen(&self.queue, screen);
+        self.render_tabs();
+    }
+
+    pub fn new_tab(&mut self, title: &str) {
+        self.renderer.chrome.pipeline.bindings.tab_bar.create(title);
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.render_tabs();
+    }
+
+    pub fn tabs_bounds_scissor(&self) -> Option<(u32, u32, u32, u32)> {
+        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+            return None;
+        }
+
+        let tabs = &self.renderer.chrome.pipeline.bindings.tab_bar;
+        let scale_factor = self.scale_factor();
+
+        let x = ((tabs.bounds.x * scale_factor).round() as i32).max(0) as u32;
+        let y = ((tabs.bounds.y * scale_factor).round() as i32).max(0) as u32;
+        let w = ((tabs.bounds.width * scale_factor).round() as i32).max(0) as u32;
+        let h = ((tabs.bounds.height * scale_factor).round() as i32).max(0) as u32;
+
+        if w == 0 || h == 0 {
+            return None;
+        }
+
+        let w = w.min(self.config.width.saturating_sub(x));
+        let h = h.min(self.config.height.saturating_sub(y));
+        if w == 0 || h == 0 {
+            return None;
+        }
+
+        Some((x, y, w, h))
+    }
+
+    fn render_tabs(&mut self) {
+        let scale_factor = self.scale_factor();
+        self.renderer.tab.render(
+            &self.queue,
+            &mut self.renderer.chrome.pipeline.bindings.tab_bar,
+            scale_factor,
+        );
+        self.renderer.text.render_tabs(
+            &self.queue,
+            &self.renderer.chrome.pipeline.bindings.tab_bar,
+            &self.renderer.tab.pipeline.bindings.tab,
+            scale_factor,
+        );
     }
 }
 
@@ -193,6 +254,7 @@ impl Renderer {
 
         Self {
             chrome: ChromeRenderer::new(ctx, device, config),
+            tab: TabRenderer::new(ctx, device, config.format),
             text,
         }
     }

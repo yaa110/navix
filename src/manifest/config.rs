@@ -12,6 +12,16 @@ pub struct Config {
     pub appearance: Appearance,
     pub scale_factor: f64,
     pub window: Window,
+    pub tab: Tab,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    Dark,
+    Light,
+    #[default]
+    System,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -22,25 +32,27 @@ pub struct Window {
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
-pub enum Appearance {
+#[serde(rename_all = "lowercase")]
+pub enum Decorations {
     #[default]
-    #[serde(rename = "system")]
-    System,
-    #[serde(rename = "light")]
-    Light,
-    #[serde(rename = "dark")]
-    Dark,
+    Custom,
+    Hidden,
+    Native,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Tab {
+    pub new_position: TabNewPosition,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
-pub enum Decorations {
+#[serde(rename_all = "lowercase")]
+pub enum TabNewPosition {
+    End,
     #[default]
-    #[serde(rename = "custom")]
-    Custom,
-    #[serde(rename = "native")]
-    Native,
-    #[serde(rename = "hidden")]
-    Hidden,
+    Next,
+    Previous,
+    Start,
 }
 
 impl Default for Config {
@@ -53,6 +65,9 @@ impl Default for Config {
                 decorations: Decorations::default(),
                 toolbar: true,
                 maximized: true,
+            },
+            tab: Tab {
+                new_position: TabNewPosition::default(),
             },
         }
     }

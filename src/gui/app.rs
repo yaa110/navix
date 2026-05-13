@@ -48,6 +48,9 @@ impl ApplicationHandler for App {
 
         self.ctx = Some(ctx);
         self.engine = Some(engine);
+
+        AsMut::<Engine>::as_mut(self).new_tab(env!("CARGO_PKG_NAME"));
+
         RedrawRequestedHandler::handle(self.as_ref(), self.as_ref());
         AsRef::<Context>::as_ref(self).window.set_visible(true);
     }

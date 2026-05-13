@@ -4,6 +4,7 @@ use navix_macros::Std140;
 
 pub const BUTTON_RADIUS: f32 = 7.0;
 pub const BUTTON_MARGIN: f32 = 14.0;
+pub const BUTTON_SPACING: f32 = 22.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
@@ -21,7 +22,7 @@ impl ButtonUniform {
             rgba: Self::color(is_dark),
             radius: BUTTON_RADIUS,
             margin: BUTTON_MARGIN,
-            spacing: 22.0,
+            spacing: BUTTON_SPACING,
             _padding: 0.0,
         }
     }

@@ -1,8 +1,11 @@
 use crate::{
     gui::{
         Context, Screen,
-        uniforms::{ButtonUniform, OverflowUniform, StateUniform, ToolbarUniform},
-        widgets::{Menu, MenuID},
+        uniforms::{ButtonUniform, OverflowUniform, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform},
+        widgets::{
+            Menu, MenuID, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS,
+            TabBar, TabBarBounds,
+        },
     },
     manifest::{Decorations, Theme},
 };
@@ -13,6 +16,7 @@ pub struct ChromeBindings {
     pub toolbar: ToolbarUniform,
     pub overflow: OverflowUniform,
     pub menu: Menu,
+    pub tab_bar: TabBar,
     prev_hover_class: u8,
 }
 
@@ -30,7 +34,7 @@ pub enum HitObject {
 
 impl ChromeBindings {
     pub fn new(ctx: &Context) -> Self {
-        Self {
+        let mut bindings = Self {
             state: StateUniform::new(
                 &ctx.config.theme.surface.primary.background,
                 &ctx.screen,
@@ -42,8 +46,11 @@ impl ChromeBindings {
             toolbar: ToolbarUniform::new(ctx.is_dark),
             overflow: OverflowUniform::new(ctx.is_dark),
             menu: Menu::new(ctx.is_dark),
+            tab_bar: TabBar::new(),
             prev_hover_class: 0,
-        }
+        };
+        bindings.update_tab_bar();
+        bindings
     }
 
     pub fn update_visibility(
@@ -54,6 +61,29 @@ impl ChromeBindings {
     ) {
         self.state
             .set_visiblity(native_decorations, custom_buttons, show_toolbar);
+    }
+
+    pub fn update_tab_bar(&mut self) {
+        if self.state.show_toolbar < 0.5 {
+            self.tab_bar.relayout(TabBarBounds::default());
+            return;
+        }
+
+        let logical_w = self.state.resolution[0] / self.state.scale_factor;
+        let x = if self.state.custom_buttons > 0.5 {
+            TABS_LEFT_INSET_SHOW_BUTTONS
+        } else {
+            TABS_LEFT_INSET_HIDE_BUTTONS
+        };
+
+        let right = (logical_w - self.overflow.margin_right * 2.0 - self.overflow.size)
+            .max(x + self.overflow.margin_right);
+        self.tab_bar.relayout(TabBarBounds {
+            x,
+            y: TOOLBAR_HEIGHT - TAB_HEIGHT,
+            width: right - x,
+            height: TAB_HEIGHT,
+        });
     }
 
     pub fn update_appearance(&mut self, is_dark: bool) {

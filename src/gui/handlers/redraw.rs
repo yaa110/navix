@@ -1,4 +1,4 @@
-use crate::gui::{Context, Engine, chrome::ChromeDrawer, text::TextDrawer};
+use crate::gui::{Context, Engine, chrome::ChromeDrawer, tab::TabDrawer, text::TextDrawer};
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
 pub struct RedrawRequestedHandler;
@@ -18,6 +18,7 @@ impl RedrawRequestedHandler {
         let mut encoder = engine
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let tabs_bounds = engine.tabs_bounds_scissor();
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -33,10 +34,27 @@ impl RedrawRequestedHandler {
                 ..Default::default()
             });
 
-            // Pass 1: ChromeUniforms
+            // Pass 1: Chrome
             pass.draw_chrome(&engine.renderer.chrome.pipeline);
 
-            // Pass 2: Menu Text
+            // Pass 2: Tabs
+            if let Some((x, y, w, h)) = tabs_bounds {
+                pass.set_scissor_rect(x, y, w, h);
+                pass.draw_tab(
+                    &engine.renderer.tab.pipeline,
+                    engine.renderer.tab.vertices_count(),
+                );
+                if engine.renderer.text.pipeline.bindings.tab.should_render() {
+                    pass.draw_text(
+                        &engine.renderer.text.pipeline,
+                        &engine.renderer.text.pipeline.bindings.tab.buffer,
+                        engine.renderer.text.pipeline.bindings.tab.count,
+                    );
+                }
+                pass.set_scissor_rect(0, 0, ctx.screen.width, ctx.screen.height);
+            }
+
+            // Pass 3: Menu Text
             if engine.renderer.text.pipeline.bindings.menu.should_render() {
                 pass.draw_text(
                     &engine.renderer.text.pipeline,

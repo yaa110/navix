@@ -6,6 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
 pub const TOOLBAR_HEIGHT: f32 = (BUTTON_MARGIN + BUTTON_RADIUS) * 2.0;
+pub const TOOLBAR_BORDER_THICKNESS: f32 = 1.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
@@ -23,7 +24,7 @@ impl ToolbarUniform {
             rgba: Self::color(is_dark),
             border_rgba: Self::border_color(is_dark),
             height: TOOLBAR_HEIGHT,
-            border_thickness: 1.0,
+            border_thickness: TOOLBAR_BORDER_THICKNESS,
             _padding: [0.0; 2],
         }
     }
@@ -37,20 +38,20 @@ impl ToolbarUniform {
         self.border_rgba = Self::border_color(is_dark);
     }
 
+    pub fn border_color(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(20, 20, 20, 1.0)
+        } else {
+            Color::new(255, 255, 255, 1.0)
+        }
+        .into()
+    }
+
     fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(30, 30, 30, 1.0)
         } else {
             Color::new(245, 245, 245, 1.0)
-        }
-        .into()
-    }
-
-    fn border_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(20, 20, 20, 1.0)
-        } else {
-            Color::new(255, 255, 255, 1.0)
         }
         .into()
     }

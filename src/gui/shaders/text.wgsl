@@ -12,7 +12,8 @@ struct VertexOutput {
 
 struct ScreenUniform {
     resolution: vec2<f32>,
-    _padding: vec2<f32>,
+    scale_factor: f32,
+    _padding: f32,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;
