@@ -65,7 +65,7 @@ impl PointerButtonHandler {
                     dirty = Self::on_click(ctx, engine, event_loop);
                 }
                 ButtonSource::Mouse(MouseButton::Right) => {
-                    dirty = Self::on_right_click(ctx, engine, position);
+                    dirty = Self::on_right_click(ctx, engine, event_loop, position);
                 }
                 _ => (),
             };
@@ -138,7 +138,18 @@ impl PointerButtonHandler {
         false
     }
 
-    fn on_right_click(ctx: &Context, engine: &mut Engine, position: PhysicalPosition<f64>) -> bool {
+    fn on_right_click(
+        ctx: &Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+        position: PhysicalPosition<f64>,
+    ) -> bool {
+        if let HitObject::MenuAction(id) = engine.renderer.chrome.pipeline.bindings.hit_test() {
+            let dirty = Self::hide_menu(engine);
+            Self::on_menu(ctx, event_loop, id);
+            return dirty;
+        }
+
         let x = position.x as f32 / ctx.screen.scale_factor;
         let y = position.y as f32 / ctx.screen.scale_factor;
 
