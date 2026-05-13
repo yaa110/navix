@@ -5,6 +5,8 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+pub const TOOLBAR_HEIGHT: f32 = (BUTTON_MARGIN + BUTTON_RADIUS) * 2.0;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct ToolbarUniform {
@@ -20,7 +22,7 @@ impl ToolbarUniform {
         Self {
             rgba: Self::color(is_dark),
             border_rgba: Self::border_color(is_dark),
-            height: (BUTTON_MARGIN + BUTTON_RADIUS) * 2.0,
+            height: TOOLBAR_HEIGHT,
             border_thickness: 1.0,
             _padding: [0.0; 2],
         }

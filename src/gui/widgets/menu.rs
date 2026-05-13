@@ -14,9 +14,12 @@ pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73; // Inter cap-heigh
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MenuID {
     About,
+    Copy,
     FullScreen,
+    Paste,
     Quit,
     ReloadConfig,
+    ResetTerminal,
     Screenshot,
     Settings,
 }
@@ -189,6 +192,27 @@ impl MenuItem {
                 id: MenuID::Quit,
                 label: "Quit",
                 icon: "\u{e175}",
+            },
+        ]
+    }
+
+    pub fn context_items() -> Vec<Self> {
+        vec![
+            MenuItem::Action {
+                id: MenuID::Copy,
+                label: "Copy",
+                icon: "\u{e225}",
+            },
+            MenuItem::Action {
+                id: MenuID::Paste,
+                label: "Paste",
+                icon: "\u{e3e8}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Action {
+                id: MenuID::ResetTerminal,
+                label: "Reset Terminal",
+                icon: "\u{e148}",
             },
         ]
     }

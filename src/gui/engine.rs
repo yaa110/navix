@@ -4,8 +4,8 @@ use crate::{
 };
 use wgpu::{
     BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
-    InstanceDescriptor, Limits, MemoryBudgetThresholds, MemoryHints, PowerPreference, Queue,
-    RequestAdapterOptions, Surface, TextureFormat, Trace,
+    InstanceDescriptor, Limits, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode,
+    Queue, RequestAdapterOptions, Surface, TextureFormat, Trace,
     rwh::{DisplayHandle, HandleError, HasDisplayHandle},
     wgt::{DeviceDescriptor, SurfaceConfiguration},
 };
@@ -76,6 +76,8 @@ impl Engine {
             .map(|mut config| {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
+                config.present_mode = PresentMode::AutoNoVsync;
+                config.desired_maximum_frame_latency = 1;
                 config
             })
             .unwrap_or_else(|| wgpu::SurfaceConfiguration {
@@ -83,7 +85,7 @@ impl Engine {
                 format: surface_format,
                 width: ctx.screen.width,
                 height: ctx.screen.height,
-                present_mode: caps.present_modes[0],
+                present_mode: PresentMode::AutoNoVsync,
                 alpha_mode,
                 view_formats: vec![],
                 desired_maximum_frame_latency: 1,

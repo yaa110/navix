@@ -64,10 +64,15 @@ impl ApplicationHandler for App {
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
                 PointerMovedHandler::handle(ctx, engine, position);
             }
-            WindowEvent::PointerButton { state, button, .. } => {
+            WindowEvent::PointerButton {
+                state,
+                button,
+                position,
+                ..
+            } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
-                PointerButtonHandler::handle(ctx, engine, event_loop, state, button);
+                PointerButtonHandler::handle(ctx, engine, event_loop, state, button, position);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 KeyboardInputHandler::handle(event_loop, event)
