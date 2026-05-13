@@ -176,6 +176,7 @@ impl Engine {
         self.config.width = screen.width;
         self.config.height = screen.height;
         self.surface.configure(&self.device, &self.config);
+        self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
     }
 }
