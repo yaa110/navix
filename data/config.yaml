@@ -1,7 +1,9 @@
 version: v1
 kind: Config
 spec:
-  theme: "data/theme.yaml"
+  theme:
+    dark: "data/theme-dark.yaml"
+    light: "data/theme-light.yaml"
   appearance: system
   scale_factor: 1.0
   toolbar_position: top

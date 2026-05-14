@@ -36,7 +36,7 @@ impl ChromeBindings {
     pub fn new(ctx: &Context) -> Self {
         let mut bindings = Self {
             state: StateUniform::new(
-                &ctx.config.theme.surface.primary.background,
+                &ctx.config.theme(ctx.is_dark).surface.primary.background,
                 &ctx.screen,
                 matches!(ctx.config.window.decorations, Decorations::Native),
                 matches!(ctx.config.window.decorations, Decorations::Custom),
@@ -86,7 +86,8 @@ impl ChromeBindings {
         });
     }
 
-    pub fn update_appearance(&mut self, is_dark: bool) {
+    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
+        self.state.set_color(&theme.surface.primary.background);
         self.button.set_color(is_dark);
         self.toolbar.set_color(is_dark);
         self.overflow.set_color(is_dark);

@@ -144,7 +144,9 @@ impl Engine {
     }
 
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
-        self.renderer.chrome.update_appearance(&self.queue, is_dark);
+        self.renderer
+            .chrome
+            .update_appearance(&self.queue, is_dark, theme);
         self.renderer
             .tab
             .update_appearance(&self.queue, is_dark, theme);

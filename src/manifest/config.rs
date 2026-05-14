@@ -1,14 +1,12 @@
 use std::path::Path;
 
 use crate::manifest::{Kind, Spec, Theme};
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
-    // one of: builtin theme name or a file path.
-    #[serde(deserialize_with = "Config::deserialize_theme")]
-    pub theme: Theme,
+    theme: ColorTheme,
     pub appearance: Appearance,
     pub scale_factor: f64,
     pub window: Window,
@@ -22,6 +20,13 @@ pub enum Appearance {
     Light,
     #[default]
     System,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct ColorTheme {
+    // one of: builtin theme name or a file path.
+    pub dark: Theme,
+    pub light: Theme,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -58,7 +63,10 @@ pub enum TabNewPosition {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: Theme::default(),
+            theme: ColorTheme {
+                dark: Theme::default_dark(),
+                light: Theme::default_light(),
+            },
             appearance: Appearance::default(),
             scale_factor: 1.0,
             window: Window {
@@ -80,12 +88,13 @@ impl Spec for Config {
 }
 
 impl Config {
-    fn deserialize_theme<'de, D>(deserializer: D) -> Result<Theme, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let name = String::deserialize(deserializer)?;
-        Ok(Theme::load(name.as_str()))
+    pub fn theme(&self, is_dark: bool) -> &Theme {
+        dbg!(&self.theme.light);
+        if is_dark {
+            &self.theme.dark
+        } else {
+            &self.theme.light
+        }
     }
 
     pub fn reload<P>(&mut self, path: P) -> anyhow::Result<()>

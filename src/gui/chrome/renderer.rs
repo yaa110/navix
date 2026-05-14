@@ -41,11 +41,12 @@ impl ChromeRenderer {
         self.update_state(queue);
     }
 
-    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool) {
-        self.pipeline.bindings.update_appearance(is_dark);
+    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
+        self.pipeline.bindings.update_appearance(is_dark, theme);
         self.update_buttons(queue);
         self.update_toolbar(queue);
         self.update_overflow(queue);
+        self.update_state(queue);
     }
 
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {

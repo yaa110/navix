@@ -17,7 +17,7 @@ impl TabBindings {
     pub fn new(ctx: &Context) -> Self {
         Self {
             screen: ScreenUniform::new(ctx.screen.scale_factor),
-            tab: TabUniform::new(ctx.is_dark, &ctx.config.theme),
+            tab: TabUniform::new(ctx.is_dark, &ctx.config.theme(ctx.is_dark)),
             vertices: Vec::new(),
         }
     }
