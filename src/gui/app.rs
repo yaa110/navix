@@ -2,8 +2,8 @@ use crate::{
     gui::{
         Context, Engine,
         handlers::{
-            CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, OccludedHandler,
-            PointerButtonHandler, PointerMovedHandler, RedrawRequestedHandler,
+            CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, ModifiersChangedHandler,
+            OccludedHandler, PointerButtonHandler, PointerMovedHandler, RedrawRequestedHandler,
             ScaleFactorChangedHandler, SurfaceResizedHandler, ThemeChangedHandler,
         },
     },
@@ -77,8 +77,11 @@ impl ApplicationHandler for App {
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
                 PointerButtonHandler::handle(ctx, engine, event_loop, state, button, position);
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                ModifiersChangedHandler::handle(self.as_mut(), modifiers)
+            }
             WindowEvent::KeyboardInput { event, .. } => {
-                KeyboardInputHandler::handle(event_loop, event)
+                KeyboardInputHandler::handle(self.as_mut(), event)
             }
             WindowEvent::CloseRequested => CloseRequestedHandler::handle(event_loop),
             WindowEvent::RedrawRequested => {

@@ -4,5 +4,6 @@ use serde::Deserialize;
 pub enum Kind {
     #[default]
     Config,
+    Keymap,
     Theme,
 }

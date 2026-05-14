@@ -1,12 +1,12 @@
-use std::path::Path;
-
-use crate::manifest::{Kind, Spec, Theme};
+use crate::manifest::{Keymap, Kind, Spec, Theme};
 use serde::Deserialize;
+use std::path::Path;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
     theme: ColorTheme,
+    pub keymap: Keymap,
     pub appearance: Appearance,
     pub scale_factor: f64,
     pub window: Window,
@@ -53,11 +53,11 @@ pub struct Tab {
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum TabNewPosition {
-    End,
+    Last,
     #[default]
     Next,
     Previous,
-    Start,
+    First,
 }
 
 impl Default for Config {
@@ -67,6 +67,7 @@ impl Default for Config {
                 dark: Theme::default_dark(),
                 light: Theme::default_light(),
             },
+            keymap: Keymap::default(),
             appearance: Appearance::default(),
             scale_factor: 1.0,
             window: Window {
@@ -89,7 +90,6 @@ impl Spec for Config {
 
 impl Config {
     pub fn theme(&self, is_dark: bool) -> &Theme {
-        dbg!(&self.theme.light);
         if is_dark {
             &self.theme.dark
         } else {

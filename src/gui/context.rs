@@ -2,6 +2,7 @@ use crate::manifest::{Appearance, Config, Decorations};
 use std::sync::Arc;
 use winit::{
     event_loop::ActiveEventLoop,
+    keyboard::ModifiersState,
     window::{Theme, Window, WindowAttributes, WindowButtons},
 };
 
@@ -10,6 +11,7 @@ pub struct Context {
     pub window: Arc<Box<dyn Window>>,
     pub screen: Screen,
     pub is_dark: bool,
+    pub key_modifiers: ModifiersState,
 }
 
 pub struct Screen {
@@ -46,6 +48,7 @@ impl Context {
                 Appearance::Dark => true,
             },
             config: conf,
+            key_modifiers: ModifiersState::empty(),
             screen,
             window,
         })

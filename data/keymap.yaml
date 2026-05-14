@@ -1,0 +1,6 @@
+version: v1
+kind: Keymap
+spec:
+  inherit: true
+  mapping: direct
+  prefix_key: "Ctrl B"

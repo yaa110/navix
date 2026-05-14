@@ -57,15 +57,16 @@ impl PointerButtonHandler {
 
         if is_pressed {
             if matches!(button, ButtonSource::Mouse(MouseButton::Left)) {
-                dirty = Self::on_press(ctx, engine);
+                dirty |= Self::on_press(ctx, engine);
             }
         } else {
             match button {
                 ButtonSource::Mouse(MouseButton::Left) => {
-                    dirty = Self::on_click(ctx, engine, event_loop);
+                    dirty |= Self::on_click(ctx, engine, event_loop);
                 }
                 ButtonSource::Mouse(MouseButton::Right) => {
-                    dirty = Self::on_right_click(ctx, engine, event_loop, position);
+                    // TODO show context menu when mouse is_pressed (not when released). It should handle movement.
+                    dirty |= Self::on_right_click(ctx, engine, event_loop, position);
                 }
                 _ => (),
             };
@@ -80,11 +81,13 @@ impl PointerButtonHandler {
 
     fn on_press(ctx: &Context, engine: &mut Engine) -> bool {
         if let HitObject::Toolbar = engine.renderer.chrome.pipeline.bindings.hit_test() {
+            // TODO do not drag when pressing a tab.
             let _ = ctx.window.drag_window().map_err(|err| {
                 tracing::error!(error = %err, "failed to drag window");
             });
+            return false;
         }
-        false
+        true
     }
 
     fn on_click(ctx: &Context, engine: &mut Engine, event_loop: &dyn ActiveEventLoop) -> bool {

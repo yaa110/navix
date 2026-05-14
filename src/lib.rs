@@ -8,12 +8,14 @@ pub mod cmd {
 
 pub mod manifest {
     mod config;
+    mod keymap;
     mod kind;
     mod spec;
     mod theme;
     mod theme_impl;
 
     pub use self::config::*;
+    pub use self::keymap::*;
     pub use self::kind::*;
     pub use self::spec::*;
     pub use self::theme::*;
