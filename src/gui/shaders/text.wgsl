@@ -5,7 +5,7 @@ struct VertexInput {
 };
 
 struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
+    @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
 };
@@ -23,9 +23,9 @@ struct ScreenUniform {
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    // Convert poition to NDC (-1, 1).
-    var pos = (in.position / screen.resolution) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
-    out.clip_position = vec4<f32>(pos, 0.0, 1.0);
+    // Convert position to NDC (-1, 1).
+    let ndc = (in.position / screen.resolution) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
     out.uv = in.uv;
     out.color = in.color;
     return out;
@@ -36,6 +36,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_text = step(0.0, in.uv.x);
     let safe_uv = max(in.uv, vec2<f32>(0.0));
     let sampled_color = textureSample(font_texture, font_sampler, safe_uv);
-    let sample = mix(vec4<f32>(1.0), sampled_color, is_text);
-    return sample * in.color;
+
+    // If uv.x < 0, it's not text (e.g. solid color), so use 1.0 as sample
+    let mask = mix(vec4<f32>(1.0), sampled_color, is_text);
+
+    return mask * in.color;
 }

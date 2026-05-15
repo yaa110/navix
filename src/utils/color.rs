@@ -59,7 +59,7 @@ impl<'de> Deserialize<'de> for Color {
         String::deserialize(deserializer)?
             .as_str()
             .parse()
-            .map_err(|err: anyhow::Error| D::Error::custom(err.to_string()))
+            .map_err(D::Error::custom)
     }
 }
 

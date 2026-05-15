@@ -114,12 +114,9 @@ impl TabBar {
                     .unwrap_or(self.tabs.len());
                 selected_index + 1
             }
-            TabPosition::Previous => {
-                let selected_index = self
-                    .position(self.state.selected)
-                    .unwrap_or(self.tabs.len());
-                selected_index
-            }
+            TabPosition::Previous => self
+                .position(self.state.selected)
+                .unwrap_or(self.tabs.len()),
         };
 
         if !self.is_empty() {
@@ -299,5 +296,11 @@ impl TabBar {
             && x <= self.bounds.x + self.bounds.width
             && y >= self.bounds.y
             && y <= self.bounds.y + self.bounds.height
+    }
+}
+
+impl Default for TabBar {
+    fn default() -> Self {
+        Self::new()
     }
 }

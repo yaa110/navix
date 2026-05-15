@@ -32,7 +32,7 @@ struct TabUniform {
 @group(0) @binding(1) var<uniform> tab: TabUniform;
 
 struct VertexInput {
-    @builtin(vertex_index) id: u32,
+    @builtin(vertex_index) vertex_index: u32,
     // x: is_selected, y: is_hovered, z: close_hovered, w: splitter_right_visible
     @location(0) state: vec4<f32>,
     @location(1) origin: vec2<f32>,
@@ -40,11 +40,12 @@ struct VertexInput {
 };
 
 struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
+    @builtin(position) position: vec4<f32>,
     @location(0) state: vec4<f32>,
     @location(1) local: vec2<f32>,
     @location(2) size: vec2<f32>,
 };
+
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
@@ -63,45 +64,43 @@ fn sd_tab(p_in: vec2<f32>, half_size: vec2<f32>, top_radius: f32, bottom_radius:
     let p_abs = vec2<f32>(p.x, abs(p.y));
     let is_top = step(p.y, 0.0);
 
+    // Unselected tab shape
     let q_unsel = p_abs - half_size;
-    let q_r_unsel = q_unsel + vec2<f32>(top_radius, top_radius);
+    let q_r_unsel = q_unsel + vec2<f32>(top_radius);
     let rounded_unsel = min(max(q_r_unsel.x, q_r_unsel.y), 0.0) + length(max(q_r_unsel, vec2<f32>(0.0))) - top_radius;
     let plain_unsel = min(max(q_unsel.x, q_unsel.y), 0.0) + length(max(q_unsel, vec2<f32>(0.0)));
     let d_unselected = mix(plain_unsel, rounded_unsel, is_top);
 
+    // Selected tab shape (with bottom flares)
     let w_sel = max(0.0, half_size.x - bottom_radius);
     let q_sel = p_abs - vec2<f32>(w_sel, half_size.y);
-    let q_r_sel = q_sel + vec2<f32>(top_radius, top_radius);
+    let q_r_sel = q_sel + vec2<f32>(top_radius);
     let rounded_sel = min(max(q_r_sel.x, q_r_sel.y), 0.0) + length(max(q_r_sel, vec2<f32>(0.0))) - top_radius;
     let plain_sel = min(max(q_sel.x, q_sel.y), 0.0) + length(max(q_sel, vec2<f32>(0.0)));
     let d_main_sel = mix(plain_sel, rounded_sel, is_top);
 
-    let C_bot = vec2<f32>(half_size.x, half_size.y - bottom_radius);
-    let d_circle_solid = bottom_radius - length(C_bot - p);
+    let flare_center = vec2<f32>(half_size.x, half_size.y - bottom_radius);
+    let d_flare = bottom_radius - length(flare_center - p);
 
     let is_bottom_flare = step(half_size.y - bottom_radius, p.y);
-    let d_selected = mix(d_main_sel, min(d_main_sel, d_circle_solid), is_bottom_flare);
+    let d_selected = mix(d_main_sel, min(d_main_sel, d_flare), is_bottom_flare);
 
     return mix(d_unselected, d_selected, is_selected);
 }
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
-    var quad = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 1.0),
-        vec2<f32>(0.0, 0.0),
-        vec2<f32>(1.0, 1.0),
-        vec2<f32>(1.0, 0.0),
+    let quad = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(1.0, 0.0),
     );
 
-    let c = quad[in.id];
+    let c = quad[in.vertex_index];
     let pos_px = in.origin + c * in.size;
     let ndc = (pos_px / screen.resolution) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
 
     var out: VertexOutput;
-    out.clip_position = vec4<f32>(ndc, 0.0, 1.0);
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
     out.state = in.state;
     out.local = c * in.size;
     out.size = in.size;
@@ -118,17 +117,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let splitter_right = in.state.w;
     let close_visible = max(is_selected, is_hovered);
 
-    let half = in.size * 0.5;
-    let p = in.local - half;
+    let half_size = in.size * 0.5;
+    let p = in.local - half_size;
     let top_radius = tab.border_radius * s;
     let bottom_radius = top_radius * 0.5;
 
-    let dist = sd_tab(p, half, top_radius, bottom_radius, 1.0);
+    // Body
+    let dist = sd_tab(p, half_size, top_radius, bottom_radius, 1.0);
     let body_mask_sel = (1.0 - smoothstep(-0.6, 0.6, dist)) * is_selected;
 
     let hover_only = is_hovered * (1.0 - is_selected);
     let inset = tab.hover_inset * s;
-    let hover_half = max(half - vec2<f32>(inset, inset), vec2<f32>(0.0, 0.0));
+    let hover_half = max(half_size - vec2<f32>(inset), vec2<f32>(0.0));
     let dist_hov = sd_rounded_box(p, hover_half, tab.hover_radius * s);
     let body_mask_hov = (1.0 - smoothstep(-0.6, 0.6, dist_hov)) * hover_only;
 
@@ -137,18 +137,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let body_a = body_color.a * body_mask;
     var color = vec4<f32>(body_color.rgb * body_a, body_a);
 
+    // Selected Border
     let th = tab.border_thickness * s;
     let inner_mask = 1.0 - smoothstep(-th - 0.6, -th + 0.6, dist);
     let edge_mask = clamp(body_mask_sel - inner_mask, 0.0, 1.0);
-    let w_sel = max(0.0, half.x - bottom_radius);
-    let in_central_x = step(abs(p.x), w_sel);
-    let near_bottom = step(in.size.y - th, in.local.y);
-    let suppress_bottom = in_central_x * near_bottom;
-    let border_mask = edge_mask * (1.0 - suppress_bottom);
-    let bc = tab.border_selected_rgba;
-    let border_premul = vec4<f32>(bc.rgb * bc.a, bc.a);
-    color = mix(color, border_premul, border_mask);
 
+    let w_sel = max(0.0, half_size.x - bottom_radius);
+    let suppress_bottom = step(abs(p.x), w_sel) * step(in.size.y - th, in.local.y);
+    let border_mask = edge_mask * (1.0 - suppress_bottom);
+
+    let bc = tab.border_selected_rgba;
+    color = mix(color, vec4<f32>(bc.rgb * bc.a, bc.a), border_mask);
+
+    // Splitter
     let sp_th = max(tab.splitter_thickness * s, 1.0);
     let sp_h = tab.splitter_height * s;
     let sp_cx = in.size.x - sp_th * 0.5;
@@ -156,31 +157,32 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let sp_lp = vec2<f32>(in.local.x - sp_cx, in.local.y - sp_cy);
     let sp_dist = sd_rounded_box(sp_lp, vec2<f32>(sp_th * 0.5, sp_h * 0.5), 0.0);
     let sp_mask = (1.0 - smoothstep(-0.5, 0.5, sp_dist)) * splitter_right;
-    let sp = tab.hover_rgba;
-    let sp_premul = vec4<f32>(sp.rgb * sp.a, sp.a);
-    color = mix(color, sp_premul, sp_mask);
 
+    let sp = tab.hover_rgba;
+    color = mix(color, vec4<f32>(sp.rgb * sp.a, sp.a), sp_mask);
+
+    // Close Button
     let icon_size = tab.close_icon_size * s;
     let bg_size = tab.close_bg_size * s;
     let pad_right = tab.close_padding_right * s;
-
     let center = vec2<f32>(in.size.x - pad_right - bg_size * 0.5, in.size.y * 0.5);
     let lp = in.local - center;
 
-    // Hover background.
-    let bg_half = vec2<f32>(bg_size * 0.5, bg_size * 0.5);
+    // Close background
+    let bg_half = vec2<f32>(bg_size * 0.5);
     let bg_dist = sd_rounded_box(lp, bg_half, tab.close_bg_radius * s);
     let bg_mask = (1.0 - smoothstep(-0.6, 0.6, bg_dist)) * close_hovered;
-    let bg_color = tab.close_hover_rgba;
-    color = mix(color, vec4<f32>(bg_color.rgb * bg_color.a, bg_color.a), bg_mask);
+    let bg_c = tab.close_hover_rgba;
+    color = mix(color, vec4<f32>(bg_c.rgb * bg_c.a, bg_c.a), bg_mask);
 
+    // Close icon (X)
     let icon_half = icon_size * 0.5;
     let stroke = max(1.0 * s, 1.0);
-    let d_x1 = sd_segment(lp, vec2<f32>(-icon_half, -icon_half), vec2<f32>(icon_half, icon_half));
+    let d_x1 = sd_segment(lp, vec2<f32>(-icon_half), vec2<f32>(icon_half));
     let d_x2 = sd_segment(lp, vec2<f32>(-icon_half, icon_half), vec2<f32>(icon_half, -icon_half));
     let icon_mask = (1.0 - smoothstep(stroke - 0.5, stroke + 0.5, min(d_x1, d_x2))) * close_visible;
-    let icon_color = tab.close_icon_rgba;
-    color = mix(color, vec4<f32>(icon_color.rgb * icon_color.a, icon_color.a), icon_mask);
+    let ic = tab.close_icon_rgba;
+    color = mix(color, vec4<f32>(ic.rgb * ic.a, ic.a), icon_mask);
 
     return color;
 }

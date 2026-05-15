@@ -290,7 +290,7 @@ impl<'de> Deserialize<'de> for KeyBinding {
                     binding.modifiers.insert(ModifiersState::SHIFT)
                 }
                 _ => {
-                    binding.key = Self::code(key).map_err(|err| D::Error::custom(err))?;
+                    binding.key = Self::code(key).map_err(D::Error::custom)?;
                 }
             }
         }
