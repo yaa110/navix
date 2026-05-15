@@ -37,6 +37,7 @@ pub mod gui {
     }
 
     pub mod handlers {
+        mod action;
         mod appearance;
         mod close;
         mod focused;
@@ -47,6 +48,7 @@ pub mod gui {
         mod resize;
         mod scale_factor;
 
+        pub use self::action::*;
         pub use self::appearance::*;
         pub use self::close::*;
         pub use self::focused::*;

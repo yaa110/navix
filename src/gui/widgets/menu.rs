@@ -1,4 +1,7 @@
-use crate::gui::{Screen, uniforms::MenuUniform};
+use crate::{
+    gui::{Screen, uniforms::MenuUniform},
+    manifest::Action,
+};
 
 pub const MENU_WIDTH: f32 = 200.0;
 pub const MENU_PADDING: f32 = 8.0;
@@ -10,19 +13,6 @@ pub const MENU_SPLITTER_LINE_THICKNESS: f32 = 1.0;
 pub const MENU_FONT_SIZE: f32 = 13.0;
 pub const MENU_ICON_SIZE: f32 = 14.0;
 pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73; // Inter cap-height ratio
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum MenuID {
-    About,
-    Copy,
-    FullScreen,
-    Paste,
-    Quit,
-    ReloadConfig,
-    ResetTerminal,
-    Screenshot,
-    Settings,
-}
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum MenuCacheKey {
@@ -46,7 +36,7 @@ pub struct Menu {
 #[derive(Debug, Clone)]
 pub enum MenuItem {
     Action {
-        id: MenuID,
+        action: Action,
         label: &'static str,
         // icons from Lucide font: https://unpkg.com/lucide-static@1.14.0/font/info.json
         icon: &'static str,
@@ -117,10 +107,10 @@ impl Menu {
         self.hover_bounds != old
     }
 
-    pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> Option<Option<MenuID>> {
+    pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> Option<Option<Action>> {
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
             .map(|(item, _)| match item {
-                MenuItem::Action { id, .. } => Some(*id),
+                MenuItem::Action { action, .. } => Some(*action),
                 MenuItem::Splitter => None,
             })
     }
@@ -161,35 +151,35 @@ impl MenuItem {
     pub fn overflow_items() -> Vec<Self> {
         vec![
             MenuItem::Action {
-                id: MenuID::FullScreen,
+                action: Action::WindowFullscreen,
                 label: "Toggle Fullscreen",
                 icon: "\u{e534}",
             },
             MenuItem::Action {
-                id: MenuID::Screenshot,
+                action: Action::CaptureScreenshot,
                 label: "Capture Screen",
                 icon: "\u{e064}",
             },
             MenuItem::Splitter,
             MenuItem::Action {
-                id: MenuID::ReloadConfig,
+                action: Action::ConfigReload,
                 label: "Reload Config",
                 icon: "\u{e144}",
             },
             MenuItem::Action {
-                id: MenuID::Settings,
+                action: Action::SettingsOpen,
                 label: "Settings",
                 icon: "\u{e245}",
             },
             MenuItem::Splitter,
             MenuItem::Action {
-                id: MenuID::About,
+                action: Action::About,
                 label: concat!["About ", env!("CARGO_PKG_NAME")],
                 icon: "\u{e0f9}",
             },
             MenuItem::Splitter,
             MenuItem::Action {
-                id: MenuID::Quit,
+                action: Action::Quit,
                 label: "Quit",
                 icon: "\u{e175}",
             },
@@ -199,18 +189,18 @@ impl MenuItem {
     pub fn context_items() -> Vec<Self> {
         vec![
             MenuItem::Action {
-                id: MenuID::Copy,
+                action: Action::Copy,
                 label: "Copy",
                 icon: "\u{e225}",
             },
             MenuItem::Action {
-                id: MenuID::Paste,
+                action: Action::Paste,
                 label: "Paste",
                 icon: "\u{e3e8}",
             },
             MenuItem::Splitter,
             MenuItem::Action {
-                id: MenuID::ResetTerminal,
+                action: Action::Reset,
                 label: "Reset Terminal",
                 icon: "\u{e148}",
             },

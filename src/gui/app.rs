@@ -91,7 +91,13 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
-                KeyboardInputHandler::handle(ctx, engine, self.conf_path.as_str(), event)
+                KeyboardInputHandler::handle(
+                    ctx,
+                    engine,
+                    event_loop,
+                    self.conf_path.as_str(),
+                    event,
+                )
             }
             WindowEvent::CloseRequested => CloseRequestedHandler::handle(event_loop),
             WindowEvent::RedrawRequested => {

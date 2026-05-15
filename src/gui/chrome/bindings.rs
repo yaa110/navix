@@ -3,11 +3,11 @@ use crate::{
         Context, Screen,
         uniforms::{ButtonUniform, OverflowUniform, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform},
         widgets::{
-            Menu, MenuID, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS,
-            TabBar, TabBarBounds,
+            Menu, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS, TabBar,
+            TabBarBounds,
         },
     },
-    manifest::{Decorations, Theme},
+    manifest::{Action, Decorations, Theme},
 };
 
 pub struct ChromeBindings {
@@ -27,7 +27,7 @@ pub enum HitObject {
     MaximizeButton,
     Toolbar,
     Overflow,
-    MenuAction(MenuID),
+    MenuAction(Action),
     MenuSplitter,
     MenuOutside,
 }

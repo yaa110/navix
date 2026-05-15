@@ -92,10 +92,14 @@ pub enum Action {
     ScrollUp,
     ScrollDown,
 
+    About,
     Clear,
     Copy,
     Paste,
+    Quit,
+    Reset,
     Save,
+    CaptureScreenshot,
     Search,
 
     SelectAll,
@@ -185,14 +189,14 @@ impl Keymap {
                     continue;
                 }
 
-                self.bindings.insert(
-                    if matches!(self.spec.mapping, KeyMapping::Direct) {
-                        action.default_direct_binding()
-                    } else {
-                        action.default_prefix_binding()
-                    },
-                    action,
-                );
+                let binding = if matches!(self.spec.mapping, KeyMapping::Direct) {
+                    action.default_direct_binding()
+                } else {
+                    action.default_prefix_binding()
+                };
+                if !matches!(binding.key, KeyCode::Unidentified) {
+                    self.bindings.insert(binding, action);
+                }
             }
         }
     }
@@ -393,6 +397,10 @@ impl Action {
             Self::WindowMinimize => KeyBinding{key: KeyCode::Period, modifiers: ModifiersState::empty()},
             Self::PrefixMode => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
             Self::PrefixInvalidCombination => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
+            Self::About => KeyBinding{key: KeyCode::KeyI, modifiers: ModifiersState::empty()},
+            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::empty()},
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::ALT},
+            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::ALT},
         }
     }
 
@@ -585,6 +593,19 @@ impl Action {
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META},
             Self::PrefixMode => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
             Self::PrefixInvalidCombination => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
+            Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
+            #[cfg(target_os = "linux")]
+            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            #[cfg(target_os = "macos")]
+            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::META | ModifiersState::ALT},
+            #[cfg(target_os = "linux")]
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            #[cfg(target_os = "macos")]
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::META | ModifiersState::SHIFT},
+            #[cfg(target_os = "linux")]
+            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            #[cfg(target_os = "macos")]
+            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::META},
         }
     }
 }

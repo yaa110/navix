@@ -1,14 +1,17 @@
-use crate::gui::{
-    Context, Engine,
-    chrome::HitObject,
-    uniforms::TOOLBAR_HEIGHT,
-    widgets::{MenuCacheKey, MenuID, MenuItem},
+use crate::{
+    gui::{
+        Context, Engine,
+        chrome::HitObject,
+        handlers::ActionHandler,
+        uniforms::TOOLBAR_HEIGHT,
+        widgets::{MenuCacheKey, MenuItem},
+    },
+    manifest::Action,
 };
 use winit::{
     dpi::PhysicalPosition,
     event::{ButtonSource, ElementState, MouseButton},
     event_loop::ActiveEventLoop,
-    monitor::Fullscreen,
 };
 
 pub struct PointerMovedHandler;
@@ -99,16 +102,13 @@ impl PointerButtonHandler {
     ) -> bool {
         match engine.renderer.chrome.pipeline.bindings.hit_test() {
             HitObject::CloseButton => {
-                event_loop.exit();
-                false
+                ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::Quit)
             }
             HitObject::MinimizeButton => {
-                ctx.window.set_minimized(true);
-                false
+                ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMinimize)
             }
             HitObject::MaximizeButton => {
-                ctx.window.set_maximized(!ctx.window.is_maximized());
-                false
+                ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMaximize)
             }
             HitObject::Overflow => {
                 engine
@@ -127,9 +127,9 @@ impl PointerButtonHandler {
                 engine.render_menu();
                 true
             }
-            HitObject::MenuAction(id) => {
+            HitObject::MenuAction(action) => {
                 let mut dirty = Self::hide_menu(engine);
-                dirty |= Self::on_menu(ctx, engine, event_loop, conf_path, id);
+                dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 dirty
             }
             HitObject::MenuSplitter => false,
@@ -154,9 +154,9 @@ impl PointerButtonHandler {
         conf_path: &str,
         position: PhysicalPosition<f64>,
     ) -> bool {
-        if let HitObject::MenuAction(id) = engine.renderer.chrome.pipeline.bindings.hit_test() {
+        if let HitObject::MenuAction(action) = engine.renderer.chrome.pipeline.bindings.hit_test() {
             let mut dirty = Self::hide_menu(engine);
-            dirty |= Self::on_menu(ctx, engine, event_loop, conf_path, id);
+            dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
             return dirty;
         }
 
@@ -183,44 +183,5 @@ impl PointerButtonHandler {
             .show(&ctx.screen, x, y);
         engine.render_menu();
         true
-    }
-
-    fn on_menu(
-        ctx: &mut Context,
-        engine: &mut Engine,
-        event_loop: &dyn ActiveEventLoop,
-        conf_path: &str,
-        id: MenuID,
-    ) -> bool {
-        match id {
-            MenuID::About => false, // TODO
-            MenuID::FullScreen => {
-                ctx.window
-                    .set_fullscreen(if ctx.window.fullscreen().is_some() {
-                        None
-                    } else {
-                        Some(Fullscreen::Borderless(None))
-                    });
-                false
-            }
-            MenuID::Quit => {
-                event_loop.exit();
-                false
-            }
-            MenuID::Screenshot => false, // TODO
-            MenuID::Settings => false,   // TODO
-            MenuID::ReloadConfig => ctx
-                .reload_config(engine, conf_path)
-                .map_err(|err| {
-                    tracing::error!(
-                        error = %err, path = conf_path,
-                        "failed to reload config"
-                    );
-                })
-                .unwrap_or(false),
-            MenuID::Copy => false,          // TODO
-            MenuID::Paste => false,         // TODO
-            MenuID::ResetTerminal => false, // TODO
-        }
     }
 }
