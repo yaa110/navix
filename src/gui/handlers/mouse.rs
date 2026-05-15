@@ -45,9 +45,10 @@ impl PointerMovedHandler {
 
 impl PointerButtonHandler {
     pub fn handle(
-        ctx: &Context,
+        ctx: &mut Context,
         engine: &mut Engine,
         event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
         state: ElementState,
         button: ButtonSource,
         position: PhysicalPosition<f64>,
@@ -62,11 +63,11 @@ impl PointerButtonHandler {
         } else {
             match button {
                 ButtonSource::Mouse(MouseButton::Left) => {
-                    dirty |= Self::on_click(ctx, engine, event_loop);
+                    dirty |= Self::on_click(ctx, engine, event_loop, conf_path);
                 }
                 ButtonSource::Mouse(MouseButton::Right) => {
                     // TODO show context menu when mouse is_pressed (not when released). It should handle movement.
-                    dirty |= Self::on_right_click(ctx, engine, event_loop, position);
+                    dirty |= Self::on_right_click(ctx, engine, event_loop, conf_path, position);
                 }
                 _ => (),
             };
@@ -90,7 +91,12 @@ impl PointerButtonHandler {
         true
     }
 
-    fn on_click(ctx: &Context, engine: &mut Engine, event_loop: &dyn ActiveEventLoop) -> bool {
+    fn on_click(
+        ctx: &mut Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
+    ) -> bool {
         match engine.renderer.chrome.pipeline.bindings.hit_test() {
             HitObject::CloseButton => {
                 event_loop.exit();
@@ -122,8 +128,8 @@ impl PointerButtonHandler {
                 true
             }
             HitObject::MenuAction(id) => {
-                let dirty = Self::hide_menu(engine);
-                Self::on_menu(ctx, event_loop, id);
+                let mut dirty = Self::hide_menu(engine);
+                dirty |= Self::on_menu(ctx, engine, event_loop, conf_path, id);
                 dirty
             }
             HitObject::MenuSplitter => false,
@@ -142,14 +148,15 @@ impl PointerButtonHandler {
     }
 
     fn on_right_click(
-        ctx: &Context,
+        ctx: &mut Context,
         engine: &mut Engine,
         event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
         position: PhysicalPosition<f64>,
     ) -> bool {
         if let HitObject::MenuAction(id) = engine.renderer.chrome.pipeline.bindings.hit_test() {
-            let dirty = Self::hide_menu(engine);
-            Self::on_menu(ctx, event_loop, id);
+            let mut dirty = Self::hide_menu(engine);
+            dirty |= Self::on_menu(ctx, engine, event_loop, conf_path, id);
             return dirty;
         }
 
@@ -178,23 +185,42 @@ impl PointerButtonHandler {
         true
     }
 
-    fn on_menu(ctx: &Context, event_loop: &dyn ActiveEventLoop, id: MenuID) {
+    fn on_menu(
+        ctx: &mut Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
+        id: MenuID,
+    ) -> bool {
         match id {
-            MenuID::About => (), // TODO
-            MenuID::FullScreen => ctx
-                .window
-                .set_fullscreen(if ctx.window.fullscreen().is_some() {
-                    None
-                } else {
-                    Some(Fullscreen::Borderless(None))
-                }),
-            MenuID::Quit => event_loop.exit(),
-            MenuID::Screenshot => (),    // TODO
-            MenuID::Settings => (),      // TODO
-            MenuID::ReloadConfig => (),  // TODO
-            MenuID::Copy => (),          // TODO
-            MenuID::Paste => (),         // TODO
-            MenuID::ResetTerminal => (), // TODO
+            MenuID::About => false, // TODO
+            MenuID::FullScreen => {
+                ctx.window
+                    .set_fullscreen(if ctx.window.fullscreen().is_some() {
+                        None
+                    } else {
+                        Some(Fullscreen::Borderless(None))
+                    });
+                false
+            }
+            MenuID::Quit => {
+                event_loop.exit();
+                false
+            }
+            MenuID::Screenshot => false, // TODO
+            MenuID::Settings => false,   // TODO
+            MenuID::ReloadConfig => ctx
+                .reload_config(engine, conf_path)
+                .map_err(|err| {
+                    tracing::error!(
+                        error = %err, path = conf_path,
+                        "failed to reload config"
+                    );
+                })
+                .unwrap_or(false),
+            MenuID::Copy => false,          // TODO
+            MenuID::Paste => false,         // TODO
+            MenuID::ResetTerminal => false, // TODO
         }
     }
 }

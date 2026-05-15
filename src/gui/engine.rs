@@ -118,12 +118,15 @@ impl Engine {
         self.renderer.chrome.scale_factor()
     }
 
-    // TODO it should be called when conf.theme changes.
     pub fn update_theme(&mut self, is_dark: bool, theme: &Theme) {
         self.renderer.chrome.update_theme(&self.queue, theme);
         self.renderer
+            .chrome
+            .update_appearance(&self.queue, is_dark, theme);
+        self.renderer
             .tab
             .update_appearance(&self.queue, is_dark, theme);
+        self.render_menu();
         self.render_tabs();
     }
 

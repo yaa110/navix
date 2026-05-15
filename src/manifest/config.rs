@@ -1,11 +1,10 @@
 use crate::manifest::{Keymap, Kind, Spec, Theme};
 use serde::Deserialize;
-use std::path::Path;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
-    theme: ColorTheme,
+    pub theme: ColorTheme,
     pub keymap: Keymap,
     pub appearance: Appearance,
     pub scale_factor: f64,
@@ -22,7 +21,7 @@ pub enum Appearance {
     System,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct ColorTheme {
     // one of: builtin theme name or a file path.
     pub dark: Theme,
@@ -95,14 +94,5 @@ impl Config {
         } else {
             &self.theme.light
         }
-    }
-
-    pub fn reload<P>(&mut self, path: P) -> anyhow::Result<()>
-    where
-        P: AsRef<Path>,
-    {
-        let conf = Self::new(path)?;
-        *self = conf;
-        Ok(())
     }
 }

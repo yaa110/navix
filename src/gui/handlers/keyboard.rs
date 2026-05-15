@@ -5,7 +5,7 @@ use winit::{
 };
 
 use crate::{
-    gui::Context,
+    gui::{Context, Engine},
     manifest::{Action, KeyBinding},
 };
 
@@ -14,7 +14,7 @@ pub struct KeyboardInputHandler;
 pub struct ModifiersChangedHandler;
 
 impl KeyboardInputHandler {
-    pub fn handle(ctx: &mut Context, event: KeyEvent) {
+    pub fn handle(ctx: &mut Context, engine: &mut Engine, conf_path: &str, event: KeyEvent) {
         // TODO consider raw terminal modes
         // TODO consider event.state and repeat
 
@@ -28,7 +28,7 @@ impl KeyboardInputHandler {
                 if event.repeat || !matches!(event.state, ElementState::Pressed) {
                     return;
                 }
-                if Self::on_action(ctx, action) {
+                if Self::on_action(ctx, engine, conf_path, action) {
                     ctx.window.request_redraw();
                 }
                 return;
@@ -38,10 +38,18 @@ impl KeyboardInputHandler {
         // TODO pass the key to the terminal
     }
 
-    fn on_action(ctx: &mut Context, action: Action) -> bool {
+    fn on_action(ctx: &mut Context, engine: &mut Engine, conf_path: &str, action: Action) -> bool {
         match action {
-            Action::Clear => false,                    // TODO
-            Action::ConfigReload => false,             // TODO
+            Action::Clear => false, // TODO
+            Action::ConfigReload => ctx
+                .reload_config(engine, conf_path)
+                .map_err(|err| {
+                    tracing::error!(
+                        error = %err, path = conf_path,
+                        "failed to reload config"
+                    );
+                })
+                .unwrap_or(false),
             Action::Copy => false,                     // TODO
             Action::FontSizeDecrease => false,         // TODO
             Action::FontSizeIncrease => false,         // TODO

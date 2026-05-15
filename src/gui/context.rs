@@ -1,4 +1,7 @@
-use crate::manifest::{Appearance, Config, Decorations};
+use crate::{
+    gui::Engine,
+    manifest::{Appearance, Config, Decorations, Spec},
+};
 use std::sync::Arc;
 use winit::{
     event_loop::ActiveEventLoop,
@@ -52,6 +55,25 @@ impl Context {
             screen,
             window,
         })
+    }
+
+    pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> anyhow::Result<bool> {
+        let conf = Config::new(conf_path)?;
+        let is_dark = match conf.appearance {
+            Appearance::System => matches!(self.window.theme(), Some(Theme::Dark)),
+            Appearance::Light => false,
+            Appearance::Dark => true,
+        };
+
+        // TODO consider other configs for setting dirty
+        let dirty = self.config.theme != conf.theme || self.is_dark != is_dark;
+        self.is_dark = is_dark;
+        self.config = conf;
+
+        if dirty {
+            engine.update_theme(self.is_dark, self.config.theme(self.is_dark));
+        }
+        Ok(dirty)
     }
 }
 

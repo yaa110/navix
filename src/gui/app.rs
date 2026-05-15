@@ -75,13 +75,23 @@ impl ApplicationHandler for App {
             } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
-                PointerButtonHandler::handle(ctx, engine, event_loop, state, button, position);
+                PointerButtonHandler::handle(
+                    ctx,
+                    engine,
+                    event_loop,
+                    self.conf_path.as_str(),
+                    state,
+                    button,
+                    position,
+                );
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 ModifiersChangedHandler::handle(self.as_mut(), modifiers)
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                KeyboardInputHandler::handle(self.as_mut(), event)
+                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                KeyboardInputHandler::handle(ctx, engine, self.conf_path.as_str(), event)
             }
             WindowEvent::CloseRequested => CloseRequestedHandler::handle(event_loop),
             WindowEvent::RedrawRequested => {
