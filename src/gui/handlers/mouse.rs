@@ -134,6 +134,14 @@ impl PointerButtonHandler {
             }
             HitObject::MenuSplitter => false,
             HitObject::MenuOutside => Self::hide_menu(engine),
+            HitObject::Tab(id) => engine.tab_select(id),
+            HitObject::TabCloseButton(id) => {
+                engine.tab_close(id);
+                if engine.tabs_is_empty() {
+                    event_loop.exit();
+                }
+                true
+            }
             _ => false,
         }
     }

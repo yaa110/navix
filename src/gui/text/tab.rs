@@ -56,12 +56,24 @@ impl TabTitleVertex {
         let x = tab_bar.bounds.x * scale_factor;
         let y = tab_bar.bounds.y * scale_factor;
         let baseline_offset = ((TAB_HEIGHT + TAB_TITLE_CAP_HEIGHT) * 0.5) * scale_factor;
+        let w = tab_bar.tab_width * scale_factor;
 
-        for (tab, layout) in tab_bar.tabs.iter().zip(tab_bar.layout.iter()) {
-            let buf = self
-                .cache
-                .entry(tab.title.clone())
-                .or_insert_with(|| Self::build_cache(font_system, tab, scale_factor, &font));
+        for (index, tab) in tab_bar.tabs.iter().enumerate() {
+            let buf = if let Some(buf) = self.cache.get(&tab.title) {
+                buf
+            } else {
+                self.cache
+                    .entry(tab.title.clone())
+                    .or_insert_with(|| Self::build_cache(font_system, tab, scale_factor, &font))
+            };
+
+            let color = if tab_bar.is_selected(tab.id) {
+                uniform.title_selected_rgba
+            } else if tab_bar.is_hovered(tab.id) {
+                uniform.title_hover_rgba
+            } else {
+                uniform.title_normal_rgba
+            };
 
             vertices.extend(TextVertex::new(
                 buf,
@@ -69,14 +81,10 @@ impl TabTitleVertex {
                 queue,
                 font_system,
                 (
-                    x + layout.x * scale_factor + TAB_PADDING_LEFT * scale_factor,
+                    x + index as f32 * w + TAB_PADDING_LEFT * scale_factor,
                     y + baseline_offset,
                 ),
-                if tab_bar.is_selected(tab.id) {
-                    uniform.title_selected_rgba
-                } else {
-                    uniform.title_normal_rgba
-                },
+                color,
             ));
         }
 

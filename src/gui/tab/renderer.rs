@@ -52,11 +52,24 @@ impl TabRenderer {
         let x = tab_bar.bounds.x * scale_factor;
         let y = tab_bar.bounds.y * scale_factor;
         let h = TAB_HEIGHT * scale_factor;
-        vertices.extend(tab_bar.layout.iter().map(|layout| TabVertex {
-            origin: [x + layout.x * scale_factor, y],
-            size: [layout.width * scale_factor, h],
-            state: [tab_bar.is_selected(layout.id).into(), 0.0, 0.0, 0.0],
-        }));
+        let w = tab_bar.tab_width * scale_factor;
+
+        vertices.extend(
+            tab_bar
+                .tabs
+                .iter()
+                .enumerate()
+                .map(|(index, tab)| TabVertex {
+                    origin: [x + index as f32 * w, y],
+                    size: [w, h],
+                    state: [
+                        tab_bar.is_selected(tab.id).into(),
+                        tab_bar.is_hovered(tab.id).into(),
+                        tab_bar.is_close_hovered(tab.id).into(),
+                        tab_bar.is_right_splitter_visible(index).into(),
+                    ],
+                }),
+        );
 
         if !vertices.is_empty() {
             queue.write_buffer(

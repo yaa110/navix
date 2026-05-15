@@ -46,12 +46,12 @@ pub enum Decorations {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Tab {
-    pub new_position: TabNewPosition,
+    pub new_position: TabPosition,
 }
 
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum TabNewPosition {
+pub enum TabPosition {
     Last,
     #[default]
     Next,
@@ -75,7 +75,7 @@ impl Default for Config {
                 maximized: true,
             },
             tab: Tab {
-                new_position: TabNewPosition::default(),
+                new_position: TabPosition::default(),
             },
         }
     }

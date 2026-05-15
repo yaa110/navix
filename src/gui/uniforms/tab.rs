@@ -1,6 +1,9 @@
 use crate::{
     color::Color,
-    gui::uniforms::{TOOLBAR_BORDER_THICKNESS, ToolbarUniform},
+    gui::{
+        uniforms::{TOOLBAR_BORDER_THICKNESS, ToolbarUniform},
+        widgets::{TAB_CLOSE_BG_SIZE, TAB_CLOSE_ICON_SIZE, TAB_CLOSE_PADDING_RIGHT},
+    },
     manifest::Theme,
 };
 use bytemuck::{Pod, Zeroable};
@@ -19,12 +22,16 @@ pub struct TabUniform {
     pub close_icon_rgba: [f32; 4],
     pub close_hover_rgba: [f32; 4],
     pub border_radius: f32,
-    pub close_size: f32,
-    pub close_icon_extent: f32,
-    pub close_hover_radius: f32,
+    pub close_icon_size: f32,
+    pub close_bg_size: f32,
+    pub close_bg_radius: f32,
     pub close_padding_right: f32,
     pub scroll_step: f32,
     pub border_thickness: f32,
+    pub splitter_height: f32,
+    pub splitter_thickness: f32,
+    pub hover_inset: f32,
+    pub hover_radius: f32,
     pub _padding: f32,
 }
 
@@ -41,12 +48,16 @@ impl TabUniform {
             close_icon_rgba: Self::close_icon_color(is_dark),
             close_hover_rgba: Self::close_hover_color(is_dark),
             border_radius: 12.0,
-            close_size: 16.0,
-            close_icon_extent: 4.0,
-            close_hover_radius: 4.0,
-            close_padding_right: 8.0,
+            close_icon_size: TAB_CLOSE_ICON_SIZE,
+            close_bg_size: TAB_CLOSE_BG_SIZE,
+            close_bg_radius: 6.0,
+            close_padding_right: TAB_CLOSE_PADDING_RIGHT,
             scroll_step: 40.0,
             border_thickness: TOOLBAR_BORDER_THICKNESS,
+            splitter_height: 16.0,
+            splitter_thickness: 1.0,
+            hover_inset: 4.0,
+            hover_radius: 6.0,
             _padding: 0.0,
         }
     }
@@ -65,9 +76,9 @@ impl TabUniform {
 
     fn normal_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(34, 34, 34, 1.0)
+            Color::new(0, 0, 0, 0.0)
         } else {
-            Color::new(228, 228, 228, 1.0)
+            Color::new(255, 255, 255, 0.0)
         }
         .into()
     }
@@ -101,9 +112,9 @@ impl TabUniform {
 
     fn close_icon_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(220, 220, 220, 1.0)
+            Color::new(180, 180, 180, 1.0)
         } else {
-            Color::new(40, 40, 40, 1.0)
+            Color::new(90, 90, 90, 1.0)
         }
         .into()
     }

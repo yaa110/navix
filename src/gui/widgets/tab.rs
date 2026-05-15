@@ -1,6 +1,10 @@
-use crate::gui::{
-    uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
-    widgets::Pane,
+use crate::{
+    gui::{
+        chrome::HitObject,
+        uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
+        widgets::Pane,
+    },
+    manifest::TabPosition,
 };
 
 pub const TAB_FONT_SIZE: f32 = 12.0;
@@ -14,6 +18,9 @@ pub const TAB_PADDING_RIGHT: f32 = 8.0;
 pub const TABS_LEFT_INSET_HIDE_BUTTONS: f32 = BUTTON_MARGIN;
 pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
     BUTTON_MARGIN + 2.0 * BUTTON_RADIUS + 2.0 * BUTTON_SPACING + TABS_LEFT_INSET_HIDE_BUTTONS;
+pub const TAB_CLOSE_ICON_SIZE: f32 = 6.0;
+pub const TAB_CLOSE_BG_SIZE: f32 = 20.0;
+pub const TAB_CLOSE_PADDING_RIGHT: f32 = 12.0;
 
 pub type TabId = u64;
 
@@ -21,9 +28,17 @@ pub type TabId = u64;
 pub struct TabBar {
     pub bounds: TabBarBounds,
     pub tabs: Vec<Tab>,
-    pub layout: Vec<TabLayout>,
-    pub selected: TabId,
+    pub tab_width: f32,
+    pub state: TabState,
     pub dirty: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TabState {
+    pub selected: TabId,
+    pub previous_selected: Option<TabId>,
+    pub hover_id: Option<TabId>,
+    pub close_hover_id: Option<TabId>,
     next_id: TabId,
 }
 
@@ -32,13 +47,6 @@ pub struct Tab {
     pub id: TabId,
     pub title: String,
     pub panes: Vec<Pane>, // TODO use a correct data structure for managing panes
-}
-
-#[derive(Debug, Clone)]
-pub struct TabLayout {
-    pub id: TabId,
-    pub x: f32,
-    pub width: f32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -54,10 +62,15 @@ impl TabBar {
         Self {
             bounds: TabBarBounds::default(),
             tabs: Vec::new(),
-            layout: Vec::new(),
-            selected: 0,
+            tab_width: 0.0,
+            state: TabState {
+                selected: 0,
+                previous_selected: None,
+                hover_id: None,
+                close_hover_id: None,
+                next_id: 1,
+            },
             dirty: true,
-            next_id: 1,
         }
     }
 
@@ -66,47 +79,225 @@ impl TabBar {
     }
 
     pub fn is_selected(&self, id: TabId) -> bool {
-        self.selected == id
+        self.state.selected == id
     }
 
-    pub fn create<S>(&mut self, title: S) -> TabId
+    pub fn is_hovered(&self, id: TabId) -> bool {
+        self.state.hover_id == Some(id)
+    }
+
+    pub fn is_close_hovered(&self, id: TabId) -> bool {
+        self.state.close_hover_id == Some(id)
+    }
+
+    pub fn is_close_visible(&self, id: TabId) -> bool {
+        self.is_selected(id) || self.is_hovered(id)
+    }
+
+    pub fn position(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    pub fn create<S>(&mut self, title: S, position: TabPosition) -> TabId
     where
         S: Into<String>,
     {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.selected = id;
+        let id = self.state.next_id;
+        self.state.next_id += 1;
+
+        let index = match position {
+            TabPosition::First => 0,
+            TabPosition::Last => self.tabs.len(),
+            TabPosition::Next => {
+                let selected_index = self
+                    .position(self.state.selected)
+                    .unwrap_or(self.tabs.len());
+                selected_index + 1
+            }
+            TabPosition::Previous => {
+                let selected_index = self
+                    .position(self.state.selected)
+                    .unwrap_or(self.tabs.len());
+                selected_index
+            }
+        };
+
+        if !self.is_empty() {
+            self.state.previous_selected = Some(self.state.selected);
+        }
+        self.state.selected = id;
+
+        self.tabs.insert(
+            index,
+            Tab {
+                id,
+                title: title.into(),
+                panes: Vec::new(), // TODO first pane must be added by default.
+            },
+        );
+
         self.dirty = true;
-
-        self.tabs.push(Tab {
-            id,
-            title: title.into(),
-            panes: Vec::new(), // TODO first pane must be added by default.
-        });
-
         id
+    }
+
+    // Returns true if all tabs are closed.
+    pub fn close(&mut self, id: TabId) {
+        let Some(index) = self.position(id) else {
+            return;
+        };
+        self.tabs.remove(index);
+
+        if self.state.previous_selected == Some(id) {
+            self.state.previous_selected = None;
+        }
+        if self.state.hover_id == Some(id) {
+            self.state.hover_id = None;
+        }
+        if self.state.close_hover_id == Some(id) {
+            self.state.close_hover_id = None;
+        }
+
+        if self.is_selected(id) && !self.is_empty() {
+            self.state.selected = self
+                .state
+                .previous_selected
+                .filter(|pid| self.position(*pid).is_some())
+                .or_else(|| self.tabs.get(index).map(|t| t.id))
+                .or_else(|| self.tabs.get(index.saturating_sub(1)).map(|t| t.id))
+                .unwrap_or(self.tabs[0].id);
+            self.state.previous_selected = None;
+        }
+
+        self.dirty = true;
+    }
+
+    pub fn close_selected(&mut self) {
+        self.close(self.state.selected);
+    }
+
+    pub fn close_others(&mut self) {
+        self.dirty = self.tabs.len() > 1;
+        self.tabs.retain(|t| t.id == self.state.selected);
+        if self.dirty {
+            self.state.previous_selected = None;
+            self.state.hover_id = None;
+            self.state.close_hover_id = None;
+        }
+    }
+
+    // Returns true if selection changed.
+    pub fn select(&mut self, id: TabId) -> bool {
+        if self.is_selected(id) || self.position(id).is_none() {
+            return false;
+        }
+        self.state.previous_selected = Some(self.state.selected);
+        self.state.selected = id;
+        self.dirty = true;
+        true
+    }
+
+    pub fn select_index(&mut self, index: usize) -> bool {
+        self.tabs
+            .get(index)
+            .map(|t| t.id)
+            .map(|id| self.select(id))
+            .unwrap_or(false)
+    }
+
+    pub fn select_position(&mut self, position: TabPosition) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let n = self.tabs.len();
+        let cur = self.position(self.state.selected).unwrap_or(0);
+        match position {
+            TabPosition::First => self.select_index(0),
+            TabPosition::Last => self.select_index(n - 1),
+            TabPosition::Next => self.select_index((cur + 1) % n),
+            TabPosition::Previous => self.select_index((cur + n - 1) % n),
+        }
+    }
+
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<HitObject> {
+        if !self.in_bar(x, y) || self.tab_width <= 0.0 || self.is_empty() {
+            return None;
+        }
+
+        let local_x = x - self.bounds.x;
+        let index = (local_x / self.tab_width) as usize;
+        if index >= self.tabs.len() {
+            return None;
+        }
+
+        let id = self.tabs[index].id;
+        let cx = self.bounds.x + (index as f32 + 1.0) * self.tab_width
+            - TAB_CLOSE_PADDING_RIGHT
+            - TAB_CLOSE_BG_SIZE * 0.5;
+        let cy = self.bounds.y + self.bounds.height * 0.5;
+        let half = TAB_CLOSE_BG_SIZE * 0.5;
+
+        if x >= cx - half && x <= cx + half && y >= cy - half && y <= cy + half {
+            Some(HitObject::TabCloseButton(id))
+        } else {
+            Some(HitObject::Tab(id))
+        }
+    }
+
+    // Returns true when hover state changed.
+    pub fn update_hover(&mut self, x: f32, y: f32) -> bool {
+        let prev_hover = self.state.hover_id;
+        let prev_close = self.state.close_hover_id;
+
+        match self.hit_test(x, y) {
+            Some(HitObject::TabCloseButton(id)) => {
+                self.state.hover_id = Some(id);
+                self.state.close_hover_id = Some(id);
+            }
+            Some(HitObject::Tab(id)) => {
+                self.state.hover_id = Some(id);
+                self.state.close_hover_id = None;
+            }
+            _ => {
+                self.state.hover_id = None;
+                self.state.close_hover_id = None;
+            }
+        };
+
+        let changed = self.state.hover_id != prev_hover || self.state.close_hover_id != prev_close;
+        self.dirty |= changed;
+        changed
+    }
+
+    pub fn is_right_splitter_visible(&self, idx: usize) -> bool {
+        if idx + 1 >= self.tabs.len() {
+            return false;
+        }
+        let this_id = self.tabs[idx].id;
+        let next_id = self.tabs[idx + 1].id;
+        !self.is_selected(this_id)
+            && !self.is_selected(next_id)
+            && !self.is_hovered(this_id)
+            && !self.is_hovered(next_id)
     }
 
     pub fn relayout(&mut self, bounds: TabBarBounds) {
         self.bounds = bounds;
-        self.layout.clear();
         self.dirty = true;
 
         if self.is_empty() {
+            self.tab_width = 0.0;
             return;
         }
 
-        let tab_width = (self.bounds.width / self.tabs.len() as f32)
+        self.tab_width = (self.bounds.width / self.tabs.len() as f32)
             .clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
             .floor();
-        self.layout.extend(self.tabs.iter().scan(0.0, |offset, t| {
-            let x = *offset;
-            *offset += tab_width;
-            Some(TabLayout {
-                id: t.id,
-                width: tab_width,
-                x,
-            })
-        }));
+    }
+
+    fn in_bar(&self, x: f32, y: f32) -> bool {
+        x >= self.bounds.x
+            && x <= self.bounds.x + self.bounds.width
+            && y >= self.bounds.y
+            && y <= self.bounds.y + self.bounds.height
     }
 }

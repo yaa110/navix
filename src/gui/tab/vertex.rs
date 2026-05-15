@@ -6,7 +6,8 @@ use wgpu::{VertexAttribute, VertexBufferLayout, VertexFormat, VertexStepMode};
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct TabVertex {
-    pub state: [f32; 4], // x: is_selected, y: is_hovered, z: close_hovered, w: close_visible
+    // x: is_selected, y: is_hovered, z: close_hovered, w: splitter_right_visible
+    pub state: [f32; 4],
     pub origin: [f32; 2],
     pub size: [f32; 2],
 }

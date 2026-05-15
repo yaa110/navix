@@ -1,6 +1,9 @@
 use crate::{
-    gui::{Context, Screen, chrome::ChromeRenderer, tab::TabRenderer, text::TextRenderer},
-    manifest::Theme,
+    gui::{
+        Context, Screen, chrome::ChromeRenderer, tab::TabRenderer, text::TextRenderer,
+        widgets::TabId,
+    },
+    manifest::{TabPosition, Theme},
 };
 use wgpu::{
     BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
@@ -165,9 +168,25 @@ impl Engine {
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
-        self.renderer
+        let mut dirty = self
+            .renderer
             .chrome
-            .update_mouse_position(&self.queue, x, y)
+            .update_mouse_position(&self.queue, x, y);
+
+        let scale_factor = self.scale_factor();
+        if self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .update_hover(x / scale_factor, y / scale_factor)
+        {
+            self.render_tabs();
+            dirty = true;
+        }
+
+        dirty
     }
 
     pub fn update_mouse_pressed(&mut self, is_pressed: bool) {
@@ -199,10 +218,102 @@ impl Engine {
         self.render_tabs();
     }
 
-    pub fn new_tab(&mut self, title: &str) {
-        self.renderer.chrome.pipeline.bindings.tab_bar.create(title);
+    pub fn tab_create(&mut self, title: &str, position: TabPosition) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .create(title, position);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.refresh_tab_hover();
         self.render_tabs();
+    }
+
+    pub fn tab_close(&mut self, id: TabId) {
+        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if bar.position(id).is_none() {
+            return;
+        }
+        bar.close(id);
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.refresh_tab_hover();
+        self.render_tabs();
+    }
+
+    pub fn tab_close_selected(&mut self) {
+        let id = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .selected;
+        self.tab_close(id);
+    }
+
+    pub fn tab_close_others(&mut self) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_others();
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.refresh_tab_hover();
+        self.render_tabs();
+    }
+
+    pub fn tab_select(&mut self, id: TabId) -> bool {
+        if self.renderer.chrome.pipeline.bindings.tab_bar.select(id) {
+            self.render_tabs();
+            return true;
+        }
+        false
+    }
+
+    pub fn tab_select_index(&mut self, index: usize) -> bool {
+        if self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .select_index(index)
+        {
+            self.render_tabs();
+            return true;
+        }
+        false
+    }
+
+    pub fn tab_select_position(&mut self, position: TabPosition) -> bool {
+        if self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .select_position(position)
+        {
+            self.render_tabs();
+            return true;
+        }
+        false
+    }
+
+    fn refresh_tab_hover(&mut self) {
+        let mouse_position = self.renderer.chrome.pipeline.bindings.state.mouse_position;
+        let scale_factor = self.scale_factor();
+        self.renderer.chrome.pipeline.bindings.tab_bar.update_hover(
+            mouse_position[0] / scale_factor,
+            mouse_position[1] / scale_factor,
+        );
+    }
+
+    pub fn tabs_is_empty(&self) -> bool {
+        self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
     }
 
     pub fn tabs_bounds_scissor(&self) -> Option<(u32, u32, u32, u32)> {

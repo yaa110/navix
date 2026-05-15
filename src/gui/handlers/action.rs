@@ -1,6 +1,6 @@
 use crate::{
     gui::{Context, Engine},
-    manifest::Action,
+    manifest::{Action, TabPosition},
 };
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 
@@ -80,22 +80,34 @@ impl ActionHandler {
             Action::SelectRight => false,     // TODO
             Action::SelectUp => false,        // TODO
             Action::SettingsOpen => false,    // TODO
-            Action::TabClose => false,        // TODO
-            Action::TabCloseOthers => false,  // TODO
-            Action::TabGoto1 => false,        // TODO
-            Action::TabGoto2 => false,        // TODO
-            Action::TabGoto3 => false,        // TODO
-            Action::TabGoto4 => false,        // TODO
-            Action::TabGoto5 => false,        // TODO
-            Action::TabGoto6 => false,        // TODO
-            Action::TabGoto7 => false,        // TODO
-            Action::TabGoto8 => false,        // TODO
-            Action::TabGoto9 => false,        // TODO
-            Action::TabGotoFirst => false,    // TODO
-            Action::TabGotoLast => false,     // TODO
-            Action::TabGotoNext => false,     // TODO
-            Action::TabGotoPrevious => false, // TODO
-            Action::TabNew => false,          // TODO
+            Action::TabClose => {
+                engine.tab_close_selected();
+                if engine.tabs_is_empty() {
+                    event_loop.exit();
+                }
+                true
+            }
+            Action::TabCloseOthers => {
+                engine.tab_close_others();
+                true
+            }
+            Action::TabGoto1 => engine.tab_select_index(0),
+            Action::TabGoto2 => engine.tab_select_index(1),
+            Action::TabGoto3 => engine.tab_select_index(2),
+            Action::TabGoto4 => engine.tab_select_index(3),
+            Action::TabGoto5 => engine.tab_select_index(4),
+            Action::TabGoto6 => engine.tab_select_index(5),
+            Action::TabGoto7 => engine.tab_select_index(6),
+            Action::TabGoto8 => engine.tab_select_index(7),
+            Action::TabGoto9 => engine.tab_select_index(8),
+            Action::TabGotoFirst => engine.tab_select_position(TabPosition::First),
+            Action::TabGotoLast => engine.tab_select_position(TabPosition::Last),
+            Action::TabGotoNext => engine.tab_select_position(TabPosition::Next),
+            Action::TabGotoPrevious => engine.tab_select_position(TabPosition::Previous),
+            Action::TabNew => {
+                engine.tab_create(env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
+                true
+            }
             Action::WindowFullscreen => {
                 ctx.window
                     .set_fullscreen(if ctx.window.fullscreen().is_some() {

@@ -4,7 +4,7 @@ use crate::{
         uniforms::{ButtonUniform, OverflowUniform, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform},
         widgets::{
             Menu, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS, TabBar,
-            TabBarBounds,
+            TabBarBounds, TabId,
         },
     },
     manifest::{Action, Decorations, Theme},
@@ -30,6 +30,8 @@ pub enum HitObject {
     MenuAction(Action),
     MenuSplitter,
     MenuOutside,
+    Tab(TabId),
+    TabCloseButton(TabId),
 }
 
 impl ChromeBindings {
@@ -151,6 +153,13 @@ impl ChromeBindings {
                 self.state.mouse_position[1],
             ) {
                 return HitObject::Overflow;
+            }
+
+            if let Some(object) = self.tab_bar.hit_test(
+                self.state.mouse_position[0] / self.state.scale_factor,
+                self.state.mouse_position[1] / self.state.scale_factor,
+            ) {
+                return object;
             }
 
             if self
