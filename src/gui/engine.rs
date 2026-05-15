@@ -164,6 +164,7 @@ impl Engine {
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
         self.renderer.tab.update_screen(&self.queue, screen);
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
     }
 
@@ -215,6 +216,7 @@ impl Engine {
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
         self.renderer.tab.update_screen(&self.queue, screen);
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
     }
 
