@@ -23,6 +23,11 @@ impl KeyboardInputHandler {
         // TODO consider raw terminal modes
         // TODO consider event.state and repeat
 
+        let is_pressed = matches!(event.state, ElementState::Pressed);
+        if is_pressed && engine.tab_drag_end() {
+            ctx.window.request_redraw();
+        }
+
         if let PhysicalKey::Code(key) = event.physical_key {
             let binding = KeyBinding {
                 key,
@@ -30,7 +35,7 @@ impl KeyboardInputHandler {
             };
 
             if let Some(action) = ctx.config.keymap.action(binding) {
-                if event.repeat || !matches!(event.state, ElementState::Pressed) {
+                if event.repeat || !is_pressed {
                     return;
                 }
                 let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);

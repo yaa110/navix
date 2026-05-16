@@ -1,7 +1,10 @@
 use crate::{
     gui::{
-        Context, Screen, chrome::ChromeRenderer, tab::TabRenderer, text::TextRenderer,
-        widgets::TabId,
+        Context, Screen,
+        chrome::ChromeRenderer,
+        tab::TabRenderer,
+        text::TextRenderer,
+        widgets::{TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
     },
     manifest::{TabPosition, Theme},
 };
@@ -174,7 +177,7 @@ impl Engine {
             .chrome
             .update_mouse_position(&self.queue, x, y);
 
-        if self.is_scrollbar_dragging() {
+        if self.is_scrollbar_dragging() || self.is_tab_dragging() {
             return dirty;
         }
 
@@ -353,6 +356,79 @@ impl Engine {
         Some((x, y, w, h))
     }
 
+    pub fn is_tab_dragging(&self) -> bool {
+        self.renderer.chrome.pipeline.bindings.tab_bar.is_dragging()
+    }
+
+    pub fn tab_drag_begin(&mut self, id: TabId, logical_mouse_x: f32) -> bool {
+        let selected = self.tab_select(id);
+        let started = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .begin_drag(id, logical_mouse_x);
+        if started {
+            self.render_tabs();
+        }
+        selected || started
+    }
+
+    pub fn tab_drag_to(&mut self, logical_mouse_x: f32) -> bool {
+        if !self.is_tab_dragging() {
+            return false;
+        }
+
+        let scroll_dirty = {
+            let bindings = &mut self.renderer.chrome.pipeline.bindings;
+            if bindings.tab_bar.has_overflow() {
+                let bounds = &bindings.tab_bar.bounds;
+                let left_edge = bounds.x + TAB_DRAG_EDGE_AUTOSCROLL;
+                let right_edge = bounds.x + bounds.width - TAB_DRAG_EDGE_AUTOSCROLL;
+
+                let into_left = (left_edge - logical_mouse_x).max(0.0);
+                let into_right = (logical_mouse_x - right_edge).max(0.0);
+                let dx = (into_right - into_left)
+                    .clamp(-TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_AUTOSCROLL_MAX);
+
+                dx.abs() > f32::EPSILON && bindings.tab_bar.scroll_by(dx)
+            } else {
+                false
+            }
+        };
+        if scroll_dirty {
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .update_tabs_scrollbar();
+            self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        }
+
+        let update = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .drag_to(logical_mouse_x);
+        if !update.cursor_moved && !update.swapped && !scroll_dirty {
+            return false;
+        }
+        self.render_tabs();
+        true
+    }
+
+    pub fn tab_drag_end(&mut self) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if !bindings.tab_bar.end_drag() {
+            return false;
+        }
+        self.render_tabs();
+        true
+    }
+
     pub fn tab_bar_in_zone(&self, x_logical: f32, y_logical: f32) -> bool {
         let bounds = &self.renderer.chrome.pipeline.bindings.tab_bar.bounds;
         x_logical >= bounds.x
@@ -393,9 +469,9 @@ impl Engine {
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
-    pub fn tabs_scrollbar_drag_to(&mut self, mouse_x_logical: f32) -> bool {
+    pub fn tabs_scrollbar_drag_to(&mut self, logical_mouse_x: f32) -> bool {
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        let Some(t) = bindings.tabs_scrollbar.drag_to(mouse_x_logical) else {
+        let Some(t) = bindings.tabs_scrollbar.drag_to(logical_mouse_x) else {
             return false;
         };
         if !bindings
@@ -420,16 +496,16 @@ impl Engine {
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
-    pub fn tabs_scrollbar_jump(&mut self, mouse_x_logical: f32) -> bool {
+    pub fn tabs_scrollbar_jump(&mut self, logical_mouse_x: f32) -> bool {
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        let Some(t) = bindings.tabs_scrollbar.jump_to(mouse_x_logical) else {
+        let Some(t) = bindings.tabs_scrollbar.jump_to(logical_mouse_x) else {
             return false;
         };
         let scrolled = bindings
             .tab_bar
             .set_scroll_offset(t * bindings.tab_bar.max_scroll());
         bindings.update_tabs_scrollbar();
-        bindings.tabs_scrollbar.begin_drag(mouse_x_logical);
+        bindings.tabs_scrollbar.begin_drag(logical_mouse_x);
         bindings.update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         if scrolled {

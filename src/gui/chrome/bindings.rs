@@ -97,7 +97,7 @@ impl ChromeBindings {
     }
 
     pub fn update_tabs_scrollbar(&mut self) -> bool {
-        let mouse_y_logical = if self.mouse_seen {
+        let logical_mouse_y = if self.mouse_seen {
             self.state.mouse_position[1] / self.state.scale_factor
         } else {
             f32::MAX
@@ -109,7 +109,7 @@ impl ChromeBindings {
             self.tab_bar.state.scroll_offset,
             self.tab_bar.has_overflow(),
             self.state.show_toolbar > 0.5,
-            mouse_y_logical,
+            logical_mouse_y,
         )
     }
 

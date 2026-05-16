@@ -25,6 +25,15 @@ impl PointerMovedHandler {
         let x = position.x as f32;
         let y = position.y as f32;
         let scale_factor = ctx.screen.scale_factor;
+
+        if engine.is_tab_dragging() {
+            if engine.tab_drag_to(x / scale_factor) {
+                ctx.window.request_redraw();
+            }
+            engine.update_mouse_position(x, y);
+            return;
+        }
+
         let mut dirty = false;
 
         if engine.is_scrollbar_dragging() {
@@ -103,6 +112,9 @@ impl PointerButtonHandler {
                 engine.tabs_scrollbar_jump(position.x as f32 / ctx.screen.scale_factor);
                 true
             }
+            HitObject::Tab(id) => {
+                engine.tab_drag_begin(id, position.x as f32 / ctx.screen.scale_factor)
+            }
             HitObject::CloseButton | HitObject::MaximizeButton | HitObject::MinimizeButton => true,
             _ => false,
         }
@@ -114,6 +126,10 @@ impl PointerButtonHandler {
         event_loop: &dyn ActiveEventLoop,
         conf_path: &str,
     ) -> bool {
+        if engine.is_tab_dragging() {
+            return engine.tab_drag_end();
+        }
+
         if engine.is_scrollbar_dragging() {
             engine.tabs_scrollbar_drag_end();
             return true;
@@ -153,7 +169,6 @@ impl PointerButtonHandler {
             }
             HitObject::MenuSplitter => false,
             HitObject::MenuOutside => Self::hide_menu(engine),
-            HitObject::Tab(id) => engine.tab_select(id),
             HitObject::TabCloseButton(id) => {
                 engine.tab_close(id);
                 if engine.tabs_is_empty() {

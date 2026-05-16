@@ -37,20 +37,30 @@ impl RedrawRequestedHandler {
             // Pass 1: Chrome
             pass.draw_chrome(&engine.renderer.chrome.pipeline);
 
-            // Pass 2: Tabs
+            // Pass 2: Tab bar
             if let Some((x, y, w, h)) = tabs_bounds {
                 pass.set_scissor_rect(x, y, w, h);
-                pass.draw_tab(
-                    &engine.renderer.tab.pipeline,
-                    engine.renderer.tab.vertices_count(),
+
+                let tab_total = engine.renderer.tab.vertices_count();
+                let tab_drag_start = engine.renderer.tab.drag_instance_start;
+                let title = &engine.renderer.text.pipeline.bindings.tab;
+                let title_total = title.count;
+                let title_drag_start = title.drag_vertex_start;
+
+                pass.draw_tab(&engine.renderer.tab.pipeline, 0..tab_drag_start);
+                pass.draw_text(
+                    &engine.renderer.text.pipeline,
+                    &title.buffer,
+                    0..title_drag_start,
                 );
-                if engine.renderer.text.pipeline.bindings.tab.should_render() {
-                    pass.draw_text(
-                        &engine.renderer.text.pipeline,
-                        &engine.renderer.text.pipeline.bindings.tab.buffer,
-                        engine.renderer.text.pipeline.bindings.tab.count,
-                    );
-                }
+
+                pass.draw_tab(&engine.renderer.tab.pipeline, tab_drag_start..tab_total);
+                pass.draw_text(
+                    &engine.renderer.text.pipeline,
+                    &title.buffer,
+                    title_drag_start..title_total,
+                );
+
                 pass.set_scissor_rect(0, 0, ctx.screen.width, ctx.screen.height);
             }
 
@@ -59,7 +69,7 @@ impl RedrawRequestedHandler {
                 pass.draw_text(
                     &engine.renderer.text.pipeline,
                     &engine.renderer.text.pipeline.bindings.menu.buffer,
-                    engine.renderer.text.pipeline.bindings.menu.count,
+                    0..engine.renderer.text.pipeline.bindings.menu.count,
                 );
             }
         }

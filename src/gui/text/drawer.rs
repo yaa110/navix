@@ -1,4 +1,5 @@
 use crate::gui::text::TextPipeline;
+use std::ops::Range;
 use wgpu::{Buffer, RenderPass};
 
 pub trait TextDrawer<'a> {
@@ -6,7 +7,7 @@ pub trait TextDrawer<'a> {
         &mut self,
         pipeline: &'a TextPipeline,
         vertex_buffer: &'a Buffer,
-        num_vertices: u32,
+        vertices: Range<u32>,
     );
 }
 
@@ -15,12 +16,15 @@ impl<'a> TextDrawer<'a> for RenderPass<'a> {
         &mut self,
         pipeline: &'a TextPipeline,
         vertex_buffer: &'a Buffer,
-        num_vertices: u32,
+        vertices: Range<u32>,
     ) {
+        if vertices.is_empty() {
+            return;
+        }
         self.set_pipeline(&pipeline.render_pipeline);
         self.set_bind_group(0, &pipeline.screen_bind_group, &[]);
         self.set_bind_group(1, &pipeline.atlas_bind_group, &[]);
         self.set_vertex_buffer(0, vertex_buffer.slice(..));
-        self.draw(0..num_vertices, 0..1);
+        self.draw(vertices, 0..1);
     }
 }

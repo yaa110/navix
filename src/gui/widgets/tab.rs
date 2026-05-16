@@ -7,20 +7,22 @@ use crate::{
     manifest::TabPosition,
 };
 
+pub const TAB_CLOSE_BG_SIZE: f32 = 20.0;
+pub const TAB_CLOSE_ICON_SIZE: f32 = 6.0;
+pub const TAB_CLOSE_PADDING_RIGHT: f32 = 12.0;
+pub const TAB_DRAG_AUTOSCROLL_MAX: f32 = 18.0;
+pub const TAB_DRAG_EDGE_AUTOSCROLL: f32 = 24.0;
 pub const TAB_FONT_SIZE: f32 = 12.0;
 pub const TAB_HEIGHT_INSET: f32 = 8.0;
 pub const TAB_HEIGHT: f32 = TOOLBAR_HEIGHT - TAB_HEIGHT_INSET;
-pub const TAB_TITLE_CAP_HEIGHT: f32 = TAB_FONT_SIZE * 0.73;
 pub const TAB_MAX_WIDTH: f32 = 200.0 + TAB_PADDING_LEFT + TAB_PADDING_RIGHT;
 pub const TAB_MIN_WIDTH: f32 = 100.0 + TAB_PADDING_LEFT + TAB_PADDING_RIGHT;
 pub const TAB_PADDING_LEFT: f32 = 20.0;
 pub const TAB_PADDING_RIGHT: f32 = 8.0;
+pub const TAB_TITLE_CAP_HEIGHT: f32 = TAB_FONT_SIZE * 0.73;
 pub const TABS_LEFT_INSET_HIDE_BUTTONS: f32 = BUTTON_MARGIN;
 pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
     BUTTON_MARGIN + 2.0 * BUTTON_RADIUS + 2.0 * BUTTON_SPACING + TABS_LEFT_INSET_HIDE_BUTTONS;
-pub const TAB_CLOSE_ICON_SIZE: f32 = 6.0;
-pub const TAB_CLOSE_BG_SIZE: f32 = 20.0;
-pub const TAB_CLOSE_PADDING_RIGHT: f32 = 12.0;
 
 pub type TabId = u64;
 
@@ -40,7 +42,15 @@ pub struct TabState {
     pub hover_id: Option<TabId>,
     pub close_hover_id: Option<TabId>,
     pub scroll_offset: f32,
+    pub drag: Option<TabDrag>,
     next_id: TabId,
+}
+
+#[derive(Debug, Clone)]
+pub struct TabDrag {
+    pub id: TabId,
+    pub grab_offset: f32,
+    pub cursor_x: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +68,12 @@ pub struct TabBarBounds {
     pub height: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct TabDragState {
+    pub cursor_moved: bool,
+    pub swapped: bool,
+}
+
 impl TabBar {
     pub fn new() -> Self {
         Self {
@@ -70,6 +86,7 @@ impl TabBar {
                 hover_id: None,
                 close_hover_id: None,
                 scroll_offset: 0.0,
+                drag: None,
                 next_id: 1,
             },
             dirty: true,
@@ -98,6 +115,99 @@ impl TabBar {
 
     pub fn position(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.state.drag.is_some()
+    }
+
+    pub fn dragging_id(&self) -> Option<TabId> {
+        self.state.drag.as_ref().map(|d| d.id)
+    }
+
+    pub fn dragging_left_local(&self) -> Option<f32> {
+        let tab = self.state.drag.as_ref()?;
+        let cursor_local = (tab.cursor_x - self.bounds.x) + self.state.scroll_offset;
+        Some(cursor_local - tab.grab_offset)
+    }
+
+    pub fn begin_drag(&mut self, id: TabId, logical_mouse_x: f32) -> bool {
+        let Some(index) = self.position(id) else {
+            return false;
+        };
+        if self.tab_width <= 0.0 {
+            return false;
+        }
+
+        let cursor_local = (logical_mouse_x - self.bounds.x) + self.state.scroll_offset;
+        let grab_offset = (cursor_local - index as f32 * self.tab_width).clamp(0.0, self.tab_width);
+        self.state.drag = Some(TabDrag {
+            id,
+            grab_offset,
+            cursor_x: logical_mouse_x,
+        });
+
+        self.dirty = true;
+        true
+    }
+
+    pub fn end_drag(&mut self) -> bool {
+        if self.state.drag.take().is_some() {
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn drag_to(&mut self, logical_mouse_x: f32) -> TabDragState {
+        let Some(drag) = self.state.drag.as_mut() else {
+            return TabDragState {
+                cursor_moved: false,
+                swapped: false,
+            };
+        };
+
+        let cursor_moved = (drag.cursor_x - logical_mouse_x).abs() > f32::EPSILON;
+        drag.cursor_x = logical_mouse_x;
+        let drag_id = drag.id;
+        let grab_offset = drag.grab_offset;
+
+        if self.tab_width <= 0.0 {
+            return TabDragState {
+                cursor_moved,
+                swapped: false,
+            };
+        }
+
+        let tab_left_local =
+            (logical_mouse_x - self.bounds.x) + self.state.scroll_offset - grab_offset;
+        let tab_right_local = tab_left_local + self.tab_width;
+
+        let mut swapped = false;
+        loop {
+            let Some(index) = self.position(drag_id) else {
+                break;
+            };
+            let last = self.tabs.len().saturating_sub(1);
+            if index < last && tab_right_local > (index as f32 + 1.5) * self.tab_width {
+                self.tabs.swap(index, index + 1);
+                swapped = true;
+            } else if index > 0 && tab_left_local < (index as f32 - 0.5) * self.tab_width {
+                self.tabs.swap(index, index - 1);
+                swapped = true;
+            } else {
+                break;
+            }
+        }
+        if swapped {
+            self.dirty = true;
+        }
+
+        TabDragState {
+            cursor_moved,
+            swapped,
+        }
     }
 
     pub fn create<S>(&mut self, title: S, position: TabPosition) -> TabId
@@ -154,6 +264,9 @@ impl TabBar {
         }
         if self.state.close_hover_id == Some(id) {
             self.state.close_hover_id = None;
+        }
+        if self.state.drag.as_ref().map(|d| d.id) == Some(id) {
+            self.state.drag = None;
         }
 
         if self.is_selected(id) && !self.is_empty() {

@@ -10,12 +10,14 @@ use wgpu::{Device, Queue, TextureFormat};
 
 pub struct TabRenderer {
     pub pipeline: TabPipeline,
+    pub drag_instance_start: u32,
 }
 
 impl TabRenderer {
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         Self {
             pipeline: TabPipeline::new(ctx, device, format),
+            drag_instance_start: 0,
         }
     }
 
@@ -42,7 +44,7 @@ impl TabRenderer {
     }
 
     pub fn render(&mut self, queue: &Queue, tab_bar: &mut TabBar, scale_factor: f32) {
-        if !tab_bar.dirty {
+        if !tab_bar.dirty && !tab_bar.is_dragging() {
             return;
         }
 
@@ -54,22 +56,40 @@ impl TabRenderer {
         let h = TAB_HEIGHT * scale_factor;
         let w = tab_bar.tab_width * scale_factor;
 
-        vertices.extend(
-            tab_bar
-                .tabs
-                .iter()
-                .enumerate()
-                .map(|(index, tab)| TabVertex {
-                    origin: [x + index as f32 * w, y],
-                    size: [w, h],
-                    state: [
-                        tab_bar.is_selected(tab.id).into(),
-                        tab_bar.is_hovered(tab.id).into(),
-                        tab_bar.is_close_hovered(tab.id).into(),
-                        tab_bar.is_right_splitter_visible(index).into(),
-                    ],
-                }),
-        );
+        let drag_id = tab_bar.dragging_id();
+        vertices.extend(tab_bar.tabs.iter().enumerate().filter_map(|(index, tab)| {
+            if Some(tab.id) == drag_id {
+                return None;
+            };
+
+            Some(TabVertex {
+                origin: [x + index as f32 * w, y],
+                size: [w, h],
+                state: [
+                    tab_bar.is_selected(tab.id).into(),
+                    tab_bar.is_hovered(tab.id).into(),
+                    tab_bar.is_close_hovered(tab.id).into(),
+                    tab_bar.is_right_splitter_visible(index).into(),
+                ],
+            })
+        }));
+
+        self.drag_instance_start = vertices.len() as u32;
+
+        if let (Some(id), Some(left_local)) = (drag_id, tab_bar.dragging_left_local()) {
+            let drag_x =
+                (tab_bar.bounds.x + left_local - tab_bar.state.scroll_offset) * scale_factor;
+            vertices.push(TabVertex {
+                origin: [drag_x, y],
+                size: [w, h],
+                state: [
+                    tab_bar.is_selected(id).into(),
+                    tab_bar.is_hovered(id).into(),
+                    tab_bar.is_close_hovered(id).into(),
+                    0.0,
+                ],
+            });
+        }
 
         if !vertices.is_empty() {
             queue.write_buffer(

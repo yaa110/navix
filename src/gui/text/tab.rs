@@ -10,6 +10,7 @@ use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 pub struct TabTitleVertex {
     pub buffer: Buffer,
     pub count: u32,
+    pub drag_vertex_start: u32,
     cached_scale_factor: f32,
     cache: HashMap<String, TextBuffer>, // TODO change it to an LRU for size estimation
 }
@@ -24,6 +25,7 @@ impl TabTitleVertex {
                 mapped_at_creation: false,
             }),
             count: 0,
+            drag_vertex_start: 0,
             cached_scale_factor: scale_factor,
             cache: HashMap::new(),
         }
@@ -47,6 +49,7 @@ impl TabTitleVertex {
     ) {
         if tab_bar.is_empty() {
             self.count = 0;
+            self.drag_vertex_start = 0;
             return;
         }
 
@@ -58,7 +61,13 @@ impl TabTitleVertex {
         let baseline_offset = ((TAB_HEIGHT + TAB_TITLE_CAP_HEIGHT) * 0.5) * scale_factor;
         let w = tab_bar.tab_width * scale_factor;
 
+        let drag_id = tab_bar.dragging_id();
+
         for (index, tab) in tab_bar.tabs.iter().enumerate() {
+            if Some(tab.id) == drag_id {
+                continue;
+            }
+
             let buf = if let Some(buf) = self.cache.get(&tab.title) {
                 buf
             } else {
@@ -82,6 +91,42 @@ impl TabTitleVertex {
                 font_system,
                 (
                     x + index as f32 * w + TAB_PADDING_LEFT * scale_factor,
+                    y + baseline_offset,
+                ),
+                color,
+            ));
+        }
+
+        self.drag_vertex_start = vertices.len() as u32;
+
+        if let (Some(id), Some(left_local)) = (drag_id, tab_bar.dragging_left_local())
+            && let Some(tab) = tab_bar.tabs.iter().find(|t| t.id == id)
+        {
+            let buf = if let Some(buf) = self.cache.get(&tab.title) {
+                buf
+            } else {
+                self.cache
+                    .entry(tab.title.clone())
+                    .or_insert_with(|| Self::build_cache(font_system, tab, scale_factor, &font))
+            };
+
+            let color = if tab_bar.is_selected(tab.id) {
+                uniform.title_selected_rgba
+            } else if tab_bar.is_hovered(tab.id) {
+                uniform.title_hover_rgba
+            } else {
+                uniform.title_normal_rgba
+            };
+
+            let drag_x =
+                (tab_bar.bounds.x + left_local - tab_bar.state.scroll_offset) * scale_factor;
+            vertices.extend(TextVertex::new(
+                buf,
+                atlas,
+                queue,
+                font_system,
+                (
+                    drag_x + TAB_PADDING_LEFT * scale_factor,
                     y + baseline_offset,
                 ),
                 color,
