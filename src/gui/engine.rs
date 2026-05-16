@@ -133,7 +133,6 @@ impl Engine {
         self.render_tabs();
     }
 
-    // TODO it should be called when conf.window.buttons or conf.window.toolbar changes.
     pub fn update_visibility(
         &mut self,
         native_decorations: bool,

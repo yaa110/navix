@@ -65,15 +65,24 @@ impl Context {
             Appearance::Dark => true,
         };
 
-        // TODO consider other configs for setting dirty
-        let dirty = self.config.theme != conf.theme || self.is_dark != is_dark;
+        let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
+        let is_decorations_changed = self.config.window.toolbar != conf.window.toolbar
+            || self.config.window.decorations != conf.window.decorations;
         self.is_dark = is_dark;
         self.config = conf;
 
-        if dirty {
+        if is_appearance_changed {
             engine.update_theme(self.is_dark, self.config.theme(self.is_dark));
         }
-        Ok(dirty)
+        if is_decorations_changed {
+            engine.update_visibility(
+                matches!(self.config.window.decorations, Decorations::Native),
+                matches!(self.config.window.decorations, Decorations::Custom),
+                self.config.window.toolbar,
+            );
+        }
+
+        Ok(is_appearance_changed || is_decorations_changed)
     }
 }
 
