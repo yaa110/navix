@@ -3,8 +3,9 @@ use crate::{
         Context, Engine,
         handlers::{
             CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, ModifiersChangedHandler,
-            OccludedHandler, PointerButtonHandler, PointerMovedHandler, RedrawRequestedHandler,
-            ScaleFactorChangedHandler, SurfaceResizedHandler, ThemeChangedHandler,
+            MouseWheelHandler, OccludedHandler, PointerButtonHandler, PointerMovedHandler,
+            RedrawRequestedHandler, ScaleFactorChangedHandler, SurfaceResizedHandler,
+            ThemeChangedHandler,
         },
     },
     manifest::{Config, Spec, TabPosition},
@@ -62,6 +63,23 @@ impl ApplicationHandler for App {
         event: WindowEvent,
     ) {
         match event {
+            WindowEvent::MouseWheel { delta, .. } => {
+                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let pos = engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .state
+                    .mouse_position;
+                MouseWheelHandler::handle(
+                    ctx,
+                    engine,
+                    delta,
+                    winit::dpi::PhysicalPosition::new(pos[0] as f64, pos[1] as f64),
+                );
+            }
             WindowEvent::PointerMoved { position, .. } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };

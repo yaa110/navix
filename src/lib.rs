@@ -29,10 +29,12 @@ pub mod gui {
     pub mod widgets {
         mod menu;
         mod pane;
+        mod scrollbar;
         mod tab;
 
         pub use self::menu::*;
         pub use self::pane::*;
+        pub use self::scrollbar::*;
         pub use self::tab::*;
     }
 
@@ -111,6 +113,7 @@ pub mod gui {
         mod menu;
         mod overflow;
         mod screen;
+        mod scrollbar;
         mod state;
         mod tab;
         mod toolbar;
@@ -119,6 +122,7 @@ pub mod gui {
         pub use self::menu::*;
         pub use self::overflow::*;
         pub use self::screen::*;
+        pub use self::scrollbar::*;
         pub use self::state::*;
         pub use self::tab::*;
         pub use self::toolbar::*;

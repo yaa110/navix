@@ -39,6 +39,7 @@ pub struct TabState {
     pub previous_selected: Option<TabId>,
     pub hover_id: Option<TabId>,
     pub close_hover_id: Option<TabId>,
+    pub scroll_offset: f32,
     next_id: TabId,
 }
 
@@ -68,6 +69,7 @@ impl TabBar {
                 previous_selected: None,
                 hover_id: None,
                 close_hover_id: None,
+                scroll_offset: 0.0,
                 next_id: 1,
             },
             dirty: true,
@@ -166,6 +168,7 @@ impl TabBar {
         }
 
         self.dirty = true;
+        self.clamp_scroll();
     }
 
     pub fn close_selected(&mut self) {
@@ -179,17 +182,22 @@ impl TabBar {
             self.state.previous_selected = None;
             self.state.hover_id = None;
             self.state.close_hover_id = None;
+            self.state.scroll_offset = 0.0;
         }
     }
 
     // Returns true if selection changed.
     pub fn select(&mut self, id: TabId) -> bool {
-        if self.is_selected(id) || self.position(id).is_none() {
+        let Some(index) = self.position(id) else {
+            return false;
+        };
+        if self.is_selected(id) {
             return false;
         }
         self.state.previous_selected = Some(self.state.selected);
         self.state.selected = id;
         self.dirty = true;
+        self.ensure_visible(index);
         true
     }
 
@@ -216,11 +224,11 @@ impl TabBar {
     }
 
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitObject> {
-        if !self.in_bar(x, y) || self.tab_width <= 0.0 || self.is_empty() {
+        if !self.in_zone(x, y) || self.tab_width <= 0.0 || self.is_empty() {
             return None;
         }
 
-        let local_x = x - self.bounds.x;
+        let local_x = (x - self.bounds.x) + self.state.scroll_offset;
         let index = (local_x / self.tab_width) as usize;
         if index >= self.tabs.len() {
             return None;
@@ -229,7 +237,8 @@ impl TabBar {
         let id = self.tabs[index].id;
         let cx = self.bounds.x + (index as f32 + 1.0) * self.tab_width
             - TAB_CLOSE_PADDING_RIGHT
-            - TAB_CLOSE_BG_SIZE * 0.5;
+            - TAB_CLOSE_BG_SIZE * 0.5
+            - self.state.scroll_offset;
         let cy = self.bounds.y + self.bounds.height * 0.5;
         let half = TAB_CLOSE_BG_SIZE * 0.5;
 
@@ -283,19 +292,94 @@ impl TabBar {
 
         if self.is_empty() {
             self.tab_width = 0.0;
+            self.state.scroll_offset = 0.0;
             return;
         }
 
         self.tab_width = (self.bounds.width / self.tabs.len() as f32)
             .clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
             .floor();
+        self.clamp_scroll();
+        if let Some(index) = self.position(self.state.selected) {
+            self.ensure_visible(index);
+        }
     }
 
-    fn in_bar(&self, x: f32, y: f32) -> bool {
+    pub fn content_width(&self) -> f32 {
+        self.tabs.len() as f32 * self.tab_width
+    }
+
+    pub fn max_scroll(&self) -> f32 {
+        (self.content_width() - self.bounds.width).max(0.0)
+    }
+
+    pub fn has_overflow(&self) -> bool {
+        self.max_scroll() > 0.0
+    }
+
+    // Returns true if scroll_offset changed.
+    pub fn scroll_by(&mut self, dx: f32) -> bool {
+        let prev = self.state.scroll_offset;
+        let next = (prev + dx).clamp(0.0, self.max_scroll());
+        if (next - prev).abs() <= f32::EPSILON {
+            return false;
+        }
+        self.state.scroll_offset = next;
+        self.dirty = true;
+        true
+    }
+
+    // Returns true if scroll_offset changed.
+    pub fn set_scroll_offset(&mut self, offset: f32) -> bool {
+        let prev = self.state.scroll_offset;
+        let next = offset.clamp(0.0, self.max_scroll());
+        if (next - prev).abs() <= f32::EPSILON {
+            return false;
+        }
+
+        self.state.scroll_offset = next;
+        self.dirty = true;
+        true
+    }
+
+    // Smallest scroll that keeps tab[index] fully visible.
+    pub fn ensure_visible(&mut self, index: usize) {
+        if self.tab_width <= 0.0 || self.bounds.width <= 0.0 {
+            return;
+        }
+
+        let left = index as f32 * self.tab_width;
+        let right = left + self.tab_width;
+        let viewport_left = self.state.scroll_offset;
+        let viewport_right = viewport_left + self.bounds.width;
+
+        if left < viewport_left {
+            self.state.scroll_offset = left;
+            self.dirty = true;
+        } else if right > viewport_right {
+            self.state.scroll_offset = right - self.bounds.width;
+            self.dirty = true;
+        }
+
+        self.clamp_scroll();
+    }
+
+    fn in_zone(&self, x: f32, y: f32) -> bool {
         x >= self.bounds.x
             && x <= self.bounds.x + self.bounds.width
             && y >= self.bounds.y
             && y <= self.bounds.y + self.bounds.height
+    }
+
+    fn clamp_scroll(&mut self) {
+        let max = self.max_scroll();
+        if self.state.scroll_offset > max {
+            self.state.scroll_offset = max;
+            self.dirty = true;
+        } else if self.state.scroll_offset < 0.0 {
+            self.state.scroll_offset = 0.0;
+            self.dirty = true;
+        }
     }
 }
 

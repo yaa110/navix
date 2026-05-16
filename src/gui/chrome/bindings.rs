@@ -3,8 +3,8 @@ use crate::{
         Context, Screen,
         uniforms::{ButtonUniform, OverflowUniform, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform},
         widgets::{
-            Menu, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS, TabBar,
-            TabBarBounds, TabId,
+            Menu, Scrollbar, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS,
+            TABS_LEFT_INSET_SHOW_BUTTONS, TabBar, TabBarBounds, TabId,
         },
     },
     manifest::{Action, Decorations, Theme},
@@ -17,21 +17,25 @@ pub struct ChromeBindings {
     pub overflow: OverflowUniform,
     pub menu: Menu,
     pub tab_bar: TabBar,
+    pub tabs_scrollbar: Scrollbar,
     prev_hover_class: u8,
+    mouse_seen: bool,
 }
 
 pub enum HitObject {
-    None,
     CloseButton,
-    MinimizeButton,
     MaximizeButton,
-    Toolbar,
-    Overflow,
+    MinimizeButton,
     MenuAction(Action),
-    MenuSplitter,
     MenuOutside,
+    MenuSplitter,
+    Overflow,
     Tab(TabId),
     TabCloseButton(TabId),
+    TabsScrollbarThumb,
+    TabsScrollbarTrack,
+    Toolbar,
+    None,
 }
 
 impl ChromeBindings {
@@ -49,7 +53,9 @@ impl ChromeBindings {
             overflow: OverflowUniform::new(ctx.is_dark),
             menu: Menu::new(ctx.is_dark),
             tab_bar: TabBar::new(),
+            tabs_scrollbar: Scrollbar::new(ctx.is_dark),
             prev_hover_class: 0,
+            mouse_seen: false,
         };
         bindings.update_tab_bar();
         bindings
@@ -63,6 +69,7 @@ impl ChromeBindings {
     ) {
         self.state
             .set_visiblity(native_decorations, custom_buttons, show_toolbar);
+        self.update_tabs_scrollbar();
     }
 
     pub fn update_tab_bar(&mut self) {
@@ -86,6 +93,24 @@ impl ChromeBindings {
             width: right - x,
             height: TAB_HEIGHT,
         });
+        self.update_tabs_scrollbar();
+    }
+
+    pub fn update_tabs_scrollbar(&mut self) -> bool {
+        let mouse_y_logical = if self.mouse_seen {
+            self.state.mouse_position[1] / self.state.scale_factor
+        } else {
+            f32::MAX
+        };
+        self.tabs_scrollbar.update(
+            self.state.resolution[0] / self.state.scale_factor,
+            self.tab_bar.bounds.width,
+            self.tab_bar.content_width(),
+            self.tab_bar.state.scroll_offset,
+            self.tab_bar.has_overflow(),
+            self.state.show_toolbar > 0.5,
+            mouse_y_logical,
+        )
     }
 
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
@@ -94,17 +119,21 @@ impl ChromeBindings {
         self.toolbar.set_color(is_dark);
         self.overflow.set_color(is_dark);
         self.menu.uniform.set_color(is_dark);
+        self.tabs_scrollbar.uniform.set_color(is_dark);
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
         self.state.update_screen(screen);
+        self.update_tabs_scrollbar();
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
         self.state.mouse_position = [x, y];
+        self.mouse_seen = true;
         let new_hover_class = self.hover_class();
-        let dirty = new_hover_class != self.prev_hover_class;
+        let mut dirty = new_hover_class != self.prev_hover_class;
         self.prev_hover_class = new_hover_class;
+        dirty |= self.update_tabs_scrollbar();
         dirty
     }
 
@@ -117,13 +146,13 @@ impl ChromeBindings {
     }
 
     pub fn hit_test(&self) -> HitObject {
+        let logical_mouse_x = self.state.mouse_position[0] / self.state.scale_factor;
+        let logical_mouse_y = self.state.mouse_position[1] / self.state.scale_factor;
+
         if self.menu.is_visible {
             return self
                 .menu
-                .hit_test(
-                    self.state.mouse_position[0] / self.state.scale_factor,
-                    self.state.mouse_position[1] / self.state.scale_factor,
-                )
+                .hit_test(logical_mouse_x, logical_mouse_y)
                 .map(|id| {
                     id.map(HitObject::MenuAction)
                         .unwrap_or(HitObject::MenuSplitter)
@@ -137,15 +166,21 @@ impl ChromeBindings {
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],
             ) {
-                1 => return HitObject::CloseButton,
-                2 => return HitObject::MinimizeButton,
-                3 => return HitObject::MaximizeButton,
-                _ => (),
+                HitObject::None => (),
+                object => return object,
             };
         }
 
         if self.state.show_toolbar > 0.5 {
-            if self.overflow.in_zone(
+            match self
+                .tabs_scrollbar
+                .hit_test(logical_mouse_x, logical_mouse_y)
+            {
+                HitObject::None => (),
+                object => return object,
+            };
+
+            if self.overflow.hit_test(
                 self.state.scale_factor,
                 self.state.resolution[0],
                 self.toolbar.height,
@@ -155,10 +190,7 @@ impl ChromeBindings {
                 return HitObject::Overflow;
             }
 
-            if let Some(object) = self.tab_bar.hit_test(
-                self.state.mouse_position[0] / self.state.scale_factor,
-                self.state.mouse_position[1] / self.state.scale_factor,
-            ) {
+            if let Some(object) = self.tab_bar.hit_test(logical_mouse_x, logical_mouse_y) {
                 return object;
             }
 
@@ -185,7 +217,7 @@ impl ChromeBindings {
         }
 
         if self.state.show_toolbar > 0.5
-            && self.overflow.in_zone(
+            && self.overflow.hit_test(
                 self.state.scale_factor,
                 self.state.resolution[0],
                 self.toolbar.height,

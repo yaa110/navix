@@ -4,13 +4,13 @@ use crate::{
         chrome::HitObject,
         handlers::ActionHandler,
         uniforms::TOOLBAR_HEIGHT,
-        widgets::{MenuCacheKey, MenuItem},
+        widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP},
     },
     manifest::Action,
 };
 use winit::{
     dpi::PhysicalPosition,
-    event::{ButtonSource, ElementState, MouseButton},
+    event::{ButtonSource, ElementState, MouseButton, MouseScrollDelta},
     event_loop::ActiveEventLoop,
 };
 
@@ -18,21 +18,25 @@ pub struct PointerMovedHandler;
 
 pub struct PointerButtonHandler;
 
+pub struct MouseWheelHandler;
+
 impl PointerMovedHandler {
     pub fn handle(ctx: &mut Context, engine: &mut Engine, position: PhysicalPosition<f64>) {
         let x = position.x as f32;
         let y = position.y as f32;
+        let scale_factor = ctx.screen.scale_factor;
         let mut dirty = false;
 
-        if engine.renderer.chrome.pipeline.bindings.menu.is_visible {
-            let sf = ctx.screen.scale_factor;
+        if engine.is_scrollbar_dragging() {
+            dirty |= engine.tabs_scrollbar_drag_to(x / scale_factor);
+        } else if engine.renderer.chrome.pipeline.bindings.menu.is_visible {
             dirty = engine
                 .renderer
                 .chrome
                 .pipeline
                 .bindings
                 .menu
-                .update_hover(x / sf, y / sf);
+                .update_hover(x / scale_factor, y / scale_factor);
             if dirty {
                 engine.update_menu();
             }
@@ -61,7 +65,7 @@ impl PointerButtonHandler {
 
         if is_pressed {
             if matches!(button, ButtonSource::Mouse(MouseButton::Left)) {
-                dirty |= Self::on_press(ctx, engine);
+                dirty |= Self::on_press(ctx, engine, position);
             }
         } else {
             match button {
@@ -83,15 +87,25 @@ impl PointerButtonHandler {
         }
     }
 
-    fn on_press(ctx: &Context, engine: &mut Engine) -> bool {
-        if let HitObject::Toolbar = engine.renderer.chrome.pipeline.bindings.hit_test() {
-            // TODO do not drag when pressing a tab.
-            let _ = ctx.window.drag_window().map_err(|err| {
-                tracing::error!(error = %err, "failed to drag window");
-            });
-            return false;
+    fn on_press(ctx: &Context, engine: &mut Engine, position: PhysicalPosition<f64>) -> bool {
+        match engine.renderer.chrome.pipeline.bindings.hit_test() {
+            HitObject::Toolbar => {
+                let _ = ctx.window.drag_window().map_err(|err| {
+                    tracing::error!(error = %err, "failed to drag window");
+                });
+                false
+            }
+            HitObject::TabsScrollbarThumb => {
+                engine.tabs_scrollbar_drag_begin();
+                true
+            }
+            HitObject::TabsScrollbarTrack => {
+                engine.tabs_scrollbar_jump(position.x as f32 / ctx.screen.scale_factor);
+                true
+            }
+            HitObject::CloseButton | HitObject::MaximizeButton | HitObject::MinimizeButton => true,
+            _ => false,
         }
-        true
     }
 
     fn on_click(
@@ -100,6 +114,11 @@ impl PointerButtonHandler {
         event_loop: &dyn ActiveEventLoop,
         conf_path: &str,
     ) -> bool {
+        if engine.is_scrollbar_dragging() {
+            engine.tabs_scrollbar_drag_end();
+            return true;
+        }
+
         match engine.renderer.chrome.pipeline.bindings.hit_test() {
             HitObject::CloseButton => {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::Quit)
@@ -191,5 +210,34 @@ impl PointerButtonHandler {
             .show(&ctx.screen, x, y);
         engine.render_menu();
         true
+    }
+}
+
+impl MouseWheelHandler {
+    pub fn handle(
+        ctx: &Context,
+        engine: &mut Engine,
+        delta: MouseScrollDelta,
+        position: PhysicalPosition<f64>,
+    ) {
+        let scale_factor = ctx.screen.scale_factor;
+        let x = position.x as f32 / scale_factor;
+        let y = position.y as f32 / scale_factor;
+        if !engine.tab_bar_in_zone(x, y) {
+            return;
+        }
+
+        let dx = match delta {
+            MouseScrollDelta::LineDelta(dx, _) => dx * SCROLLBAR_WHEEL_STEP,
+            MouseScrollDelta::PixelDelta(p) => p.x as f32,
+        };
+        if dx.abs() <= f32::EPSILON {
+            return;
+        }
+
+        // Wheel right (positive dx) → scroll content left → scroll_offset increases.
+        if engine.scroll_tab_bar(-dx) {
+            ctx.window.request_redraw();
+        }
     }
 }

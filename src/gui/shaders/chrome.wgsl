@@ -53,6 +53,19 @@ struct MenuUniform {
     shadow_softness: f32,
 };
 
+struct ScrollbarUniform {
+    rgba: vec4<f32>,
+    thumb_rgba: vec4<f32>,
+    thumb_x: f32,
+    thumb_width: f32,
+    track_x: f32,
+    track_width: f32,
+    height: f32,
+    thumb_radius: f32,
+    is_visible: f32,
+    _padding: f32,
+}
+
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
 };
@@ -62,6 +75,7 @@ struct VertexOutput {
 @group(0) @binding(2) var<uniform> toolbar: ToolbarUniform;
 @group(0) @binding(3) var<uniform> overflow: OverflowUniform;
 @group(0) @binding(4) var<uniform> menu: MenuUniform;
+@group(0) @binding(5) var<uniform> tabs_scrollbar: ScrollbarUniform;
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
@@ -186,6 +200,36 @@ fn apply_menu(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
     return vec4<f32>(rgb, color.a);
 }
 
+fn apply_scrollbar(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
+    let top = toolbar.height * s;
+    let height = tabs_scrollbar.height * s;
+    let bottom = top + height;
+    let in_zone = step(top, p.y) * (1.0 - step(bottom, p.y));
+    let is_visible = state.show_toolbar * tabs_scrollbar.is_visible;
+
+    // Background (full width)
+    let mask = in_zone * is_visible;
+    let coverage = mask * tabs_scrollbar.rgba.a;
+    var rgb = mix(color.rgb, tabs_scrollbar.rgba.rgb, coverage);
+    var alpha = coverage + color.a * (1.0 - coverage);
+
+    // Thumb
+    let thumb_x = (tabs_scrollbar.track_x + tabs_scrollbar.thumb_x) * s;
+    let thumb_w = tabs_scrollbar.thumb_width * s;
+    let cx = thumb_x + thumb_w * 0.5;
+    let cy = top + height * 0.5;
+    let lp = p - vec2<f32>(cx, cy);
+    let half = vec2<f32>(thumb_w * 0.5, height * 0.5);
+    let r = min(tabs_scrollbar.thumb_radius * s, min(half.x, half.y));
+    let dist = sd_rounded_box(lp, half, r);
+    let thumb_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * is_visible;
+    let thumb_cov = thumb_mask * tabs_scrollbar.thumb_rgba.a;
+    rgb = mix(rgb, tabs_scrollbar.thumb_rgba.rgb, thumb_cov);
+    alpha = thumb_cov + alpha * (1.0 - thumb_cov);
+
+    return vec4<f32>(rgb, alpha);
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     var out: VertexOutput;
@@ -203,6 +247,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var color = state.background_rgba;
 
     color = apply_toolbar(color, p, s);
+    color = apply_scrollbar(color, p, s);
     color = apply_overflow(color, p, res, s);
 
     let margin = button.margin * s;

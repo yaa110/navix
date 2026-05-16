@@ -1,0 +1,58 @@
+use crate::color::Color;
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
+pub struct ScrollbarUniform {
+    rgba: [f32; 4],
+    thumb_rgba: [f32; 4],
+    pub thumb_x: f32,
+    pub thumb_width: f32,
+    pub track_x: f32,
+    pub track_width: f32,
+    pub height: f32,
+    pub thumb_radius: f32,
+    pub is_visible: f32,
+    _padding: f32,
+}
+
+impl ScrollbarUniform {
+    pub fn new(is_dark: bool) -> Self {
+        Self {
+            rgba: Self::color(is_dark),
+            thumb_rgba: Self::thumb_color(is_dark),
+            thumb_x: 0.0,
+            thumb_width: 0.0,
+            track_x: 0.0,
+            track_width: 0.0,
+            height: super::super::widgets::SCROLLBAR_HEIGHT,
+            thumb_radius: super::super::widgets::SCROLLBAR_THUMB_RADIUS,
+            is_visible: 0.0,
+            _padding: 0.0,
+        }
+    }
+
+    pub fn set_color(&mut self, is_dark: bool) {
+        self.rgba = Self::color(is_dark);
+        self.thumb_rgba = Self::thumb_color(is_dark);
+    }
+
+    fn color(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(30, 30, 30, 1.0)
+        } else {
+            Color::new(245, 245, 245, 1.0)
+        }
+        .into()
+    }
+
+    fn thumb_color(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(20, 20, 20, 1.0)
+        } else {
+            Color::new(255, 255, 255, 1.0)
+        }
+        .into()
+    }
+}

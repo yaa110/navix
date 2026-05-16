@@ -53,7 +53,7 @@ impl TabTitleVertex {
         let font = Attrs::new().family(Family::Name("Inter"));
         let mut vertices = Vec::new();
 
-        let x = tab_bar.bounds.x * scale_factor;
+        let x = (tab_bar.bounds.x - tab_bar.state.scroll_offset) * scale_factor;
         let y = tab_bar.bounds.y * scale_factor;
         let baseline_offset = ((TAB_HEIGHT + TAB_TITLE_CAP_HEIGHT) * 0.5) * scale_factor;
         let w = tab_bar.tab_width * scale_factor;

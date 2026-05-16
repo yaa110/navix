@@ -14,18 +14,17 @@ struct TabUniform {
     title_hover_rgba: vec4<f32>,
     close_icon_rgba: vec4<f32>,
     close_hover_rgba: vec4<f32>,
+    _padding: vec2<f32>,
     border_radius: f32,
     close_icon_size: f32,
     close_bg_size: f32,
     close_bg_radius: f32,
     close_padding_right: f32,
-    scroll_step: f32,
     border_thickness: f32,
     splitter_height: f32,
     splitter_thickness: f32,
     hover_inset: f32,
     hover_radius: f32,
-    _padding: f32,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;

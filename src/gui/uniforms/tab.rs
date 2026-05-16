@@ -21,18 +21,17 @@ pub struct TabUniform {
     pub title_hover_rgba: [f32; 4],
     pub close_icon_rgba: [f32; 4],
     pub close_hover_rgba: [f32; 4],
+    pub _padding: [f32; 2],
     pub border_radius: f32,
     pub close_icon_size: f32,
     pub close_bg_size: f32,
     pub close_bg_radius: f32,
     pub close_padding_right: f32,
-    pub scroll_step: f32,
     pub border_thickness: f32,
     pub splitter_height: f32,
     pub splitter_thickness: f32,
     pub hover_inset: f32,
     pub hover_radius: f32,
-    pub _padding: f32,
 }
 
 impl TabUniform {
@@ -52,13 +51,12 @@ impl TabUniform {
             close_bg_size: TAB_CLOSE_BG_SIZE,
             close_bg_radius: 6.0,
             close_padding_right: TAB_CLOSE_PADDING_RIGHT,
-            scroll_step: 40.0,
             border_thickness: TOOLBAR_BORDER_THICKNESS,
             splitter_height: 16.0,
             splitter_thickness: 1.0,
             hover_inset: 4.0,
             hover_radius: 6.0,
-            _padding: 0.0,
+            _padding: [0.0; 2],
         }
     }
 

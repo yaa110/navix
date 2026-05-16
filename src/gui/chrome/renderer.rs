@@ -39,6 +39,7 @@ impl ChromeRenderer {
             .bindings
             .update_visibility(native_decorations, custom_buttons, show_toolbar);
         self.update_state(queue);
+        self.update_tabs_scrollbar(queue);
     }
 
     pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
@@ -47,17 +48,20 @@ impl ChromeRenderer {
         self.update_toolbar(queue);
         self.update_overflow(queue);
         self.update_state(queue);
+        self.update_tabs_scrollbar(queue);
     }
 
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);
         self.update_state(queue);
+        self.update_tabs_scrollbar(queue);
     }
 
     pub fn update_mouse_position(&mut self, queue: &Queue, x: f32, y: f32) -> bool {
         let dirty = self.pipeline.bindings.update_mouse_position(x, y);
         if dirty {
             self.update_state(queue);
+            self.update_tabs_scrollbar(queue);
         }
         dirty
     }
@@ -104,6 +108,14 @@ impl ChromeRenderer {
             &self.pipeline.buffers.overflow,
             0,
             bytemuck::cast_slice(&[self.pipeline.bindings.overflow]),
+        );
+    }
+
+    pub fn update_tabs_scrollbar(&mut self, queue: &Queue) {
+        queue.write_buffer(
+            &self.pipeline.buffers.tabs_scrollbar,
+            0,
+            bytemuck::cast_slice(&[self.pipeline.bindings.tabs_scrollbar.uniform]),
         );
     }
 }

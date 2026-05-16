@@ -1,4 +1,4 @@
-use crate::color::Color;
+use crate::{color::Color, gui::chrome::HitObject};
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
@@ -31,15 +31,7 @@ impl ButtonUniform {
         self.rgba = Self::color(is_dark);
     }
 
-    /// Performs a geometric hit test to determine if a screen coordinate falls within
-    /// the bounds of a window control button.
-    ///
-    /// # Returns
-    /// * `0` - No button was hit (empty space).
-    /// * `1` - The **Close** button (leftmost).
-    /// * `2` - The **Minimize** button (middle).
-    /// * `3` - The **Maximize** button (rightmost).
-    pub fn hit_test(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> u8 {
+    pub fn hit_test(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> HitObject {
         let radius_squared = (self.radius * scale_factor).powi(2);
         let center_y = (self.margin + self.radius) * scale_factor;
 
@@ -48,10 +40,16 @@ impl ButtonUniform {
             // Calculate mouse and center squared distance using Pythagorean theorem.
             let distance_squared = (mouse_x - center_x).powi(2) + (mouse_y - center_y).powi(2);
             if distance_squared <= radius_squared {
-                return i + 1;
+                return match i {
+                    0 => HitObject::CloseButton,
+                    1 => HitObject::MinimizeButton,
+                    2 => HitObject::MaximizeButton,
+                    _ => HitObject::None,
+                };
             }
         }
-        0
+
+        HitObject::None
     }
 
     pub fn in_zone(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> bool {

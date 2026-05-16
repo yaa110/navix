@@ -49,7 +49,7 @@ impl TabRenderer {
         let vertices = &mut self.pipeline.bindings.vertices;
         vertices.clear();
 
-        let x = tab_bar.bounds.x * scale_factor;
+        let x = (tab_bar.bounds.x - tab_bar.state.scroll_offset) * scale_factor;
         let y = tab_bar.bounds.y * scale_factor;
         let h = TAB_HEIGHT * scale_factor;
         let w = tab_bar.tab_width * scale_factor;

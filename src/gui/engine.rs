@@ -166,6 +166,7 @@ impl Engine {
         self.renderer.tab.update_screen(&self.queue, screen);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
@@ -173,6 +174,10 @@ impl Engine {
             .renderer
             .chrome
             .update_mouse_position(&self.queue, x, y);
+
+        if self.is_scrollbar_dragging() {
+            return dirty;
+        }
 
         let scale_factor = self.scale_factor();
         if self
@@ -218,16 +223,18 @@ impl Engine {
         self.renderer.tab.update_screen(&self.queue, screen);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
     pub fn tab_create(&mut self, title: &str, position: TabPosition) {
-        self.renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .create(title, position);
-        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let id = bindings.tab_bar.create(title, position);
+        bindings.update_tab_bar();
+        if let Some(index) = bindings.tab_bar.position(id) {
+            bindings.tab_bar.ensure_visible(index);
+        }
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         self.refresh_tab_hover();
         self.render_tabs();
     }
@@ -241,18 +248,24 @@ impl Engine {
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.refresh_tab_hover();
         self.render_tabs();
-    }
-
-    pub fn tab_close_selected(&mut self) {
-        let id = self
-            .renderer
+        self.renderer
             .chrome
             .pipeline
             .bindings
-            .tab_bar
-            .state
-            .selected;
-        self.tab_close(id);
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+    }
+
+    pub fn tab_close_selected(&mut self) {
+        self.tab_close(
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tab_bar
+                .state
+                .selected,
+        );
     }
 
     pub fn tab_close_others(&mut self) {
@@ -265,11 +278,17 @@ impl Engine {
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.refresh_tab_hover();
         self.render_tabs();
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
     pub fn tab_select(&mut self, id: TabId) -> bool {
         if self.renderer.chrome.pipeline.bindings.tab_bar.select(id) {
-            self.render_tabs();
+            self.refresh_tab_select();
             return true;
         }
         false
@@ -284,7 +303,7 @@ impl Engine {
             .tab_bar
             .select_index(index)
         {
-            self.render_tabs();
+            self.refresh_tab_select();
             return true;
         }
         false
@@ -299,19 +318,10 @@ impl Engine {
             .tab_bar
             .select_position(position)
         {
-            self.render_tabs();
+            self.refresh_tab_select();
             return true;
         }
         false
-    }
-
-    fn refresh_tab_hover(&mut self) {
-        let mouse_position = self.renderer.chrome.pipeline.bindings.state.mouse_position;
-        let scale_factor = self.scale_factor();
-        self.renderer.chrome.pipeline.bindings.tab_bar.update_hover(
-            mouse_position[0] / scale_factor,
-            mouse_position[1] / scale_factor,
-        );
     }
 
     pub fn tabs_is_empty(&self) -> bool {
@@ -342,6 +352,111 @@ impl Engine {
         }
 
         Some((x, y, w, h))
+    }
+
+    pub fn tab_bar_in_zone(&self, x_logical: f32, y_logical: f32) -> bool {
+        let bounds = &self.renderer.chrome.pipeline.bindings.tab_bar.bounds;
+        x_logical >= bounds.x
+            && x_logical <= bounds.x + bounds.width
+            && y_logical >= bounds.y
+            && y_logical <= bounds.y + bounds.height
+    }
+
+    pub fn scroll_tab_bar(&mut self, dx_logical: f32) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+
+        if !bindings.tab_bar.has_overflow() || !bindings.tab_bar.scroll_by(dx_logical) {
+            return false;
+        }
+
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.refresh_tab_hover();
+        self.render_tabs();
+        true
+    }
+
+    pub fn is_scrollbar_dragging(&self) -> bool {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tabs_scrollbar
+            .is_dragging()
+    }
+
+    pub fn tabs_scrollbar_drag_begin(&mut self) {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        bindings
+            .tabs_scrollbar
+            .begin_drag(bindings.state.mouse_position[0] / bindings.state.scale_factor);
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+    }
+
+    pub fn tabs_scrollbar_drag_to(&mut self, mouse_x_logical: f32) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let Some(t) = bindings.tabs_scrollbar.drag_to(mouse_x_logical) else {
+            return false;
+        };
+        if !bindings
+            .tab_bar
+            .set_scroll_offset(t * bindings.tab_bar.max_scroll())
+        {
+            return false;
+        }
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.render_tabs();
+        true
+    }
+
+    pub fn tabs_scrollbar_drag_end(&mut self) {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if !bindings.tabs_scrollbar.is_dragging() {
+            return;
+        }
+        bindings.tabs_scrollbar.end_drag();
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+    }
+
+    pub fn tabs_scrollbar_jump(&mut self, mouse_x_logical: f32) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let Some(t) = bindings.tabs_scrollbar.jump_to(mouse_x_logical) else {
+            return false;
+        };
+        let scrolled = bindings
+            .tab_bar
+            .set_scroll_offset(t * bindings.tab_bar.max_scroll());
+        bindings.update_tabs_scrollbar();
+        bindings.tabs_scrollbar.begin_drag(mouse_x_logical);
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        if scrolled {
+            self.render_tabs();
+        }
+        scrolled
+    }
+
+    fn refresh_tab_select(&mut self) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.refresh_tab_hover();
+        self.render_tabs();
+    }
+
+    fn refresh_tab_hover(&mut self) {
+        let mouse_position = self.renderer.chrome.pipeline.bindings.state.mouse_position;
+        let scale_factor = self.scale_factor();
+        self.renderer.chrome.pipeline.bindings.tab_bar.update_hover(
+            mouse_position[0] / scale_factor,
+            mouse_position[1] / scale_factor,
+        );
     }
 
     fn render_tabs(&mut self) {

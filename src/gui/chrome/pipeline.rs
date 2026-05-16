@@ -19,6 +19,7 @@ pub struct Buffers {
     pub buttons: Buffer,
     pub menu: Buffer,
     pub overflow: Buffer,
+    pub tabs_scrollbar: Buffer,
     pub state: Buffer,
     pub toolbar: Buffer,
 }
@@ -85,6 +86,16 @@ impl ChromePipeline {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
             label: None,
         });
@@ -111,6 +122,10 @@ impl ChromePipeline {
                 BindGroupEntry {
                     binding: 4,
                     resource: buffers.menu.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: buffers.tabs_scrollbar.as_entire_binding(),
                 },
             ],
             label: None,
@@ -182,6 +197,11 @@ impl Buffers {
             menu: device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("menu.buffer"),
                 contents: bytemuck::cast_slice(&[bindings.menu.uniform]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            tabs_scrollbar: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("tabs.scrollbar.buffer"),
+                contents: bytemuck::cast_slice(&[bindings.tabs_scrollbar.uniform]),
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             }),
         }
