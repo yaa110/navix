@@ -14,6 +14,7 @@ struct TabUniform {
     title_hover_rgba: vec4<f32>,
     close_icon_rgba: vec4<f32>,
     close_hover_rgba: vec4<f32>,
+    index_rgba: vec4<f32>,
     _padding: vec2<f32>,
     border_radius: f32,
     close_icon_size: f32,

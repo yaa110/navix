@@ -1,7 +1,10 @@
 use crate::gui::{
     text::{Atlas, TextVertex},
     uniforms::TabUniform,
-    widgets::{TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT, TAB_TITLE_CAP_HEIGHT, Tab, TabBar},
+    widgets::{
+        TAB_CLOSE_BG_SIZE, TAB_CLOSE_PADDING_RIGHT, TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT,
+        TAB_TITLE_CAP_HEIGHT, TabBar,
+    },
 };
 use cosmic_text::{Attrs, Buffer as TextBuffer, Family, FontSystem, Metrics, Shaping};
 use std::collections::HashMap;
@@ -71,14 +74,17 @@ impl TabTitleVertex {
             let buf = if let Some(buf) = self.cache.get(&tab.title) {
                 buf
             } else {
-                self.cache
-                    .entry(tab.title.clone())
-                    .or_insert_with(|| Self::build_cache(font_system, tab, scale_factor, &font))
+                self.cache.entry(tab.title.clone()).or_insert_with(|| {
+                    Self::build_cache(font_system, &tab.title, TAB_FONT_SIZE * scale_factor, &font)
+                })
             };
 
-            let color = if tab_bar.is_selected(tab.id) {
+            let is_selected = tab_bar.is_selected(tab.id);
+            let is_hovered = tab_bar.is_hovered(tab.id);
+
+            let color = if is_selected {
                 uniform.title_selected_rgba
-            } else if tab_bar.is_hovered(tab.id) {
+            } else if is_hovered {
                 uniform.title_hover_rgba
             } else {
                 uniform.title_normal_rgba
@@ -95,6 +101,43 @@ impl TabTitleVertex {
                 ),
                 color,
             ));
+
+            if !is_selected && !is_hovered && index < 9 {
+                // Circled Numbers: ① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨
+                let index_text = std::char::from_u32(0x2780 + index as u32)
+                    .unwrap()
+                    .to_string();
+                let index_buf = if let Some(buf) = self.cache.get(&index_text) {
+                    buf
+                } else {
+                    self.cache.entry(index_text.clone()).or_insert_with(|| {
+                        Self::build_cache(
+                            font_system,
+                            &index_text,
+                            TAB_FONT_SIZE * 0.8 * scale_factor,
+                            &font,
+                        )
+                    })
+                };
+
+                let mut text_width = 0.0;
+                if let Some(run) = index_buf.layout_runs().next() {
+                    text_width = run.line_w;
+                }
+
+                let close_center_x =
+                    w - (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE * 0.5) * scale_factor;
+                let text_x = x + index as f32 * w + close_center_x - text_width * 0.5;
+
+                vertices.extend(TextVertex::new(
+                    index_buf,
+                    atlas,
+                    queue,
+                    font_system,
+                    (text_x, y + baseline_offset),
+                    uniform.index_rgba,
+                ));
+            }
         }
 
         self.drag_vertex_start = vertices.len() as u32;
@@ -105,9 +148,9 @@ impl TabTitleVertex {
             let buf = if let Some(buf) = self.cache.get(&tab.title) {
                 buf
             } else {
-                self.cache
-                    .entry(tab.title.clone())
-                    .or_insert_with(|| Self::build_cache(font_system, tab, scale_factor, &font))
+                self.cache.entry(tab.title.clone()).or_insert_with(|| {
+                    Self::build_cache(font_system, &tab.title, TAB_FONT_SIZE * scale_factor, &font)
+                })
             };
 
             let color = if tab_bar.is_selected(tab.id) {
@@ -145,18 +188,12 @@ impl TabTitleVertex {
 
     fn build_cache(
         font_system: &mut FontSystem,
-        tab: &Tab,
-        scale_factor: f32,
+        text: &str,
+        font_size: f32,
         font: &Attrs<'_>,
     ) -> TextBuffer {
-        let mut buf = TextBuffer::new(
-            font_system,
-            Metrics::new(
-                TAB_FONT_SIZE * scale_factor,
-                TAB_FONT_SIZE * scale_factor * 1.2,
-            ),
-        );
-        buf.set_text(&tab.title, font, Shaping::Advanced, None);
+        let mut buf = TextBuffer::new(font_system, Metrics::new(font_size, font_size * 1.2));
+        buf.set_text(text, font, Shaping::Advanced, None);
         buf.shape_until_scroll(font_system, false);
         buf
     }
