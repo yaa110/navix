@@ -45,7 +45,24 @@ impl TabRenderer {
         );
     }
 
-    pub fn render(&mut self, queue: &Queue, tab_bar: &mut TabBar, scale_factor: f32) {
+    pub fn render(
+        &mut self,
+        queue: &Queue,
+        tab_bar: &mut TabBar,
+        scale_factor: f32,
+        scrollbar_is_visible: f32,
+    ) {
+        if (self.pipeline.bindings.tab.scrollbar_is_visible - scrollbar_is_visible).abs()
+            > f32::EPSILON
+        {
+            self.pipeline.bindings.tab.scrollbar_is_visible = scrollbar_is_visible;
+            queue.write_buffer(
+                &self.pipeline.buffers.tab,
+                0,
+                bytemuck::cast_slice(&[self.pipeline.bindings.tab]),
+            );
+        }
+
         if !tab_bar.dirty && !tab_bar.is_dragging() {
             return;
         }

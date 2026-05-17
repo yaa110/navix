@@ -16,7 +16,7 @@ struct TabUniform {
     close_hover_rgba: vec4<f32>,
     index_rgba: vec4<f32>,
     toolbar_bg_rgba: vec4<f32>,
-    _padding: vec2<f32>,
+    scrollbar_is_visible: f32,
     border_radius: f32,
     close_icon_size: f32,
     close_bg_size: f32,
@@ -27,6 +27,7 @@ struct TabUniform {
     splitter_thickness: f32,
     hover_inset: f32,
     hover_radius: f32,
+    _padding: f32,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;
@@ -82,7 +83,7 @@ fn sd_tab(p_in: vec2<f32>, half_size: vec2<f32>, top_radius: f32, bottom_radius:
     let flare_center = vec2<f32>(half_size.x, half_size.y - bottom_radius);
     let d_flare = bottom_radius - length(flare_center - p);
 
-    let is_bottom_flare = step(half_size.y - bottom_radius, p.y);
+    let is_bottom_flare = step(half_size.y - bottom_radius, p.y) * (1.0 - tab.scrollbar_is_visible);
     let d_selected = mix(d_main_sel, min(d_main_sel, d_flare), is_bottom_flare);
 
     return mix(d_unselected, d_selected, is_selected);
@@ -144,7 +145,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let w_sel = max(0.0, half_size.x - bottom_radius);
     let suppress_bottom = step(abs(p.x), w_sel) * step(in.size.y - th, in.local.y);
-    let border_mask = edge_mask * (1.0 - suppress_bottom);
+    let border_mask = edge_mask * (1.0 - suppress_bottom * (1.0 - tab.scrollbar_is_visible));
 
     let bc = tab.border_selected_rgba;
     color = mix(color, vec4<f32>(bc.rgb * bc.a, bc.a), border_mask);

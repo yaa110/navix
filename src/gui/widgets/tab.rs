@@ -186,10 +186,7 @@ impl TabBar {
         let tab_right_local = tab_left_local + self.tab_width;
 
         let mut swapped = false;
-        loop {
-            let Some(index) = self.position(drag_id) else {
-                break;
-            };
+        while let Some(index) = self.position(drag_id) {
             let last = self.tabs.len().saturating_sub(1);
             if index < last && tab_right_local > (index as f32 + 1.5) * self.tab_width {
                 self.tabs.swap(index, index + 1);

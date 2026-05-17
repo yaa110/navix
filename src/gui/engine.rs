@@ -177,6 +177,10 @@ impl Engine {
             .chrome
             .update_mouse_position(&self.queue, x, y);
 
+        if dirty {
+            self.render_tabs();
+        }
+
         if self.is_scrollbar_dragging() || self.is_tab_dragging() {
             return dirty;
         }
@@ -201,6 +205,8 @@ impl Engine {
         self.renderer
             .chrome
             .update_mouse_pressed(&self.queue, is_pressed);
+
+        self.render_tabs();
     }
 
     pub fn update_menu(&mut self) {
@@ -540,6 +546,13 @@ impl Engine {
             &self.queue,
             &mut self.renderer.chrome.pipeline.bindings.tab_bar,
             scale_factor,
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tabs_scrollbar
+                .uniform
+                .is_visible,
         );
         self.renderer.text.render_tabs(
             &self.queue,
