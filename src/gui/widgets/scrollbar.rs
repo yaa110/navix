@@ -1,5 +1,5 @@
 use crate::gui::{
-    chrome::HitObject,
+    handlers::HitObject,
     uniforms::{ScrollbarUniform, TOOLBAR_HEIGHT},
 };
 

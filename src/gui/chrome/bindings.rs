@@ -1,13 +1,14 @@
 use crate::{
     gui::{
         Context, Screen,
+        handlers::HitObject,
         uniforms::{ButtonUniform, OverflowUniform, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform},
         widgets::{
-            Menu, Scrollbar, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS,
-            TABS_LEFT_INSET_SHOW_BUTTONS, TabBar, TabBarBounds, TabId,
+            Scrollbar, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS,
+            TabBar, TabBarBounds,
         },
     },
-    manifest::{Action, Decorations, Theme},
+    manifest::{Decorations, Theme},
 };
 
 pub struct ChromeBindings {
@@ -15,27 +16,10 @@ pub struct ChromeBindings {
     pub button: ButtonUniform,
     pub toolbar: ToolbarUniform,
     pub overflow: OverflowUniform,
-    pub menu: Menu,
     pub tab_bar: TabBar,
     pub tabs_scrollbar: Scrollbar,
     prev_hover_class: u8,
     mouse_seen: bool,
-}
-
-pub enum HitObject {
-    CloseButton,
-    MaximizeButton,
-    MinimizeButton,
-    MenuAction(Action),
-    MenuOutside,
-    MenuSplitter,
-    Overflow,
-    Tab(TabId),
-    TabCloseButton(TabId),
-    TabsScrollbarThumb,
-    TabsScrollbarTrack,
-    Toolbar,
-    None,
 }
 
 impl ChromeBindings {
@@ -51,7 +35,6 @@ impl ChromeBindings {
             button: ButtonUniform::new(ctx.is_dark),
             toolbar: ToolbarUniform::new(ctx.is_dark),
             overflow: OverflowUniform::new(ctx.is_dark),
-            menu: Menu::new(ctx.is_dark),
             tab_bar: TabBar::new(),
             tabs_scrollbar: Scrollbar::new(ctx.is_dark),
             prev_hover_class: 0,
@@ -118,7 +101,6 @@ impl ChromeBindings {
         self.button.set_color(is_dark);
         self.toolbar.set_color(is_dark);
         self.overflow.set_color(is_dark);
-        self.menu.uniform.set_color(is_dark);
         self.tabs_scrollbar.uniform.set_color(is_dark);
     }
 
@@ -145,21 +127,7 @@ impl ChromeBindings {
         self.state.set_color(&theme.surface.primary.background);
     }
 
-    pub fn hit_test(&self) -> HitObject {
-        let logical_mouse_x = self.state.mouse_position[0] / self.state.scale_factor;
-        let logical_mouse_y = self.state.mouse_position[1] / self.state.scale_factor;
-
-        if self.menu.is_visible {
-            return self
-                .menu
-                .hit_test(logical_mouse_x, logical_mouse_y)
-                .map(|id| {
-                    id.map(HitObject::MenuAction)
-                        .unwrap_or(HitObject::MenuSplitter)
-                })
-                .unwrap_or(HitObject::MenuOutside);
-        }
-
+    pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
         if self.state.custom_buttons > 0.5 {
             match self.button.hit_test(
                 self.state.scale_factor,

@@ -1,5 +1,5 @@
 use crate::{
-    gui::{Context, Engine},
+    gui::{Context, Engine, handlers::RedrawRequestedHandler},
     manifest::{Action, TabPosition},
 };
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
@@ -80,15 +80,19 @@ impl ActionHandler {
             Action::SelectRight => false,     // TODO
             Action::SelectUp => false,        // TODO
             Action::SettingsOpen => false,    // TODO
-            Action::TabClose => {
-                engine.tab_close_selected();
+            Action::TabClose(id) => {
+                if let Some(id) = id {
+                    engine.tab_close(id);
+                } else {
+                    engine.tab_close_selected();
+                }
                 if engine.tabs_is_empty() {
                     event_loop.exit();
                 }
                 true
             }
-            Action::TabCloseOthers => {
-                engine.tab_close_others();
+            Action::TabCloseOthers(id) => {
+                engine.tab_close_others(id);
                 true
             }
             Action::TabGoto1 => engine.tab_select_index(0),
@@ -104,11 +108,14 @@ impl ActionHandler {
             Action::TabGotoLast => engine.tab_select_position(TabPosition::Last),
             Action::TabGotoNext => engine.tab_select_position(TabPosition::Next),
             Action::TabGotoPrevious => engine.tab_select_position(TabPosition::Previous),
-            Action::TabNew => {
-                engine.tab_create(env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
+            Action::TabNew(id) => {
+                engine.tab_create(id, env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
                 true
             }
             Action::WindowFullscreen => {
+                if engine.hide_menu() {
+                    RedrawRequestedHandler::handle(ctx, engine);
+                }
                 ctx.window
                     .set_fullscreen(if ctx.window.fullscreen().is_some() {
                         None
@@ -118,10 +125,16 @@ impl ActionHandler {
                 false
             }
             Action::WindowMaximize => {
+                if engine.hide_menu() {
+                    RedrawRequestedHandler::handle(ctx, engine);
+                }
                 ctx.window.set_maximized(!ctx.window.is_maximized());
                 false
             }
             Action::WindowMinimize => {
+                if engine.hide_menu() {
+                    RedrawRequestedHandler::handle(ctx, engine);
+                }
                 ctx.window.set_minimized(true);
                 false
             }

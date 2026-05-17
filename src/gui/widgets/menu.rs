@@ -1,5 +1,5 @@
 use crate::{
-    gui::{Screen, uniforms::MenuUniform},
+    gui::{Context, handlers::HitObject, uniforms::MenuUniform, widgets::TabId},
     manifest::Action,
 };
 
@@ -18,6 +18,7 @@ pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73; // Inter cap-heigh
 pub enum MenuCacheKey {
     OverflowMenu,
     ContextMenu,
+    TabMenu,
     None,
 }
 
@@ -58,17 +59,18 @@ impl Menu {
         }
     }
 
-    pub fn set_items(&mut self, cache_key: MenuCacheKey, items: Vec<MenuItem>) {
+    pub fn set_items(&mut self, cache_key: MenuCacheKey, items: Vec<MenuItem>) -> &mut Self {
         self.cache_key = cache_key;
         self.height = items
             .iter()
             .fold(MENU_PADDING * 2.0, |acc, item| acc + item.height());
         self.items = items;
+        self
     }
 
-    pub fn show(&mut self, screen: &Screen, mut x: f32, mut y: f32) {
-        let w = screen.logical_width();
-        let h = screen.logical_height();
+    pub fn show(&mut self, ctx: &Context, mut x: f32, mut y: f32) {
+        let w = ctx.screen.logical_width();
+        let h = ctx.screen.logical_height();
 
         if x + MENU_WIDTH > w {
             x = (x - MENU_WIDTH).max(0.0);
@@ -82,7 +84,11 @@ impl Menu {
         self.is_visible = true;
         self.uniform.is_visible = 1.0;
         self.uniform.bounds = [x, y, MENU_WIDTH, self.height];
-        self.uniform.hover_bounds = self.hover_bounds.unwrap_or_default();
+        self.uniform.hover_bounds = [0.0; 4];
+
+        if !ctx.window.has_focus() {
+            ctx.window.focus_window();
+        }
     }
 
     pub fn hide(&mut self) {
@@ -107,12 +113,17 @@ impl Menu {
         self.hover_bounds != old
     }
 
-    pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> Option<Option<Action>> {
+    pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
+        if !self.is_visible {
+            return HitObject::None;
+        }
+
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
             .map(|(item, _)| match item {
-                MenuItem::Action { action, .. } => Some(*action),
-                MenuItem::Splitter => None,
+                MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
+                MenuItem::Splitter => HitObject::MenuSplitter,
             })
+            .unwrap_or(HitObject::MenuOutside)
     }
 
     fn find_hit_item(&self, mouse_x: f32, mouse_y: f32) -> Option<(&MenuItem, (f32, f32))> {
@@ -146,6 +157,27 @@ impl MenuItem {
             MenuItem::Action { .. } => MENU_ITEM_HEIGHT,
             MenuItem::Splitter => MENU_SPLITTER_HEIGHT,
         }
+    }
+
+    pub fn tab_items(id: TabId) -> Vec<Self> {
+        vec![
+            MenuItem::Action {
+                action: Action::TabNew(Some(id)),
+                label: "New Tab",
+                icon: "\u{e334}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Action {
+                action: Action::TabClose(Some(id)),
+                label: "Close",
+                icon: "\u{e33e}",
+            },
+            MenuItem::Action {
+                action: Action::TabCloseOthers(Some(id)),
+                label: "Close Other Tabs",
+                icon: "\u{e5e5}",
+            },
+        ]
     }
 
     pub fn overflow_items() -> Vec<Self> {

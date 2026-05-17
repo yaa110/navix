@@ -2,6 +2,7 @@ use crate::{
     gui::{
         Context, Screen,
         chrome::ChromeRenderer,
+        menu::MenuRenderer,
         tab::TabRenderer,
         text::TextRenderer,
         widgets::{TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
@@ -29,6 +30,7 @@ pub struct Renderer {
     pub chrome: ChromeRenderer,
     pub text: TextRenderer,
     pub tab: TabRenderer,
+    pub menu: MenuRenderer,
 }
 
 impl Engine {
@@ -132,6 +134,9 @@ impl Engine {
         self.renderer
             .tab
             .update_appearance(&self.queue, is_dark, theme);
+        self.renderer
+            .menu
+            .update_appearance(&self.queue, is_dark, theme);
         self.render_menu();
         self.render_tabs();
     }
@@ -148,8 +153,11 @@ impl Engine {
             custom_buttons,
             show_toolbar,
         );
+        self.renderer.menu.update_menu(&self.queue);
         if !show_toolbar {
-            self.tab_close_others();
+            self.tab_drag_end();
+            self.tabs_scrollbar_drag_end();
+            self.tab_close_others(None);
         }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
@@ -162,6 +170,9 @@ impl Engine {
         self.renderer
             .tab
             .update_appearance(&self.queue, is_dark, theme);
+        self.renderer
+            .menu
+            .update_appearance(&self.queue, is_dark, theme);
         self.render_menu();
         self.render_tabs();
     }
@@ -170,6 +181,7 @@ impl Engine {
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
         self.renderer.tab.update_screen(&self.queue, screen);
+        self.renderer.menu.update_screen(&self.queue, screen);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
@@ -213,14 +225,14 @@ impl Engine {
     }
 
     pub fn update_menu(&mut self) {
-        self.renderer.chrome.update_menu(&self.queue);
+        self.renderer.menu.update_menu(&self.queue);
     }
 
     pub fn render_menu(&mut self) {
-        self.renderer.chrome.update_menu(&self.queue);
+        self.renderer.menu.update_menu(&self.queue);
         self.renderer.text.render_menu(
             &self.queue,
-            &self.renderer.chrome.pipeline.bindings.menu,
+            &self.renderer.menu.pipeline.bindings.menu,
             self.scale_factor(),
         );
     }
@@ -232,18 +244,22 @@ impl Engine {
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
         self.renderer.tab.update_screen(&self.queue, screen);
+        self.renderer.menu.update_screen(&self.queue, screen);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
-    pub fn tab_create(&mut self, title: &str, position: TabPosition) {
+    pub fn tab_create(&mut self, source_id: Option<TabId>, title: &str, position: TabPosition) {
         if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
             return;
         }
 
+        self.hide_menu();
+
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        let id = bindings.tab_bar.create(title, position);
+        let id = bindings.tab_bar.create(source_id, title, position);
+
         bindings.update_tab_bar();
         if let Some(index) = bindings.tab_bar.position(id) {
             bindings.tab_bar.ensure_visible(index);
@@ -258,6 +274,8 @@ impl Engine {
         if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
             return;
         }
+
+        self.hide_menu();
 
         let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         if bar.position(id).is_none() {
@@ -287,13 +305,22 @@ impl Engine {
         );
     }
 
-    pub fn tab_close_others(&mut self) {
-        self.renderer
+    pub fn tab_close_others(&mut self, id: Option<TabId>) {
+        let mut dirty = self
+            .renderer
             .chrome
             .pipeline
             .bindings
             .tab_bar
-            .close_others();
+            .close_others(id);
+        if let Some(id) = id {
+            dirty |= self.tab_select(id);
+        }
+        self.hide_menu();
+        if !dirty {
+            return;
+        }
+
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.refresh_tab_hover();
         self.render_tabs();
@@ -314,33 +341,35 @@ impl Engine {
     }
 
     pub fn tab_select_index(&mut self, index: usize) -> bool {
-        if self
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .select_index(index)
-        {
-            self.refresh_tab_select();
-            return true;
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if bindings.state.show_toolbar < 0.5 {
+            return false;
         }
-        false
+
+        let dirty = if bindings.tab_bar.select_index(index) {
+            self.refresh_tab_select();
+            true
+        } else {
+            false
+        };
+
+        self.hide_menu() || dirty
     }
 
     pub fn tab_select_position(&mut self, position: TabPosition) -> bool {
-        if self
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .select_position(position)
-        {
-            self.refresh_tab_select();
-            return true;
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if bindings.state.show_toolbar < 0.5 {
+            return false;
         }
-        false
+
+        let dirty = if bindings.tab_bar.select_position(position) {
+            self.refresh_tab_select();
+            true
+        } else {
+            false
+        };
+
+        self.hide_menu() || dirty
     }
 
     pub fn tabs_is_empty(&self) -> bool {
@@ -531,6 +560,16 @@ impl Engine {
         scrolled
     }
 
+    pub fn hide_menu(&mut self) -> bool {
+        let menu = &mut self.renderer.menu.pipeline.bindings.menu;
+        if menu.is_visible {
+            menu.hide();
+            self.render_menu();
+            return true;
+        }
+        false
+    }
+
     fn refresh_tab_select(&mut self) {
         self.renderer
             .chrome
@@ -587,6 +626,7 @@ impl Renderer {
         Self {
             chrome: ChromeRenderer::new(ctx, device, config),
             tab: TabRenderer::new(ctx, device, config.format),
+            menu: MenuRenderer::new(ctx, device, config.format),
             text,
         }
     }

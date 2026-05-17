@@ -1,4 +1,6 @@
-use crate::gui::{Context, Engine, chrome::ChromeDrawer, tab::TabDrawer, text::TextDrawer};
+use crate::gui::{
+    Context, Engine, chrome::ChromeDrawer, menu::MenuDrawer, tab::TabDrawer, text::TextDrawer,
+};
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
 pub struct RedrawRequestedHandler;
@@ -69,13 +71,13 @@ impl RedrawRequestedHandler {
                 pass.set_scissor_rect(0, 0, ctx.screen.width, ctx.screen.height);
             }
 
-            // Pass 3: Menu Text
-            if engine.renderer.text.pipeline.bindings.menu.should_render() {
-                pass.draw_text(
-                    &engine.renderer.text.pipeline,
-                    &engine.renderer.text.pipeline.bindings.menu.buffer,
-                    0..engine.renderer.text.pipeline.bindings.menu.count,
-                );
+            // Pass 3: Menu
+            pass.draw_menu(&engine.renderer.menu.pipeline);
+
+            // Pass 4: Menu Text
+            let menu = &engine.renderer.text.pipeline.bindings.menu;
+            if menu.should_render() {
+                pass.draw_text(&engine.renderer.text.pipeline, &menu.buffer, 0..menu.count);
             }
         }
 

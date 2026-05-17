@@ -1,8 +1,7 @@
 use crate::{
     gui::{
         Context, Engine,
-        chrome::HitObject,
-        handlers::ActionHandler,
+        handlers::{ActionHandler, HitObject},
         uniforms::TOOLBAR_HEIGHT,
         widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS},
     },
@@ -38,10 +37,10 @@ impl PointerMovedHandler {
 
         if engine.is_scrollbar_dragging() {
             dirty |= engine.tabs_scrollbar_drag_to(x / scale_factor);
-        } else if engine.renderer.chrome.pipeline.bindings.menu.is_visible {
+        } else if engine.renderer.menu.pipeline.bindings.menu.is_visible {
             dirty = engine
                 .renderer
-                .chrome
+                .menu
                 .pipeline
                 .bindings
                 .menu
@@ -79,7 +78,7 @@ impl PointerButtonHandler {
         } else {
             match button {
                 ButtonSource::Mouse(MouseButton::Left) => {
-                    dirty |= Self::on_click(ctx, engine, event_loop, conf_path);
+                    dirty |= Self::on_click(ctx, engine, event_loop, conf_path, position);
                 }
                 ButtonSource::Mouse(MouseButton::Right) => {
                     // TODO show context menu when mouse is_pressed (not when released). It should handle movement.
@@ -97,7 +96,15 @@ impl PointerButtonHandler {
     }
 
     fn on_press(ctx: &Context, engine: &mut Engine, position: PhysicalPosition<f64>) -> bool {
-        match engine.renderer.chrome.pipeline.bindings.hit_test() {
+        if engine.renderer.menu.pipeline.bindings.menu.is_visible {
+            return false;
+        }
+
+        let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
+        let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
+
+        let bindings = &mut engine.renderer.chrome.pipeline.bindings;
+        match bindings.hit_test(logical_mouse_x, logical_mouse_y) {
             HitObject::Toolbar => {
                 let _ = ctx.window.drag_window().map_err(|err| {
                     tracing::error!(error = %err, "failed to drag window");
@@ -109,12 +116,10 @@ impl PointerButtonHandler {
                 true
             }
             HitObject::TabsScrollbarTrack => {
-                engine.tabs_scrollbar_jump(position.x as f32 / ctx.screen.scale_factor);
+                engine.tabs_scrollbar_jump(logical_mouse_x);
                 true
             }
-            HitObject::Tab(id) => {
-                engine.tab_drag_begin(id, position.x as f32 / ctx.screen.scale_factor)
-            }
+            HitObject::Tab(id) => engine.tab_drag_begin(id, logical_mouse_x),
             HitObject::CloseButton | HitObject::MaximizeButton | HitObject::MinimizeButton => true,
             _ => false,
         }
@@ -125,6 +130,7 @@ impl PointerButtonHandler {
         engine: &mut Engine,
         event_loop: &dyn ActiveEventLoop,
         conf_path: &str,
+        position: PhysicalPosition<f64>,
     ) -> bool {
         if engine.is_tab_dragging() {
             return engine.tab_drag_end();
@@ -135,7 +141,23 @@ impl PointerButtonHandler {
             return true;
         }
 
-        match engine.renderer.chrome.pipeline.bindings.hit_test() {
+        let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
+        let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
+
+        let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+        match menu.hit_test(logical_mouse_x, logical_mouse_y) {
+            HitObject::MenuAction(action) => {
+                let mut dirty = engine.hide_menu();
+                dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                return dirty;
+            }
+            HitObject::MenuSplitter => return false,
+            HitObject::MenuOutside => return engine.hide_menu(),
+            _ => (),
+        };
+
+        let bindings = &mut engine.renderer.chrome.pipeline.bindings;
+        match bindings.hit_test(logical_mouse_x, logical_mouse_y) {
             HitObject::CloseButton => {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::Quit)
             }
@@ -146,29 +168,15 @@ impl PointerButtonHandler {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMaximize)
             }
             HitObject::Overflow => {
-                engine
-                    .renderer
-                    .chrome
-                    .pipeline
-                    .bindings
-                    .menu
-                    .set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items());
-                engine.renderer.chrome.pipeline.bindings.menu.show(
-                    &ctx.screen,
-                    ctx.screen.logical_width(),
-                    engine.renderer.chrome.pipeline.bindings.toolbar.height
-                        - engine.renderer.chrome.pipeline.bindings.overflow.line_gap,
-                );
+                menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items())
+                    .show(
+                        ctx,
+                        ctx.screen.logical_width(),
+                        bindings.toolbar.height - bindings.overflow.line_gap,
+                    );
                 engine.render_menu();
                 true
             }
-            HitObject::MenuAction(action) => {
-                let mut dirty = Self::hide_menu(engine);
-                dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-                dirty
-            }
-            HitObject::MenuSplitter => false,
-            HitObject::MenuOutside => Self::hide_menu(engine),
             HitObject::TabCloseButton(id) => {
                 engine.tab_close(id);
                 if engine.tabs_is_empty() {
@@ -180,15 +188,6 @@ impl PointerButtonHandler {
         }
     }
 
-    fn hide_menu(engine: &mut Engine) -> bool {
-        if engine.renderer.chrome.pipeline.bindings.menu.is_visible {
-            engine.renderer.chrome.pipeline.bindings.menu.hide();
-            engine.render_menu();
-            return true;
-        }
-        false
-    }
-
     fn on_right_click(
         ctx: &mut Context,
         engine: &mut Engine,
@@ -196,29 +195,43 @@ impl PointerButtonHandler {
         conf_path: &str,
         position: PhysicalPosition<f64>,
     ) -> bool {
+        let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
+        let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
+
+        let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+        match menu.hit_test(logical_mouse_x, logical_mouse_y) {
+            HitObject::MenuAction(action) => {
+                let mut dirty = engine.hide_menu();
+                dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                return dirty;
+            }
+            HitObject::MenuSplitter => return false,
+            HitObject::MenuOutside => (),
+            _ => (),
+        };
+
         let bindings = &mut engine.renderer.chrome.pipeline.bindings;
 
-        if let HitObject::MenuAction(action) = bindings.hit_test() {
-            let mut dirty = Self::hide_menu(engine);
-            dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-            return dirty;
-        }
-
-        let x = position.x as f32 / ctx.screen.scale_factor;
-        let y = position.y as f32 / ctx.screen.scale_factor;
+        // Show tab menu.
+        if let HitObject::Tab(id) = bindings.hit_test(logical_mouse_x, logical_mouse_y) {
+            menu.set_items(MenuCacheKey::TabMenu, MenuItem::tab_items(id))
+                .show(ctx, logical_mouse_x, logical_mouse_y);
+            engine.render_menu();
+            return true;
+        };
 
         let show_custom_buttons = bindings.state.custom_buttons > 0.5;
         let show_toolbar = bindings.state.show_toolbar > 0.5;
-        if y < TOOLBAR_HEIGHT
-            && (show_toolbar || (show_custom_buttons && x < TABS_LEFT_INSET_SHOW_BUTTONS))
+        if logical_mouse_y < TOOLBAR_HEIGHT
+            && (show_toolbar
+                || (show_custom_buttons && logical_mouse_x < TABS_LEFT_INSET_SHOW_BUTTONS))
         {
-            return Self::hide_menu(engine);
+            return engine.hide_menu();
         }
 
-        bindings
-            .menu
-            .set_items(MenuCacheKey::ContextMenu, MenuItem::context_items());
-        bindings.menu.show(&ctx.screen, x, y);
+        // Show context menu.
+        menu.set_items(MenuCacheKey::ContextMenu, MenuItem::context_items())
+            .show(ctx, logical_mouse_x, logical_mouse_y);
         engine.render_menu();
         true
     }
@@ -234,7 +247,7 @@ impl MouseWheelHandler {
         let scale_factor = ctx.screen.scale_factor;
         let x = position.x as f32 / scale_factor;
         let y = position.y as f32 / scale_factor;
-        if !engine.tab_bar_in_zone(x, y) {
+        if engine.renderer.menu.pipeline.bindings.menu.is_visible || !engine.tab_bar_in_zone(x, y) {
             return;
         }
 

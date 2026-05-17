@@ -1,4 +1,4 @@
-use crate::{color::Color, gui::chrome::HitObject};
+use crate::{color::Color, gui::handlers::HitObject};
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 

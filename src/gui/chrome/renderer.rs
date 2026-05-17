@@ -71,14 +71,6 @@ impl ChromeRenderer {
         self.update_state(queue);
     }
 
-    pub fn update_menu(&mut self, queue: &Queue) {
-        queue.write_buffer(
-            &self.pipeline.buffers.menu,
-            0,
-            bytemuck::cast_slice(&[self.pipeline.bindings.menu.uniform]),
-        );
-    }
-
     fn update_state(&mut self, queue: &Queue) {
         queue.write_buffer(
             &self.pipeline.buffers.state,

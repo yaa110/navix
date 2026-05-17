@@ -26,6 +26,18 @@ pub mod gui {
     mod context;
     mod engine;
 
+    pub mod menu {
+        mod bindings;
+        mod drawer;
+        mod pipeline;
+        mod renderer;
+
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::pipeline::*;
+        pub use self::renderer::*;
+    }
+
     pub mod widgets {
         mod menu;
         mod pane;
@@ -43,6 +55,7 @@ pub mod gui {
         mod appearance;
         mod close;
         mod focused;
+        mod hit;
         mod keyboard;
         mod mouse;
         mod occluded;
@@ -54,6 +67,7 @@ pub mod gui {
         pub use self::appearance::*;
         pub use self::close::*;
         pub use self::focused::*;
+        pub use self::hit::*;
         pub use self::keyboard::*;
         pub use self::mouse::*;
         pub use self::occluded::*;

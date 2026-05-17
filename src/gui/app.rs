@@ -50,7 +50,7 @@ impl ApplicationHandler for App {
         self.ctx = Some(ctx);
         self.engine = Some(engine);
 
-        AsMut::<Engine>::as_mut(self).tab_create(env!("CARGO_PKG_NAME"), TabPosition::First);
+        AsMut::<Engine>::as_mut(self).tab_create(None, env!("CARGO_PKG_NAME"), TabPosition::First);
 
         RedrawRequestedHandler::handle(self.as_ref(), self.as_ref());
         AsRef::<Context>::as_ref(self).window.set_visible(true);

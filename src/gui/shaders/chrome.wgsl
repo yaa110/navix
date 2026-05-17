@@ -39,20 +39,6 @@ struct OverflowUniform {
     _padding: vec2<f32>,
 };
 
-struct MenuUniform {
-    rgba: vec4<f32>,
-    border_rgba: vec4<f32>,
-    shadow_rgba: vec4<f32>,
-    hover_rgba: vec4<f32>,
-    text_rgba: vec4<f32>,
-    bounds: vec4<f32>,
-    hover_bounds: vec4<f32>,
-    is_visible: f32,
-    radius: f32,
-    border_thickness: f32,
-    shadow_softness: f32,
-};
-
 struct ScrollbarUniform {
     rgba: vec4<f32>,
     thumb_rgba: vec4<f32>,
@@ -74,8 +60,7 @@ struct VertexOutput {
 @group(0) @binding(1) var<uniform> button: ButtonUniform;
 @group(0) @binding(2) var<uniform> toolbar: ToolbarUniform;
 @group(0) @binding(3) var<uniform> overflow: OverflowUniform;
-@group(0) @binding(4) var<uniform> menu: MenuUniform;
-@group(0) @binding(5) var<uniform> tabs_scrollbar: ScrollbarUniform;
+@group(0) @binding(4) var<uniform> tabs_scrollbar: ScrollbarUniform;
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
@@ -171,35 +156,6 @@ fn apply_button(color: vec4<f32>, p: vec2<f32>, s: f32, index: f32, icon_dist: f
     return vec4<f32>(rgb, alpha);
 }
 
-fn apply_menu(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
-    let bounds = menu.bounds * s;
-    let center = bounds.xy + bounds.zw * 0.5;
-    let half_size = bounds.zw * 0.5;
-    let radius = menu.radius * s;
-    let lp = p - center;
-    let dist = sd_rounded_box(lp, half_size, radius);
-
-    var rgb = color.rgb;
-    let is_visible = menu.is_visible;
-    let shadow_softness = menu.shadow_softness * s;
-    let shadow_mask = (1.0 - smoothstep(-shadow_softness, shadow_softness, dist)) * 0.4 * is_visible;
-    rgb = mix(rgb, menu.shadow_rgba.rgb, shadow_mask * menu.shadow_rgba.a);
-
-    let fill_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * is_visible;
-    rgb = mix(rgb, menu.rgba.rgb, fill_mask * menu.rgba.a);
-
-    let hover_bounds = menu.hover_bounds * s;
-    let hover_lp = p - (hover_bounds.xy + hover_bounds.zw * 0.5);
-    let hover_dist = sd_rounded_box(hover_lp, hover_bounds.zw * 0.5, 4.0 * s);
-    let is_hover_active = step(0.1, menu.hover_bounds.z);
-    let hover_mask = (1.0 - smoothstep(-0.6, 0.6, hover_dist)) * is_hover_active;
-    rgb = mix(rgb, menu.hover_rgba.rgb, hover_mask * menu.hover_rgba.a * fill_mask);
-
-    let border_mask = (1.0 - smoothstep(0.0, 1.0 * s, abs(dist))) * is_visible;
-    rgb = mix(rgb, menu.border_rgba.rgb, border_mask * menu.border_rgba.a);
-    return vec4<f32>(rgb, color.a);
-}
-
 fn apply_scrollbar(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
     let top = toolbar.height * s;
     let height = tabs_scrollbar.height * s;
@@ -276,7 +232,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let d_max = min(d_max_diag, min(d_max_cap1, d_max_cap2));
     color = apply_button(color, p, s, 2.0, d_max, buttons_hover);
 
-    color = apply_menu(color, p, s);
     color = apply_window_mask(color, p, res, s);
     return vec4<f32>(color.rgb * color.a, color.a);
 }

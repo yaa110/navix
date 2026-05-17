@@ -1,6 +1,6 @@
 use crate::{
     gui::{
-        chrome::HitObject,
+        handlers::HitObject,
         uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
         widgets::Pane,
     },
@@ -208,7 +208,7 @@ impl TabBar {
         }
     }
 
-    pub fn create<S>(&mut self, title: S, position: TabPosition) -> TabId
+    pub fn create<S>(&mut self, source_id: Option<TabId>, title: S, position: TabPosition) -> TabId
     where
         S: Into<String>,
     {
@@ -220,12 +220,12 @@ impl TabBar {
             TabPosition::Last => self.tabs.len(),
             TabPosition::Next => {
                 let selected_index = self
-                    .position(self.state.selected)
+                    .position(source_id.unwrap_or(self.state.selected))
                     .unwrap_or(self.tabs.len());
                 selected_index + 1
             }
             TabPosition::Previous => self
-                .position(self.state.selected)
+                .position(source_id.unwrap_or(self.state.selected))
                 .unwrap_or(self.tabs.len()),
         };
 
@@ -286,15 +286,17 @@ impl TabBar {
         self.close(self.state.selected);
     }
 
-    pub fn close_others(&mut self) {
+    pub fn close_others(&mut self, id: Option<TabId>) -> bool {
+        let id = id.unwrap_or(self.state.selected);
         self.dirty = self.tabs.len() > 1;
-        self.tabs.retain(|t| t.id == self.state.selected);
+        self.tabs.retain(|t| t.id == id);
         if self.dirty {
             self.state.previous_selected = None;
             self.state.hover_id = None;
             self.state.close_hover_id = None;
             self.state.scroll_offset = 0.0;
         }
+        self.dirty
     }
 
     // Returns true if selection changed.

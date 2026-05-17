@@ -10,8 +10,8 @@ pub struct MenuUniform {
     shadow_rgba: [f32; 4],
     hover_rgba: [f32; 4],
     pub text_rgba: [f32; 4],
-    pub bounds: [f32; 4],       // [x, y, w, h]
-    pub hover_bounds: [f32; 4], // [x, y, w, h]
+    pub bounds: [f32; 4],
+    pub hover_bounds: [f32; 4],
     pub is_visible: f32,
     radius: f32,
     border_thickness: f32,
@@ -43,14 +43,11 @@ impl MenuUniform {
         self.text_rgba = Self::text_color(is_dark);
     }
 
-    // macOS 26 (Tahoe) "Liquid Glass" menu palette: translucent material
-    // surfaces, hairline borders, system-blue selection.
-
     fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(30, 30, 32, 0.85)
+            Color::new(30, 30, 32, 0.98)
         } else {
-            Color::new(246, 246, 246, 0.85)
+            Color::new(246, 246, 246, 0.98)
         }
         .into()
     }

@@ -1,4 +1,7 @@
-use crate::manifest::{Kind, Spec};
+use crate::{
+    gui::widgets::TabId,
+    manifest::{Kind, Spec},
+};
 use serde::{Deserialize, de::Error};
 use std::{
     collections::{HashMap, HashSet},
@@ -36,8 +39,8 @@ pub enum KeyMapping {
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
-    TabClose,
-    TabCloseOthers,
+    TabClose(Option<TabId>),
+    TabCloseOthers(Option<TabId>),
     TabGoto1,
     TabGoto2,
     TabGoto3,
@@ -51,7 +54,7 @@ pub enum Action {
     TabGotoLast,
     TabGotoNext,
     TabGotoPrevious,
-    TabNew,
+    TabNew(Option<TabId>),
 
     PaneBroadcast,
     PaneClose,
@@ -265,10 +268,7 @@ impl<'de> Deserialize<'de> for KeyBinding {
     where
         D: serde::Deserializer<'de>,
     {
-        let mut binding = KeyBinding {
-            modifiers: ModifiersState::empty(),
-            key: KeyCode::default(),
-        };
+        let mut binding = KeyBinding::disabled();
 
         let keys = String::deserialize(deserializer)?;
         if keys.is_empty() || keys == "None" {
@@ -376,8 +376,10 @@ impl Action {
             Self::SelectRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::SHIFT},
             Self::SelectUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::SHIFT},
             Self::SettingsOpen => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::empty()},
-            Self::TabClose => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::empty()},
-            Self::TabCloseOthers => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::SHIFT},
+            Self::TabClose(None) => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::empty()},
+            Self::TabClose(Some(_)) => KeyBinding::disabled(),
+            Self::TabCloseOthers(None) => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::SHIFT},
+            Self::TabCloseOthers(Some(_)) => KeyBinding::disabled(),
             Self::TabGoto1 => KeyBinding{key: KeyCode::Digit1, modifiers: ModifiersState::empty()},
             Self::TabGoto2 => KeyBinding{key: KeyCode::Digit2, modifiers: ModifiersState::empty()},
             Self::TabGoto3 => KeyBinding{key: KeyCode::Digit3, modifiers: ModifiersState::empty()},
@@ -391,12 +393,13 @@ impl Action {
             Self::TabGotoLast => KeyBinding{key: KeyCode::BracketRight, modifiers: ModifiersState::empty()},
             Self::TabGotoNext => KeyBinding{key: KeyCode::KeyN, modifiers: ModifiersState::empty()},
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::SHIFT},
-            Self::TabNew => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::empty()},
+            Self::TabNew(None) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::empty()},
+            Self::TabNew(Some(_)) => KeyBinding::disabled(),
             Self::WindowFullscreen => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::SHIFT},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::empty()},
             Self::WindowMinimize => KeyBinding{key: KeyCode::Period, modifiers: ModifiersState::empty()},
-            Self::PrefixMode => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
-            Self::PrefixInvalidCombination => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
+            Self::PrefixMode => KeyBinding::disabled(),
+            Self::PrefixInvalidCombination => KeyBinding::disabled(),
             Self::About => KeyBinding{key: KeyCode::KeyI, modifiers: ModifiersState::empty()},
             Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::empty()},
             Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::ALT},
@@ -522,13 +525,21 @@ impl Action {
             #[cfg(target_os = "macos")]
             Self::SettingsOpen => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::META},
             #[cfg(target_os = "linux")]
-            Self::TabClose => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            #[cfg(target_os = "macos")]
-            Self::TabClose => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META},
+            Self::TabClose(None) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             #[cfg(target_os = "linux")]
-            Self::TabCloseOthers => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::TabClose(Some(_)) => KeyBinding::disabled(),
             #[cfg(target_os = "macos")]
-            Self::TabCloseOthers => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META | ModifiersState::ALT},
+            Self::TabClose(None) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META},
+            #[cfg(target_os = "macos")]
+            Self::TabClose(Some(_)) => KeyBinding::disabled(),
+            #[cfg(target_os = "linux")]
+            Self::TabCloseOthers(None) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            #[cfg(target_os = "linux")]
+            Self::TabCloseOthers(Some(_)) => KeyBinding::disabled(),
+            #[cfg(target_os = "macos")]
+            Self::TabCloseOthers(None) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META | ModifiersState::ALT},
+            #[cfg(target_os = "macos")]
+            Self::TabCloseOthers(Some(_)) => KeyBinding::disabled(),
             #[cfg(target_os = "linux")]
             Self::TabGoto1 => KeyBinding{key: KeyCode::Digit1, modifiers: ModifiersState::CONTROL},
             #[cfg(target_os = "macos")]
@@ -576,9 +587,13 @@ impl Action {
             Self::TabGotoNext => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL},
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             #[cfg(target_os = "linux")]
-            Self::TabNew => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::TabNew(None) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            #[cfg(target_os = "linux")]
+            Self::TabNew(Some(_)) => KeyBinding::disabled(),
             #[cfg(target_os = "macos")]
-            Self::TabNew => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::META},
+            Self::TabNew(None) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::META},
+            #[cfg(target_os = "macos")]
+            Self::TabNew(Some(_)) => KeyBinding::disabled(),
             #[cfg(target_os = "linux")]
             Self::WindowFullscreen => KeyBinding{key: KeyCode::F11, modifiers: ModifiersState::empty()},
             #[cfg(target_os = "macos")]
@@ -591,8 +606,8 @@ impl Action {
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
             #[cfg(target_os = "macos")]
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META},
-            Self::PrefixMode => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
-            Self::PrefixInvalidCombination => KeyBinding{key: KeyCode::default(), modifiers: ModifiersState::empty()},
+            Self::PrefixMode => KeyBinding::disabled(),
+            Self::PrefixInvalidCombination => KeyBinding::disabled(),
             Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
             #[cfg(target_os = "linux")]
             Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
@@ -606,6 +621,15 @@ impl Action {
             Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             #[cfg(target_os = "macos")]
             Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::META},
+        }
+    }
+}
+
+impl KeyBinding {
+    fn disabled() -> Self {
+        Self {
+            key: KeyCode::Unidentified,
+            modifiers: ModifiersState::empty(),
         }
     }
 }
