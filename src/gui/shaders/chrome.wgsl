@@ -62,6 +62,9 @@ struct VertexOutput {
 @group(0) @binding(3) var<uniform> overflow: OverflowUniform;
 @group(0) @binding(4) var<uniform> tabs_scrollbar: ScrollbarUniform;
 
+// Anti-alias half-width in logical pixels.
+const AA: f32 = 0.5;
+
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - r;
@@ -78,112 +81,113 @@ fn sd_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(pa - ba * h);
 }
 
-fn apply_window_mask(color: vec4<f32>, p: vec2<f32>, res: vec2<f32>, s: f32) -> vec4<f32> {
-    let centered_p = p - (res * 0.5);
-    let half_res = res * 0.5;
-    let radius = state.window_radius * s;
-    let dist = sd_rounded_box(centered_p, half_res, radius);
-    let mask = 1.0 - smoothstep(-0.7, 0.7, dist);
+// Composite src over dst (both premultiplied alpha). Returns premultiplied.
+fn composite(dst: vec4<f32>, src_rgb: vec3<f32>, src_a: f32) -> vec4<f32> {
+    let a = src_a + dst.a * (1.0 - src_a);
+    let rgb = src_rgb * src_a + dst.rgb * (1.0 - src_a);
+    return vec4<f32>(rgb, a);
+}
+
+fn coverage(dist: f32, aa: f32) -> f32 {
+    return 1.0 - smoothstep(-aa, aa, dist);
+}
+
+fn apply_window_mask(color: vec4<f32>, local_pos: vec2<f32>, half_res: vec2<f32>, scale: f32) -> vec4<f32> {
+    let radius = state.window_radius * scale;
+    let dist = sd_rounded_box(local_pos, half_res, radius);
+    let aa = AA * scale;
+    let mask = coverage(dist, aa);
     let alpha = color.a * mix(mask, 1.0, state.native_decorations);
     return vec4<f32>(color.rgb, alpha);
 }
 
-fn apply_toolbar(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
-    let height = toolbar.height * s;
-    let thickness = toolbar.border_thickness * s;
-    let is_visible = state.show_toolbar;
-    let mask = (1.0 - step(height, p.y)) * is_visible;
-    let border_mask = step(height - thickness, p.y) * mask;
-    let layer_color = mix(toolbar.rgba, toolbar.border_rgba, border_mask);
-    let coverage = mask * layer_color.a;
-    let rgb = mix(color.rgb, layer_color.rgb, coverage);
-    let alpha = coverage + color.a * (1.0 - coverage);
-    return vec4<f32>(rgb, alpha);
+fn apply_toolbar(color: vec4<f32>, local_pos: vec2<f32>, scale: f32) -> vec4<f32> {
+    let height = toolbar.height * scale;
+    let thickness = toolbar.border_thickness * scale;
+    let aa = AA * scale;
+    let mask = (1.0 - step(height, local_pos.y)) * state.show_toolbar;
+    let border_mask = step(height - thickness, local_pos.y) * mask;
+    let src_rgb = mix(toolbar.rgba.rgb, toolbar.border_rgba.rgb, border_mask);
+    let src_a = mask * mix(toolbar.rgba.a, toolbar.border_rgba.a, border_mask);
+    return composite(color, src_rgb, src_a);
 }
 
-fn apply_overflow(color: vec4<f32>, p: vec2<f32>, res: vec2<f32>, s: f32) -> vec4<f32> {
-    let center = vec2<f32>(res.x - overflow.margin_right * s, (toolbar.height * s) * 0.5);
-    let lp = p - center;
-    let mouse_p = state.mouse_position - center;
-    let size = vec2<f32>(overflow.size * s);
-    let radius = overflow.hover_radius * s;
-    let is_visible = state.show_toolbar;
+fn apply_overflow(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
+    let center = vec2<f32>(res.x - overflow.margin_right * scale, (toolbar.height * scale) * 0.5);
+    let local_pos = pos - center;
+    let mouse_local = state.mouse_position - center;
+    let half_ext = vec2<f32>(overflow.size * scale);
+    let radius = overflow.hover_radius * scale;
+    let aa = AA * scale;
+    let visibility = state.show_toolbar;
 
-    let hover_dist = sd_rounded_box(lp, size, radius);
-    let mouse_dist = sd_rounded_box(mouse_p, size, radius);
+    let hover_dist = sd_rounded_box(local_pos, half_ext, radius);
+    let mouse_dist = sd_rounded_box(mouse_local, half_ext, radius);
     let is_hovered = 1.0 - step(0.0, mouse_dist);
-    let hover_mask = is_hovered * (1.0 - smoothstep(-0.6, 0.6, hover_dist)) * is_visible;
-    let hover_cov = hover_mask * overflow.hover_rgba.a;
-    var res_color = vec4<f32>(mix(color.rgb, overflow.hover_rgba.rgb, hover_cov), hover_cov + color.a * (1.0 - hover_cov));
+    let hover_mask = coverage(hover_dist, aa) * is_hovered * visibility;
+    let hover_a = hover_mask * overflow.hover_rgba.a;
+    var result = composite(color, overflow.hover_rgba.rgb, hover_a);
 
-    let th = overflow.line_thickness * s;
-    let w = overflow.line_width * s;
-    let gap = overflow.line_gap * s;
-    let d1 = sd_segment(lp - vec2<f32>(0.0, -gap), vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
-    let d2 = sd_segment(lp, vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
-    let d3 = sd_segment(lp - vec2<f32>(0.0, gap), vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
-    let icon_dist = min(d1, min(d2, d3));
-    let icon_mask = (1.0 - smoothstep(th - 0.5, th + 0.5, icon_dist)) * is_visible;
-    let icon_cov = icon_mask * overflow.icon_rgba.a;
-    return vec4<f32>(mix(res_color.rgb, overflow.icon_rgba.rgb, icon_cov), icon_cov + res_color.a * (1.0 - icon_cov));
+    let th = overflow.line_thickness * scale;
+    let w = overflow.line_width * scale;
+    let gap = overflow.line_gap * scale;
+    let d1 = sd_segment(local_pos - vec2<f32>(0.0, -gap), vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
+    let d2 = sd_segment(local_pos, vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
+    let d3 = sd_segment(local_pos - vec2<f32>(0.0, gap), vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
+    let icon_dist = min(d1, min(d2, d3)) - th;
+    let icon_mask = coverage(icon_dist, aa) * visibility;
+    let icon_a = icon_mask * overflow.icon_rgba.a;
+    return composite(result, overflow.icon_rgba.rgb, icon_a);
 }
 
-fn apply_button(color: vec4<f32>, p: vec2<f32>, s: f32, index: f32, icon_dist: f32, buttons_hover: f32) -> vec4<f32> {
-    let margin = button.margin * s;
-    let radius = button.radius * s;
-    let spacing = button.spacing * s;
+fn apply_button(color: vec4<f32>, pos: vec2<f32>, scale: f32, index: f32, icon_dist: f32, buttons_hover: f32) -> vec4<f32> {
+    let margin = button.margin * scale;
+    let radius = button.radius * scale;
+    let spacing = button.spacing * scale;
     let margin_radius = margin + radius;
     let center = vec2<f32>(margin_radius + index * spacing, margin_radius);
-    let lp = p - center;
-    let mouse_lp = state.mouse_position - center;
+    let local_pos = pos - center;
+    let mouse_local = state.mouse_position - center;
+    let aa = AA * scale;
+    let stroke = scale;
 
-    let dist = sd_circle(lp, radius);
-    let circle_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * state.custom_buttons;
+    let dist = sd_circle(local_pos, radius);
+    let circle_mask = coverage(dist, aa) * state.custom_buttons;
 
-    let mouse_dist = sd_circle(mouse_lp, radius);
+    let mouse_dist = sd_circle(mouse_local, radius);
     let is_over = 1.0 - step(0.0, mouse_dist);
     let is_pressed = step(0.5, state.left_is_pressed);
     let click_mask = is_over * is_pressed;
 
-    let th = 1.0 * s;
-    let icon_mask = (1.0 - smoothstep(th - 0.5, th + 0.5, icon_dist)) * buttons_hover;
+    let icon_mask = coverage(icon_dist - stroke, aa) * buttons_hover;
     let btn_rgb = mix(button.rgba.rgb, vec3<f32>(0.0), icon_mask);
-    let btn_alpha = button.rgba.a * mix(1.0, 0.6, click_mask);
+    let btn_a = circle_mask * button.rgba.a * mix(1.0, 0.6, click_mask);
 
-    let coverage = circle_mask * btn_alpha;
-    let rgb = mix(color.rgb, btn_rgb, coverage);
-    let alpha = coverage + color.a * (1.0 - coverage);
-    return vec4<f32>(rgb, alpha);
+    return composite(color, btn_rgb, btn_a);
 }
 
-fn apply_scrollbar(color: vec4<f32>, p: vec2<f32>, s: f32) -> vec4<f32> {
-    let top = toolbar.height * s;
-    let height = tabs_scrollbar.height * s;
+fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, scale: f32) -> vec4<f32> {
+    let top = toolbar.height * scale;
+    let height = tabs_scrollbar.height * scale;
     let bottom = top + height;
-    let in_zone = step(top, p.y) * (1.0 - step(bottom, p.y));
-    let is_visible = state.show_toolbar * tabs_scrollbar.is_visible;
+    let in_zone = step(top, pos.y) * (1.0 - step(bottom, pos.y));
+    let aa = AA * scale;
+    let visibility = state.show_toolbar * tabs_scrollbar.is_visible;
 
-    // Background (full width)
-    let mask = in_zone * is_visible;
-    let coverage = mask * tabs_scrollbar.rgba.a;
-    var rgb = mix(color.rgb, tabs_scrollbar.rgba.rgb, coverage);
-    var alpha = coverage + color.a * (1.0 - coverage);
+    let bg_a = in_zone * visibility * tabs_scrollbar.rgba.a;
+    var result = composite(color, tabs_scrollbar.rgba.rgb, bg_a);
 
-    // Thumb
-    let thumb_x = (tabs_scrollbar.track_x + tabs_scrollbar.thumb_x) * s;
-    let thumb_w = tabs_scrollbar.thumb_width * s;
+    let thumb_x = (tabs_scrollbar.track_x + tabs_scrollbar.thumb_x) * scale;
+    let thumb_w = tabs_scrollbar.thumb_width * scale;
     let cx = thumb_x + thumb_w * 0.5;
     let cy = top + height * 0.5;
-    let lp = p - vec2<f32>(cx, cy);
-    let half = vec2<f32>(thumb_w * 0.5, height * 0.5);
-    let r = min(tabs_scrollbar.thumb_radius * s, min(half.x, half.y));
-    let dist = sd_rounded_box(lp, half, r);
-    let thumb_mask = (1.0 - smoothstep(-0.6, 0.6, dist)) * is_visible;
-    let thumb_cov = thumb_mask * tabs_scrollbar.thumb_rgba.a;
-    rgb = mix(rgb, tabs_scrollbar.thumb_rgba.rgb, thumb_cov);
-    alpha = thumb_cov + alpha * (1.0 - thumb_cov);
+    let local_pos = pos - vec2<f32>(cx, cy);
+    let half_ext = vec2<f32>(thumb_w * 0.5, height * 0.5);
+    let r = min(tabs_scrollbar.thumb_radius * scale, min(half_ext.x, half_ext.y));
+    let dist = sd_rounded_box(local_pos, half_ext, r);
+    let thumb_a = coverage(dist, aa) * visibility * tabs_scrollbar.thumb_rgba.a;
 
-    return vec4<f32>(rgb, alpha);
+    return composite(result, tabs_scrollbar.thumb_rgba.rgb, thumb_a);
 }
 
 @vertex
@@ -197,41 +201,43 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let p = in.position.xy;
+    let local_pos = in.position.xy;
     let res = state.resolution;
-    let s = state.scale_factor;
+    let scale = state.scale_factor;
+    let aa = AA * scale;
     var color = state.background_rgba;
 
-    color = apply_toolbar(color, p, s);
-    color = apply_scrollbar(color, p, s);
-    color = apply_overflow(color, p, res, s);
+    color = apply_toolbar(color, local_pos, scale);
+    color = apply_scrollbar(color, local_pos, scale);
+    color = apply_overflow(color, local_pos, res, scale);
 
-    let margin = button.margin * s;
-    let radius = button.radius * s;
-    let spacing = button.spacing * s;
+    let margin = button.margin * scale;
+    let radius = button.radius * scale;
+    let spacing = button.spacing * scale;
     let margin_radius = margin + radius;
     let hover_max_x = margin + (2.0 * radius) + (2.0 * spacing);
     let hover_max_y = margin + (2.0 * radius);
-    let buttons_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, hover_max_x) * 
+    let buttons_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, hover_max_x) *
                         step(margin, state.mouse_position.y) * step(state.mouse_position.y, hover_max_y) *
                         state.custom_buttons;
 
-    let sz = 2.5 * s;
-    let lp0 = p - vec2<f32>(margin_radius, margin_radius);
-    let d_close = min(sd_segment(lp0, vec2(-sz), vec2(sz)), sd_segment(lp0, vec2(-sz, sz), vec2(sz, -sz)));
-    color = apply_button(color, p, s, 0.0, d_close, buttons_hover);
+    let sz = 2.5 * scale;
+    let close_local = local_pos - vec2<f32>(margin_radius, margin_radius);
+    let close_dist = min(sd_segment(close_local, vec2(-sz), vec2(sz)), sd_segment(close_local, vec2(-sz, sz), vec2(sz, -sz)));
+    color = apply_button(color, local_pos, scale, 0.0, close_dist, buttons_hover);
 
-    let lp1 = p - vec2<f32>(margin_radius + 1.0 * spacing, margin_radius);
-    let d_min = sd_segment(lp1, vec2(-sz, 0.0), vec2(sz, 0.0));
-    color = apply_button(color, p, s, 1.0, d_min, buttons_hover);
+    let min_local = local_pos - vec2<f32>(margin_radius + spacing, margin_radius);
+    let minimize_dist = sd_segment(min_local, vec2(-sz, 0.0), vec2(sz, 0.0));
+    color = apply_button(color, local_pos, scale, 1.0, minimize_dist, buttons_hover);
 
-    let lp2 = p - vec2<f32>(margin_radius + 2.0 * spacing, margin_radius);
-    let d_max_diag = sd_segment(lp2, vec2(-sz, sz), vec2(sz, -sz));
-    let d_max_cap1 = min(sd_segment(lp2, vec2(-sz, sz), vec2(-sz + 2.5 * s, sz)), sd_segment(lp2, vec2(-sz, sz), vec2(-sz, sz - 2.5 * s)));
-    let d_max_cap2 = min(sd_segment(lp2, vec2(sz, -sz), vec2(sz - 2.5 * s, -sz)), sd_segment(lp2, vec2(sz, -sz), vec2(sz, -sz + 2.5 * s)));
-    let d_max = min(d_max_diag, min(d_max_cap1, d_max_cap2));
-    color = apply_button(color, p, s, 2.0, d_max, buttons_hover);
+    let max_local = local_pos - vec2<f32>(margin_radius + 2.0 * spacing, margin_radius);
+    let diag_dist = sd_segment(max_local, vec2(-sz, sz), vec2(sz, -sz));
+    let cap1_dist = min(sd_segment(max_local, vec2(-sz, sz), vec2(-sz + 2.5 * scale, sz)), sd_segment(max_local, vec2(-sz, sz), vec2(-sz, sz - 2.5 * scale)));
+    let cap2_dist = min(sd_segment(max_local, vec2(sz, -sz), vec2(sz - 2.5 * scale, -sz)), sd_segment(max_local, vec2(sz, -sz), vec2(sz, -sz + 2.5 * scale)));
+    let maximize_dist = min(diag_dist, min(cap1_dist, cap2_dist));
+    color = apply_button(color, local_pos, scale, 2.0, maximize_dist, buttons_hover);
 
-    color = apply_window_mask(color, p, res, s);
-    return vec4<f32>(color.rgb * color.a, color.a);
+    let centered_pos = local_pos - res * 0.5;
+    color = apply_window_mask(color, centered_pos, res * 0.5, scale);
+    return color;
 }
