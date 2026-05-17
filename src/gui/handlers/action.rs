@@ -108,6 +108,7 @@ impl ActionHandler {
             Action::TabGotoLast => engine.tab_select_position(TabPosition::Last),
             Action::TabGotoNext => engine.tab_select_position(TabPosition::Next),
             Action::TabGotoPrevious => engine.tab_select_position(TabPosition::Previous),
+            Action::TabPin(id) => false, // TODO
             Action::TabNew(id) => {
                 engine.tab_create(id, env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
                 true
