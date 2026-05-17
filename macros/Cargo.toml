@@ -1,6 +1,7 @@
 [package]
 edition = "2024"
 name = "navix-macros"
+publish = false
 version = "1.0.0"
 
 [lib]

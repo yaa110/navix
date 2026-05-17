@@ -5,7 +5,7 @@ use crate::{
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
     event_loop::ActiveEventLoop,
-    keyboard::PhysicalKey,
+    keyboard::{KeyCode, PhysicalKey},
 };
 
 pub struct KeyboardInputHandler;
@@ -34,19 +34,32 @@ impl KeyboardInputHandler {
                 modifiers: ctx.key_modifiers,
             };
 
-            if let Some(action) = ctx.config.keymap.action(binding) {
-                if event.repeat || !is_pressed {
+            if !event.repeat && is_pressed && !Self::is_modifier(key) {
+                if let Some(action) = ctx.config.keymap.action(binding) {
+                    let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                    if dirty {
+                        ctx.window.request_redraw();
+                    }
                     return;
                 }
-                let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-                if dirty {
-                    ctx.window.request_redraw();
-                }
-                return;
             }
         }
 
         // TODO pass the key to the terminal
+    }
+
+    fn is_modifier(key: KeyCode) -> bool {
+        matches!(
+            key,
+            KeyCode::AltLeft
+                | KeyCode::AltRight
+                | KeyCode::ControlLeft
+                | KeyCode::ControlRight
+                | KeyCode::MetaLeft
+                | KeyCode::MetaRight
+                | KeyCode::ShiftLeft
+                | KeyCode::ShiftRight
+        )
     }
 }
 

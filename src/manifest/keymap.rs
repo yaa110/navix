@@ -241,6 +241,8 @@ impl Action {
     #[rustfmt::skip]
     fn default_prefix_binding(self) -> KeyBinding {
         match self {
+            Self::About => KeyBinding{key: KeyCode::KeyI, modifiers: ModifiersState::empty()},
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::ALT},
             Self::Clear => KeyBinding{key: KeyCode::KeyC, modifiers: ModifiersState::SHIFT},
             Self::ConfigReload => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::SHIFT},
             Self::Copy => KeyBinding{key: KeyCode::KeyC, modifiers: ModifiersState::empty()},
@@ -271,6 +273,10 @@ impl Action {
             Self::PaneSwapUp => KeyBinding{key: KeyCode::KeyK, modifiers: ModifiersState::CONTROL},
             Self::PaneZoom => KeyBinding{key: KeyCode::KeyZ, modifiers: ModifiersState::empty()},
             Self::Paste => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::empty()},
+            Self::PrefixInvalidCombination => KeyBinding::disabled(),
+            Self::PrefixMode => KeyBinding::disabled(),
+            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::ALT},
+            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::empty()},
             Self::Save => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::empty()},
             Self::ScrollBottom => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::SHIFT},
             Self::ScrollDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::empty()},
@@ -308,17 +314,11 @@ impl Action {
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::SHIFT},
             Self::TabNew(None) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::empty()},
             Self::TabNew(Some(_)) => KeyBinding::disabled(),
+            Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL},
+            Self::TabPin(Some(_)) => KeyBinding::disabled(),
             Self::WindowFullscreen => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::SHIFT},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::empty()},
             Self::WindowMinimize => KeyBinding{key: KeyCode::Period, modifiers: ModifiersState::empty()},
-            Self::PrefixMode => KeyBinding::disabled(),
-            Self::PrefixInvalidCombination => KeyBinding::disabled(),
-            Self::About => KeyBinding{key: KeyCode::KeyI, modifiers: ModifiersState::empty()},
-            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::empty()},
-            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::ALT},
-            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::ALT},
-            Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL},
-            Self::TabPin(Some(_)) => KeyBinding::disabled(),
         }
     }
 
@@ -327,6 +327,8 @@ impl Action {
     #[rustfmt::skip]
     fn default_direct_binding(self) -> KeyBinding {
         match self {
+            Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
             Self::Clear => KeyBinding{key: KeyCode::KeyL, modifiers: ModifiersState::CONTROL},
             Self::ConfigReload => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::Copy => KeyBinding{key: KeyCode::KeyC, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
@@ -357,6 +359,10 @@ impl Action {
             Self::PaneSwapUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::PaneZoom => KeyBinding{key: KeyCode::Enter, modifiers: ModifiersState::ALT},
             Self::Paste => KeyBinding{key: KeyCode::KeyV, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PrefixInvalidCombination => KeyBinding::disabled(),
+            Self::PrefixMode => KeyBinding::disabled(),
+            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
             Self::Save => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::ScrollBottom => KeyBinding{key: KeyCode::End, modifiers: ModifiersState::CONTROL},
             Self::ScrollDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::ALT},
@@ -394,17 +400,11 @@ impl Action {
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabNew(None) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabNew(Some(_)) => KeyBinding::disabled(),
+            Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::TabPin(Some(_)) => KeyBinding::disabled(),
             Self::WindowFullscreen => KeyBinding{key: KeyCode::F11, modifiers: ModifiersState::empty()},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PrefixMode => KeyBinding::disabled(),
-            Self::PrefixInvalidCombination => KeyBinding::disabled(),
-            Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
-            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::TabPin(Some(_)) => KeyBinding::disabled(),
         }
     }
 
@@ -412,6 +412,8 @@ impl Action {
     #[rustfmt::skip]
     fn default_direct_binding(self) -> KeyBinding {
         match self {
+            Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::Clear => KeyBinding{key: KeyCode::KeyK, modifiers: ModifiersState::META},
             Self::ConfigReload => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::Copy => KeyBinding{key: KeyCode::KeyC, modifiers: ModifiersState::META},
@@ -442,6 +444,10 @@ impl Action {
             Self::PaneSwapUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::META | ModifiersState::CONTROL},
             Self::PaneZoom => KeyBinding{key: KeyCode::Enter, modifiers: ModifiersState::META},
             Self::Paste => KeyBinding{key: KeyCode::KeyV, modifiers: ModifiersState::META},
+            Self::PrefixInvalidCombination => KeyBinding::disabled(),
+            Self::PrefixMode => KeyBinding::disabled(),
+            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::META},
+            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::META | ModifiersState::ALT},
             Self::Save => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::META},
             Self::ScrollBottom => KeyBinding{key: KeyCode::End, modifiers: ModifiersState::CONTROL},
             Self::ScrollDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::ALT},
@@ -479,17 +485,11 @@ impl Action {
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabNew(None) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::META},
             Self::TabNew(Some(_)) => KeyBinding::disabled(),
+            Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::META | ModifiersState::SHIFT},
+            Self::TabPin(Some(_)) => KeyBinding::disabled(),
             Self::WindowFullscreen => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::META | ModifiersState::CONTROL},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META | ModifiersState::CONTROL},
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META},
-            Self::PrefixMode => KeyBinding::disabled(),
-            Self::PrefixInvalidCombination => KeyBinding::disabled(),
-            Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
-            Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::META | ModifiersState::ALT},
-            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::META | ModifiersState::SHIFT},
-            Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::META},
-            Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::META | ModifiersState::SHIFT},
-            Self::TabPin(Some(_)) => KeyBinding::disabled(),
         }
     }
 }
