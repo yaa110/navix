@@ -148,6 +148,10 @@ impl Engine {
             custom_buttons,
             show_toolbar,
         );
+        if !show_toolbar {
+            self.tab_close_others();
+        }
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
     }
 
@@ -205,7 +209,6 @@ impl Engine {
         self.renderer
             .chrome
             .update_mouse_pressed(&self.queue, is_pressed);
-
         self.render_tabs();
     }
 
@@ -235,6 +238,10 @@ impl Engine {
     }
 
     pub fn tab_create(&mut self, title: &str, position: TabPosition) {
+        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+            return;
+        }
+
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
         let id = bindings.tab_bar.create(title, position);
         bindings.update_tab_bar();
@@ -248,6 +255,10 @@ impl Engine {
     }
 
     pub fn tab_close(&mut self, id: TabId) {
+        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+            return;
+        }
+
         let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         if bar.position(id).is_none() {
             return;

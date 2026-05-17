@@ -4,7 +4,7 @@ use crate::{
         chrome::HitObject,
         handlers::ActionHandler,
         uniforms::TOOLBAR_HEIGHT,
-        widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP},
+        widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS},
     },
     manifest::Action,
 };
@@ -196,7 +196,9 @@ impl PointerButtonHandler {
         conf_path: &str,
         position: PhysicalPosition<f64>,
     ) -> bool {
-        if let HitObject::MenuAction(action) = engine.renderer.chrome.pipeline.bindings.hit_test() {
+        let bindings = &mut engine.renderer.chrome.pipeline.bindings;
+
+        if let HitObject::MenuAction(action) = bindings.hit_test() {
             let mut dirty = Self::hide_menu(engine);
             dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
             return dirty;
@@ -205,24 +207,18 @@ impl PointerButtonHandler {
         let x = position.x as f32 / ctx.screen.scale_factor;
         let y = position.y as f32 / ctx.screen.scale_factor;
 
-        if y < TOOLBAR_HEIGHT {
+        let show_custom_buttons = bindings.state.custom_buttons > 0.5;
+        let show_toolbar = bindings.state.show_toolbar > 0.5;
+        if y < TOOLBAR_HEIGHT
+            && (show_toolbar || (show_custom_buttons && x < TABS_LEFT_INSET_SHOW_BUTTONS))
+        {
             return Self::hide_menu(engine);
         }
 
-        engine
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
+        bindings
             .menu
             .set_items(MenuCacheKey::ContextMenu, MenuItem::context_items());
-        engine
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .menu
-            .show(&ctx.screen, x, y);
+        bindings.menu.show(&ctx.screen, x, y);
         engine.render_menu();
         true
     }

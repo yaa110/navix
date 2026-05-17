@@ -119,15 +119,16 @@ impl TabRenderer {
         }
 
         let mut fade_vertices = Vec::new();
+        let is_dragging = tab_bar.is_dragging();
 
-        if tab_bar.state.scroll_offset > 0.0 {
+        if tab_bar.state.scroll_offset > 0.0 || is_dragging {
             fade_vertices.push(TabVertex {
                 origin: [tab_bar.bounds.x * scale_factor, y],
                 size: [TAB_FADE_WIDTH * scale_factor, h],
                 state: [1.0, 0.0, 0.0, 0.0],
             });
         }
-        if tab_bar.state.scroll_offset < tab_bar.max_scroll() {
+        if tab_bar.state.scroll_offset < tab_bar.max_scroll() || is_dragging {
             let right_x = tab_bar.bounds.x + tab_bar.bounds.width - TAB_FADE_WIDTH;
             fade_vertices.push(TabVertex {
                 origin: [right_x * scale_factor, y],
@@ -135,7 +136,6 @@ impl TabRenderer {
                 state: [0.0, 0.0, 0.0, 0.0],
             });
         }
-
         self.fade_vertices_count = fade_vertices.len() as u32;
         if !fade_vertices.is_empty() {
             queue.write_buffer(
