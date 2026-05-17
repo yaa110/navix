@@ -12,6 +12,7 @@ pub const TAB_CLOSE_ICON_SIZE: f32 = 6.0;
 pub const TAB_CLOSE_PADDING_RIGHT: f32 = 12.0;
 pub const TAB_DRAG_AUTOSCROLL_MAX: f32 = 18.0;
 pub const TAB_DRAG_EDGE_AUTOSCROLL: f32 = 24.0;
+pub const TAB_FADE_WIDTH: f32 = 24.0;
 pub const TAB_FONT_SIZE: f32 = 12.0;
 pub const TAB_HEIGHT_INSET: f32 = 8.0;
 pub const TAB_HEIGHT: f32 = TOOLBAR_HEIGHT - TAB_HEIGHT_INSET;
@@ -467,10 +468,10 @@ impl TabBar {
         let viewport_right = viewport_left + self.bounds.width;
 
         if left < viewport_left {
-            self.state.scroll_offset = left;
+            self.state.scroll_offset = left - TAB_FADE_WIDTH;
             self.dirty = true;
         } else if right > viewport_right {
-            self.state.scroll_offset = right - self.bounds.width;
+            self.state.scroll_offset = right - self.bounds.width + TAB_FADE_WIDTH;
             self.dirty = true;
         }
 

@@ -13,6 +13,7 @@ use wgpu::{
 
 pub struct TabPipeline {
     pub render_pipeline: RenderPipeline,
+    pub render_pipeline_fade: RenderPipeline,
     pub bind_group: BindGroup,
     pub bindings: TabBindings,
     pub buffers: Buffers,
@@ -22,6 +23,7 @@ pub struct Buffers {
     pub screen: Buffer,
     pub tab: Buffer,
     pub vertices: Buffer,
+    pub fade_vertices: Buffer,
 }
 
 impl TabPipeline {
@@ -101,8 +103,39 @@ impl TabPipeline {
             cache: None,
         });
 
+        let render_pipeline_fade = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("tab.fade.render.pipeline"),
+            layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("tab.fade.pipeline.layout"),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            })),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs_fade"),
+                buffers: &[TabVertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fs_fade"),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         Self {
             render_pipeline,
+            render_pipeline_fade,
             bind_group,
             bindings,
             buffers,
@@ -126,6 +159,12 @@ impl Buffers {
             vertices: device.create_buffer(&BufferDescriptor {
                 label: Some("tab.vertices.buffer"),
                 size: 64 * 1024,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            fade_vertices: device.create_buffer(&BufferDescriptor {
+                label: Some("tab.fade.vertices.buffer"),
+                size: 2 * std::mem::size_of::<TabVertex>() as u64,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),

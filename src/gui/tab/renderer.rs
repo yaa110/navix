@@ -2,7 +2,7 @@ use crate::{
     gui::{
         Context, Screen,
         tab::{TabPipeline, TabVertex},
-        widgets::{TAB_HEIGHT, TabBar},
+        widgets::{TAB_FADE_WIDTH, TAB_HEIGHT, TabBar},
     },
     manifest::Theme,
 };
@@ -11,6 +11,7 @@ use wgpu::{Device, Queue, TextureFormat};
 pub struct TabRenderer {
     pub pipeline: TabPipeline,
     pub drag_instance_start: u32,
+    pub fade_vertices_count: u32,
 }
 
 impl TabRenderer {
@@ -18,6 +19,7 @@ impl TabRenderer {
         Self {
             pipeline: TabPipeline::new(ctx, device, format),
             drag_instance_start: 0,
+            fade_vertices_count: 0,
         }
     }
 
@@ -96,6 +98,33 @@ impl TabRenderer {
                 &self.pipeline.buffers.vertices,
                 0,
                 bytemuck::cast_slice(vertices),
+            );
+        }
+
+        let mut fade_vertices = Vec::new();
+
+        if tab_bar.state.scroll_offset > 0.0 {
+            fade_vertices.push(TabVertex {
+                origin: [tab_bar.bounds.x * scale_factor, y],
+                size: [TAB_FADE_WIDTH * scale_factor, h],
+                state: [1.0, 0.0, 0.0, 0.0],
+            });
+        }
+        if tab_bar.state.scroll_offset < tab_bar.max_scroll() {
+            let right_x = tab_bar.bounds.x + tab_bar.bounds.width - TAB_FADE_WIDTH;
+            fade_vertices.push(TabVertex {
+                origin: [right_x * scale_factor, y],
+                size: [TAB_FADE_WIDTH * scale_factor, h],
+                state: [0.0, 0.0, 0.0, 0.0],
+            });
+        }
+
+        self.fade_vertices_count = fade_vertices.len() as u32;
+        if !fade_vertices.is_empty() {
+            queue.write_buffer(
+                &self.pipeline.buffers.fade_vertices,
+                0,
+                bytemuck::cast_slice(&fade_vertices),
             );
         }
 

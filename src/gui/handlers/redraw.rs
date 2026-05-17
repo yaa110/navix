@@ -61,6 +61,11 @@ impl RedrawRequestedHandler {
                     title_drag_start..title_total,
                 );
 
+                pass.draw_tab_fade(
+                    &engine.renderer.tab.pipeline,
+                    0..engine.renderer.tab.fade_vertices_count,
+                );
+
                 pass.set_scissor_rect(0, 0, ctx.screen.width, ctx.screen.height);
             }
 

@@ -22,6 +22,7 @@ pub struct TabUniform {
     pub close_icon_rgba: [f32; 4],
     pub close_hover_rgba: [f32; 4],
     pub index_rgba: [f32; 4],
+    pub toolbar_bg_rgba: [f32; 4],
     pub _padding: [f32; 2],
     pub border_radius: f32,
     pub close_icon_size: f32,
@@ -48,6 +49,7 @@ impl TabUniform {
             close_icon_rgba: Self::close_icon_color(is_dark),
             close_hover_rgba: Self::close_hover_color(is_dark),
             index_rgba: Self::index_color(is_dark),
+            toolbar_bg_rgba: ToolbarUniform::color(is_dark),
             border_radius: 12.0,
             close_icon_size: TAB_CLOSE_ICON_SIZE,
             close_bg_size: TAB_CLOSE_BG_SIZE,
@@ -73,6 +75,7 @@ impl TabUniform {
         self.close_icon_rgba = Self::close_icon_color(is_dark);
         self.close_hover_rgba = Self::close_hover_color(is_dark);
         self.index_rgba = Self::index_color(is_dark);
+        self.toolbar_bg_rgba = ToolbarUniform::color(is_dark);
     }
 
     fn index_color(is_dark: bool) -> [f32; 4] {

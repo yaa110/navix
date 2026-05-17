@@ -15,6 +15,7 @@ struct TabUniform {
     close_icon_rgba: vec4<f32>,
     close_hover_rgba: vec4<f32>,
     index_rgba: vec4<f32>,
+    toolbar_bg_rgba: vec4<f32>,
     _padding: vec2<f32>,
     border_radius: f32,
     close_icon_size: f32,
@@ -45,7 +46,6 @@ struct VertexOutput {
     @location(1) local: vec2<f32>,
     @location(2) size: vec2<f32>,
 };
-
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
@@ -185,4 +185,36 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     color = mix(color, vec4<f32>(ic.rgb * ic.a, ic.a), icon_mask);
 
     return color;
+}
+
+@vertex
+fn vs_fade(in: VertexInput) -> VertexOutput {
+    let quad = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(1.0, 0.0),
+    );
+
+    let c = quad[in.vertex_index];
+    let pos_px = in.origin + c * in.size;
+    let ndc = (pos_px / screen.resolution) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+
+    var out: VertexOutput;
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.state = in.state;
+    out.local = c;
+    out.size = in.size;
+    return out;
+}
+
+@fragment
+fn fs_fade(in: VertexOutput) -> @location(0) vec4<f32> {
+    let alpha = mix(in.local.x, 1.0 - in.local.x, in.state.x);
+    let shifted_alpha = 1.0 - pow(1.0 - alpha, 2.0);
+    let eased_alpha = smoothstep(0.0, 1.0, shifted_alpha);
+
+    let is_border = step(in.size.y - tab.border_thickness * screen.scale_factor, in.local.y * in.size.y);
+    let base_color = mix(tab.toolbar_bg_rgba, tab.border_selected_rgba, is_border);
+
+    let final_alpha = base_color.a * eased_alpha;
+    return vec4<f32>(base_color.rgb * final_alpha, final_alpha);
 }

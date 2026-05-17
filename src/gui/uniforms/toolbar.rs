@@ -47,7 +47,7 @@ impl ToolbarUniform {
         .into()
     }
 
-    fn color(is_dark: bool) -> [f32; 4] {
+    pub fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(30, 30, 30, 1.0)
         } else {
