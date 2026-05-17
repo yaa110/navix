@@ -18,6 +18,7 @@ clap = {version = "4", features = ["derive"]}
 cosmic-text = "0.19"
 directories = "6"
 etagere = "0.3"
+lru = {version = "0.18", default-features = false}
 navix-macros = {path = "./macros"}
 pollster = "0.4"
 rolling-file = "0.2"

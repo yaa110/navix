@@ -1,4 +1,4 @@
-use crate::{gui::widgets::TabId, manifest::Action};
+use crate::gui::{handlers::Action, widgets::TabId};
 
 pub enum HitObject {
     CloseButton,
@@ -8,7 +8,7 @@ pub enum HitObject {
     MenuOutside,
     MenuSplitter,
     Overflow,
-    Tab(TabId),
+    Tab(TabId, bool),
     TabCloseButton(TabId),
     TabsScrollbarThumb,
     TabsScrollbarTrack,

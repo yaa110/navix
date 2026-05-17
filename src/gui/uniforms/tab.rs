@@ -22,6 +22,7 @@ pub struct TabUniform {
     pub close_icon_rgba: [f32; 4],
     pub close_hover_rgba: [f32; 4],
     pub index_rgba: [f32; 4],
+    pub pinned_index_rgba: [f32; 4],
     pub toolbar_bg_rgba: [f32; 4],
     pub scrollbar_is_visible: f32,
     pub border_radius: f32,
@@ -50,6 +51,7 @@ impl TabUniform {
             close_icon_rgba: Self::close_icon_color(is_dark),
             close_hover_rgba: Self::close_hover_color(is_dark),
             index_rgba: Self::index_color(is_dark),
+            pinned_index_rgba: Self::pinned_index_color(is_dark),
             toolbar_bg_rgba: ToolbarUniform::color(is_dark),
             scrollbar_is_visible: 0.0,
             border_radius: 12.0,
@@ -59,7 +61,7 @@ impl TabUniform {
             close_padding_right: TAB_CLOSE_PADDING_RIGHT,
             border_thickness: TOOLBAR_BORDER_THICKNESS,
             splitter_height: 16.0,
-            splitter_thickness: 1.0,
+            splitter_thickness: 2.0,
             hover_inset: 4.0,
             hover_radius: 6.0,
             _padding: 0.0,
@@ -77,6 +79,7 @@ impl TabUniform {
         self.close_icon_rgba = Self::close_icon_color(is_dark);
         self.close_hover_rgba = Self::close_hover_color(is_dark);
         self.index_rgba = Self::index_color(is_dark);
+        self.pinned_index_rgba = Self::pinned_index_color(is_dark);
         self.toolbar_bg_rgba = ToolbarUniform::color(is_dark);
     }
 
@@ -85,6 +88,15 @@ impl TabUniform {
             Color::new(140, 140, 140, 1.0)
         } else {
             Color::new(120, 120, 120, 1.0)
+        }
+        .into()
+    }
+
+    fn pinned_index_color(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(200, 200, 200, 1.0)
+        } else {
+            Color::new(85, 85, 85, 1.0)
         }
         .into()
     }

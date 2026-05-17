@@ -1,10 +1,99 @@
 use crate::{
-    gui::{Context, Engine, handlers::RedrawRequestedHandler},
-    manifest::{Action, TabPosition},
+    gui::{Context, Engine, handlers::RedrawRequestedHandler, widgets::TabId},
+    manifest::TabPosition,
 };
+use serde::Deserialize;
+use strum_macros::EnumIter;
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 
 pub struct ActionHandler;
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
+#[serde(rename_all = "kebab-case")]
+pub enum Action {
+    TabClose(Option<TabId>),
+    TabCloseOthers(Option<TabId>),
+    TabGoto1,
+    TabGoto2,
+    TabGoto3,
+    TabGoto4,
+    TabGoto5,
+    TabGoto6,
+    TabGoto7,
+    TabGoto8,
+    TabGoto9,
+    TabGotoFirst,
+    TabGotoLast,
+    TabGotoNext,
+    TabGotoPrevious,
+    TabNew(Option<TabId>),
+    TabPin(Option<TabId>),
+
+    PaneBroadcast,
+    PaneClose,
+    PaneCloseOthers,
+    PaneGotoDown,
+    PaneGotoLeft,
+    PaneGotoRight,
+    PaneGotoUp,
+    PaneNewDown,
+    PaneNewFloating,
+    PaneNewLeft,
+    PaneNewRight,
+    PaneNewStack,
+    PaneNewUp,
+    PaneResizeDown,
+    PaneResizeEqualize,
+    PaneResizeLeft,
+    PaneResizeRight,
+    PaneResizeUp,
+    PaneSwapDown,
+    PaneSwapLeft,
+    PaneSwapRight,
+    PaneSwapUp,
+    PaneZoom,
+
+    FontSizeDecrease,
+    FontSizeIncrease,
+    FontSizeReset,
+
+    WindowFullscreen,
+    WindowMaximize,
+    WindowMinimize,
+
+    ScrollTop,
+    ScrollBottom,
+    ScrollPageUp,
+    ScrollPageDown,
+    ScrollUp,
+    ScrollDown,
+
+    About,
+    Clear,
+    Copy,
+    Paste,
+    Quit,
+    Reset,
+    Save,
+    CaptureScreenshot,
+    Search,
+
+    SelectAll,
+    SelectDown,
+    SelectLeft,
+    SelectLineEnd,
+    SelectLineStart,
+    SelectPageDown,
+    SelectPageUp,
+    SelectRight,
+    SelectUp,
+
+    ConfigReload,
+    SettingsOpen,
+
+    PrefixMode,
+    PrefixInvalidCombination,
+}
 
 impl ActionHandler {
     pub fn handle(
@@ -14,6 +103,10 @@ impl ActionHandler {
         conf_path: &str,
         action: Action,
     ) -> bool {
+        if !matches!(action, Action::TabClose(None)) {
+            engine.tab_reset_pending_close();
+        }
+
         match action {
             Action::About => false, // TODO
             Action::Clear => false, // TODO
@@ -81,11 +174,20 @@ impl ActionHandler {
             Action::SelectUp => false,        // TODO
             Action::SettingsOpen => false,    // TODO
             Action::TabClose(id) => {
-                if let Some(id) = id {
-                    engine.tab_close(id);
+                let target = id.unwrap_or_else(|| engine.selected_tab_id());
+                if engine.tab_is_pinned(target) && id.is_none() {
+                    // pinned tab closed by keyboard
+                    if engine.tab_pending_close_id() == Some(target) {
+                        engine.tab_reset_pending_close();
+                        engine.tab_close(target);
+                    } else {
+                        engine.tab_set_pending_close(target);
+                        return true;
+                    }
                 } else {
-                    engine.tab_close_selected();
+                    engine.tab_close(target);
                 }
+
                 if engine.tabs_is_empty() {
                     event_loop.exit();
                 }
@@ -108,7 +210,10 @@ impl ActionHandler {
             Action::TabGotoLast => engine.tab_select_position(TabPosition::Last),
             Action::TabGotoNext => engine.tab_select_position(TabPosition::Next),
             Action::TabGotoPrevious => engine.tab_select_position(TabPosition::Previous),
-            Action::TabPin(id) => false, // TODO
+            Action::TabPin(id) => {
+                let target = id.unwrap_or_else(|| engine.selected_tab_id());
+                engine.tab_toggle_pin(target)
+            }
             Action::TabNew(id) => {
                 engine.tab_create(id, env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
                 true

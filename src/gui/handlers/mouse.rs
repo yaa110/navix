@@ -1,11 +1,8 @@
-use crate::{
-    gui::{
-        Context, Engine,
-        handlers::{ActionHandler, HitObject},
-        uniforms::TOOLBAR_HEIGHT,
-        widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS},
-    },
-    manifest::Action,
+use crate::gui::{
+    Context, Engine,
+    handlers::{Action, ActionHandler, HitObject},
+    uniforms::TOOLBAR_HEIGHT,
+    widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS},
 };
 use winit::{
     dpi::PhysicalPosition,
@@ -100,6 +97,8 @@ impl PointerButtonHandler {
             return false;
         }
 
+        engine.tab_reset_pending_close();
+
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 
@@ -119,7 +118,7 @@ impl PointerButtonHandler {
                 engine.tabs_scrollbar_jump(logical_mouse_x);
                 true
             }
-            HitObject::Tab(id) => engine.tab_drag_begin(id, logical_mouse_x),
+            HitObject::Tab(id, _pinned) => engine.tab_drag_begin(id, logical_mouse_x),
             HitObject::CloseButton | HitObject::MaximizeButton | HitObject::MinimizeButton => true,
             _ => false,
         }
@@ -195,6 +194,8 @@ impl PointerButtonHandler {
         conf_path: &str,
         position: PhysicalPosition<f64>,
     ) -> bool {
+        engine.tab_reset_pending_close();
+
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 
@@ -213,9 +214,16 @@ impl PointerButtonHandler {
         let bindings = &mut engine.renderer.chrome.pipeline.bindings;
 
         // Show tab menu.
-        if let HitObject::Tab(id) = bindings.hit_test(logical_mouse_x, logical_mouse_y) {
-            menu.set_items(MenuCacheKey::TabMenu, MenuItem::tab_items(id))
-                .show(ctx, logical_mouse_x, logical_mouse_y);
+        if let HitObject::Tab(id, pinned) = bindings.hit_test(logical_mouse_x, logical_mouse_y) {
+            menu.set_items(
+                if pinned {
+                    MenuCacheKey::PinnedTabMenu
+                } else {
+                    MenuCacheKey::TabMenu
+                },
+                MenuItem::tab_items(id, pinned),
+            )
+            .show(ctx, logical_mouse_x, logical_mouse_y);
             engine.render_menu();
             return true;
         };

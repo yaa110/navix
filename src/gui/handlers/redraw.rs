@@ -21,6 +21,7 @@ impl RedrawRequestedHandler {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let tabs_bounds = engine.tabs_bounds_scissor();
+        let tabs_unpinned_bounds = engine.tabs_unpinned_scissor();
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -45,17 +46,37 @@ impl RedrawRequestedHandler {
 
                 let tab_total = engine.renderer.tab.vertices_count();
                 let tab_drag_start = engine.renderer.tab.drag_instance_start;
+                let tab_unpinned_start = engine.renderer.tab.unpinned_instance_start;
                 let title = &engine.renderer.text.pipeline.bindings.tab;
                 let title_total = title.count;
                 let title_drag_start = title.drag_vertex_start;
+                let title_unpinned_start = title.unpinned_vertex_start;
 
-                pass.draw_tab(&engine.renderer.tab.pipeline, 0..tab_drag_start);
+                // Pinned tabs draw inside the full tab-bar scissor.
+                pass.draw_tab(&engine.renderer.tab.pipeline, 0..tab_unpinned_start);
                 pass.draw_text(
                     &engine.renderer.text.pipeline,
                     &title.buffer,
-                    0..title_drag_start,
+                    0..title_unpinned_start,
                 );
 
+                // Unpinned tabs draw clipped to the region right of the pinned strip when the
+                // pinned region is sticky, so scrolling unpinned tabs cannot bleed underneath.
+                if let Some((ux, uy, uw, uh)) = tabs_unpinned_bounds {
+                    pass.set_scissor_rect(ux, uy, uw, uh);
+                }
+                pass.draw_tab(
+                    &engine.renderer.tab.pipeline,
+                    tab_unpinned_start..tab_drag_start,
+                );
+                pass.draw_text(
+                    &engine.renderer.text.pipeline,
+                    &title.buffer,
+                    title_unpinned_start..title_drag_start,
+                );
+
+                // Drag instance + fades use the full tab-bar scissor again.
+                pass.set_scissor_rect(x, y, w, h);
                 pass.draw_tab(&engine.renderer.tab.pipeline, tab_drag_start..tab_total);
                 pass.draw_text(
                     &engine.renderer.text.pipeline,

@@ -157,7 +157,7 @@ impl Engine {
         if !show_toolbar {
             self.tab_drag_end();
             self.tabs_scrollbar_drag_end();
-            self.tab_close_others(None);
+            self.tab_close_all();
         }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
@@ -247,6 +247,90 @@ impl Engine {
         self.renderer.menu.update_screen(&self.queue, screen);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+    }
+
+    pub fn tab_reset_pending_close(&mut self) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .pinned_pending_close = None;
+    }
+
+    pub fn selected_tab_id(&self) -> crate::gui::widgets::TabId {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .selected
+    }
+
+    pub fn tab_is_pinned(&self, id: crate::gui::widgets::TabId) -> bool {
+        self.renderer.chrome.pipeline.bindings.tab_bar.is_pinned(id)
+    }
+
+    pub fn tab_pending_close_id(&self) -> Option<crate::gui::widgets::TabId> {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .pinned_pending_close
+    }
+
+    pub fn tab_set_pending_close(&mut self, id: crate::gui::widgets::TabId) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .pinned_pending_close = Some(id);
+    }
+
+    pub fn tab_toggle_pin(&mut self, id: TabId) -> bool {
+        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+            return false;
+        }
+
+        self.hide_menu();
+
+        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if !bar.toggle_pin(id) {
+            return false;
+        }
+
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.refresh_tab_hover();
+        self.render_tabs();
+        true
+    }
+
+    pub fn tab_close_all(&mut self) {
+        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if !bar.close_all() {
+            return;
+        }
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.refresh_tab_hover();
+        self.render_tabs();
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
@@ -400,6 +484,26 @@ impl Engine {
         }
 
         Some((x, y, w, h))
+    }
+
+    // Scissor rect for the unpinned region only, when pinned tabs are sticky and would
+    // otherwise have scrolling unpinned tabs draw under them. Returns None when no clipping
+    // is required (no pinned tabs, scrolls-together mode, or empty bar).
+    pub fn tabs_unpinned_scissor(&self) -> Option<(u32, u32, u32, u32)> {
+        let tabs = &self.renderer.chrome.pipeline.bindings.tab_bar;
+        if tabs.state.pinned_count == 0 || tabs.pinned_scrolls() {
+            return None;
+        }
+
+        let base = self.tabs_bounds_scissor()?;
+        let scale_factor = self.scale_factor();
+        let pinned_w_px = (tabs.pinned_region_width() * scale_factor).round() as u32;
+        let new_x = base.0.saturating_add(pinned_w_px);
+        let new_w = base.2.saturating_sub(pinned_w_px);
+        if new_w == 0 {
+            return None;
+        }
+        Some((new_x, base.1, new_w, base.3))
     }
 
     pub fn is_tab_dragging(&self) -> bool {

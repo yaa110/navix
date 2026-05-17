@@ -11,6 +11,7 @@ use wgpu::{Device, Queue, TextureFormat};
 pub struct TabRenderer {
     pub pipeline: TabPipeline,
     pub drag_instance_start: u32,
+    pub unpinned_instance_start: u32,
     pub fade_vertices_count: u32,
 }
 
@@ -19,6 +20,7 @@ impl TabRenderer {
         Self {
             pipeline: TabPipeline::new(ctx, device, format),
             drag_instance_start: 0,
+            unpinned_instance_start: 0,
             fade_vertices_count: 0,
         }
     }
@@ -70,19 +72,30 @@ impl TabRenderer {
         let vertices = &mut self.pipeline.bindings.vertices;
         vertices.clear();
 
-        let x = (tab_bar.bounds.x - tab_bar.state.scroll_offset) * scale_factor;
+        let bar_x = tab_bar.bounds.x * scale_factor;
         let y = tab_bar.bounds.y * scale_factor;
         let h = TAB_HEIGHT * scale_factor;
-        let w = tab_bar.tab_width * scale_factor;
 
         let drag_id = tab_bar.dragging_id();
-        vertices.extend(tab_bar.tabs.iter().enumerate().filter_map(|(index, tab)| {
+        let mut unpinned_start_seen = false;
+        self.unpinned_instance_start = 0;
+        for (index, tab) in tab_bar.tabs.iter().enumerate() {
             if Some(tab.id) == drag_id {
-                return None;
-            };
+                continue;
+            }
 
-            Some(TabVertex {
-                origin: [x + index as f32 * w, y],
+            let is_pinned = index < tab_bar.state.pinned_count;
+            if index == tab_bar.state.pinned_count {
+                self.unpinned_instance_start = vertices.len() as u32;
+                unpinned_start_seen = true;
+            }
+
+            let w = tab_bar.tab_width_at(index) * scale_factor;
+            let scroll = tab_bar.scroll_offset_for(index) * scale_factor;
+            let origin_x = bar_x + tab_bar.tab_left_local(index) * scale_factor - scroll;
+
+            vertices.push(TabVertex {
+                origin: [origin_x, y],
                 size: [w, h],
                 state: [
                     tab_bar.is_selected(tab.id).into(),
@@ -90,14 +103,25 @@ impl TabRenderer {
                     tab_bar.is_close_hovered(tab.id).into(),
                     tab_bar.is_right_splitter_visible(index).into(),
                 ],
-            })
-        }));
+                flags: [is_pinned.into(), 0.0],
+                _padding: [0.0, 0.0],
+            });
+        }
+
+        if !unpinned_start_seen {
+            self.unpinned_instance_start = vertices.len() as u32;
+        }
 
         self.drag_instance_start = vertices.len() as u32;
 
-        if let (Some(id), Some(left_local)) = (drag_id, tab_bar.dragging_left_local()) {
-            let drag_x =
-                (tab_bar.bounds.x + left_local - tab_bar.state.scroll_offset) * scale_factor;
+        if let (Some(id), Some(left_local), Some(index)) = (
+            drag_id,
+            tab_bar.dragging_left_local(),
+            drag_id.and_then(|id| tab_bar.position(id)),
+        ) {
+            let is_pinned = index < tab_bar.state.pinned_count;
+            let w = tab_bar.tab_width_at(index) * scale_factor;
+            let drag_x = (tab_bar.bounds.x + left_local) * scale_factor;
             vertices.push(TabVertex {
                 origin: [drag_x, y],
                 size: [w, h],
@@ -107,6 +131,8 @@ impl TabRenderer {
                     tab_bar.is_close_hovered(id).into(),
                     0.0,
                 ],
+                flags: [is_pinned.into(), 0.0],
+                _padding: [0.0, 0.0],
             });
         }
 
@@ -120,12 +146,23 @@ impl TabRenderer {
 
         let mut fade_vertices = Vec::new();
         let is_dragging = tab_bar.is_dragging();
+        let pinned_fixed = !tab_bar.pinned_scrolls();
+        // While dragging, both fades sit at the bar edges so the floating tab passes under them
+        // regardless of pin state; otherwise, in pinned-fixed mode the left fade clears the
+        // pinned region.
+        let left_fade_x = if pinned_fixed && !is_dragging {
+            tab_bar.bounds.x + tab_bar.pinned_region_width()
+        } else {
+            tab_bar.bounds.x
+        };
 
         if tab_bar.state.scroll_offset > 0.0 || is_dragging {
             fade_vertices.push(TabVertex {
-                origin: [tab_bar.bounds.x * scale_factor, y],
+                origin: [left_fade_x * scale_factor, y],
                 size: [TAB_FADE_WIDTH * scale_factor, h],
                 state: [1.0, 0.0, 0.0, 0.0],
+                flags: [0.0, 0.0],
+                _padding: [0.0, 0.0],
             });
         }
         if tab_bar.state.scroll_offset < tab_bar.max_scroll() || is_dragging {
@@ -134,6 +171,8 @@ impl TabRenderer {
                 origin: [right_x * scale_factor, y],
                 size: [TAB_FADE_WIDTH * scale_factor, h],
                 state: [0.0, 0.0, 0.0, 0.0],
+                flags: [0.0, 0.0],
+                _padding: [0.0, 0.0],
             });
         }
         self.fade_vertices_count = fade_vertices.len() as u32;

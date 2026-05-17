@@ -10,6 +10,9 @@ pub struct TabVertex {
     pub state: [f32; 4],
     pub origin: [f32; 2],
     pub size: [f32; 2],
+    // x: is_pinned, y: reserved
+    pub flags: [f32; 2],
+    pub _padding: [f32; 2],
 }
 
 impl TabVertex {
@@ -31,6 +34,11 @@ impl TabVertex {
                 VertexAttribute {
                     offset: 24,
                     shader_location: 2,
+                    format: VertexFormat::Float32x2,
+                },
+                VertexAttribute {
+                    offset: 32,
+                    shader_location: 3,
                     format: VertexFormat::Float32x2,
                 },
             ],

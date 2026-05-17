@@ -2,7 +2,6 @@ use crate::{
     gui::{
         handlers::HitObject,
         uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
-        widgets::Pane,
     },
     manifest::TabPosition,
 };
@@ -20,6 +19,11 @@ pub const TAB_MAX_WIDTH: f32 = 200.0 + TAB_PADDING_LEFT + TAB_PADDING_RIGHT;
 pub const TAB_MIN_WIDTH: f32 = 100.0 + TAB_PADDING_LEFT + TAB_PADDING_RIGHT;
 pub const TAB_PADDING_LEFT: f32 = 20.0;
 pub const TAB_PADDING_RIGHT: f32 = 8.0;
+pub const TAB_PINNED_ICON_FONT_SIZE: f32 = 16.0;
+pub const TAB_PINNED_NUMBER_FONT_SIZE: f32 = 11.0;
+pub const TAB_PINNED_OVERFLOW_GLYPH: &str = "\u{e345}"; // Lucide icon
+pub const TAB_PINNED_SCROLL_THRESHOLD_RATIO: f32 = 1.0 / 3.0;
+pub const TAB_PINNED_WIDTH: f32 = 60.0;
 pub const TAB_TITLE_CAP_HEIGHT: f32 = TAB_FONT_SIZE * 0.73;
 pub const TABS_LEFT_INSET_HIDE_BUTTONS: f32 = BUTTON_MARGIN;
 pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
@@ -44,6 +48,8 @@ pub struct TabState {
     pub close_hover_id: Option<TabId>,
     pub scroll_offset: f32,
     pub drag: Option<TabDrag>,
+    pub pinned_count: usize,
+    pub pinned_pending_close: Option<TabId>,
     next_id: TabId,
 }
 
@@ -52,13 +58,14 @@ pub struct TabDrag {
     pub id: TabId,
     pub grab_offset: f32,
     pub cursor_x: f32,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct Tab {
     pub id: TabId,
     pub title: String,
-    pub panes: Vec<Pane>, // TODO use a correct data structure for managing panes
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -88,9 +95,34 @@ impl TabBar {
                 close_hover_id: None,
                 scroll_offset: 0.0,
                 drag: None,
+                pinned_count: 0,
+                pinned_pending_close: None,
                 next_id: 1,
             },
             dirty: true,
+        }
+    }
+
+    pub fn unpinned_count(&self) -> usize {
+        self.tabs.len() - self.state.pinned_count
+    }
+
+    pub fn pinned_region_width(&self) -> f32 {
+        self.state.pinned_count as f32 * TAB_PINNED_WIDTH
+    }
+
+    // Returns true when pinned tabs participate in scrolling.
+    pub fn pinned_scrolls(&self) -> bool {
+        self.pinned_region_width() > self.bounds.width * TAB_PINNED_SCROLL_THRESHOLD_RATIO
+    }
+
+    // Effective scroll offset applied to a tab at `index` when laying it out.
+    // Pinned tabs in the sticky regime are not scrolled; everything else uses the bar's scroll.
+    pub fn scroll_offset_for(&self, index: usize) -> f32 {
+        if index < self.state.pinned_count && !self.pinned_scrolls() {
+            0.0
+        } else {
+            self.state.scroll_offset
         }
     }
 
@@ -114,6 +146,12 @@ impl TabBar {
         self.is_selected(id) || self.is_hovered(id)
     }
 
+    pub fn is_pinned(&self, id: TabId) -> bool {
+        self.position(id)
+            .map(|i| i < self.state.pinned_count)
+            .unwrap_or(false)
+    }
+
     pub fn position(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
@@ -127,25 +165,30 @@ impl TabBar {
     }
 
     pub fn dragging_left_local(&self) -> Option<f32> {
-        let tab = self.state.drag.as_ref()?;
-        let cursor_local = (tab.cursor_x - self.bounds.x) + self.state.scroll_offset;
-        Some(cursor_local - tab.grab_offset)
+        let drag = self.state.drag.as_ref()?;
+        let index = self.position(drag.id)?;
+        let cursor_local =
+            (drag.cursor_x - self.bounds.x) + self.scroll_offset_for(index) - drag.grab_offset;
+        Some(cursor_local)
     }
 
     pub fn begin_drag(&mut self, id: TabId, logical_mouse_x: f32) -> bool {
         let Some(index) = self.position(id) else {
             return false;
         };
-        if self.tab_width <= 0.0 {
+        let w = self.tab_width_at(index);
+        if w <= 0.0 {
             return false;
         }
 
-        let cursor_local = (logical_mouse_x - self.bounds.x) + self.state.scroll_offset;
-        let grab_offset = (cursor_local - index as f32 * self.tab_width).clamp(0.0, self.tab_width);
+        let pinned = index < self.state.pinned_count;
+        let cursor_local = (logical_mouse_x - self.bounds.x) + self.scroll_offset_for(index);
+        let grab_offset = (cursor_local - self.tab_left_local(index)).clamp(0.0, w);
         self.state.drag = Some(TabDrag {
             id,
             grab_offset,
             cursor_x: logical_mouse_x,
+            pinned,
         });
 
         self.dirty = true;
@@ -173,8 +216,16 @@ impl TabBar {
         drag.cursor_x = logical_mouse_x;
         let drag_id = drag.id;
         let grab_offset = drag.grab_offset;
+        let drag_pinned = drag.pinned;
 
-        if self.tab_width <= 0.0 {
+        let Some(cur_index) = self.position(drag_id) else {
+            return TabDragState {
+                cursor_moved,
+                swapped: false,
+            };
+        };
+        let w = self.tab_width_at(cur_index);
+        if w <= 0.0 {
             return TabDragState {
                 cursor_moved,
                 swapped: false,
@@ -182,21 +233,36 @@ impl TabBar {
         }
 
         let tab_left_local =
-            (logical_mouse_x - self.bounds.x) + self.state.scroll_offset - grab_offset;
-        let tab_right_local = tab_left_local + self.tab_width;
+            (logical_mouse_x - self.bounds.x) + self.scroll_offset_for(cur_index) - grab_offset;
+        let tab_right_local = tab_left_local + w;
+
+        let (lo, hi) = if drag_pinned {
+            (0, self.state.pinned_count)
+        } else {
+            (self.state.pinned_count, self.tabs.len())
+        };
 
         let mut swapped = false;
         while let Some(index) = self.position(drag_id) {
-            let last = self.tabs.len().saturating_sub(1);
-            if index < last && tab_right_local > (index as f32 + 1.5) * self.tab_width {
-                self.tabs.swap(index, index + 1);
-                swapped = true;
-            } else if index > 0 && tab_left_local < (index as f32 - 0.5) * self.tab_width {
-                self.tabs.swap(index, index - 1);
-                swapped = true;
-            } else {
-                break;
+            if index + 1 < hi {
+                let neighbor_left = self.tab_left_local(index + 1);
+                let neighbor_w = self.tab_width_at(index + 1);
+                if tab_right_local > neighbor_left + neighbor_w * 0.5 {
+                    self.tabs.swap(index, index + 1);
+                    swapped = true;
+                    continue;
+                }
             }
+            if index > lo {
+                let neighbor_left = self.tab_left_local(index - 1);
+                let neighbor_w = self.tab_width_at(index - 1);
+                if tab_left_local < neighbor_left + neighbor_w * 0.5 {
+                    self.tabs.swap(index, index - 1);
+                    swapped = true;
+                    continue;
+                }
+            }
+            break;
         }
         if swapped {
             self.dirty = true;
@@ -215,17 +281,19 @@ impl TabBar {
         let id = self.state.next_id;
         self.state.next_id += 1;
 
+        let pc = self.state.pinned_count;
         let index = match position {
-            TabPosition::First => 0,
+            TabPosition::First => pc,
             TabPosition::Last => self.tabs.len(),
             TabPosition::Next => {
                 let selected_index = self
                     .position(source_id.unwrap_or(self.state.selected))
                     .unwrap_or(self.tabs.len());
-                selected_index + 1
+                (selected_index + 1).max(pc)
             }
             TabPosition::Previous => self
                 .position(source_id.unwrap_or(self.state.selected))
+                .map(|i| i.max(pc))
                 .unwrap_or(self.tabs.len()),
         };
 
@@ -239,7 +307,7 @@ impl TabBar {
             Tab {
                 id,
                 title: title.into(),
-                panes: Vec::new(), // TODO first pane must be added by default.
+                pinned: false,
             },
         );
 
@@ -247,12 +315,47 @@ impl TabBar {
         id
     }
 
-    // Returns true if all tabs are closed.
+    // Move tab to end of pinned region (pin) or to start of unpinned region (unpin).
+    pub fn toggle_pin(&mut self, id: TabId) -> bool {
+        let Some(index) = self.position(id) else {
+            return false;
+        };
+        let pc = self.state.pinned_count;
+        let was_pinned = index < pc;
+
+        let mut tab = self.tabs.remove(index);
+        let new_index = if was_pinned {
+            self.state.pinned_count -= 1;
+            self.state.pinned_count
+        } else {
+            self.state.pinned_count += 1;
+            pc
+        };
+        tab.pinned = !was_pinned;
+        self.tabs.insert(new_index, tab);
+
+        if self.state.pinned_pending_close == Some(id) {
+            self.state.pinned_pending_close = None;
+        }
+        if let Some(drag) = self.state.drag.as_mut()
+            && drag.id == id
+        {
+            drag.pinned = !was_pinned;
+        }
+
+        self.dirty = true;
+        true
+    }
+
     pub fn close(&mut self, id: TabId) {
         let Some(index) = self.position(id) else {
             return;
         };
+        let was_pinned = index < self.state.pinned_count;
         self.tabs.remove(index);
+        if was_pinned {
+            self.state.pinned_count -= 1;
+        }
 
         if self.state.previous_selected == Some(id) {
             self.state.previous_selected = None;
@@ -265,6 +368,9 @@ impl TabBar {
         }
         if self.state.drag.as_ref().map(|d| d.id) == Some(id) {
             self.state.drag = None;
+        }
+        if self.state.pinned_pending_close == Some(id) {
+            self.state.pinned_pending_close = None;
         }
 
         if self.is_selected(id) && !self.is_empty() {
@@ -288,15 +394,60 @@ impl TabBar {
 
     pub fn close_others(&mut self, id: Option<TabId>) -> bool {
         let id = id.unwrap_or(self.state.selected);
-        self.dirty = self.tabs.len() > 1;
-        self.tabs.retain(|t| t.id == id);
-        if self.dirty {
+        let pc = self.state.pinned_count;
+        let original_len = self.tabs.len();
+        let target_is_pinned = self.position(id).map(|i| i < pc).unwrap_or(false);
+
+        let mut kept_pinned = 0usize;
+        let drained: Vec<Tab> = self.tabs.drain(..).collect();
+        let mut next = Vec::with_capacity(drained.len());
+        for (i, tab) in drained.into_iter().enumerate() {
+            let pinned = i < pc;
+            let is_target = tab.id == id;
+            let keep = is_target || (pinned && !target_is_pinned);
+            if !keep {
+                continue;
+            }
+            if pinned {
+                kept_pinned += 1;
+            }
+            next.push(tab);
+        }
+
+        let dirty = next.len() != original_len;
+        self.tabs = next;
+        self.state.pinned_count = kept_pinned;
+
+        if dirty {
             self.state.previous_selected = None;
             self.state.hover_id = None;
             self.state.close_hover_id = None;
             self.state.scroll_offset = 0.0;
+            if self.position(self.state.selected).is_none()
+                && let Some(first) = self.tabs.first()
+            {
+                self.state.selected = first.id;
+            }
         }
-        self.dirty
+        self.dirty |= dirty;
+        dirty
+    }
+
+    // Drop every tab, including pinned. Used when the toolbar disappears.
+    pub fn close_all(&mut self) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        self.tabs.clear();
+        self.state.pinned_count = 0;
+        self.state.previous_selected = None;
+        self.state.hover_id = None;
+        self.state.close_hover_id = None;
+        self.state.pinned_pending_close = None;
+        self.state.drag = None;
+        self.state.scroll_offset = 0.0;
+        self.dirty = true;
+        true
     }
 
     // Returns true if selection changed.
@@ -337,28 +488,66 @@ impl TabBar {
     }
 
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitObject> {
-        if !self.in_zone(x, y) || self.tab_width <= 0.0 || self.is_empty() {
+        if !self.in_zone(x, y) || self.is_empty() {
             return None;
         }
 
-        let local_x = (x - self.bounds.x) + self.state.scroll_offset;
-        let index = (local_x / self.tab_width) as usize;
+        let pc = self.state.pinned_count;
+        let pinned_w = self.pinned_region_width();
+        let local_x_raw = x - self.bounds.x;
+        let scroll_pinned = self.pinned_scrolls();
+
+        // Resolve which tab (and region) the cursor is over.
+        let index = if scroll_pinned {
+            let scrolled = local_x_raw + self.state.scroll_offset;
+            if scrolled < pinned_w {
+                let i = (scrolled / TAB_PINNED_WIDTH) as usize;
+                if i >= pc {
+                    return None;
+                }
+                i
+            } else {
+                if self.tab_width <= 0.0 {
+                    return None;
+                }
+                let off = scrolled - pinned_w;
+                pc + (off / self.tab_width) as usize
+            }
+        } else if local_x_raw < pinned_w {
+            let i = (local_x_raw / TAB_PINNED_WIDTH) as usize;
+            if i >= pc {
+                return None;
+            }
+            i
+        } else {
+            if self.tab_width <= 0.0 {
+                return None;
+            }
+            let off = local_x_raw - pinned_w + self.state.scroll_offset;
+            pc + (off / self.tab_width) as usize
+        };
+
         if index >= self.tabs.len() {
             return None;
         }
 
         let id = self.tabs[index].id;
-        let cx = self.bounds.x + (index as f32 + 1.0) * self.tab_width
-            - TAB_CLOSE_PADDING_RIGHT
-            - TAB_CLOSE_BG_SIZE * 0.5
-            - self.state.scroll_offset;
+        let pinned = index < pc;
+        if pinned {
+            return Some(HitObject::Tab(id, true));
+        }
+
+        let w = self.tab_width;
+        let scroll = self.scroll_offset_for(index);
+        let tab_left_screen = self.bounds.x + self.tab_left_local(index) - scroll;
+        let cx = tab_left_screen + w - TAB_CLOSE_PADDING_RIGHT - TAB_CLOSE_BG_SIZE * 0.5;
         let cy = self.bounds.y + self.bounds.height * 0.5;
         let half = TAB_CLOSE_BG_SIZE * 0.5;
 
         if x >= cx - half && x <= cx + half && y >= cy - half && y <= cy + half {
             Some(HitObject::TabCloseButton(id))
         } else {
-            Some(HitObject::Tab(id))
+            Some(HitObject::Tab(id, false))
         }
     }
 
@@ -372,7 +561,7 @@ impl TabBar {
                 self.state.hover_id = Some(id);
                 self.state.close_hover_id = Some(id);
             }
-            Some(HitObject::Tab(id)) => {
+            Some(HitObject::Tab(id, _)) => {
                 self.state.hover_id = Some(id);
                 self.state.close_hover_id = None;
             }
@@ -409,9 +598,21 @@ impl TabBar {
             return;
         }
 
-        self.tab_width = (self.bounds.width / self.tabs.len() as f32)
-            .clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
-            .floor();
+        let available_width = if self.pinned_scrolls() {
+            self.bounds.width
+        } else {
+            (self.bounds.width - self.pinned_region_width()).max(0.0)
+        };
+
+        let n = self.unpinned_count();
+        self.tab_width = if n == 0 {
+            0.0
+        } else {
+            (available_width / n as f32)
+                .clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+                .floor()
+        };
+
         self.clamp_scroll();
         if let Some(index) = self.position(self.state.selected) {
             self.ensure_visible(index);
@@ -419,11 +620,34 @@ impl TabBar {
     }
 
     pub fn content_width(&self) -> f32 {
-        self.tabs.len() as f32 * self.tab_width
+        self.pinned_region_width() + self.unpinned_count() as f32 * self.tab_width
     }
 
     pub fn max_scroll(&self) -> f32 {
-        (self.content_width() - self.bounds.width).max(0.0)
+        if self.pinned_scrolls() {
+            (self.content_width() - self.bounds.width).max(0.0)
+        } else {
+            (self.unpinned_count() as f32 * self.tab_width
+                - (self.bounds.width - self.pinned_region_width()))
+            .max(0.0)
+        }
+    }
+
+    // Logical x of tab[index]'s left edge, relative to bounds.x.
+    pub fn tab_left_local(&self, index: usize) -> f32 {
+        if index < self.state.pinned_count {
+            index as f32 * TAB_PINNED_WIDTH
+        } else {
+            self.pinned_region_width() + (index - self.state.pinned_count) as f32 * self.tab_width
+        }
+    }
+
+    pub fn tab_width_at(&self, index: usize) -> f32 {
+        if index < self.state.pinned_count {
+            TAB_PINNED_WIDTH
+        } else {
+            self.tab_width
+        }
     }
 
     pub fn has_overflow(&self) -> bool {
@@ -457,20 +681,39 @@ impl TabBar {
 
     // Smallest scroll that keeps tab[index] fully visible.
     pub fn ensure_visible(&mut self, index: usize) {
-        if self.tab_width <= 0.0 || self.bounds.width <= 0.0 {
+        if self.bounds.width <= 0.0 || index >= self.tabs.len() {
             return;
         }
 
-        let left = index as f32 * self.tab_width;
-        let right = left + self.tab_width;
-        let viewport_left = self.state.scroll_offset;
-        let viewport_right = viewport_left + self.bounds.width;
+        // Pinned tabs are always visible when the pinned region fits.
+        if index < self.state.pinned_count && !self.pinned_scrolls() {
+            return;
+        }
+
+        let w = self.tab_width_at(index);
+        if w <= 0.0 {
+            return;
+        }
+
+        let viewport_left_local = if index < self.state.pinned_count || self.pinned_scrolls() {
+            // entire bar is the viewport
+            0.0
+        } else {
+            self.pinned_region_width()
+        };
+        let viewport_width = self.bounds.width - viewport_left_local;
+
+        let left = self.tab_left_local(index);
+        let right = left + w;
+        let viewport_left = viewport_left_local + self.state.scroll_offset;
+        let viewport_right = viewport_left + viewport_width;
 
         if left < viewport_left {
-            self.state.scroll_offset = left - TAB_FADE_WIDTH;
+            self.state.scroll_offset = (left - viewport_left_local - TAB_FADE_WIDTH).max(0.0);
             self.dirty = true;
         } else if right > viewport_right {
-            self.state.scroll_offset = right - self.bounds.width + TAB_FADE_WIDTH;
+            self.state.scroll_offset =
+                right - viewport_left_local - viewport_width + TAB_FADE_WIDTH;
             self.dirty = true;
         }
 

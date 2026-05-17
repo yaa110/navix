@@ -1,5 +1,5 @@
 use crate::{
-    gui::widgets::TabId,
+    gui::handlers::Action,
     manifest::{Kind, Spec},
 };
 use serde::{Deserialize, de::Error};
@@ -8,7 +8,6 @@ use std::{
     path::Path,
 };
 use strum::IntoEnumIterator;
-use strum_macros::EnumIter;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 #[derive(Debug, Clone)]
@@ -34,93 +33,6 @@ pub enum KeyMapping {
     Direct,
     Prefix,
     None,
-}
-
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
-#[serde(rename_all = "kebab-case")]
-pub enum Action {
-    TabClose(Option<TabId>),
-    TabCloseOthers(Option<TabId>),
-    TabGoto1,
-    TabGoto2,
-    TabGoto3,
-    TabGoto4,
-    TabGoto5,
-    TabGoto6,
-    TabGoto7,
-    TabGoto8,
-    TabGoto9,
-    TabGotoFirst,
-    TabGotoLast,
-    TabGotoNext,
-    TabGotoPrevious,
-    TabNew(Option<TabId>),
-    TabPin(Option<TabId>),
-
-    PaneBroadcast,
-    PaneClose,
-    PaneCloseOthers,
-    PaneGotoDown,
-    PaneGotoLeft,
-    PaneGotoRight,
-    PaneGotoUp,
-    PaneNewDown,
-    PaneNewFloating,
-    PaneNewLeft,
-    PaneNewRight,
-    PaneNewStack,
-    PaneNewUp,
-    PaneResizeDown,
-    PaneResizeEqualize,
-    PaneResizeLeft,
-    PaneResizeRight,
-    PaneResizeUp,
-    PaneSwapDown,
-    PaneSwapLeft,
-    PaneSwapRight,
-    PaneSwapUp,
-    PaneZoom,
-
-    FontSizeDecrease,
-    FontSizeIncrease,
-    FontSizeReset,
-
-    WindowFullscreen,
-    WindowMaximize,
-    WindowMinimize,
-
-    ScrollTop,
-    ScrollBottom,
-    ScrollPageUp,
-    ScrollPageDown,
-    ScrollUp,
-    ScrollDown,
-
-    About,
-    Clear,
-    Copy,
-    Paste,
-    Quit,
-    Reset,
-    Save,
-    CaptureScreenshot,
-    Search,
-
-    SelectAll,
-    SelectDown,
-    SelectLeft,
-    SelectLineEnd,
-    SelectLineStart,
-    SelectPageDown,
-    SelectPageUp,
-    SelectRight,
-    SelectUp,
-
-    ConfigReload,
-    SettingsOpen,
-
-    PrefixMode,
-    PrefixInvalidCombination,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -489,7 +401,7 @@ impl Action {
             Self::PrefixInvalidCombination => KeyBinding::disabled(),
             Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
             Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
             Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabPin(Some(_)) => KeyBinding::disabled(),
@@ -574,7 +486,7 @@ impl Action {
             Self::PrefixInvalidCombination => KeyBinding::disabled(),
             Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
             Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::META | ModifiersState::ALT},
-            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::META | ModifiersState::SHIFT},
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::META},
             Self::TabPin(None) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::TabPin(Some(_)) => KeyBinding::disabled(),

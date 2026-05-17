@@ -1,6 +1,8 @@
-use crate::{
-    gui::{Context, handlers::HitObject, uniforms::MenuUniform, widgets::TabId},
-    manifest::Action,
+use crate::gui::{
+    Context,
+    handlers::{Action, HitObject},
+    uniforms::MenuUniform,
+    widgets::TabId,
 };
 
 pub const MENU_WIDTH: f32 = 200.0;
@@ -19,6 +21,7 @@ pub enum MenuCacheKey {
     OverflowMenu,
     ContextMenu,
     TabMenu,
+    PinnedTabMenu,
     None,
 }
 
@@ -159,12 +162,18 @@ impl MenuItem {
         }
     }
 
-    pub fn tab_items(id: TabId) -> Vec<Self> {
+    pub fn tab_items(id: TabId, pinned: bool) -> Vec<Self> {
         vec![
             MenuItem::Action {
                 action: Action::TabNew(Some(id)),
                 label: "New Tab",
                 icon: "\u{e334}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Action {
+                action: Action::TabPin(Some(id)),
+                label: if pinned { "Unpin" } else { "Pin" },
+                icon: if pinned { "\u{e2b6}" } else { "\u{e259}" },
             },
             MenuItem::Splitter,
             MenuItem::Action {

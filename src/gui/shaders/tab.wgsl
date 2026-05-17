@@ -15,6 +15,7 @@ struct TabUniform {
     close_icon_rgba: vec4<f32>,
     close_hover_rgba: vec4<f32>,
     index_rgba: vec4<f32>,
+    pinned_index_rgba: vec4<f32>,
     toolbar_bg_rgba: vec4<f32>,
     scrollbar_is_visible: f32,
     border_radius: f32,
@@ -39,6 +40,8 @@ struct VertexInput {
     @location(0) state: vec4<f32>,
     @location(1) origin: vec2<f32>,
     @location(2) size: vec2<f32>,
+    // x: is_pinned, y: reserved
+    @location(3) flags: vec2<f32>,
 };
 
 struct VertexOutput {
@@ -46,6 +49,7 @@ struct VertexOutput {
     @location(0) state: vec4<f32>,
     @location(1) local: vec2<f32>,
     @location(2) size: vec2<f32>,
+    @location(3) flags: vec2<f32>,
 };
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
@@ -105,6 +109,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.state = in.state;
     out.local = c * in.size;
     out.size = in.size;
+    out.flags = in.flags;
 
     return out;
 }
@@ -114,9 +119,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = screen.scale_factor;
     let is_selected = in.state.x;
     let is_hovered = in.state.y;
-    let close_hovered = in.state.z;
+    let is_pinned = in.flags.x;
+    let not_pinned = 1.0 - is_pinned;
+    let close_hovered = in.state.z * not_pinned;
     let splitter_right = in.state.w;
-    let close_visible = max(is_selected, is_hovered);
+    let close_visible = max(is_selected, is_hovered) * not_pinned;
 
     let half_size = in.size * 0.5;
     let p = in.local - half_size;
@@ -162,7 +169,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let sp = tab.hover_rgba;
     color = mix(color, vec4<f32>(sp.rgb * sp.a, sp.a), sp_mask);
 
-    // Close Button
+    // Close Button (hidden on pinned tabs)
     let icon_size = tab.close_icon_size * s;
     let bg_size = tab.close_bg_size * s;
     let pad_right = tab.close_padding_right * s;
@@ -204,6 +211,7 @@ fn vs_fade(in: VertexInput) -> VertexOutput {
     out.state = in.state;
     out.local = c;
     out.size = in.size;
+    out.flags = in.flags;
     return out;
 }
 
