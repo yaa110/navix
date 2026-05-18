@@ -183,6 +183,21 @@ impl PointerButtonHandler {
                 }
                 true
             }
+            HitObject::Toolbar => {
+                if bindings
+                    .toolbar_double_click
+                    .check(logical_mouse_x, logical_mouse_y)
+                {
+                    return ActionHandler::handle(
+                        ctx,
+                        engine,
+                        event_loop,
+                        conf_path,
+                        Action::WindowMaximize,
+                    );
+                }
+                false
+            }
             _ => false,
         }
     }

@@ -148,6 +148,7 @@ pub mod gui {
 }
 
 mod utils {
+    pub mod click;
     pub mod color;
     pub mod log;
 }

@@ -34,14 +34,16 @@ impl KeyboardInputHandler {
                 modifiers: ctx.key_modifiers,
             };
 
-            if !event.repeat && is_pressed && !Self::is_modifier(key) {
-                if let Some(action) = ctx.config.keymap.action(binding) {
-                    let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-                    if dirty {
-                        ctx.window.request_redraw();
-                    }
-                    return;
+            if !event.repeat
+                && is_pressed
+                && !Self::is_modifier(key)
+                && let Some(action) = ctx.config.keymap.action(binding)
+            {
+                let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                if dirty {
+                    ctx.window.request_redraw();
                 }
+                return;
             }
         }
 

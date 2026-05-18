@@ -9,6 +9,7 @@ use crate::{
         },
     },
     manifest::{Decorations, Theme},
+    utils::click::DoubleClick,
 };
 
 pub struct ChromeBindings {
@@ -18,6 +19,7 @@ pub struct ChromeBindings {
     pub overflow: OverflowUniform,
     pub tab_bar: TabBar,
     pub tabs_scrollbar: Scrollbar,
+    pub toolbar_double_click: DoubleClick,
     prev_hover_class: u8,
     mouse_seen: bool,
 }
@@ -39,6 +41,7 @@ impl ChromeBindings {
             tabs_scrollbar: Scrollbar::new(ctx.is_dark),
             prev_hover_class: 0,
             mouse_seen: false,
+            toolbar_double_click: DoubleClick::new(),
         };
         bindings.update_tab_bar();
         bindings
