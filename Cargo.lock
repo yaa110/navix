@@ -1202,6 +1202,7 @@ dependencies = [
  "navix-macros",
  "pollster",
  "rolling-file",
+ "rustc-hash 2.1.2",
  "serde",
  "serde-saphyr",
  "strum",
