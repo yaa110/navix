@@ -598,11 +598,7 @@ impl TabBar {
             return;
         }
 
-        let available_width = if self.pinned_scrolls() {
-            self.bounds.width
-        } else {
-            (self.bounds.width - self.pinned_region_width()).max(0.0)
-        };
+        let available_width = (self.bounds.width - self.pinned_region_width()).max(0.0);
 
         let n = self.unpinned_count();
         self.tab_width = if n == 0 {
