@@ -148,7 +148,6 @@ pub mod gui {
 }
 
 mod utils {
-    pub mod bsp;
     pub mod click;
     pub mod color;
     pub mod log;

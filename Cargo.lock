@@ -1199,10 +1199,10 @@ dependencies = [
  "directories",
  "etagere",
  "lru",
+ "navix-bsp-tree",
  "navix-macros",
  "pollster",
  "rolling-file",
- "rustc-hash 2.1.2",
  "serde",
  "serde-saphyr",
  "strum",
@@ -1213,6 +1213,13 @@ dependencies = [
  "tracing-subscriber",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "navix-bsp-tree"
+version = "1.0.0"
+dependencies = [
+ "rustc-hash 2.1.2",
 ]
 
 [[package]]
