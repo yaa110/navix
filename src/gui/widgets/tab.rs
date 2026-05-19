@@ -279,7 +279,7 @@ impl TabBar {
         S: Into<String>,
     {
         let id = self.state.next_id;
-        self.state.next_id += 1;
+        self.state.next_id = self.state.next_id.wrapping_add(1);
 
         let pc = self.state.pinned_count;
         let index = match position {

@@ -23,7 +23,12 @@ impl TextVertex {
         offset: (f32, f32),
         color: [f32; 4],
     ) -> Vec<Self> {
-        let mut vertices = Vec::new();
+        let mut glyph_count = 0;
+        for run in buffer.layout_runs() {
+            glyph_count += run.glyphs.len();
+        }
+
+        let mut vertices = Vec::with_capacity(glyph_count * 6);
 
         for run in buffer.layout_runs() {
             for layout_glyph in run.glyphs.iter() {

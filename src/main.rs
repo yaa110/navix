@@ -13,11 +13,10 @@ fn main() -> ExitCode {
             // TODO
             Ok(())
         }
-        None => Terminal::run(if cfg!(debug_assertions) {
-            args.config
-        } else {
-            Args::default_config_path()
-        }),
+        #[cfg(debug_assertions)]
+        None => Terminal::run(args.config),
+        #[cfg(not(debug_assertions))]
+        None => Terminal::run(Args::default_config_path()),
     } {
         tracing::error!(error = %err, "failed to run the terminal");
         return ExitCode::FAILURE;

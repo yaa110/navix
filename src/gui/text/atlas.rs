@@ -1,7 +1,8 @@
 use core::f32;
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, SwashContent};
 use etagere::{AllocId, AtlasAllocator, Size};
-use std::collections::HashMap;
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BinaryHeap, HashMap};
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
     zeno::{Format, Vector},
@@ -11,10 +12,35 @@ use wgpu::{
     TextureAspect, TextureDimension, TextureFormat, TextureUsages, wgt::TextureDescriptor,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LruEntry {
+    key: CacheKey,
+    last_used: u64,
+}
+
+impl LruEntry {
+    fn new(key: CacheKey, last_used: u64) -> Self {
+        Self { key, last_used }
+    }
+}
+
+impl Ord for LruEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.last_used.cmp(&other.last_used)
+    }
+}
+
+impl PartialOrd for LruEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 pub struct Atlas {
     alloc: AtlasAllocator,
     scale_ctx: ScaleContext,
     cache: HashMap<CacheKey, Glyph>,
+    lru_heap: BinaryHeap<Reverse<LruEntry>>,
     pub texture: Texture,
     size: u32,
     access_counter: u64,
@@ -22,7 +48,7 @@ pub struct Atlas {
 
 #[derive(Clone)]
 pub struct Glyph {
-    pub uv: [f32; 4], // u_min, v_min, u_max, v_max
+    pub uv: [f32; 4],
     pub offset: [i32; 2],
     pub size: [u32; 2],
     pub is_color: bool,
@@ -51,6 +77,7 @@ impl Atlas {
             size,
             scale_ctx: ScaleContext::new(),
             cache: HashMap::new(),
+            lru_heap: BinaryHeap::new(),
             access_counter: 0,
         }
     }
@@ -64,12 +91,11 @@ impl Atlas {
         self.access_counter += 1;
         let counter = self.access_counter;
 
-        if let Some(glyph) = self.cache.get_mut(&key) {
-            glyph.last_used = counter;
+        if let Some(glyph) = self.cache.get(&key) {
             return Some(glyph.clone());
         }
 
-        self.insert(queue, font_system, key)
+        self.insert(queue, font_system, key, counter)
     }
 
     fn insert(
@@ -77,6 +103,7 @@ impl Atlas {
         queue: &Queue,
         font_system: &mut FontSystem,
         key: CacheKey,
+        access_time: u64,
     ) -> Option<Glyph> {
         let font = font_system.get_font(key.font_id, key.font_weight)?;
         let mut scaler = self
@@ -121,9 +148,6 @@ impl Atlas {
             SwashContent::Color => rasterized.data,
         };
 
-        // Allocate with 1-pixel padding on each side so neighboring glyphs
-        // don't bleed under linear filtering. Evict LRU entries if the atlas
-        // is full, retrying until space is found or the cache is exhausted.
         let padded = Size::new((width + 2) as _, (height + 2) as _);
         let alloc = loop {
             if let Some(a) = self.alloc.allocate(padded) {
@@ -158,7 +182,6 @@ impl Atlas {
             },
         );
 
-        // UVs map to the bitmap region only, not the padded allocation.
         let glyph = Glyph {
             uv: [
                 alloc.rectangle.min.x as f32 / self.size as f32,
@@ -170,19 +193,23 @@ impl Atlas {
             size: [width, height],
             is_color,
             alloc_id: alloc.id,
-            last_used: self.access_counter,
+            last_used: access_time,
         };
 
+        self.lru_heap.push(Reverse(LruEntry::new(key, access_time)));
         self.cache.insert(key, glyph.clone());
         Some(glyph)
     }
 
     fn evict_lru(&mut self) -> bool {
-        let Some((&key, _)) = self.cache.iter().min_by_key(|(_, g)| g.last_used) else {
-            return false;
-        };
-        let glyph = self.cache.remove(&key).unwrap();
-        self.alloc.deallocate(glyph.alloc_id);
-        true
+        while let Some(Reverse(entry)) = self.lru_heap.pop() {
+            if let Some(glyph) = self.cache.remove(&entry.key) {
+                if glyph.last_used == entry.last_used {
+                    self.alloc.deallocate(glyph.alloc_id);
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
