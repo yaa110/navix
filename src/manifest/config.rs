@@ -10,6 +10,7 @@ pub struct Config {
     pub scale_factor: f64,
     pub window: Window,
     pub tab: Tab,
+    pub pane: Pane,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -59,6 +60,24 @@ pub enum TabPosition {
     First,
 }
 
+#[derive(Deserialize, Clone, Debug)]
+pub struct Pane {
+    pub border: PaneBorder,
+    pub focused_border: Option<PaneBorder>,
+    pub resize_step: usize,
+    pub padding: usize,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PaneBorder {
+    Frame,   // Box + Title.
+    Outline, // Box only.
+    #[default]
+    Compact, // Lines only.
+    Borderless, // No borders.
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -76,6 +95,12 @@ impl Default for Config {
             },
             tab: Tab {
                 new_position: TabPosition::default(),
+            },
+            pane: Pane {
+                border: PaneBorder::default(),
+                focused_border: None,
+                resize_step: 16,
+                padding: 16,
             },
         }
     }

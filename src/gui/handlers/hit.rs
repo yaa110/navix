@@ -1,3 +1,5 @@
+use navix_bsp_tree::NodeId;
+
 use crate::gui::{handlers::Action, widgets::TabId};
 
 pub enum HitObject {
@@ -12,6 +14,7 @@ pub enum HitObject {
     TabCloseButton(TabId),
     TabsScrollbarThumb,
     TabsScrollbarTrack,
+    Pane(NodeId),
     Toolbar,
     None,
 }

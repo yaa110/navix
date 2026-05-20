@@ -119,6 +119,7 @@ impl PointerButtonHandler {
                 true
             }
             HitObject::Tab(id, _pinned) => engine.tab_drag_begin(id, logical_mouse_x),
+            HitObject::Pane(id) => engine.pane_focus(id),
             HitObject::CloseButton | HitObject::MaximizeButton | HitObject::MinimizeButton => true,
             _ => false,
         }
@@ -253,8 +254,11 @@ impl PointerButtonHandler {
         }
 
         // Show context menu.
-        menu.set_items(MenuCacheKey::ContextMenu, MenuItem::context_items())
-            .show(ctx, logical_mouse_x, logical_mouse_y);
+        menu.set_items(
+            MenuCacheKey::ContextMenu,
+            MenuItem::context_items(logical_mouse_x, logical_mouse_y),
+        )
+        .show(ctx, logical_mouse_x, logical_mouse_y);
         engine.render_menu();
         true
     }

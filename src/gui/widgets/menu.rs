@@ -214,6 +214,11 @@ impl MenuItem {
             },
             MenuItem::Splitter,
             MenuItem::Action {
+                action: Action::KeyboardShortcuts,
+                label: "Keyboard Shortcuts",
+                icon: "\u{e284}",
+            },
+            MenuItem::Action {
                 action: Action::About,
                 label: concat!["About ", env!("CARGO_PKG_NAME")],
                 icon: "\u{e0f9}",
@@ -227,7 +232,7 @@ impl MenuItem {
         ]
     }
 
-    pub fn context_items() -> Vec<Self> {
+    pub fn context_items(logical_x: f32, logical_y: f32) -> Vec<Self> {
         vec![
             MenuItem::Action {
                 action: Action::Copy,
@@ -238,6 +243,66 @@ impl MenuItem {
                 action: Action::Paste,
                 label: "Paste",
                 icon: "\u{e3e8}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Action {
+                action: Action::PaneNewHorizontal(Some((
+                    logical_x.round() as _,
+                    logical_y.round() as _,
+                ))),
+                label: "Split Horizontally",
+                icon: "\u{e3b7}",
+            },
+            MenuItem::Action {
+                action: Action::PaneNewVertical(Some((
+                    logical_x.round() as _,
+                    logical_y.round() as _,
+                ))),
+                label: "Split Vertically",
+                icon: "\u{e3b6}",
+            },
+            MenuItem::Action {
+                action: Action::PaneStackAdd(Some((
+                    logical_x.round() as _,
+                    logical_y.round() as _,
+                ))),
+                label: "New Stack Pane",
+                icon: "\u{e529}",
+            },
+            MenuItem::Action {
+                action: Action::PaneResizeEqualize,
+                label: "Equalize Panes",
+                icon: "\u{e662}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Action {
+                action: Action::PaneZoom(Some((logical_x.round() as _, logical_y.round() as _))),
+                label: "Zoom Pane",
+                icon: "\u{e29e}",
+            },
+            MenuItem::Action {
+                action: Action::PaneOpenFloating,
+                label: "Floating Pane",
+                icon: "\u{e60e}",
+            },
+            MenuItem::Action {
+                action: Action::PaneBroadcast,
+                label: "Broadcast Panes",
+                icon: "\u{e142}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Action {
+                action: Action::PaneClose(Some((logical_x.round() as _, logical_y.round() as _))),
+                label: "Close Pane",
+                icon: "\u{e175}",
+            },
+            MenuItem::Action {
+                action: Action::PaneCloseOthers(Some((
+                    logical_x.round() as _,
+                    logical_y.round() as _,
+                ))),
+                label: "Close Other Panes",
+                icon: "\u{e3ff}",
             },
             MenuItem::Splitter,
             MenuItem::Action {

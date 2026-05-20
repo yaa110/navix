@@ -2,9 +2,12 @@ use crate::{
     gui::{
         handlers::HitObject,
         uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
+        widgets::{PaneCloseResult, PaneState},
     },
     manifest::TabPosition,
 };
+use navix_bsp_tree::{Direction, NodeId, Split};
+use rustc_hash::FxHashMap;
 
 pub const TAB_CLOSE_BG_SIZE: f32 = 20.0;
 pub const TAB_CLOSE_ICON_SIZE: f32 = 6.0;
@@ -35,8 +38,9 @@ pub type TabId = u64;
 pub struct TabBar {
     pub bounds: TabBarBounds,
     pub tabs: Vec<Tab>,
-    pub tab_width: f32,
     pub state: TabState,
+    pub panes: FxHashMap<TabId, PaneState>,
+    pub tab_width: f32,
     pub dirty: bool,
 }
 
@@ -87,6 +91,7 @@ impl TabBar {
         Self {
             bounds: TabBarBounds::default(),
             tabs: Vec::new(),
+            panes: FxHashMap::default(),
             tab_width: 0.0,
             state: TabState {
                 selected: 0,
@@ -101,6 +106,103 @@ impl TabBar {
             },
             dirty: true,
         }
+    }
+
+    pub fn zoom_pane(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
+        let Some(pane) = self.panes.get_mut(&self.state.selected) else {
+            return false;
+        };
+        let id = mouse_pos.and_then(|(x, y)| pane.find(x as _, y as _));
+        pane.zoom(id)
+    }
+
+    pub fn broadcast_panes(&mut self) {
+        if let Some(pane) = self.panes.get_mut(&self.state.selected) {
+            pane.broadcast();
+        }
+    }
+
+    pub fn equalize_panes(&mut self) -> bool {
+        self.panes
+            .get_mut(&self.state.selected)
+            .map(|pane| pane.equalize())
+            .unwrap_or(false)
+    }
+
+    pub fn pane_stack_add(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
+        let Some(pane) = self.panes.get_mut(&self.state.selected) else {
+            return false;
+        };
+        let id = mouse_pos.and_then(|(x, y)| pane.find(x as _, y as _));
+        pane.stack_add(id)
+    }
+
+    pub fn pane_focus(&mut self, id: NodeId) -> bool {
+        self.panes
+            .get_mut(&self.state.selected)
+            .map(|pane| pane.focus(id))
+            .unwrap_or(false)
+    }
+
+    pub fn pane_stack_activate(&mut self, direction: Direction) -> bool {
+        self.panes
+            .get_mut(&self.state.selected)
+            .map(|pane| pane.stack_activate(direction))
+            .unwrap_or(false)
+    }
+
+    pub fn close_other_panes(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
+        let Some(pane) = self.panes.get_mut(&self.state.selected) else {
+            return false;
+        };
+        let id = mouse_pos.and_then(|(x, y)| pane.find(x as _, y as _));
+        pane.close_others(id)
+    }
+
+    pub fn close_pane(&mut self, mouse_pos: Option<(usize, usize)>) -> PaneCloseResult {
+        let Some(pane) = self.panes.get_mut(&self.state.selected) else {
+            return PaneCloseResult::CloseTab;
+        };
+        let id = mouse_pos.and_then(|(x, y)| pane.find(x as _, y as _));
+        pane.close(id)
+    }
+
+    pub fn close_pane_stack(&mut self, mouse_pos: Option<(usize, usize)>) -> PaneCloseResult {
+        let Some(pane) = self.panes.get_mut(&self.state.selected) else {
+            return PaneCloseResult::CloseTab;
+        };
+        let id = mouse_pos.and_then(|(x, y)| pane.find(x as _, y as _));
+        pane.close_stack(id)
+    }
+
+    pub fn swap_pane(&mut self, direction: Direction) -> bool {
+        self.panes
+            .get_mut(&self.state.selected)
+            .map(|pane| pane.swap(direction))
+            .unwrap_or(false)
+    }
+
+    pub fn resize_pane(&mut self, direction: Direction, step_size: usize) -> bool {
+        self.panes
+            .get_mut(&self.state.selected)
+            .map(|pane| pane.resize(direction, step_size))
+            .unwrap_or(false)
+    }
+
+    pub fn goto_pane(&mut self, direction: Direction) -> bool {
+        self.panes
+            .get_mut(&self.state.selected)
+            .map(|pane| pane.goto(direction))
+            .unwrap_or(false)
+    }
+
+    pub fn split(&mut self, mouse_pos: Option<(usize, usize)>, split: Split) -> bool {
+        let Some(pane) = self.panes.get_mut(&self.state.selected) else {
+            return false;
+        };
+        let id = mouse_pos.and_then(|(x, y)| pane.find(x as _, y as _));
+        pane.split(id, split);
+        true
     }
 
     pub fn unpinned_count(&self) -> usize {
@@ -433,12 +535,12 @@ impl TabBar {
         dirty
     }
 
-    // Drop every tab, including pinned. Used when the toolbar disappears.
-    pub fn close_all(&mut self) -> bool {
+    // Drop every tab, including pinned except the select one. Used when the toolbar disappears.
+    pub fn drop_tabs(&mut self) -> bool {
         if self.is_empty() {
             return false;
         }
-        self.tabs.clear();
+        self.tabs.retain(|t| t.id == self.state.selected);
         self.state.pinned_count = 0;
         self.state.previous_selected = None;
         self.state.hover_id = None;
@@ -487,9 +589,22 @@ impl TabBar {
         }
     }
 
-    pub fn hit_test(&self, x: f32, y: f32) -> Option<HitObject> {
-        if !self.in_zone(x, y) || self.is_empty() {
-            return None;
+    pub fn hit_test(&self, x: f32, y: f32, show_toolbar: bool, show_buttons: bool) -> HitObject {
+        if self.is_empty() {
+            return HitObject::None;
+        }
+
+        if y >= PaneState::top(show_toolbar, show_buttons) {
+            return self
+                .panes
+                .get(&self.state.selected)
+                .and_then(|pane| pane.find(x, y))
+                .map(HitObject::Pane)
+                .unwrap_or(HitObject::None);
+        }
+
+        if !self.in_zone(x, y) || !show_toolbar {
+            return HitObject::None;
         }
 
         let pc = self.state.pinned_count;
@@ -503,12 +618,12 @@ impl TabBar {
             if scrolled < pinned_w {
                 let i = (scrolled / TAB_PINNED_WIDTH) as usize;
                 if i >= pc {
-                    return None;
+                    return HitObject::None;
                 }
                 i
             } else {
                 if self.tab_width <= 0.0 {
-                    return None;
+                    return HitObject::None;
                 }
                 let off = scrolled - pinned_w;
                 pc + (off / self.tab_width) as usize
@@ -516,25 +631,25 @@ impl TabBar {
         } else if local_x_raw < pinned_w {
             let i = (local_x_raw / TAB_PINNED_WIDTH) as usize;
             if i >= pc {
-                return None;
+                return HitObject::None;
             }
             i
         } else {
             if self.tab_width <= 0.0 {
-                return None;
+                return HitObject::None;
             }
             let off = local_x_raw - pinned_w + self.state.scroll_offset;
             pc + (off / self.tab_width) as usize
         };
 
         if index >= self.tabs.len() {
-            return None;
+            return HitObject::None;
         }
 
         let id = self.tabs[index].id;
         let pinned = index < pc;
         if pinned {
-            return Some(HitObject::Tab(id, true));
+            return HitObject::Tab(id, true);
         }
 
         let w = self.tab_width;
@@ -545,9 +660,9 @@ impl TabBar {
         let half = TAB_CLOSE_BG_SIZE * 0.5;
 
         if x >= cx - half && x <= cx + half && y >= cy - half && y <= cy + half {
-            Some(HitObject::TabCloseButton(id))
+            HitObject::TabCloseButton(id)
         } else {
-            Some(HitObject::Tab(id, false))
+            HitObject::Tab(id, false)
         }
     }
 
@@ -556,12 +671,12 @@ impl TabBar {
         let prev_hover = self.state.hover_id;
         let prev_close = self.state.close_hover_id;
 
-        match self.hit_test(x, y) {
-            Some(HitObject::TabCloseButton(id)) => {
+        match self.hit_test(x, y, true, true) {
+            HitObject::TabCloseButton(id) => {
                 self.state.hover_id = Some(id);
                 self.state.close_hover_id = Some(id);
             }
-            Some(HitObject::Tab(id, _)) => {
+            HitObject::Tab(id, _) => {
                 self.state.hover_id = Some(id);
                 self.state.close_hover_id = None;
             }

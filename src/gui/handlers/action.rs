@@ -1,12 +1,19 @@
 use crate::{
-    gui::{Context, Engine, handlers::RedrawRequestedHandler, widgets::TabId},
+    gui::{
+        Context, Engine,
+        handlers::RedrawRequestedHandler,
+        widgets::{PaneCloseResult, TabId},
+    },
     manifest::TabPosition,
 };
+use navix_bsp_tree::{Direction, Split};
 use serde::Deserialize;
 use strum_macros::EnumIter;
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 
 pub struct ActionHandler;
+
+pub type LogicalMousePosition = Option<(usize, usize)>;
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
 #[serde(rename_all = "kebab-case")]
@@ -30,28 +37,29 @@ pub enum Action {
     TabPin(Option<TabId>),
 
     PaneBroadcast,
-    PaneClose,
-    PaneCloseOthers,
+    PaneClose(LogicalMousePosition),
+    PaneCloseOthers(LogicalMousePosition),
+    PaneCloseStack(LogicalMousePosition),
     PaneGotoDown,
     PaneGotoLeft,
     PaneGotoRight,
     PaneGotoUp,
-    PaneNewDown,
-    PaneNewFloating,
-    PaneNewLeft,
-    PaneNewRight,
-    PaneNewStack,
-    PaneNewUp,
+    PaneOpenFloating,
+    PaneNewHorizontal(LogicalMousePosition),
+    PaneNewVertical(LogicalMousePosition),
     PaneResizeDown,
     PaneResizeEqualize,
     PaneResizeLeft,
     PaneResizeRight,
     PaneResizeUp,
+    PaneStackAdd(LogicalMousePosition),
+    PaneStackGotoNext,
+    PaneStackGotoPrevious,
     PaneSwapDown,
     PaneSwapLeft,
     PaneSwapRight,
     PaneSwapUp,
-    PaneZoom,
+    PaneZoom(LogicalMousePosition),
 
     FontSizeDecrease,
     FontSizeIncrease,
@@ -69,13 +77,15 @@ pub enum Action {
     ScrollDown,
 
     About,
+    CaptureScreenshot,
     Clear,
     Copy,
+    Escape,
+    KeyboardShortcuts,
     Paste,
     Quit,
     Reset,
     Save,
-    CaptureScreenshot,
     Search,
 
     SelectAll,
@@ -108,7 +118,9 @@ impl ActionHandler {
         }
 
         match action {
-            Action::About => false, // TODO
+            Action::About => false,             // TODO
+            Action::KeyboardShortcuts => false, // TODO
+            Action::Escape => engine.escape(),
             Action::Clear => false, // TODO
             Action::ConfigReload => ctx
                 .reload_config(engine, conf_path)
@@ -119,35 +131,60 @@ impl ActionHandler {
                     );
                 })
                 .unwrap_or(false),
-            Action::CaptureScreenshot => false,  // TODO
-            Action::Copy => false,               // TODO
-            Action::FontSizeDecrease => false,   // TODO
-            Action::FontSizeIncrease => false,   // TODO
-            Action::FontSizeReset => false,      // TODO
-            Action::PaneBroadcast => false,      // TODO
-            Action::PaneClose => false,          // TODO
-            Action::PaneCloseOthers => false,    // TODO
-            Action::PaneGotoDown => false,       // TODO
-            Action::PaneGotoLeft => false,       // TODO
-            Action::PaneGotoRight => false,      // TODO
-            Action::PaneGotoUp => false,         // TODO
-            Action::PaneNewDown => false,        // TODO
-            Action::PaneNewFloating => false,    // TODO
-            Action::PaneNewLeft => false,        // TODO
-            Action::PaneNewRight => false,       // TODO
-            Action::PaneNewStack => false,       // TODO
-            Action::PaneNewUp => false,          // TODO
-            Action::PaneResizeDown => false,     // TODO
-            Action::PaneResizeEqualize => false, // TODO
-            Action::PaneResizeLeft => false,     // TODO
-            Action::PaneResizeRight => false,    // TODO
-            Action::PaneResizeUp => false,       // TODO
-            Action::PaneSwapDown => false,       // TODO
-            Action::PaneSwapLeft => false,       // TODO
-            Action::PaneSwapRight => false,      // TODO
-            Action::PaneSwapUp => false,         // TODO
-            Action::PaneZoom => false,           // TODO
-            Action::Paste => false,              // TODO
+            Action::CaptureScreenshot => false, // TODO
+            Action::Copy => false,              // TODO
+            Action::FontSizeDecrease => false,  // TODO
+            Action::FontSizeIncrease => false,  // TODO
+            Action::FontSizeReset => false,     // TODO
+            Action::PaneBroadcast => {
+                engine.pane_broadcast();
+                true
+            }
+            Action::PaneClose(mouse_pos) => {
+                if matches!(engine.pane_close(mouse_pos), PaneCloseResult::CloseTab) {
+                    Self::handle(ctx, engine, event_loop, conf_path, Action::TabClose(None))
+                } else {
+                    true
+                }
+            }
+            Action::PaneCloseOthers(mouse_pos) => engine.pane_close_others(mouse_pos),
+            Action::PaneCloseStack(mouse_pos) => {
+                if matches!(
+                    engine.pane_stack_close(mouse_pos),
+                    PaneCloseResult::CloseTab
+                ) {
+                    Self::handle(ctx, engine, event_loop, conf_path, Action::TabClose(None))
+                } else {
+                    true
+                }
+            }
+            Action::PaneStackGotoNext => engine.pane_stack_activate(Direction::Down),
+            Action::PaneStackGotoPrevious => engine.pane_stack_activate(Direction::Up),
+            Action::PaneGotoDown => engine.pane_goto(Direction::Down),
+            Action::PaneGotoLeft => engine.pane_goto(Direction::Left),
+            Action::PaneGotoRight => engine.pane_goto(Direction::Right),
+            Action::PaneGotoUp => engine.pane_goto(Direction::Up),
+            Action::PaneNewHorizontal(mouse_pos) => engine.pane_split(mouse_pos, Split::Horizontal),
+            Action::PaneOpenFloating => false, // TODO
+            Action::PaneNewVertical(mouse_pos) => engine.pane_split(mouse_pos, Split::Vertical),
+            Action::PaneStackAdd(mouse_pos) => engine.pane_stack_add(mouse_pos),
+            Action::PaneResizeDown => {
+                engine.pane_resize(Direction::Down, ctx.config.pane.resize_step)
+            }
+            Action::PaneResizeEqualize => engine.pane_equalize(),
+            Action::PaneResizeLeft => {
+                engine.pane_resize(Direction::Left, ctx.config.pane.resize_step)
+            }
+            Action::PaneResizeRight => {
+                engine.pane_resize(Direction::Right, ctx.config.pane.resize_step)
+            }
+            Action::PaneResizeUp => engine.pane_resize(Direction::Up, ctx.config.pane.resize_step),
+            Action::PaneSwapDown => engine.pane_swap(Direction::Down),
+            Action::PaneSwapLeft => engine.pane_swap(Direction::Left),
+            Action::PaneSwapRight => engine.pane_swap(Direction::Right),
+            Action::PaneSwapUp => engine.pane_swap(Direction::Up),
+            Action::PaneZoom(mouse_pos) => engine.pane_zoom(mouse_pos),
+            Action::Paste => false, // TODO
             Action::PrefixInvalidCombination => false,
             Action::PrefixMode => false,
             Action::Quit => {
@@ -193,10 +230,7 @@ impl ActionHandler {
                 }
                 true
             }
-            Action::TabCloseOthers(id) => {
-                engine.tab_close_others(id);
-                true
-            }
+            Action::TabCloseOthers(id) => engine.tab_close_others(id),
             Action::TabGoto1 => engine.tab_select_index(0),
             Action::TabGoto2 => engine.tab_select_index(1),
             Action::TabGoto3 => engine.tab_select_index(2),

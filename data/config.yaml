@@ -14,3 +14,8 @@ spec:
     maximized: true
   tab:
     new_position: next
+  pane:
+    border: compact
+    focused_border: frame
+    resize_step: 16
+    padding: 16

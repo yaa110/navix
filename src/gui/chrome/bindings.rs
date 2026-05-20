@@ -160,11 +160,19 @@ impl ChromeBindings {
             ) {
                 return HitObject::Overflow;
             }
+        }
 
-            if let Some(object) = self.tab_bar.hit_test(logical_mouse_x, logical_mouse_y) {
-                return object;
-            }
+        match self.tab_bar.hit_test(
+            logical_mouse_x,
+            logical_mouse_y,
+            self.state.show_toolbar > 0.5,
+            self.state.custom_buttons > 0.5,
+        ) {
+            HitObject::None => (),
+            object => return object,
+        };
 
+        if self.state.show_toolbar > 0.5 {
             if self
                 .toolbar
                 .hit_test(self.state.scale_factor, self.state.mouse_position[1])

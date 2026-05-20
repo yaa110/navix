@@ -5,10 +5,11 @@ use crate::{
         menu::MenuRenderer,
         tab::TabRenderer,
         text::TextRenderer,
-        widgets::{TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
+        widgets::{PaneCloseResult, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
     },
     manifest::{TabPosition, Theme},
 };
+use navix_bsp_tree::{Direction, NodeId, Split};
 use wgpu::{
     BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
     InstanceDescriptor, Limits, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode,
@@ -157,7 +158,7 @@ impl Engine {
         if !show_toolbar {
             self.tab_drag_end();
             self.tabs_scrollbar_drag_end();
-            self.tab_close_all();
+            self.tabs_bar_drop();
         }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
@@ -202,13 +203,14 @@ impl Engine {
         }
 
         let scale_factor = self.scale_factor();
-        if self
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .update_hover(x / scale_factor, y / scale_factor)
+        if self.show_toolbar()
+            && self
+                .renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tab_bar
+                .update_hover(x / scale_factor, y / scale_factor)
         {
             self.render_tabs();
             dirty = true;
@@ -248,6 +250,10 @@ impl Engine {
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+    }
+
+    pub fn escape(&mut self) -> bool {
+        self.hide_menu()
     }
 
     pub fn tab_reset_pending_close(&mut self) {
@@ -295,15 +301,15 @@ impl Engine {
     }
 
     pub fn tab_toggle_pin(&mut self, id: TabId) -> bool {
-        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+        if !self.show_toolbar() {
             return false;
         }
 
-        self.hide_menu();
+        let dirty = self.hide_menu();
 
-        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
-        if !bar.toggle_pin(id) {
-            return false;
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if !tab_bar.toggle_pin(id) {
+            return dirty;
         }
 
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
@@ -318,9 +324,9 @@ impl Engine {
         true
     }
 
-    pub fn tab_close_all(&mut self) {
+    pub fn tabs_bar_drop(&mut self) {
         let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
-        if !bar.close_all() {
+        if !bar.drop_tabs() {
             return;
         }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
@@ -335,7 +341,7 @@ impl Engine {
     }
 
     pub fn tab_create(&mut self, source_id: Option<TabId>, title: &str, position: TabPosition) {
-        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+        if !self.show_toolbar() {
             return;
         }
 
@@ -354,12 +360,192 @@ impl Engine {
         self.render_tabs();
     }
 
+    pub fn pane_broadcast(&mut self) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .broadcast_panes();
+        self.hide_menu();
+    }
+
+    pub fn pane_stack_activate(&mut self, direction: Direction) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .pane_stack_activate(direction);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_equalize(&mut self) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .equalize_panes();
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_goto(&mut self, direction: Direction) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .goto_pane(direction);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_resize(&mut self, direction: Direction, step_size: usize) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .resize_pane(direction, step_size);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_swap(&mut self, direction: Direction) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .swap_pane(direction);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_zoom(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .zoom_pane(mouse_pos);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_focus(&mut self, id: NodeId) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .pane_focus(id);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_close(&mut self, mouse_pos: Option<(usize, usize)>) -> PaneCloseResult {
+        self.hide_menu();
+        let res = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_pane(mouse_pos);
+        if matches!(res, PaneCloseResult::Merge) {
+            // TODO update
+        }
+        res
+    }
+
+    pub fn pane_stack_close(&mut self, mouse_pos: Option<(usize, usize)>) -> PaneCloseResult {
+        self.hide_menu();
+        let res = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_pane_stack(mouse_pos);
+        if matches!(res, PaneCloseResult::Merge) {
+            // TODO update
+        }
+        res
+    }
+
+    pub fn pane_stack_add(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .pane_stack_add(mouse_pos);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_close_others(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_other_panes(mouse_pos);
+        if dirty {
+            // TODO update
+        }
+        self.hide_menu() || dirty
+    }
+
+    pub fn pane_split(&mut self, mouse_pos: Option<(usize, usize)>, split: Split) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .split(mouse_pos, split);
+        if dirty {
+            // TODO update and render changes
+        }
+        self.hide_menu() || dirty
+    }
+
     pub fn tab_close(&mut self, id: TabId) {
-        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+        self.hide_menu();
+
+        if !self.show_toolbar() {
             return;
         }
-
-        self.hide_menu();
 
         let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         if bar.position(id).is_none() {
@@ -377,19 +563,7 @@ impl Engine {
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
-    pub fn tab_close_selected(&mut self) {
-        self.tab_close(
-            self.renderer
-                .chrome
-                .pipeline
-                .bindings
-                .tab_bar
-                .state
-                .selected,
-        );
-    }
-
-    pub fn tab_close_others(&mut self, id: Option<TabId>) {
+    pub fn tab_close_others(&mut self, id: Option<TabId>) -> bool {
         let mut dirty = self
             .renderer
             .chrome
@@ -397,31 +571,34 @@ impl Engine {
             .bindings
             .tab_bar
             .close_others(id);
+
+        let menu_dirty = self.hide_menu();
         if let Some(id) = id {
             dirty |= self.tab_select(id);
         }
-        self.hide_menu();
-        if !dirty {
-            return;
+
+        if dirty {
+            self.renderer.chrome.pipeline.bindings.update_tab_bar();
+            self.refresh_tab_hover();
+            self.render_tabs();
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .update_tabs_scrollbar();
+            self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         }
 
-        self.renderer.chrome.pipeline.bindings.update_tab_bar();
-        self.refresh_tab_hover();
-        self.render_tabs();
-        self.renderer
-            .chrome
-            .pipeline
-            .bindings
-            .update_tabs_scrollbar();
-        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        menu_dirty || dirty
     }
 
     pub fn tab_select(&mut self, id: TabId) -> bool {
+        let dirty = self.hide_menu();
         if self.renderer.chrome.pipeline.bindings.tab_bar.select(id) {
             self.refresh_tab_select();
             return true;
         }
-        false
+        dirty
     }
 
     pub fn tab_select_index(&mut self, index: usize) -> bool {
@@ -461,7 +638,7 @@ impl Engine {
     }
 
     pub fn tabs_bounds_scissor(&self) -> Option<(u32, u32, u32, u32)> {
-        if self.renderer.chrome.pipeline.bindings.state.show_toolbar < 0.5 {
+        if !self.show_toolbar() {
             return None;
         }
 
@@ -714,6 +891,10 @@ impl Engine {
             &self.renderer.tab.pipeline.bindings.tab,
             scale_factor,
         );
+    }
+
+    fn show_toolbar(&self) -> bool {
+        self.renderer.chrome.pipeline.bindings.state.show_toolbar > 0.5
     }
 }
 
