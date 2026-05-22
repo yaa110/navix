@@ -26,6 +26,18 @@ pub mod gui {
     mod context;
     mod engine;
 
+    pub mod pane {
+        mod bindings;
+        mod drawer;
+        mod pipeline;
+        mod renderer;
+
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::pipeline::*;
+        pub use self::renderer::*;
+    }
+
     pub mod menu {
         mod bindings;
         mod drawer;
@@ -126,6 +138,7 @@ pub mod gui {
         mod button;
         mod menu;
         mod overflow;
+        mod pane;
         mod screen;
         mod scrollbar;
         mod state;
@@ -135,6 +148,7 @@ pub mod gui {
         pub use self::button::*;
         pub use self::menu::*;
         pub use self::overflow::*;
+        pub use self::pane::*;
         pub use self::screen::*;
         pub use self::scrollbar::*;
         pub use self::state::*;

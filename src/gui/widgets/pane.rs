@@ -3,6 +3,8 @@ use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
 use std::mem;
 
+pub const PANE_INNER_PADDING: f32 = 16.0;
+
 #[derive(Debug, Clone)]
 pub struct Pane {
     // TODO
@@ -30,8 +32,8 @@ pub enum PaneCloseResult {
 }
 
 impl PaneState {
-    pub fn new(screen: &Screen, show_toolbar: bool, show_buttons: bool) -> Self {
-        let top = Self::top(show_toolbar, show_buttons);
+    pub fn new(screen: &Screen, show_toolbar: bool, custom_buttons: bool) -> Self {
+        let top = Self::top(show_toolbar, custom_buttons);
         let bsp = BspTree::new(
             0.0,
             top,
@@ -217,8 +219,8 @@ impl PaneState {
 
     // TODO should be called when the window size or scale changes.
     // TODO should be called when decorations and toolbar status changes.
-    pub fn update(&mut self, screen: &Screen, show_toolbar: bool, show_buttons: bool) {
-        let top = Self::top(show_toolbar, show_buttons);
+    pub fn update(&mut self, screen: &Screen, show_toolbar: bool, custom_buttons: bool) {
+        let top = Self::top(show_toolbar, custom_buttons);
         self.bsp.relayout(
             0.0,
             top,
@@ -297,8 +299,8 @@ impl PaneState {
         }
     }
 
-    pub fn top(show_toolbar: bool, show_buttons: bool) -> f32 {
-        if show_toolbar || show_buttons {
+    pub fn top(show_toolbar: bool, custom_buttons: bool) -> f32 {
+        if show_toolbar || custom_buttons {
             TOOLBAR_HEIGHT
         } else {
             0.0

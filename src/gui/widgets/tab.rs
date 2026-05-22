@@ -1,5 +1,6 @@
 use crate::{
     gui::{
+        Screen,
         handlers::HitObject,
         uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
         widgets::{PaneCloseResult, PaneState},
@@ -194,6 +195,12 @@ impl TabBar {
             .get_mut(&self.state.selected)
             .map(|pane| pane.goto(direction))
             .unwrap_or(false)
+    }
+
+    pub fn update_panes(&mut self, screen: &Screen, show_toolbar: bool, custom_buttons: bool) {
+        self.panes
+            .values_mut()
+            .for_each(|pane| pane.update(screen, show_toolbar, custom_buttons));
     }
 
     pub fn split(&mut self, mouse_pos: Option<(usize, usize)>, split: Split) -> bool {
@@ -589,12 +596,12 @@ impl TabBar {
         }
     }
 
-    pub fn hit_test(&self, x: f32, y: f32, show_toolbar: bool, show_buttons: bool) -> HitObject {
+    pub fn hit_test(&self, x: f32, y: f32, show_toolbar: bool, custom_buttons: bool) -> HitObject {
         if self.is_empty() {
             return HitObject::None;
         }
 
-        if y >= PaneState::top(show_toolbar, show_buttons) {
+        if y >= PaneState::top(show_toolbar, custom_buttons) {
             return self
                 .panes
                 .get(&self.state.selected)

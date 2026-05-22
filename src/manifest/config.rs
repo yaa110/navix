@@ -1,4 +1,7 @@
-use crate::manifest::{Keymap, Kind, Spec, Theme};
+use crate::{
+    color::Color,
+    manifest::{Keymap, Kind, Spec, Theme},
+};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -63,7 +66,7 @@ pub enum TabPosition {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Pane {
     pub border: PaneBorder,
-    pub focused_border: Option<PaneBorder>,
+    pub focused_color: Tint,
     pub resize_step: usize,
     pub padding: usize,
 }
@@ -76,6 +79,23 @@ pub enum PaneBorder {
     #[default]
     Compact, // Lines only.
     Borderless, // No borders.
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tint {
+    Black,
+    Red,
+    Green,
+    Yellow,
+    #[default]
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    Foreground,
+    #[serde(untagged)]
+    Color(Color),
 }
 
 impl Default for Config {
@@ -98,7 +118,7 @@ impl Default for Config {
             },
             pane: Pane {
                 border: PaneBorder::default(),
-                focused_border: None,
+                focused_color: Tint::default(),
                 resize_step: 16,
                 padding: 16,
             },
@@ -118,6 +138,23 @@ impl Config {
             &self.theme.dark
         } else {
             &self.theme.light
+        }
+    }
+}
+
+impl Tint {
+    pub fn to_color(&self, theme: &Theme) -> Color {
+        match self {
+            Self::Black => theme.palettes.normal.black.clone(),
+            Self::Red => theme.palettes.normal.red.clone(),
+            Self::Green => theme.palettes.normal.green.clone(),
+            Self::Yellow => theme.palettes.normal.yellow.clone(),
+            Self::Blue => theme.palettes.normal.blue.clone(),
+            Self::Magenta => theme.palettes.normal.magenta.clone(),
+            Self::Cyan => theme.palettes.normal.cyan.clone(),
+            Self::White => theme.palettes.normal.white.clone(),
+            Self::Foreground => theme.surface.primary.foreground.clone(),
+            Self::Color(color) => color.clone(),
         }
     }
 }

@@ -72,10 +72,11 @@ impl Context {
         self.config = conf;
 
         if is_appearance_changed {
-            engine.update_theme(self.is_dark, self.config.theme(self.is_dark));
+            engine.update_theme(self);
         }
         if is_decorations_changed {
             engine.update_visibility(
+                &self.screen,
                 matches!(self.config.window.decorations, Decorations::Native),
                 matches!(self.config.window.decorations, Decorations::Custom),
                 self.config.window.toolbar,

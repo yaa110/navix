@@ -3,6 +3,7 @@ use crate::{
         Context, Screen,
         chrome::ChromeRenderer,
         menu::MenuRenderer,
+        pane::PaneRenderer,
         tab::TabRenderer,
         text::TextRenderer,
         widgets::{PaneCloseResult, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
@@ -32,6 +33,7 @@ pub struct Renderer {
     pub text: TextRenderer,
     pub tab: TabRenderer,
     pub menu: MenuRenderer,
+    pub pane: PaneRenderer,
 }
 
 impl Engine {
@@ -127,29 +129,35 @@ impl Engine {
         self.renderer.chrome.scale_factor()
     }
 
-    pub fn update_theme(&mut self, is_dark: bool, theme: &Theme) {
+    pub fn update_theme(&mut self, ctx: &Context) {
+        let theme = ctx.config.theme(ctx.is_dark);
         self.renderer.chrome.update_theme(&self.queue, theme);
         self.renderer
             .chrome
-            .update_appearance(&self.queue, is_dark, theme);
+            .update_appearance(&self.queue, ctx.is_dark, theme);
         self.renderer
             .tab
-            .update_appearance(&self.queue, is_dark, theme);
+            .update_appearance(&self.queue, ctx.is_dark, theme);
         self.renderer
             .menu
-            .update_appearance(&self.queue, is_dark, theme);
+            .update_appearance(&self.queue, ctx.is_dark, theme);
+        self.renderer
+            .pane
+            .update_appearance(&self.queue, theme, &ctx.config.pane.focused_color);
         self.render_menu();
         self.render_tabs();
     }
 
     pub fn update_visibility(
         &mut self,
+        screen: &Screen,
         native_decorations: bool,
         custom_buttons: bool,
         show_toolbar: bool,
     ) {
         self.renderer.chrome.update_visibility(
             &self.queue,
+            screen,
             native_decorations,
             custom_buttons,
             show_toolbar,
@@ -667,6 +675,10 @@ impl Engine {
     // otherwise have scrolling unpinned tabs draw under them. Returns None when no clipping
     // is required (no pinned tabs, scrolls-together mode, or empty bar).
     pub fn tabs_unpinned_scissor(&self) -> Option<(u32, u32, u32, u32)> {
+        if !self.show_toolbar() {
+            return None;
+        }
+
         let tabs = &self.renderer.chrome.pipeline.bindings.tab_bar;
         if tabs.state.pinned_count == 0 || tabs.pinned_scrolls() {
             return None;
@@ -912,6 +924,7 @@ impl Renderer {
             chrome: ChromeRenderer::new(ctx, device, config),
             tab: TabRenderer::new(ctx, device, config.format),
             menu: MenuRenderer::new(ctx, device, config.format),
+            pane: PaneRenderer::new(ctx, device, config.format),
             text,
         }
     }

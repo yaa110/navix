@@ -49,23 +49,26 @@ impl ChromeBindings {
 
     pub fn update_visibility(
         &mut self,
+        screen: &Screen,
         native_decorations: bool,
         custom_buttons: bool,
         show_toolbar: bool,
     ) {
         self.state
             .set_visiblity(native_decorations, custom_buttons, show_toolbar);
+        self.tab_bar
+            .update_panes(screen, show_toolbar, custom_buttons);
         self.update_tabs_scrollbar();
     }
 
     pub fn update_tab_bar(&mut self) {
-        if self.state.show_toolbar < 0.5 {
+        if !self.show_toolbar() {
             self.tab_bar.relayout(TabBarBounds::default());
             return;
         }
 
         let logical_w = self.state.resolution[0] / self.state.scale_factor;
-        let x = if self.state.custom_buttons > 0.5 {
+        let x = if self.custom_buttons() {
             TABS_LEFT_INSET_SHOW_BUTTONS
         } else {
             TABS_LEFT_INSET_HIDE_BUTTONS
@@ -94,7 +97,7 @@ impl ChromeBindings {
             self.tab_bar.content_width(),
             self.tab_bar.state.scroll_offset,
             self.tab_bar.has_overflow(),
-            self.state.show_toolbar > 0.5,
+            self.show_toolbar(),
             logical_mouse_y,
         )
     }
@@ -109,6 +112,8 @@ impl ChromeBindings {
 
     pub fn update_screen(&mut self, screen: &Screen) {
         self.state.update_screen(screen);
+        self.tab_bar
+            .update_panes(screen, self.show_toolbar(), self.custom_buttons());
         self.update_tabs_scrollbar();
     }
 
@@ -131,7 +136,7 @@ impl ChromeBindings {
     }
 
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
-        if self.state.custom_buttons > 0.5 {
+        if self.custom_buttons() {
             match self.button.hit_test(
                 self.state.scale_factor,
                 self.state.mouse_position[0],
@@ -142,7 +147,7 @@ impl ChromeBindings {
             };
         }
 
-        if self.state.show_toolbar > 0.5 {
+        if self.show_toolbar() {
             match self
                 .tabs_scrollbar
                 .hit_test(logical_mouse_x, logical_mouse_y)
@@ -165,14 +170,14 @@ impl ChromeBindings {
         match self.tab_bar.hit_test(
             logical_mouse_x,
             logical_mouse_y,
-            self.state.show_toolbar > 0.5,
-            self.state.custom_buttons > 0.5,
+            self.show_toolbar(),
+            self.custom_buttons(),
         ) {
             HitObject::None => (),
             object => return object,
         };
 
-        if self.state.show_toolbar > 0.5 {
+        if self.show_toolbar() {
             if self
                 .toolbar
                 .hit_test(self.state.scale_factor, self.state.mouse_position[1])
@@ -184,8 +189,16 @@ impl ChromeBindings {
         HitObject::None
     }
 
+    fn show_toolbar(&self) -> bool {
+        self.state.show_toolbar > 0.5
+    }
+
+    fn custom_buttons(&self) -> bool {
+        self.state.custom_buttons > 0.5
+    }
+
     fn hover_class(&self) -> u8 {
-        if self.state.custom_buttons > 0.5
+        if self.custom_buttons()
             && self.button.in_zone(
                 self.state.scale_factor,
                 self.state.mouse_position[0],
@@ -195,7 +208,7 @@ impl ChromeBindings {
             return 1;
         }
 
-        if self.state.show_toolbar > 0.5
+        if self.show_toolbar()
             && self.overflow.hit_test(
                 self.state.scale_factor,
                 self.state.resolution[0],

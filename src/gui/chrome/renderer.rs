@@ -31,13 +31,17 @@ impl ChromeRenderer {
     pub fn update_visibility(
         &mut self,
         queue: &Queue,
+        screen: &Screen,
         native_decorations: bool,
         custom_buttons: bool,
         show_toolbar: bool,
     ) {
-        self.pipeline
-            .bindings
-            .update_visibility(native_decorations, custom_buttons, show_toolbar);
+        self.pipeline.bindings.update_visibility(
+            screen,
+            native_decorations,
+            custom_buttons,
+            show_toolbar,
+        );
         self.update_state(queue);
         self.update_tabs_scrollbar(queue);
     }
