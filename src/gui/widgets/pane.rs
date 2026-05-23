@@ -1,4 +1,7 @@
-use crate::gui::{Screen, uniforms::TOOLBAR_HEIGHT};
+use crate::{
+    gui::{Screen, uniforms::TOOLBAR_HEIGHT},
+    manifest::PaneEqualizeMode,
+};
 use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
 use std::mem;
@@ -350,13 +353,13 @@ impl PaneState {
         self.sync_rects();
     }
 
-    pub fn equalize(&mut self) -> bool {
+    pub fn equalize(&mut self, mode: PaneEqualizeMode) -> bool {
         self.zoomed = None;
         if self.stacks.len() < 2 {
             return false;
         }
 
-        self.bsp.equalize();
+        self.bsp.equalize(matches!(mode, PaneEqualizeMode::Area));
         self.sync_rects();
 
         true

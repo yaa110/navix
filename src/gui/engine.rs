@@ -10,7 +10,7 @@ use crate::{
             PaneCloseResult, PaneState, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId,
         },
     },
-    manifest::{TabPosition, Theme},
+    manifest::{PaneEqualizeMode, TabPosition, Theme},
 };
 use navix_bsp_tree::{Direction, NodeId, Split};
 use wgpu::{
@@ -434,14 +434,14 @@ impl Engine {
         self.hide_menu() || dirty
     }
 
-    pub fn pane_equalize(&mut self) -> bool {
+    pub fn pane_equalize(&mut self, mode: PaneEqualizeMode) -> bool {
         let dirty = self
             .renderer
             .chrome
             .pipeline
             .bindings
             .tab_bar
-            .equalize_panes();
+            .equalize_panes(mode);
         if dirty {
             self.render_panes();
         }

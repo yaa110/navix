@@ -173,7 +173,7 @@ impl ActionHandler {
             Action::PaneResizeDown => {
                 engine.pane_resize(Direction::Down, ctx.config.pane.resize_step)
             }
-            Action::PaneResizeEqualize => engine.pane_equalize(),
+            Action::PaneResizeEqualize => engine.pane_equalize(ctx.config.pane.equalize_mode),
             Action::PaneResizeLeft => {
                 engine.pane_resize(Direction::Left, ctx.config.pane.resize_step)
             }

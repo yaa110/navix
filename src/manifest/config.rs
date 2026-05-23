@@ -69,6 +69,7 @@ pub struct Pane {
     pub focused_color: Tint,
     pub resize_step: usize,
     pub padding: usize,
+    pub equalize_mode: PaneEqualizeMode,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -79,6 +80,14 @@ pub enum PaneBorderStyle {
     #[default]
     Compact, // Lines only.
     Borderless, // No borders.
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PaneEqualizeMode {
+    Area,
+    #[default]
+    Axis,
 }
 
 impl PaneBorderStyle {
@@ -132,6 +141,7 @@ impl Default for Config {
                 focused_color: Tint::default(),
                 resize_step: 16,
                 padding: 16,
+                equalize_mode: PaneEqualizeMode::default(),
             },
         }
     }

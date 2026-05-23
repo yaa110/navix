@@ -19,3 +19,4 @@ spec:
     focused_color: yellow
     resize_step: 16
     padding: 16
+    equalize_mode: axis

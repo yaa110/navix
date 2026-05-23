@@ -403,9 +403,79 @@ impl BspTree {
         self.mark_dirty(self.root);
     }
 
-    pub fn equalize(&mut self) {
-        self.equalize_node(self.root);
+    pub fn equalize(&mut self, by_area: bool) {
+        if by_area {
+            self.equalize_node_area(self.root);
+        } else {
+            self.equalize_node_axis();
+        }
         self.mark_dirty(self.root);
+    }
+
+    fn equalize_node_area(&mut self, root: NodeId) {
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            let node = match self.nodes.get(&id) {
+                Some(n) => n,
+                None => continue,
+            };
+            let (Some(first), Some(second)) = (node.first, node.second) else {
+                continue;
+            };
+            let count_first = self.nodes.get(&first).map(|n| n.leaf_count).unwrap_or(1);
+            let count_second = self.nodes.get(&second).map(|n| n.leaf_count).unwrap_or(1);
+            let total = count_first + count_second;
+            if total > 0 {
+                self.nodes.get_mut(&id).unwrap().split_ratio = count_first as f32 / total as f32;
+            }
+            stack.push(second);
+            stack.push(first);
+        }
+    }
+
+    fn equalize_node_axis(&mut self) {
+        let mut ids: Vec<NodeId> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.first.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_by_key(|&id| std::cmp::Reverse(self.depth(id)));
+
+        let mut dims: FxHashMap<NodeId, (usize, usize)> = FxHashMap::default();
+        for &id in &ids {
+            let node = &self.nodes[&id];
+            let (r1, c1) = dims.get(&node.first.unwrap()).copied().unwrap_or((1, 1));
+            let (r2, c2) = dims.get(&node.second.unwrap()).copied().unwrap_or((1, 1));
+            dims.insert(
+                id,
+                match node.split {
+                    Some(Split::Horizontal) => (r1 + r2, c1.max(c2)),
+                    Some(Split::Vertical) => (r1.max(r2), c1 + c2),
+                    None => (1, 1),
+                },
+            );
+        }
+
+        for id in ids {
+            let node = &self.nodes[&id];
+            let first = node.first.unwrap();
+            let second = node.second.unwrap();
+            let (r1, _) = dims.get(&first).copied().unwrap_or((1, 1));
+            let (r2, _) = dims.get(&second).copied().unwrap_or((1, 1));
+            let (w1, w2) = match node.split {
+                Some(Split::Horizontal) => (r1, r2),
+                Some(Split::Vertical) => (
+                    dims.get(&first).copied().unwrap_or((1, 1)).1,
+                    dims.get(&second).copied().unwrap_or((1, 1)).1,
+                ),
+                None => (1, 1),
+            };
+            let total = w1 + w2;
+            if total > 0 {
+                self.nodes.get_mut(&id).unwrap().split_ratio = w1 as f32 / total as f32;
+            }
+        }
     }
 
     pub fn find_at(&self, x: f32, y: f32) -> Option<NodeId> {
@@ -917,39 +987,5 @@ impl BspTree {
             }
             current = node.second.unwrap_or(node.first.unwrap());
         }
-    }
-
-    fn equalize_node(&mut self, id: NodeId) {
-        let (first, second, count_first, count_second) = {
-            let node = match self.nodes.get(&id) {
-                Some(n) => n,
-                None => return,
-            };
-            if node.first.is_none() {
-                return;
-            }
-            let count_first = node
-                .first
-                .and_then(|f| self.nodes.get(&f).map(|n| n.leaf_count));
-            let count_second = node
-                .second
-                .and_then(|s| self.nodes.get(&s).map(|n| n.leaf_count));
-            (
-                node.first.unwrap(),
-                node.second.unwrap(),
-                count_first.unwrap_or(1),
-                count_second.unwrap_or(1),
-            )
-        };
-
-        let total = count_first + count_second;
-        if total > 0
-            && let Some(node) = self.nodes.get_mut(&id)
-        {
-            node.split_ratio = count_first as f32 / total as f32;
-        }
-
-        self.equalize_node(first);
-        self.equalize_node(second);
     }
 }

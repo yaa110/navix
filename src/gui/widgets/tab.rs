@@ -5,7 +5,7 @@ use crate::{
         uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
         widgets::{PaneCloseResult, PaneState},
     },
-    manifest::TabPosition,
+    manifest::{PaneEqualizeMode, TabPosition},
 };
 use navix_bsp_tree::{Direction, NodeId, Split};
 use rustc_hash::FxHashMap;
@@ -123,10 +123,10 @@ impl TabBar {
         }
     }
 
-    pub fn equalize_panes(&mut self) -> bool {
+    pub fn equalize_panes(&mut self, mode: PaneEqualizeMode) -> bool {
         self.panes
             .get_mut(&self.state.selected)
-            .map(|pane| pane.equalize())
+            .map(|pane| pane.equalize(mode))
             .unwrap_or(false)
     }
 
