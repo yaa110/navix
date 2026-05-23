@@ -2,7 +2,7 @@ use crate::gui::{
     Screen,
     text::{Atlas, TextPipeline},
     uniforms::{PaneUniform, TabUniform},
-    widgets::{Menu, PaneState, TabBar},
+    widgets::{FloatingPane, Menu, PaneState, TabBar},
 };
 use cosmic_text::FontSystem;
 use wgpu::{Device, Queue, TextureFormat};
@@ -79,6 +79,30 @@ impl TextRenderer {
             show_toolbar,
             custom_buttons,
             logical_height,
+        );
+    }
+
+    pub fn render_floating_pane(
+        &mut self,
+        queue: &Queue,
+        fp: &FloatingPane,
+        theme: &crate::manifest::Theme,
+        scale_factor: f32,
+        text: &mut crate::gui::floating_pane::FloatingPaneText,
+        screen_w: f32,
+        screen_h: f32,
+        is_dark: bool,
+    ) {
+        text.render(
+            queue,
+            &mut self.atlas,
+            &mut self.font_system,
+            fp,
+            theme,
+            scale_factor,
+            screen_w,
+            screen_h,
+            is_dark,
         );
     }
 

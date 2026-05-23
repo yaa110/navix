@@ -1,0 +1,88 @@
+use crate::{
+    color::Color,
+    gui::{
+        uniforms::{ButtonUniform, ToolbarUniform},
+        widgets::{
+            FLOATING_PANE_BORDER_THICKNESS, FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS,
+            FLOATING_PANE_RADIUS, FLOATING_PANE_SHADOW_SOFTNESS, FLOATING_PANE_TOP_BAR_HEIGHT,
+        },
+    },
+    manifest::Theme,
+};
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
+pub struct FloatingPaneUniform {
+    pub background_rgba: [f32; 4],
+    pub border_rgba: [f32; 4],
+    pub shadow_rgba: [f32; 4],
+    pub top_bar_rgba: [f32; 4],
+    pub top_bar_border_rgba: [f32; 4],
+    pub close_rgba: [f32; 4],
+    pub bounds: [f32; 4],
+    _padding: [f32; 2],
+    pub window_radius: f32,
+    pub is_visible: f32,
+    pub close_hovered: f32,
+    pub close_pressed: f32,
+    pub radius: f32,
+    pub border_thickness: f32,
+    pub shadow_softness: f32,
+    pub top_bar_height: f32,
+    pub close_radius: f32,
+    pub close_margin: f32,
+}
+
+impl FloatingPaneUniform {
+    pub fn new(is_dark: bool) -> Self {
+        Self {
+            background_rgba: [0.0; 4],
+            border_rgba: [0.0; 4],
+            shadow_rgba: Self::shadow_color(is_dark),
+            top_bar_rgba: ToolbarUniform::color(is_dark),
+            top_bar_border_rgba: ToolbarUniform::border_color(is_dark),
+            close_rgba: ButtonUniform::color(is_dark),
+            bounds: [0.0; 4],
+            window_radius: 20.0,
+            is_visible: 0.0,
+            close_hovered: 0.0,
+            close_pressed: 0.0,
+            radius: FLOATING_PANE_RADIUS,
+            border_thickness: FLOATING_PANE_BORDER_THICKNESS,
+            shadow_softness: FLOATING_PANE_SHADOW_SOFTNESS,
+            top_bar_height: FLOATING_PANE_TOP_BAR_HEIGHT,
+            close_radius: FLOATING_PANE_CLOSE_RADIUS,
+            close_margin: FLOATING_PANE_CLOSE_MARGIN,
+            _padding: [0.0; 2],
+        }
+    }
+
+    pub fn set_colors(&mut self, is_dark: bool, theme: &Theme) {
+        self.background_rgba = (&theme.surface.primary.background).into();
+        self.border_rgba = Self::border_color(is_dark);
+        self.shadow_rgba = Self::shadow_color(is_dark);
+        self.top_bar_rgba = ToolbarUniform::color(is_dark);
+        self.top_bar_border_rgba = ToolbarUniform::border_color(is_dark);
+        self.close_rgba = ButtonUniform::color(is_dark);
+    }
+
+    fn border_color(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(255, 255, 255, 0.08)
+        } else {
+            Color::new(0, 0, 0, 0.7)
+        }
+        .into()
+    }
+
+    fn shadow_color(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(0, 0, 0, 0.5)
+        } else {
+            Color::new(0, 0, 0, 0.18)
+        }
+        .into()
+    }
+}

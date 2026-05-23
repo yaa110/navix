@@ -1,6 +1,6 @@
 use crate::gui::{
-    Context, Engine, chrome::ChromeDrawer, menu::MenuDrawer, pane::PaneDrawer, tab::TabDrawer,
-    text::TextDrawer,
+    Context, Engine, chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
+    pane::PaneDrawer, tab::TabDrawer, text::TextDrawer,
 };
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
@@ -103,10 +103,23 @@ impl RedrawRequestedHandler {
                 );
             }
 
-            // Pass 5: Menu
+            // Pass 5: Floating pane
+            pass.draw_floating_pane(&engine.renderer.floating_pane.pipeline);
+
+            // Pass 6: Floating pane text
+            let fp_text = &engine.renderer.floating_pane.text;
+            if fp_text.count > 0 {
+                pass.draw_text(
+                    &engine.renderer.text.pipeline,
+                    &fp_text.buffer,
+                    0..fp_text.count,
+                );
+            }
+
+            // Pass 7: Menu
             pass.draw_menu(&engine.renderer.menu.pipeline);
 
-            // Pass 5: Menu Text
+            // Pass 7: Menu Text
             let menu = &engine.renderer.text.pipeline.bindings.menu;
             if menu.should_render() {
                 pass.draw_text(&engine.renderer.text.pipeline, &menu.buffer, 0..menu.count);

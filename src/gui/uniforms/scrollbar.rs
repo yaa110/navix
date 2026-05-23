@@ -1,4 +1,7 @@
-use crate::color::Color;
+use crate::{
+    color::Color,
+    gui::widgets::{SCROLLBAR_HEIGHT, SCROLLBAR_THUMB_RADIUS},
+};
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
@@ -26,8 +29,8 @@ impl ScrollbarUniform {
             thumb_width: 0.0,
             track_x: 0.0,
             track_width: 0.0,
-            height: super::super::widgets::SCROLLBAR_HEIGHT,
-            thumb_radius: super::super::widgets::SCROLLBAR_THUMB_RADIUS,
+            height: SCROLLBAR_HEIGHT,
+            thumb_radius: SCROLLBAR_THUMB_RADIUS,
             is_visible: 0.0,
             _padding: 0.0,
         }

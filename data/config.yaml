@@ -16,7 +16,7 @@ spec:
     new_position: next
   pane:
     border: frame
-    focused_color: yellow
+    focused_color: blue
     resize_step: 16
     padding: 16
     equalize_mode: axis

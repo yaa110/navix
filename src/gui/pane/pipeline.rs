@@ -129,7 +129,7 @@ impl PanePipeline {
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[crate::gui::pane::PaneVertex::layout()],
+                buffers: &[PaneVertex::layout()],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {

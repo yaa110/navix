@@ -4,6 +4,7 @@ use crate::gui::{
     uniforms::TOOLBAR_HEIGHT,
     widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS},
 };
+use cursor_icon::CursorIcon;
 use winit::{
     dpi::PhysicalPosition,
     event::{ButtonSource, ElementState, MouseButton, MouseScrollDelta},
@@ -22,6 +23,42 @@ impl PointerMovedHandler {
         let y = position.y as f32;
         let scale_factor = ctx.screen.scale_factor;
 
+        if engine.floating_pane_is_dragging() {
+            engine.floating_pane_drag_to(x / scale_factor, y / scale_factor);
+            ctx.window.request_redraw();
+            engine.update_mouse_position(x, y);
+            return;
+        }
+
+        if engine.floating_pane_is_resizing() {
+            engine.floating_pane_resize_to(x / scale_factor, y / scale_factor);
+            ctx.window.request_redraw();
+            engine.update_mouse_position(x, y);
+            return;
+        }
+
+        // Cursor: diagonal resize when hovering resize area
+        {
+            let fp = &engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane;
+            if fp.is_visible
+                && matches!(
+                    fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
+                    HitObject::FloatingPaneResize(_)
+                )
+            {
+                ctx.window
+                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::NwseResize));
+            } else {
+                ctx.window
+                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::Default));
+            }
+        }
+
         if engine.is_tab_dragging() {
             if engine.tab_drag_to(x / scale_factor) {
                 ctx.window.request_redraw();
@@ -38,7 +75,7 @@ impl PointerMovedHandler {
             return;
         }
 
-        let mut dirty = false;
+        let mut dirty = engine.floating_pane_update_hover(x / scale_factor, y / scale_factor);
 
         if engine.is_scrollbar_dragging() {
             dirty |= engine.tabs_scrollbar_drag_to(x / scale_factor);
@@ -110,6 +147,34 @@ impl PointerButtonHandler {
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 
+        // Floating pane takes priority over pane and tab hits.
+        {
+            let fp = &engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane;
+            match fp.hit_test(logical_mouse_x, logical_mouse_y, ctx.screen.scale_factor) {
+                HitObject::FloatingPaneClose => {
+                    engine.floating_pane_close_pressed();
+                    return true;
+                }
+                HitObject::FloatingPaneTopBar => {
+                    engine.floating_pane_drag_begin(logical_mouse_x, logical_mouse_y);
+                    return true;
+                }
+                HitObject::FloatingPaneResize(edge) => {
+                    engine.floating_pane_resize_begin(edge, logical_mouse_x, logical_mouse_y);
+                    return true;
+                }
+                HitObject::FloatingPaneBody => {
+                    return true;
+                }
+                _ => (),
+            }
+        }
+
         let bindings = &mut engine.renderer.chrome.pipeline.bindings;
         match bindings.hit_test(logical_mouse_x, logical_mouse_y) {
             HitObject::Toolbar => {
@@ -149,6 +214,21 @@ impl PointerButtonHandler {
         conf_path: &str,
         position: PhysicalPosition<f64>,
     ) -> bool {
+        if engine.floating_pane_is_dragging() {
+            engine.floating_pane_drag_end();
+            return true;
+        }
+
+        if engine.floating_pane_is_resizing() {
+            engine.floating_pane_resize_end();
+            return true;
+        }
+
+        if engine.floating_pane_close_is_pressed() {
+            engine.floating_pane_close();
+            return true;
+        }
+
         if engine.is_tab_dragging() {
             return engine.tab_drag_end();
         }
@@ -236,6 +316,28 @@ impl PointerButtonHandler {
 
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
+
+        // Check floating pane first
+        {
+            let fp = &engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane;
+            let hit = fp.hit_test(logical_mouse_x, logical_mouse_y, ctx.screen.scale_factor);
+            if hit == HitObject::FloatingPaneBody {
+                let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+                menu.set_items(MenuCacheKey::FloatingPane, MenuItem::floating_pane_items())
+                    .show(ctx, logical_mouse_x, logical_mouse_y);
+                engine.render_menu();
+                return true;
+            }
+            if !matches!(hit, HitObject::None) {
+                engine.hide_menu();
+                return true;
+            }
+        }
 
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         match menu.hit_test(logical_mouse_x, logical_mouse_y) {

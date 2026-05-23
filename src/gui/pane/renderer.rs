@@ -22,10 +22,16 @@ impl PaneRenderer {
         }
     }
 
-    pub fn update_appearance(&mut self, queue: &Queue, theme: &Theme, focused_color: &Tint) {
+    pub fn update_appearance(
+        &mut self,
+        queue: &Queue,
+        theme: &Theme,
+        focused_color: &Tint,
+        is_dark: bool,
+    ) {
         self.pipeline
             .bindings
-            .update_appearance(theme, focused_color);
+            .update_appearance(theme, focused_color, is_dark);
         self.update_pane(queue);
     }
 

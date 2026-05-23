@@ -1196,6 +1196,7 @@ dependencies = [
  "bytemuck",
  "clap",
  "cosmic-text",
+ "cursor-icon",
  "directories",
  "etagere",
  "lru",

@@ -9,7 +9,7 @@ pub struct StateUniform {
     pub mouse_position: [f32; 2],
     pub resolution: [f32; 2],
     _padding: [f32; 2],
-    window_radius: f32,
+    pub window_radius: f32,
     pub scale_factor: f32,
     pub left_is_pressed: f32,
     pub native_decorations: f32,

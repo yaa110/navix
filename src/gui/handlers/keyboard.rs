@@ -58,6 +58,10 @@ impl KeyboardInputHandler {
                 | Action::PaneResizeLeft
                 | Action::PaneResizeRight
                 | Action::PaneResizeUp
+                | Action::PaneGotoDown
+                | Action::PaneGotoLeft
+                | Action::PaneGotoRight
+                | Action::PaneGotoUp
         )
     }
 

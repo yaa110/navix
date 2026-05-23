@@ -2,15 +2,17 @@ use crate::{
     gui::{
         Context, Screen,
         chrome::ChromeRenderer,
+        floating_pane::FloatingPaneRenderer,
         menu::MenuRenderer,
         pane::PaneRenderer,
         tab::TabRenderer,
         text::TextRenderer,
         widgets::{
+            FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, PANE_BORDER_HIT_AREA,
             PaneCloseResult, PaneState, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId,
         },
     },
-    manifest::{PaneEqualizeMode, TabPosition, Theme},
+    manifest::{PaneEqualizeMode, TabPosition, Theme, Tint},
 };
 use navix_bsp_tree::{Direction, NodeId, Split};
 use wgpu::{
@@ -29,6 +31,7 @@ pub struct Engine {
     pub surface: Surface<'static>,
     pub renderer: Renderer,
     pane_border_drag: Option<PaneBorderDrag>,
+    is_dark: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +47,7 @@ pub struct Renderer {
     pub tab: TabRenderer,
     pub menu: MenuRenderer,
     pub pane: PaneRenderer,
+    pub floating_pane: FloatingPaneRenderer,
 }
 
 impl Engine {
@@ -133,6 +137,7 @@ impl Engine {
             queue,
             config,
             pane_border_drag: None,
+            is_dark: ctx.is_dark,
         })
     }
 
@@ -141,6 +146,7 @@ impl Engine {
     }
 
     pub fn update_theme(&mut self, ctx: &Context) {
+        self.is_dark = ctx.is_dark;
         let theme = ctx.config.theme(ctx.is_dark);
         self.renderer.chrome.update_theme(&self.queue, theme);
         self.renderer
@@ -152,15 +158,22 @@ impl Engine {
         self.renderer
             .menu
             .update_appearance(&self.queue, ctx.is_dark);
-        self.renderer
-            .pane
-            .update_appearance(&self.queue, theme, &ctx.config.pane.focused_color);
+        self.renderer.pane.update_appearance(
+            &self.queue,
+            theme,
+            &ctx.config.pane.focused_color,
+            ctx.is_dark,
+        );
         self.renderer
             .pane
             .update_border_style(&self.queue, ctx.config.pane.border);
+        self.renderer
+            .floating_pane
+            .update_appearance(&self.queue, ctx.is_dark, theme);
         self.render_menu();
         self.render_tabs();
         self.render_panes();
+        self.render_floating_pane_text();
     }
 
     pub fn update_visibility(
@@ -188,7 +201,8 @@ impl Engine {
         self.render_panes();
     }
 
-    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
+    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme, focused_color: &Tint) {
+        self.is_dark = is_dark;
         self.renderer
             .chrome
             .update_appearance(&self.queue, is_dark, theme);
@@ -196,8 +210,16 @@ impl Engine {
             .tab
             .update_appearance(&self.queue, is_dark, theme);
         self.renderer.menu.update_appearance(&self.queue, is_dark);
+        self.renderer
+            .floating_pane
+            .update_appearance(&self.queue, is_dark, theme);
+        self.renderer
+            .pane
+            .update_appearance(&self.queue, theme, focused_color, is_dark);
         self.render_menu();
         self.render_tabs();
+        self.render_panes();
+        self.render_floating_pane_text();
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
@@ -206,6 +228,21 @@ impl Engine {
         self.renderer.tab.update_screen(&self.queue, screen);
         self.renderer.pane.update_screen(&self.queue, screen);
         self.renderer.menu.update_screen(&self.queue, screen);
+        self.renderer
+            .floating_pane
+            .update_screen(&self.queue, screen);
+        // Clamp floating pane to new screen bounds
+        {
+            let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
+            let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+            fp.set_window_radius(self.renderer.chrome.pipeline.bindings.state.window_radius);
+            fp.clamp_to_screen(screen.logical_width(), screen.logical_height(), content_top);
+            fp.sync_uniform();
+        }
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
         self.render_panes();
@@ -272,6 +309,20 @@ impl Engine {
         self.renderer.tab.update_screen(&self.queue, screen);
         self.renderer.pane.update_screen(&self.queue, screen);
         self.renderer.menu.update_screen(&self.queue, screen);
+        self.renderer
+            .floating_pane
+            .update_screen(&self.queue, screen);
+        {
+            let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
+            let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+            fp.set_window_radius(self.renderer.chrome.pipeline.bindings.state.window_radius);
+            fp.clamp_to_screen(screen.logical_width(), screen.logical_height(), content_top);
+            fp.sync_uniform();
+        }
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
         self.render_panes();
@@ -292,7 +343,7 @@ impl Engine {
             .pinned_pending_close = None;
     }
 
-    pub fn selected_tab_id(&self) -> crate::gui::widgets::TabId {
+    pub fn selected_tab_id(&self) -> TabId {
         self.renderer
             .chrome
             .pipeline
@@ -302,11 +353,11 @@ impl Engine {
             .selected
     }
 
-    pub fn tab_is_pinned(&self, id: crate::gui::widgets::TabId) -> bool {
+    pub fn tab_is_pinned(&self, id: TabId) -> bool {
         self.renderer.chrome.pipeline.bindings.tab_bar.is_pinned(id)
     }
 
-    pub fn tab_pending_close_id(&self) -> Option<crate::gui::widgets::TabId> {
+    pub fn tab_pending_close_id(&self) -> Option<TabId> {
         self.renderer
             .chrome
             .pipeline
@@ -316,7 +367,7 @@ impl Engine {
             .pinned_pending_close
     }
 
-    pub fn tab_set_pending_close(&mut self, id: crate::gui::widgets::TabId) {
+    pub fn tab_set_pending_close(&mut self, id: TabId) {
         self.renderer
             .chrome
             .pipeline
@@ -416,6 +467,215 @@ impl Engine {
             .broadcast_panes();
         self.render_panes();
         self.hide_menu();
+    }
+
+    pub fn pane_open_floating(&mut self) {
+        let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
+        let screen = self.screen();
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+        fp.set_window_radius(self.renderer.chrome.pipeline.bindings.state.window_radius);
+        fp.toggle(&screen, content_top);
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
+        self.hide_menu();
+    }
+
+    fn screen(&self) -> Screen {
+        let state = &self.renderer.chrome.pipeline.bindings.state;
+        Screen {
+            scale_factor: state.scale_factor,
+            width: state.resolution[0] as u32,
+            height: state.resolution[1] as u32,
+        }
+    }
+
+    pub fn floating_pane_is_dragging(&self) -> bool {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .is_dragging()
+    }
+
+    pub fn floating_pane_drag_begin(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .begin_drag(logical_mouse_x, logical_mouse_y);
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+    }
+
+    pub fn floating_pane_drag_to(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
+        let screen = self.screen();
+        let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+        fp.drag_to(logical_mouse_x, logical_mouse_y);
+        fp.clamp_to_screen(screen.logical_width(), screen.logical_height(), content_top);
+        fp.sync_uniform();
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
+    }
+
+    pub fn floating_pane_drag_end(&mut self) {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .end_drag();
+    }
+
+    pub fn floating_pane_resize_begin(
+        &mut self,
+        _edge: u8,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .begin_resize(logical_mouse_x, logical_mouse_y);
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+    }
+
+    pub fn floating_pane_resize_to(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
+        let screen = self.screen();
+        let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+        fp.resize_to(logical_mouse_x, logical_mouse_y);
+        fp.clamp_to_screen(screen.logical_width(), screen.logical_height(), content_top);
+        fp.sync_uniform();
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
+    }
+
+    pub fn floating_pane_resize_end(&mut self) {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .end_resize();
+    }
+
+    pub fn floating_pane_is_resizing(&self) -> bool {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .is_resizing()
+    }
+
+    pub fn floating_pane_is_visible(&self) -> bool {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .is_visible
+    }
+
+    pub fn floating_pane_move(&mut self, dx: f32, dy: f32) {
+        let screen = self.screen();
+        let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+        fp.move_by(
+            dx,
+            dy,
+            screen.logical_width(),
+            screen.logical_height(),
+            content_top,
+        );
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+    }
+
+    pub fn floating_pane_resize(&mut self, dw: f32, dh: f32) {
+        let screen = self.screen();
+        let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+        fp.resize_by(
+            dw,
+            dh,
+            screen.logical_width(),
+            screen.logical_height(),
+            content_top,
+        );
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+    }
+
+    pub fn floating_pane_update_hover(&mut self, logical_x: f32, logical_y: f32) -> bool {
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+        if !fp.is_visible {
+            fp.close_hovered = false;
+            return false;
+        }
+        let r = FLOATING_PANE_CLOSE_RADIUS;
+        let m = FLOATING_PANE_CLOSE_MARGIN;
+        let cx = fp.x + m + r;
+        let cy = fp.y + m + r;
+        let dx = logical_x - cx;
+        let dy = logical_y - cy;
+        let hovered = dx * dx + dy * dy <= r * r;
+        if fp.close_hovered != hovered {
+            fp.close_hovered = hovered;
+            fp.sync_uniform();
+            self.renderer
+                .floating_pane
+                .update_floating_pane(&self.queue);
+            return true;
+        }
+        false
+    }
+
+    pub fn floating_pane_close_pressed(&mut self) {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .close_pressed = true;
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+    }
+
+    pub fn floating_pane_close_is_pressed(&self) -> bool {
+        self.renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .close_pressed
+    }
+
+    pub fn floating_pane_close(&mut self) {
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+        fp.close_pressed = false;
+        fp.hide();
+        self.renderer
+            .floating_pane
+            .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
     }
 
     pub fn pane_stack_activate(&mut self, direction: Direction) -> bool {
@@ -604,11 +864,8 @@ impl Engine {
                 borders.push(info);
             }
 
-            let found = pane_state.find_borders(
-                logical_mouse_x,
-                logical_mouse_y,
-                crate::gui::widgets::PANE_BORDER_HIT_AREA,
-            );
+            let found =
+                pane_state.find_borders(logical_mouse_x, logical_mouse_y, PANE_BORDER_HIT_AREA);
 
             for (id, s) in found {
                 if id == split_id {
@@ -1030,6 +1287,7 @@ impl Engine {
             &self.queue,
             ctx.config.theme(ctx.is_dark),
             &ctx.config.pane.focused_color,
+            ctx.is_dark,
         );
         self.render_panes();
     }
@@ -1079,6 +1337,26 @@ impl Engine {
             custom_buttons || state.native_decorations > 0.5,
             screen.logical_height(),
         );
+        self.render_floating_pane_text();
+    }
+
+    fn render_floating_pane_text(&mut self) {
+        if let Some(ref theme) = self.renderer.floating_pane.pipeline.bindings.theme {
+            let state = &self.renderer.chrome.pipeline.bindings.state;
+            let scale = self.scale_factor();
+            let screen_w = state.resolution[0] / scale;
+            let screen_h = state.resolution[1] / scale;
+            self.renderer.text.render_floating_pane(
+                &self.queue,
+                &self.renderer.floating_pane.pipeline.bindings.floating_pane,
+                theme,
+                scale,
+                &mut self.renderer.floating_pane.text,
+                screen_w,
+                screen_h,
+                self.is_dark,
+            );
+        }
     }
 }
 
@@ -1097,6 +1375,7 @@ impl Renderer {
             tab: TabRenderer::new(ctx, device, config.format),
             menu: MenuRenderer::new(ctx, device, config.format),
             pane: PaneRenderer::new(ctx, device, config.format),
+            floating_pane: FloatingPaneRenderer::new(ctx, device, config.format),
             text,
         }
     }

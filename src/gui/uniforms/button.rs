@@ -62,7 +62,7 @@ impl ButtonUniform {
             && mouse_y <= margin + 2.0 * radius
     }
 
-    fn color(is_dark: bool) -> [f32; 4] {
+    pub fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(140, 140, 140, 1.0)
         } else {

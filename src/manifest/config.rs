@@ -107,8 +107,8 @@ pub enum Tint {
     Black,
     Red,
     Green,
-    #[default]
     Yellow,
+    #[default]
     Blue,
     Magenta,
     Cyan,

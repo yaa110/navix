@@ -29,8 +29,8 @@ impl PaneBindings {
         self.screen.scale_factor = screen.scale_factor;
     }
 
-    pub fn update_appearance(&mut self, theme: &Theme, focused_color: &Tint) {
-        self.pane.set_color(theme, focused_color);
+    pub fn update_appearance(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {
+        self.pane.set_color(theme, focused_color, is_dark);
     }
 
     pub fn set_border_style(&mut self, style: PaneBorderStyle) {

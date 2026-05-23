@@ -42,7 +42,7 @@ impl ToolbarUniform {
         if is_dark {
             Color::new(20, 20, 20, 1.0)
         } else {
-            Color::new(255, 255, 255, 1.0)
+            Color::new(0, 0, 0, 0.25)
         }
         .into()
     }

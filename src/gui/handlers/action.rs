@@ -160,27 +160,88 @@ impl ActionHandler {
             }
             Action::PaneStackGotoNext => engine.pane_stack_activate(Direction::Down),
             Action::PaneStackGotoPrevious => engine.pane_stack_activate(Direction::Up),
-            Action::PaneGotoDown => engine.pane_goto(Direction::Down),
-            Action::PaneGotoLeft => engine.pane_goto(Direction::Left),
-            Action::PaneGotoRight => engine.pane_goto(Direction::Right),
-            Action::PaneGotoUp => engine.pane_goto(Direction::Up),
+            Action::PaneGotoDown => {
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
+                    engine.floating_pane_move(0.0, FLOATING_PANE_MOVE_STEP);
+                    true
+                } else {
+                    engine.pane_goto(Direction::Down)
+                }
+            }
+            Action::PaneGotoLeft => {
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
+                    engine.floating_pane_move(-FLOATING_PANE_MOVE_STEP, 0.0);
+                    true
+                } else {
+                    engine.pane_goto(Direction::Left)
+                }
+            }
+            Action::PaneGotoRight => {
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
+                    engine.floating_pane_move(FLOATING_PANE_MOVE_STEP, 0.0);
+                    true
+                } else {
+                    engine.pane_goto(Direction::Right)
+                }
+            }
+            Action::PaneGotoUp => {
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
+                    engine.floating_pane_move(0.0, -FLOATING_PANE_MOVE_STEP);
+                    true
+                } else {
+                    engine.pane_goto(Direction::Up)
+                }
+            }
             Action::PaneSplitHorizontal(mouse_pos) => {
                 engine.pane_split(mouse_pos, Split::Horizontal)
             }
-            Action::PaneOpenFloating => false, // TODO
+            Action::PaneOpenFloating => {
+                engine.pane_open_floating();
+                true
+            }
             Action::PaneSplitVertical(mouse_pos) => engine.pane_split(mouse_pos, Split::Vertical),
             Action::PaneStackAdd(mouse_pos) => engine.pane_stack_add(mouse_pos),
             Action::PaneResizeDown => {
-                engine.pane_resize(Direction::Down, ctx.config.pane.resize_step)
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
+                    engine.floating_pane_resize(0.0, FLOATING_PANE_RESIZE_STEP);
+                    true
+                } else {
+                    engine.pane_resize(Direction::Down, ctx.config.pane.resize_step)
+                }
             }
-            Action::PaneResizeEqualize => engine.pane_equalize(ctx.config.pane.equalize_mode),
             Action::PaneResizeLeft => {
-                engine.pane_resize(Direction::Left, ctx.config.pane.resize_step)
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
+                    engine.floating_pane_resize(-FLOATING_PANE_RESIZE_STEP, 0.0);
+                    true
+                } else {
+                    engine.pane_resize(Direction::Left, ctx.config.pane.resize_step)
+                }
             }
             Action::PaneResizeRight => {
-                engine.pane_resize(Direction::Right, ctx.config.pane.resize_step)
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
+                    engine.floating_pane_resize(FLOATING_PANE_RESIZE_STEP, 0.0);
+                    true
+                } else {
+                    engine.pane_resize(Direction::Right, ctx.config.pane.resize_step)
+                }
             }
-            Action::PaneResizeUp => engine.pane_resize(Direction::Up, ctx.config.pane.resize_step),
+            Action::PaneResizeUp => {
+                if engine.floating_pane_is_visible() {
+                    use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
+                    engine.floating_pane_resize(0.0, -FLOATING_PANE_RESIZE_STEP);
+                    true
+                } else {
+                    engine.pane_resize(Direction::Up, ctx.config.pane.resize_step)
+                }
+            }
+            Action::PaneResizeEqualize => engine.pane_equalize(ctx.config.pane.equalize_mode),
             Action::PaneSwapDown => engine.pane_swap(Direction::Down),
             Action::PaneSwapLeft => engine.pane_swap(Direction::Left),
             Action::PaneSwapRight => engine.pane_swap(Direction::Right),

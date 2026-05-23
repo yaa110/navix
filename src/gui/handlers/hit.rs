@@ -2,6 +2,7 @@ use navix_bsp_tree::{NodeId, Split};
 
 use crate::gui::{handlers::Action, widgets::TabId};
 
+#[derive(PartialEq)]
 pub enum HitObject {
     CloseButton,
     MaximizeButton,
@@ -17,5 +18,9 @@ pub enum HitObject {
     TabsScrollbarThumb,
     TabsScrollbarTrack,
     Toolbar,
+    FloatingPaneClose,
+    FloatingPaneTopBar,
+    FloatingPaneBody,
+    FloatingPaneResize(u8),
     None,
 }

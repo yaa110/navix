@@ -26,6 +26,20 @@ pub mod gui {
     mod context;
     mod engine;
 
+    pub mod floating_pane {
+        mod bindings;
+        mod drawer;
+        mod pipeline;
+        mod renderer;
+        mod text;
+
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::pipeline::*;
+        pub use self::renderer::*;
+        pub use self::text::*;
+    }
+
     pub mod pane {
         mod bindings;
         mod drawer;
@@ -53,11 +67,13 @@ pub mod gui {
     }
 
     pub mod widgets {
+        mod floating_pane;
         mod menu;
         mod pane;
         mod scrollbar;
         mod tab;
 
+        pub use self::floating_pane::*;
         pub use self::menu::*;
         pub use self::pane::*;
         pub use self::scrollbar::*;
@@ -140,6 +156,7 @@ pub mod gui {
 
     pub mod uniforms {
         mod button;
+        mod floating_pane;
         mod menu;
         mod overflow;
         mod pane;
@@ -150,6 +167,7 @@ pub mod gui {
         mod toolbar;
 
         pub use self::button::*;
+        pub use self::floating_pane::*;
         pub use self::menu::*;
         pub use self::overflow::*;
         pub use self::pane::*;

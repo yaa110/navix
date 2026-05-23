@@ -17,6 +17,7 @@ anyhow = "1"
 bytemuck = {version = "1.25", features = ["latest_stable_rust"]}
 clap = {version = "4", features = ["derive"]}
 cosmic-text = "0.19"
+cursor-icon = "1"
 directories = "6"
 etagere = "0.3"
 lru = {version = "0.18", default-features = false}

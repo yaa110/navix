@@ -24,7 +24,7 @@ impl PaneUniform {
     pub fn new(conf: &Config, is_dark: bool) -> Self {
         let theme = conf.theme(is_dark);
         Self {
-            border_rgba: Self::border_color(theme),
+            border_rgba: Self::border_color(theme, is_dark),
             focused_rgba: conf.pane.focused_color.to_color(theme).into(),
             broadcast_rgba: Self::foreground_color(theme),
             focused_rect: [0.0; 4],
@@ -37,8 +37,8 @@ impl PaneUniform {
         }
     }
 
-    pub fn set_color(&mut self, theme: &Theme, focused_color: &Tint) {
-        self.border_rgba = Self::border_color(theme);
+    pub fn set_color(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {
+        self.border_rgba = Self::border_color(theme, is_dark);
         self.focused_rgba = focused_color.to_color(theme).into();
         self.broadcast_rgba = Self::foreground_color(theme);
     }
@@ -47,9 +47,9 @@ impl PaneUniform {
         self.border_style = style.as_f32();
     }
 
-    fn border_color(theme: &Theme) -> [f32; 4] {
+    fn border_color(theme: &Theme, is_dark: bool) -> [f32; 4] {
         let mut color = theme.surface.primary.foreground.clone();
-        color.alpha = 0.35;
+        color.alpha = if is_dark { 0.35 } else { 0.7 };
         color.into()
     }
 

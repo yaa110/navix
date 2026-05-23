@@ -18,10 +18,11 @@ pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73; // Inter cap-heigh
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum MenuCacheKey {
-    OverflowMenu,
     ContextMenu,
-    TabMenu,
+    FloatingPane,
+    OverflowMenu,
     PinnedTabMenu,
+    TabMenu,
     None,
 }
 
@@ -309,6 +310,27 @@ impl MenuItem {
                 action: Action::Reset,
                 label: "Reset Terminal",
                 icon: "\u{e148}",
+            },
+        ]
+    }
+
+    pub fn floating_pane_items() -> Vec<Self> {
+        vec![
+            MenuItem::Action {
+                action: Action::Copy,
+                label: "Copy",
+                icon: "\u{e225}",
+            },
+            MenuItem::Action {
+                action: Action::Paste,
+                label: "Paste",
+                icon: "\u{e3e8}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Action {
+                action: Action::PaneOpenFloating,
+                label: "Close Floating Pane",
+                icon: "\u{e175}",
             },
         ]
     }
