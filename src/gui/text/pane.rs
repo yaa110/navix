@@ -77,7 +77,6 @@ impl PaneTitleVertex {
         scale_factor: f32,
         show_toolbar: bool,
         custom_buttons: bool,
-        logical_width: f32,
         logical_height: f32,
     ) {
         use crate::manifest::PaneBorderStyle;
@@ -188,11 +187,6 @@ impl PaneTitleVertex {
                 PaneBorderStyle::Frame | PaneBorderStyle::Outline => {
                     let left = if is_left_edge { gap } else { gap * 0.5 };
                     let top_inset = if is_top_edge { gap } else { gap * 0.5 };
-                    let _right = if (rect.x + rect.w - logical_width).abs() < 1.0 {
-                        gap
-                    } else {
-                        gap * 0.5
-                    };
                     let bottom = if (rect.y + rect.h - logical_height).abs() < 1.0 {
                         gap
                     } else {

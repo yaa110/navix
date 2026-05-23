@@ -67,7 +67,6 @@ impl TextRenderer {
         scale_factor: f32,
         show_toolbar: bool,
         custom_buttons: bool,
-        logical_width: f32,
         logical_height: f32,
     ) {
         self.pipeline.bindings.pane.render(
@@ -79,7 +78,6 @@ impl TextRenderer {
             scale_factor,
             show_toolbar,
             custom_buttons,
-            logical_width,
             logical_height,
         );
     }

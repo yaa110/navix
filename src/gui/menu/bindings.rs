@@ -1,7 +1,4 @@
-use crate::{
-    gui::{Context, Screen, uniforms::ScreenUniform, widgets::Menu},
-    manifest::Theme,
-};
+use crate::gui::{Context, Screen, uniforms::ScreenUniform, widgets::Menu};
 
 pub struct MenuBindings {
     pub screen: ScreenUniform,
@@ -21,7 +18,7 @@ impl MenuBindings {
         self.screen.scale_factor = screen.scale_factor;
     }
 
-    pub fn update_appearance(&mut self, is_dark: bool, _theme: &Theme) {
+    pub fn update_appearance(&mut self, is_dark: bool) {
         self.menu.uniform.set_color(is_dark);
     }
 }

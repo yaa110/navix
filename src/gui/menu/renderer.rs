@@ -1,7 +1,4 @@
-use crate::{
-    gui::{Context, Screen, menu::MenuPipeline},
-    manifest::Theme,
-};
+use crate::gui::{Context, Screen, menu::MenuPipeline};
 use wgpu::{Device, Queue, TextureFormat};
 
 pub struct MenuRenderer {
@@ -24,8 +21,8 @@ impl MenuRenderer {
         );
     }
 
-    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
-        self.pipeline.bindings.update_appearance(is_dark, theme);
+    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool) {
+        self.pipeline.bindings.update_appearance(is_dark);
         self.update_menu(queue);
     }
 

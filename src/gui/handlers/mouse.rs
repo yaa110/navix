@@ -126,7 +126,7 @@ impl PointerButtonHandler {
                 engine.tabs_scrollbar_jump(logical_mouse_x);
                 true
             }
-            HitObject::Tab(id, _pinned) => engine.tab_drag_begin(id, logical_mouse_x),
+            HitObject::Tab(id, _) => engine.tab_drag_begin(id, logical_mouse_x),
             HitObject::Pane(id) => engine.pane_focus(id),
             HitObject::PaneBorder(split_id, direction) => {
                 engine.pane_border_drag_begin(

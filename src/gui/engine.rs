@@ -151,7 +151,7 @@ impl Engine {
             .update_appearance(&self.queue, ctx.is_dark, theme);
         self.renderer
             .menu
-            .update_appearance(&self.queue, ctx.is_dark, theme);
+            .update_appearance(&self.queue, ctx.is_dark);
         self.renderer
             .pane
             .update_appearance(&self.queue, theme, &ctx.config.pane.focused_color);
@@ -195,9 +195,7 @@ impl Engine {
         self.renderer
             .tab
             .update_appearance(&self.queue, is_dark, theme);
-        self.renderer
-            .menu
-            .update_appearance(&self.queue, is_dark, theme);
+        self.renderer.menu.update_appearance(&self.queue, is_dark);
         self.render_menu();
         self.render_tabs();
     }
@@ -1079,7 +1077,6 @@ impl Engine {
             scale_factor,
             show_toolbar,
             custom_buttons || state.native_decorations > 0.5,
-            screen.logical_width(),
             screen.logical_height(),
         );
     }
