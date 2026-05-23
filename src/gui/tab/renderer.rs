@@ -144,7 +144,7 @@ impl TabRenderer {
             );
         }
 
-        let mut fade_vertices = Vec::new();
+        let mut fade_vertices = Vec::with_capacity(2);
         let is_dragging = tab_bar.is_dragging();
         let pinned_fixed = !tab_bar.pinned_scrolls();
         // While dragging, both fades sit at the bar edges so the floating tab passes under them

@@ -3,7 +3,17 @@ use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
 use std::mem;
 
-pub const PANE_INNER_PADDING: f32 = 16.0;
+pub const PANE_BORDER_HIT_AREA: f32 = 5.0;
+pub const PANE_BORDER_THICKNESS: f32 = 1.0;
+pub const PANE_BORDER_RADIUS: f32 = 6.0;
+pub const PANE_INNER_PADDING: f32 = 8.0;
+pub const PANE_OUTER_GAP: f32 = 8.0;
+pub const PANE_STACK_OFFSET: f32 = 24.0;
+pub const PANE_TITLE_FONT_SIZE: f32 = 12.0;
+pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
+pub const BROADCAST_ICON: char = '\u{e142}';
+pub const BROADCAST_ICON_SIZE: f32 = 14.0;
+pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 
 #[derive(Debug, Clone)]
 pub struct Pane {
@@ -53,7 +63,68 @@ impl PaneState {
     }
 
     pub fn find(&self, logical_x: f32, logical_y: f32) -> Option<NodeId> {
+        if let Some(zoomed) = self.zoomed {
+            return Some(zoomed);
+        }
         self.bsp.find_at(logical_x, logical_y)
+    }
+
+    pub fn find_border(&self, x: f32, y: f32, hit_area: f32) -> Option<(NodeId, Split)> {
+        self.find_borders(x, y, hit_area).into_iter().next()
+    }
+
+    pub fn find_borders(&self, x: f32, y: f32, hit_area: f32) -> Vec<(NodeId, Split)> {
+        if self.zoomed.is_some() {
+            return Vec::new();
+        }
+        let Some(leaf) = self.bsp.find_at(x, y) else {
+            return Vec::new();
+        };
+        let mut best_v: Option<(NodeId, f32)> = None;
+        let mut best_h: Option<(NodeId, f32)> = None;
+        let mut current = leaf;
+        loop {
+            let Some(parent) = self.bsp.parent(current) else {
+                break;
+            };
+            let Some((split, ratio)) = self.bsp.split_info(parent) else {
+                current = parent;
+                continue;
+            };
+            let Some(rect) = self.bsp.get_rect(parent) else {
+                current = parent;
+                continue;
+            };
+            match split {
+                Split::Vertical => {
+                    let cx = rect.x + rect.w * ratio;
+                    let dist = (x - cx).abs();
+                    if y >= rect.y && y <= rect.y + rect.h && dist < hit_area {
+                        if best_v.is_none_or(|(_, d)| dist < d) {
+                            best_v = Some((parent, dist));
+                        }
+                    }
+                }
+                Split::Horizontal => {
+                    let cy = rect.y + rect.h * ratio;
+                    let dist = (y - cy).abs();
+                    if x >= rect.x && x <= rect.x + rect.w && dist < hit_area {
+                        if best_h.is_none_or(|(_, d)| dist < d) {
+                            best_h = Some((parent, dist));
+                        }
+                    }
+                }
+            }
+            current = parent;
+        }
+        let mut result = Vec::new();
+        if let Some((id, _)) = best_v {
+            result.push((id, Split::Vertical));
+        }
+        if let Some((id, _)) = best_h {
+            result.push((id, Split::Horizontal));
+        }
+        result
     }
 
     pub fn goto(&mut self, direction: Direction) -> bool {
@@ -90,13 +161,46 @@ impl PaneState {
 
         let dirty = self.bsp.resize(self.focused, direction, step_size as _);
         if dirty {
-            self.bsp.iter().for_each(|(id, rect)| {
-                if let Some(stack) = self.stacks.get_mut(&id) {
-                    stack.bounds = rect;
-                }
-            });
+            self.sync_rects();
         }
         dirty
+    }
+
+    pub fn resize_delta(&mut self, leaf_id: NodeId, direction: Direction, delta: f32) -> bool {
+        self.zoomed = None;
+        if self.stacks.len() < 2 {
+            return false;
+        }
+        let dirty = self.bsp.resize(leaf_id, direction, delta);
+        if dirty {
+            self.sync_rects();
+        }
+        dirty
+    }
+
+    pub fn border_drag_info(&self, split_id: NodeId, split: Split) -> Option<(NodeId, Direction)> {
+        let first = self.bsp.first_child(split_id)?;
+        // Use last_leaf (rightmost/bottommost) so that find_resize_ancestor
+        // skips any intermediate splits of the same type nested inside the
+        // first child's subtree.
+        let leaf = self.bsp.last_leaf(first)?;
+        let direction = match split {
+            Split::Vertical => Direction::Right,
+            Split::Horizontal => Direction::Down,
+        };
+        Some((leaf, direction))
+    }
+
+    fn sync_rects(&mut self) {
+        let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
+        self.stacks.retain(|id, _| valid_ids.contains(id));
+        self.bsp.iter().for_each(|(id, rect)| {
+            if let Some(stack) = self.stacks.get_mut(&id) {
+                stack.bounds = rect;
+            } else {
+                self.stacks.insert(id, PaneStack::new(rect));
+            }
+        });
     }
 
     pub fn swap(&mut self, direction: Direction) -> bool {
@@ -123,13 +227,26 @@ impl PaneState {
     pub fn split(&mut self, id: Option<NodeId>, split: Split) {
         let id = id.unwrap_or(self.focused);
         let new_id = self.bsp.split(id, split);
+
+        let first_id = self.bsp.sibling(new_id).unwrap();
+
+        let old_stack = self.stacks.remove(&id);
+
+        if let Some(mut stack) = old_stack {
+            stack.bounds = self.bsp.get_rect(first_id).unwrap_or_default();
+            self.stacks.insert(first_id, stack);
+        } else {
+            self.stacks.insert(
+                first_id,
+                PaneStack::new(self.bsp.get_rect(first_id).unwrap_or_default()),
+            );
+        }
+
         self.stacks.insert(
             new_id,
             PaneStack::new(self.bsp.get_rect(new_id).unwrap_or_default()),
         );
-        if let Some(stack) = self.stacks.get_mut(&id) {
-            stack.bounds = self.bsp.get_rect(id).unwrap_or_default();
-        }
+
         self.focused = new_id;
         self.zoomed = None;
     }
@@ -152,6 +269,7 @@ impl PaneState {
     }
 
     pub fn close(&mut self, id: Option<NodeId>) -> PaneCloseResult {
+        self.zoomed = None;
         let target = id.unwrap_or(self.focused);
         let Some(stack) = self.stacks.get_mut(&target) else {
             return PaneCloseResult::CloseTab;
@@ -162,11 +280,12 @@ impl PaneState {
         }
 
         stack.panes.remove(stack.active);
-        stack.active = stack.active % stack.panes.len();
+        stack.active %= stack.panes.len();
         PaneCloseResult::Merge
     }
 
     pub fn close_stack(&mut self, id: Option<NodeId>) -> PaneCloseResult {
+        self.zoomed = None;
         if self.stacks.len() < 2 {
             return PaneCloseResult::CloseTab;
         }
@@ -177,35 +296,36 @@ impl PaneState {
         };
 
         self.focused = merged_id;
-        self.stacks.remove(&target);
-        for (id, rect) in self.bsp.iter() {
-            if let Some(stack) = self.stacks.get_mut(&id) {
-                stack.bounds = rect;
-            } else {
-                self.stacks.insert(id, PaneStack::new(rect));
-            }
-        }
 
+        self.sync_rects();
         if self.stacks.len() < 2 {
-            self.zoomed = None;
+            self.broadcast = false;
         }
 
         PaneCloseResult::Merge
     }
 
     pub fn close_others(&mut self, id: Option<NodeId>) -> bool {
+        self.zoomed = None;
+        self.broadcast = false;
         if self.stacks.len() < 2 {
             return false;
         }
 
         self.focused = id.unwrap_or(self.focused);
         self.bsp.begin_batch();
-        self.stacks
-            .extract_if(|id, _| *id != self.focused)
-            .for_each(|(id, _)| {
+
+        let valid_ids_before: rustc_hash::FxHashSet<NodeId> = self.stacks.keys().copied().collect();
+        for id in valid_ids_before {
+            if id != self.focused {
                 self.bsp.delete(id);
-            });
+            }
+        }
+
         self.bsp.end_batch();
+
+        let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
+        self.stacks.retain(|id, _| valid_ids.contains(id));
 
         if let Some(stack) = self.stacks.get_mut(&self.focused) {
             stack.bounds = self.bsp.get_rect(self.focused).unwrap_or_default();
@@ -227,13 +347,7 @@ impl PaneState {
             screen.logical_width(),
             screen.logical_height() - top,
         );
-        self.bsp.iter().for_each(|(id, rect)| {
-            if let Some(stack) = self.stacks.get_mut(&id) {
-                stack.bounds = rect;
-            } else {
-                self.stacks.insert(id, PaneStack::new(rect));
-            }
-        });
+        self.sync_rects();
     }
 
     pub fn equalize(&mut self) -> bool {
@@ -243,18 +357,18 @@ impl PaneState {
         }
 
         self.bsp.equalize();
-        self.bsp.iter().for_each(|(id, rect)| {
-            if let Some(stack) = self.stacks.get_mut(&id) {
-                stack.bounds = rect;
-            } else {
-                self.stacks.insert(id, PaneStack::new(rect));
-            }
-        });
+        self.sync_rects();
 
         true
     }
 
     pub fn broadcast(&mut self) {
+        self.zoomed = None;
+        if self.stacks.len() < 2 {
+            self.broadcast = false;
+            return;
+        }
+
         self.broadcast = !self.broadcast;
     }
 
@@ -271,6 +385,7 @@ impl PaneState {
     }
 
     pub fn stack_activate(&mut self, direction: Direction) -> bool {
+        self.zoomed = None;
         let Some(stack) = self.stacks.get_mut(&self.focused) else {
             return false;
         };
@@ -279,21 +394,13 @@ impl PaneState {
         }
 
         match direction {
-            Direction::Down => {
-                if stack.active < stack.panes.len() - 1 {
-                    stack.active += 1;
-                    true
-                } else {
-                    false
-                }
+            Direction::Down if stack.active < stack.panes.len() - 1 => {
+                stack.active += 1;
+                true
             }
-            Direction::Up => {
-                if stack.active > 0 {
-                    stack.active -= 1;
-                    true
-                } else {
-                    false
-                }
+            Direction::Up if stack.active > 0 => {
+                stack.active -= 1;
+                true
             }
             _ => false,
         }
@@ -305,6 +412,10 @@ impl PaneState {
         } else {
             0.0
         }
+    }
+
+    pub fn total_panes(&self) -> usize {
+        self.stacks.values().map(|s| s.panes.len()).sum()
     }
 }
 

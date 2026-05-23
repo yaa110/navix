@@ -68,6 +68,8 @@ impl Context {
         let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
         let is_decorations_changed = self.config.window.toolbar != conf.window.toolbar
             || self.config.window.decorations != conf.window.decorations;
+        let is_pane_changed = self.config.pane.border != conf.pane.border
+            || self.config.pane.focused_color != conf.pane.focused_color;
         self.is_dark = is_dark;
         self.config = conf;
 
@@ -82,8 +84,11 @@ impl Context {
                 self.config.window.toolbar,
             );
         }
+        if !is_appearance_changed && is_pane_changed {
+            engine.update_pane_style(self);
+        }
 
-        Ok(is_appearance_changed || is_decorations_changed)
+        Ok(is_appearance_changed || is_decorations_changed || is_pane_changed)
     }
 }
 

@@ -29,10 +29,10 @@ struct Node {
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Rect {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -88,9 +88,8 @@ impl BspTree {
         self.batch_depth = self.batch_depth.saturating_sub(1);
         if self.batch_depth == 0 {
             if let Some(subtree) = self.dirty_subtree.take() {
-                let recompute_root = if subtree == self.root {
-                    self.root
-                } else if self.is_ancestor(self.root, subtree) {
+                let recompute_root = if subtree == self.root || self.is_ancestor(self.root, subtree)
+                {
                     self.root
                 } else {
                     subtree
@@ -168,6 +167,7 @@ impl BspTree {
             }
         };
         let grandparent_id = self.nodes.get(&parent_id).and_then(|n| n.parent);
+        let parent_rect = self.nodes.get(&parent_id).unwrap().rect;
 
         self.nodes.remove(&id);
         self.nodes.remove(&parent_id);
@@ -186,6 +186,9 @@ impl BspTree {
 
         if let Some(sib) = self.nodes.get_mut(&sibling_id) {
             sib.parent = grandparent_id;
+            if grandparent_id.is_none() {
+                sib.rect = parent_rect;
+            }
         }
 
         if let Some(gp) = grandparent_id {
@@ -206,36 +209,114 @@ impl BspTree {
             None => return false,
         };
 
-        let (parent_dim, current_ratio, is_first) = {
-            let node = match self.nodes.get(&ancestor) {
-                Some(n) => n,
-                None => return false,
+        let (split_type, split_coord) = {
+            let node = self.nodes.get(&ancestor).unwrap();
+            let split_type = node.split.unwrap();
+            let split_coord = if split_type == Split::Vertical {
+                node.rect.x + node.rect.w * node.split_ratio
+            } else {
+                node.rect.y + node.rect.h * node.split_ratio
             };
-            let dim = match node.split {
-                Some(Split::Vertical) => node.rect.w,
-                Some(Split::Horizontal) => node.rect.h,
-                None => return false,
-            };
-            (
-                dim,
-                node.split_ratio,
-                node.first == Some(id) || self.is_in_subtree(id, node.first.unwrap_or(id)),
-            )
+            (split_type, split_coord)
         };
 
-        let ratio_delta = delta / parent_dim;
-        let new_ratio = if is_first {
-            (current_ratio + ratio_delta).clamp(0.05, 0.95)
-        } else {
-            (current_ratio - ratio_delta).clamp(0.05, 0.95)
+        let delta_px = match direction {
+            Direction::Right | Direction::Down => delta,
+            Direction::Left | Direction::Up => -delta,
         };
 
-        if let Some(node) = self.nodes.get_mut(&ancestor) {
-            node.split_ratio = new_ratio;
+        let target_coord = split_coord + delta_px;
+        let mut updated = false;
+
+        let all_ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+
+        // Save old absolute positions of nested same-type splits that are not
+        // co-located with the ancestor. When the ancestor's ratio changes,
+        // descendant rects scale proportionally, shifting their split positions.
+        // We preserve those positions by adjusting the descendants' ratios.
+        let mut nested_old_positions: Vec<(NodeId, f32)> = Vec::new();
+        for &k in &all_ids {
+            if k == ancestor {
+                continue;
+            }
+            let node = self.nodes.get(&k).unwrap();
+            if node.split == Some(split_type) {
+                let old_pos = if split_type == Split::Vertical {
+                    node.rect.x + node.rect.w * node.split_ratio
+                } else {
+                    node.rect.y + node.rect.h * node.split_ratio
+                };
+                if (old_pos - split_coord).abs() >= 1.0 && self.is_ancestor(ancestor, k) {
+                    nested_old_positions.push((k, old_pos));
+                }
+            }
         }
 
-        self.mark_dirty(ancestor);
-        true
+        for k in all_ids {
+            let node = self.nodes.get(&k).unwrap();
+            if node.split == Some(split_type) {
+                let node_dim = if split_type == Split::Vertical {
+                    node.rect.w
+                } else {
+                    node.rect.h
+                };
+                let start = if split_type == Split::Vertical {
+                    node.rect.x
+                } else {
+                    node.rect.y
+                };
+                let node_coord = start + node_dim * node.split_ratio;
+
+                if (node_coord - split_coord).abs() < 1.0 {
+                    let new_ratio = (target_coord - start) / node_dim;
+                    let clamped = new_ratio.clamp(0.05, 0.95);
+                    self.nodes.get_mut(&k).unwrap().split_ratio = clamped;
+                    updated = true;
+                }
+            }
+        }
+
+        if updated {
+            // Recompute rects so nested nodes get their new (shifted) rects.
+            self.recompute_rects(self.root);
+
+            // Restore old absolute positions of nested splits by adjusting
+            // their ratios to compensate for the ancestor's resize.
+            // Process by depth (top-down) so parent adjustments precede children.
+            nested_old_positions.sort_by_key(|&(id, _)| self.depth(id));
+
+            for (nid, old_pos) in nested_old_positions {
+                let node = self.nodes.get(&nid).unwrap();
+                let start = if split_type == Split::Vertical {
+                    node.rect.x
+                } else {
+                    node.rect.y
+                };
+                let dim = if split_type == Split::Vertical {
+                    node.rect.w
+                } else {
+                    node.rect.h
+                };
+                if dim > 0.0 {
+                    let new_ratio = ((old_pos - start) / dim).clamp(0.05, 0.95);
+                    self.nodes.get_mut(&nid).unwrap().split_ratio = new_ratio;
+                    self.recompute_rects(nid);
+                }
+            }
+
+            self.adjacency_dirty = true;
+        }
+        updated
+    }
+
+    fn depth(&self, id: NodeId) -> u32 {
+        let mut d = 0;
+        let mut cur = id;
+        while let Some(p) = self.nodes.get(&cur).and_then(|n| n.parent) {
+            d += 1;
+            cur = p;
+        }
+        d
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, Rect)> {
@@ -245,6 +326,13 @@ impl BspTree {
             } else {
                 None
             }
+        })
+    }
+
+    pub fn iter_internal_nodes(&self) -> impl Iterator<Item = (NodeId, Split, Rect, f32)> + '_ {
+        self.nodes.iter().filter_map(|(id, node)| {
+            let split = node.split?;
+            Some((*id, split, node.rect, node.split_ratio))
         })
     }
 
@@ -362,12 +450,26 @@ impl BspTree {
         }
     }
 
+    pub fn first_child(&self, id: NodeId) -> Option<NodeId> {
+        self.nodes.get(&id)?.first
+    }
+
+    pub fn second_child(&self, id: NodeId) -> Option<NodeId> {
+        self.nodes.get(&id)?.second
+    }
+
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.nodes.get(&id).and_then(|n| n.parent)
     }
 
     pub fn get_rect(&self, id: NodeId) -> Option<Rect> {
         self.nodes.get(&id).map(|n| n.rect)
+    }
+
+    pub fn split_info(&self, id: NodeId) -> Option<(Split, f32)> {
+        let node = self.nodes.get(&id)?;
+        let split = node.split?;
+        Some((split, node.split_ratio))
     }
 
     pub fn leaf_count(&self) -> usize {
@@ -424,36 +526,38 @@ impl BspTree {
     }
 
     fn find_resize_ancestor(&self, id: NodeId, direction: Direction) -> Option<NodeId> {
+        let target_split = match direction {
+            Direction::Left | Direction::Right => Split::Vertical,
+            Direction::Up | Direction::Down => Split::Horizontal,
+        };
+
+        let preferred_is_first = match direction {
+            Direction::Right | Direction::Down => true,
+            Direction::Left | Direction::Up => false,
+        };
+
         let mut current = id;
+        let mut fallback = None;
+
         loop {
-            let parent_id = self.nodes.get(&current)?.parent?;
+            let parent_id = match self.nodes.get(&current).and_then(|n| n.parent) {
+                Some(p) => p,
+                None => break,
+            };
             let parent = self.nodes.get(&parent_id)?;
             let is_first = parent.first == Some(current);
-            let split = parent.split?;
 
-            match (split, direction, is_first) {
-                (Split::Vertical, Direction::Right, true) => return Some(parent_id),
-                (Split::Vertical, Direction::Left, false) => return Some(parent_id),
-                (Split::Horizontal, Direction::Down, true) => return Some(parent_id),
-                (Split::Horizontal, Direction::Up, false) => return Some(parent_id),
-                _ => {}
+            if parent.split == Some(target_split) {
+                if is_first == preferred_is_first {
+                    return Some(parent_id);
+                } else if fallback.is_none() {
+                    fallback = Some(parent_id);
+                }
             }
-
             current = parent_id;
         }
-    }
 
-    fn is_in_subtree(&self, id: NodeId, subtree_root: NodeId) -> bool {
-        let mut current = id;
-        loop {
-            if current == subtree_root {
-                return true;
-            }
-            match self.nodes.get(&current).and_then(|n| n.parent) {
-                Some(p) => current = p,
-                None => return false,
-            }
-        }
+        fallback
     }
 
     fn recompute_rects(&mut self, id: NodeId) {
@@ -609,13 +713,13 @@ impl BspTree {
             let is_first = parent.first == Some(current);
             let split = parent.split?;
 
-            let cross = match (split, direction, is_first) {
-                (Split::Vertical, Direction::Right, true) => true,
-                (Split::Vertical, Direction::Left, false) => true,
-                (Split::Horizontal, Direction::Down, true) => true,
-                (Split::Horizontal, Direction::Up, false) => true,
-                _ => false,
-            };
+            let cross = matches!(
+                (split, direction, is_first),
+                (Split::Vertical, Direction::Right, true)
+                    | (Split::Vertical, Direction::Left, false)
+                    | (Split::Horizontal, Direction::Down, true)
+                    | (Split::Horizontal, Direction::Up, false)
+            );
 
             if cross {
                 let other = if is_first {
@@ -671,7 +775,7 @@ impl BspTree {
                 };
                 if adjacent {
                     let overlap = Self::overlap_amount(from_rect, r, direction);
-                    if overlap > 0.0 && best.map_or(true, |(_, bo)| overlap > bo) {
+                    if overlap > 0.0 && best.is_none_or(|(_, bo)| overlap > bo) {
                         best = Some((nid, overlap));
                     }
                 }
@@ -793,7 +897,7 @@ impl BspTree {
         self.navigate_tree_walk(from_id, direction)
     }
 
-    fn first_leaf(&self, id: NodeId) -> Option<NodeId> {
+    pub fn first_leaf(&self, id: NodeId) -> Option<NodeId> {
         let mut current = id;
         loop {
             let node = self.nodes.get(&current)?;
@@ -801,6 +905,17 @@ impl BspTree {
                 return Some(current);
             }
             current = node.first.unwrap();
+        }
+    }
+
+    pub fn last_leaf(&self, id: NodeId) -> Option<NodeId> {
+        let mut current = id;
+        loop {
+            let node = self.nodes.get(&current)?;
+            if node.first.is_none() {
+                return Some(current);
+            }
+            current = node.second.unwrap_or(node.first.unwrap());
         }
     }
 
@@ -828,10 +943,10 @@ impl BspTree {
         };
 
         let total = count_first + count_second;
-        if total > 0 {
-            if let Some(node) = self.nodes.get_mut(&id) {
-                node.split_ratio = count_first as f32 / total as f32;
-            }
+        if total > 0
+            && let Some(node) = self.nodes.get_mut(&id)
+        {
+            node.split_ratio = count_first as f32 / total as f32;
         }
 
         self.equalize_node(first);

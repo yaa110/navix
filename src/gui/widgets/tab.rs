@@ -383,7 +383,13 @@ impl TabBar {
         }
     }
 
-    pub fn create<S>(&mut self, source_id: Option<TabId>, title: S, position: TabPosition) -> TabId
+    pub fn create<S>(
+        &mut self,
+        source_id: Option<TabId>,
+        title: S,
+        position: TabPosition,
+        pane: PaneState,
+    ) -> TabId
     where
         S: Into<String>,
     {
@@ -419,6 +425,8 @@ impl TabBar {
                 pinned: false,
             },
         );
+
+        self.panes.insert(id, pane);
 
         self.dirty = true;
         id
@@ -462,6 +470,7 @@ impl TabBar {
         };
         let was_pinned = index < self.state.pinned_count;
         self.tabs.remove(index);
+        self.panes.remove(&id);
         if was_pinned {
             self.state.pinned_count -= 1;
         }
@@ -525,6 +534,8 @@ impl TabBar {
 
         let dirty = next.len() != original_len;
         self.tabs = next;
+        self.panes
+            .retain(|id, _| self.tabs.iter().any(|t| t.id == *id));
         self.state.pinned_count = kept_pinned;
 
         if dirty {
@@ -548,6 +559,7 @@ impl TabBar {
             return false;
         }
         self.tabs.retain(|t| t.id == self.state.selected);
+        self.panes.retain(|id, _| *id == self.state.selected);
         self.state.pinned_count = 0;
         self.state.previous_selected = None;
         self.state.hover_id = None;
@@ -597,6 +609,8 @@ impl TabBar {
     }
 
     pub fn hit_test(&self, x: f32, y: f32, show_toolbar: bool, custom_buttons: bool) -> HitObject {
+        use crate::gui::widgets::PANE_BORDER_HIT_AREA;
+
         if self.is_empty() {
             return HitObject::None;
         }
@@ -605,8 +619,11 @@ impl TabBar {
             return self
                 .panes
                 .get(&self.state.selected)
-                .and_then(|pane| pane.find(x, y))
-                .map(HitObject::Pane)
+                .and_then(|pane| {
+                    pane.find_border(x, y, PANE_BORDER_HIT_AREA)
+                        .map(|(split_id, direction)| HitObject::PaneBorder(split_id, direction))
+                        .or_else(|| pane.find(x, y).map(HitObject::Pane))
+                })
                 .unwrap_or(HitObject::None);
         }
 

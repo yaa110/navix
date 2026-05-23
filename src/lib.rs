@@ -31,11 +31,13 @@ pub mod gui {
         mod drawer;
         mod pipeline;
         mod renderer;
+        mod vertex;
 
         pub use self::bindings::*;
         pub use self::drawer::*;
         pub use self::pipeline::*;
         pub use self::renderer::*;
+        pub use self::vertex::*;
     }
 
     pub mod menu {
@@ -93,6 +95,7 @@ pub mod gui {
         mod bindings;
         mod drawer;
         mod menu;
+        mod pane;
         mod pipeline;
         mod renderer;
         mod tab;
@@ -102,6 +105,7 @@ pub mod gui {
         pub use self::bindings::*;
         pub use self::drawer::*;
         pub use self::menu::*;
+        pub use self::pane::*;
         pub use self::pipeline::*;
         pub use self::renderer::*;
         pub use self::tab::*;

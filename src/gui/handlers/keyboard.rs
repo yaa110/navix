@@ -8,6 +8,8 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
 };
 
+use crate::gui::handlers::action::Action;
+
 pub struct KeyboardInputHandler;
 
 pub struct ModifiersChangedHandler;
@@ -21,7 +23,6 @@ impl KeyboardInputHandler {
         event: KeyEvent,
     ) {
         // TODO consider raw terminal modes
-        // TODO consider event.state and repeat
 
         let is_pressed = matches!(event.state, ElementState::Pressed);
         if is_pressed && engine.tab_drag_end() {
@@ -34,20 +35,30 @@ impl KeyboardInputHandler {
                 modifiers: ctx.key_modifiers,
             };
 
-            if !event.repeat
-                && is_pressed
+            if is_pressed
                 && !Self::is_modifier(key)
                 && let Some(action) = ctx.config.keymap.action(binding)
             {
-                let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-                if dirty {
-                    ctx.window.request_redraw();
+                if !event.repeat || Self::allow_repeat(action) {
+                    let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                    if dirty {
+                        ctx.window.request_redraw();
+                    }
                 }
-                return;
             }
         }
 
         // TODO pass the key to the terminal
+    }
+
+    fn allow_repeat(action: Action) -> bool {
+        matches!(
+            action,
+            Action::PaneResizeDown
+                | Action::PaneResizeLeft
+                | Action::PaneResizeRight
+                | Action::PaneResizeUp
+        )
     }
 
     fn is_modifier(key: KeyCode) -> bool {

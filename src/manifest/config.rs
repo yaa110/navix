@@ -65,7 +65,7 @@ pub enum TabPosition {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Pane {
-    pub border: PaneBorder,
+    pub border: PaneBorderStyle,
     pub focused_color: Tint,
     pub resize_step: usize,
     pub padding: usize,
@@ -73,12 +73,23 @@ pub struct Pane {
 
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum PaneBorder {
+pub enum PaneBorderStyle {
     Frame,   // Box + Title.
     Outline, // Box only.
     #[default]
     Compact, // Lines only.
     Borderless, // No borders.
+}
+
+impl PaneBorderStyle {
+    pub fn as_f32(self) -> f32 {
+        match self {
+            Self::Frame => 0.0,
+            Self::Outline => 1.0,
+            Self::Compact => 2.0,
+            Self::Borderless => 3.0,
+        }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -87,8 +98,8 @@ pub enum Tint {
     Black,
     Red,
     Green,
-    Yellow,
     #[default]
+    Yellow,
     Blue,
     Magenta,
     Cyan,
@@ -117,7 +128,7 @@ impl Default for Config {
                 new_position: TabPosition::default(),
             },
             pane: Pane {
-                border: PaneBorder::default(),
+                border: PaneBorderStyle::default(),
                 focused_color: Tint::default(),
                 resize_step: 16,
                 padding: 16,

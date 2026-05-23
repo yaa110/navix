@@ -1,14 +1,20 @@
 use crate::gui::pane::PanePipeline;
+use std::ops::Range;
 use wgpu::RenderPass;
 
 pub trait PaneDrawer<'a> {
-    fn draw_pane(&mut self, pipeline: &'a PanePipeline);
+    fn draw_pane(&mut self, pipeline: &'a PanePipeline, instances: Range<u32>);
 }
 
 impl<'a> PaneDrawer<'a> for RenderPass<'a> {
-    fn draw_pane(&mut self, pipeline: &'a PanePipeline) {
-        // TODO self.set_pipeline
-        // TODO self.set_bind_group
-        // TODO self.draw
+    fn draw_pane(&mut self, pipeline: &'a PanePipeline, instances: Range<u32>) {
+        if instances.is_empty() {
+            return;
+        }
+
+        self.set_pipeline(&pipeline.render_pipeline);
+        self.set_bind_group(0, &pipeline.bind_group, &[]);
+        self.set_vertex_buffer(0, pipeline.buffers.vertices.slice(..));
+        self.draw(0..6, instances);
     }
 }

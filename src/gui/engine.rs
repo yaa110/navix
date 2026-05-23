@@ -6,7 +6,9 @@ use crate::{
         pane::PaneRenderer,
         tab::TabRenderer,
         text::TextRenderer,
-        widgets::{PaneCloseResult, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
+        widgets::{
+            PaneCloseResult, PaneState, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId,
+        },
     },
     manifest::{TabPosition, Theme},
 };
@@ -26,6 +28,14 @@ pub struct Engine {
     pub queue: Queue,
     pub surface: Surface<'static>,
     pub renderer: Renderer,
+    pane_border_drag: Option<PaneBorderDrag>,
+}
+
+#[derive(Debug, Clone)]
+struct PaneBorderDrag {
+    borders: Vec<(NodeId, Direction)>,
+    last_x: f32,
+    last_y: f32,
 }
 
 pub struct Renderer {
@@ -88,8 +98,8 @@ impl Engine {
             .map(|mut config| {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
-                config.present_mode = PresentMode::AutoNoVsync;
-                config.desired_maximum_frame_latency = 1;
+                config.present_mode = PresentMode::Fifo;
+                config.desired_maximum_frame_latency = 2;
                 config
             })
             .unwrap_or_else(|| wgpu::SurfaceConfiguration {
@@ -97,10 +107,10 @@ impl Engine {
                 format: surface_format,
                 width: ctx.screen.width,
                 height: ctx.screen.height,
-                present_mode: PresentMode::AutoNoVsync,
+                present_mode: PresentMode::Fifo,
                 alpha_mode,
                 view_formats: vec![],
-                desired_maximum_frame_latency: 1,
+                desired_maximum_frame_latency: 2,
             });
 
         let (device, queue) = adapter
@@ -122,6 +132,7 @@ impl Engine {
             device,
             queue,
             config,
+            pane_border_drag: None,
         })
     }
 
@@ -144,8 +155,12 @@ impl Engine {
         self.renderer
             .pane
             .update_appearance(&self.queue, theme, &ctx.config.pane.focused_color);
+        self.renderer
+            .pane
+            .update_border_style(&self.queue, ctx.config.pane.border);
         self.render_menu();
         self.render_tabs();
+        self.render_panes();
     }
 
     pub fn update_visibility(
@@ -170,6 +185,7 @@ impl Engine {
         }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
+        self.render_panes();
     }
 
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
@@ -190,9 +206,11 @@ impl Engine {
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
         self.renderer.tab.update_screen(&self.queue, screen);
+        self.renderer.pane.update_screen(&self.queue, screen);
         self.renderer.menu.update_screen(&self.queue, screen);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
+        self.render_panes();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
@@ -254,9 +272,11 @@ impl Engine {
         self.renderer.chrome.update_screen(&self.queue, screen);
         self.renderer.text.configure(&self.queue, screen);
         self.renderer.tab.update_screen(&self.queue, screen);
+        self.renderer.pane.update_screen(&self.queue, screen);
         self.renderer.menu.update_screen(&self.queue, screen);
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
+        self.render_panes();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
@@ -355,8 +375,28 @@ impl Engine {
 
         self.hide_menu();
 
+        let (scale_factor, resolution, native_decorations) = {
+            let state = &self.renderer.chrome.pipeline.bindings.state;
+            (
+                state.scale_factor,
+                state.resolution,
+                state.native_decorations > 0.5,
+            )
+        };
+        let show_toolbar = self.show_toolbar();
+        let custom_buttons = self.show_custom_buttons();
+        let pane = PaneState::new(
+            &Screen {
+                scale_factor,
+                width: resolution[0] as u32,
+                height: resolution[1] as u32,
+            },
+            show_toolbar,
+            custom_buttons || native_decorations,
+        );
+
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        let id = bindings.tab_bar.create(source_id, title, position);
+        let id = bindings.tab_bar.create(source_id, title, position, pane);
 
         bindings.update_tab_bar();
         if let Some(index) = bindings.tab_bar.position(id) {
@@ -366,6 +406,7 @@ impl Engine {
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         self.refresh_tab_hover();
         self.render_tabs();
+        self.render_panes();
     }
 
     pub fn pane_broadcast(&mut self) {
@@ -375,6 +416,7 @@ impl Engine {
             .bindings
             .tab_bar
             .broadcast_panes();
+        self.render_panes();
         self.hide_menu();
     }
 
@@ -387,7 +429,7 @@ impl Engine {
             .tab_bar
             .pane_stack_activate(direction);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -401,7 +443,7 @@ impl Engine {
             .tab_bar
             .equalize_panes();
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -415,7 +457,7 @@ impl Engine {
             .tab_bar
             .goto_pane(direction);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -429,7 +471,7 @@ impl Engine {
             .tab_bar
             .resize_pane(direction, step_size);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -443,7 +485,7 @@ impl Engine {
             .tab_bar
             .swap_pane(direction);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -457,7 +499,7 @@ impl Engine {
             .tab_bar
             .zoom_pane(mouse_pos);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -471,7 +513,7 @@ impl Engine {
             .tab_bar
             .pane_focus(id);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -486,7 +528,7 @@ impl Engine {
             .tab_bar
             .close_pane(mouse_pos);
         if matches!(res, PaneCloseResult::Merge) {
-            // TODO update
+            self.render_panes();
         }
         res
     }
@@ -501,7 +543,7 @@ impl Engine {
             .tab_bar
             .close_pane_stack(mouse_pos);
         if matches!(res, PaneCloseResult::Merge) {
-            // TODO update
+            self.render_panes();
         }
         res
     }
@@ -515,7 +557,7 @@ impl Engine {
             .tab_bar
             .pane_stack_add(mouse_pos);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -529,7 +571,7 @@ impl Engine {
             .tab_bar
             .close_other_panes(mouse_pos);
         if dirty {
-            // TODO update
+            self.render_panes();
         }
         self.hide_menu() || dirty
     }
@@ -543,9 +585,84 @@ impl Engine {
             .tab_bar
             .split(mouse_pos, split);
         if dirty {
-            // TODO update and render changes
+            self.render_panes();
         }
         self.hide_menu() || dirty
+    }
+
+    pub fn pane_border_drag_begin(
+        &mut self,
+        split_id: NodeId,
+        split: Split,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) {
+        let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+            // Prioritise the hit-tested border, then add any other borders from
+            // the proximity search (e.g. at intersections).
+            let mut borders = Vec::new();
+            if let Some(info) = pane_state.border_drag_info(split_id, split) {
+                borders.push(info);
+            }
+
+            let found = pane_state.find_borders(
+                logical_mouse_x,
+                logical_mouse_y,
+                crate::gui::widgets::PANE_BORDER_HIT_AREA,
+            );
+
+            for (id, s) in found {
+                if id == split_id {
+                    continue;
+                }
+                if let Some(info) = pane_state.border_drag_info(id, s) {
+                    borders.push(info);
+                }
+            }
+
+            if !borders.is_empty() {
+                self.pane_border_drag = Some(PaneBorderDrag {
+                    borders,
+                    last_x: logical_mouse_x,
+                    last_y: logical_mouse_y,
+                });
+            }
+        }
+    }
+
+    pub fn pane_border_drag_to(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) -> bool {
+        let Some(ref mut drag) = self.pane_border_drag else {
+            return false;
+        };
+        let dx = logical_mouse_x - drag.last_x;
+        let dy = logical_mouse_y - drag.last_y;
+        if dx.abs() < 0.5 && dy.abs() < 0.5 {
+            return false;
+        }
+
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get_mut(&tab_bar.state.selected) {
+            for &(leaf_id, direction) in &drag.borders {
+                let delta = match direction {
+                    Direction::Right | Direction::Left => dx,
+                    Direction::Up | Direction::Down => dy,
+                };
+                pane_state.resize_delta(leaf_id, direction, delta);
+            }
+        }
+        drag.last_x = logical_mouse_x;
+        drag.last_y = logical_mouse_y;
+        self.render_panes();
+        true
+    }
+
+    pub fn pane_border_drag_end(&mut self) {
+        self.pane_border_drag = None;
+    }
+
+    pub fn is_pane_border_dragging(&self) -> bool {
+        self.pane_border_drag.is_some()
     }
 
     pub fn tab_close(&mut self, id: TabId) {
@@ -563,6 +680,7 @@ impl Engine {
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.refresh_tab_hover();
         self.render_tabs();
+        self.render_panes();
         self.renderer
             .chrome
             .pipeline
@@ -872,6 +990,7 @@ impl Engine {
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         self.refresh_tab_hover();
         self.render_tabs();
+        self.render_panes();
     }
 
     fn refresh_tab_hover(&mut self) {
@@ -905,8 +1024,64 @@ impl Engine {
         );
     }
 
+    pub fn update_pane_style(&mut self, ctx: &Context) {
+        self.renderer
+            .pane
+            .update_border_style(&self.queue, ctx.config.pane.border);
+        self.renderer.pane.update_appearance(
+            &self.queue,
+            ctx.config.theme(ctx.is_dark),
+            &ctx.config.pane.focused_color,
+        );
+        self.render_panes();
+    }
+
     fn show_toolbar(&self) -> bool {
         self.renderer.chrome.pipeline.bindings.state.show_toolbar > 0.5
+    }
+
+    fn show_custom_buttons(&self) -> bool {
+        self.renderer.chrome.pipeline.bindings.state.custom_buttons > 0.5
+    }
+
+    fn render_panes(&mut self) {
+        let scale_factor = self.scale_factor();
+        let state = &self.renderer.chrome.pipeline.bindings.state;
+        let screen = Screen {
+            scale_factor: state.scale_factor,
+            width: state.resolution[0] as u32,
+            height: state.resolution[1] as u32,
+        };
+        let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+        let selected = tab_bar.state.selected;
+        let Some(pane_state) = tab_bar.panes.get(&selected) else {
+            self.renderer.pane.instance_count = 0;
+            self.renderer.text.pipeline.bindings.pane.count = 0;
+            return;
+        };
+        let show_toolbar = self.show_toolbar();
+        let custom_buttons = self.show_custom_buttons();
+        let title_width = self.renderer.text.measure_pane_title_width(scale_factor);
+        self.renderer.pane.render(
+            &self.device,
+            &self.queue,
+            pane_state,
+            scale_factor,
+            &screen,
+            show_toolbar,
+            custom_buttons,
+            title_width,
+        );
+        self.renderer.text.render_panes(
+            &self.queue,
+            pane_state,
+            &self.renderer.pane.pipeline.bindings.pane,
+            scale_factor,
+            show_toolbar,
+            custom_buttons || state.native_decorations > 0.5,
+            screen.logical_width(),
+            screen.logical_height(),
+        );
     }
 }
 

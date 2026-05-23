@@ -15,7 +15,7 @@ spec:
   tab:
     new_position: next
   pane:
-    border: compact
+    border: frame
     focused_color: yellow
     resize_step: 16
     padding: 16

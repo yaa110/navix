@@ -246,7 +246,7 @@ impl MenuItem {
             },
             MenuItem::Splitter,
             MenuItem::Action {
-                action: Action::PaneNewHorizontal(Some((
+                action: Action::PaneSplitHorizontal(Some((
                     logical_x.round() as _,
                     logical_y.round() as _,
                 ))),
@@ -254,7 +254,7 @@ impl MenuItem {
                 icon: "\u{e3b7}",
             },
             MenuItem::Action {
-                action: Action::PaneNewVertical(Some((
+                action: Action::PaneSplitVertical(Some((
                     logical_x.round() as _,
                     logical_y.round() as _,
                 ))),

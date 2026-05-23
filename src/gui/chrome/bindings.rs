@@ -177,13 +177,12 @@ impl ChromeBindings {
             object => return object,
         };
 
-        if self.show_toolbar() {
-            if self
+        if self.show_toolbar()
+            && self
                 .toolbar
                 .hit_test(self.state.scale_factor, self.state.mouse_position[1])
-            {
-                return HitObject::Toolbar;
-            }
+        {
+            return HitObject::Toolbar;
         }
 
         HitObject::None

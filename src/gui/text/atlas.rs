@@ -203,11 +203,11 @@ impl Atlas {
 
     fn evict_lru(&mut self) -> bool {
         while let Some(Reverse(entry)) = self.lru_heap.pop() {
-            if let Some(glyph) = self.cache.remove(&entry.key) {
-                if glyph.last_used == entry.last_used {
-                    self.alloc.deallocate(glyph.alloc_id);
-                    return true;
-                }
+            if let Some(glyph) = self.cache.remove(&entry.key)
+                && glyph.last_used == entry.last_used
+            {
+                self.alloc.deallocate(glyph.alloc_id);
+                return true;
             }
         }
         false

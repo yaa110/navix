@@ -64,14 +64,8 @@ impl TabTitleVertex {
         let font = Attrs::new().family(Family::Name("Inter"));
         let lucide_font = Attrs::new().family(Family::Name("lucide"));
 
-        let mut estimated_chars = 0;
-        for (index, tab) in tab_bar.tabs.iter().enumerate() {
-            estimated_chars += tab.title.len();
-            if index < 9 {
-                estimated_chars += 1; // Number for pinned tabs
-            }
-        }
-        let mut vertices = Vec::with_capacity(estimated_chars * 6);
+        let estimated_chars = tab_bar.tabs.len() * 15;
+        let mut vertices = Vec::with_capacity(estimated_chars);
 
         let bar_x = tab_bar.bounds.x * scale_factor;
         let y = tab_bar.bounds.y * scale_factor;

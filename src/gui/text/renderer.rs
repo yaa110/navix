@@ -1,8 +1,8 @@
 use crate::gui::{
     Screen,
     text::{Atlas, TextPipeline},
-    uniforms::TabUniform,
-    widgets::{Menu, TabBar},
+    uniforms::{PaneUniform, TabUniform},
+    widgets::{Menu, PaneState, TabBar},
 };
 use cosmic_text::FontSystem;
 use wgpu::{Device, Queue, TextureFormat};
@@ -57,6 +57,38 @@ impl TextRenderer {
             uniform,
             scale_factor,
         );
+    }
+
+    pub fn render_panes(
+        &mut self,
+        queue: &Queue,
+        pane_state: &PaneState,
+        uniform: &PaneUniform,
+        scale_factor: f32,
+        show_toolbar: bool,
+        custom_buttons: bool,
+        logical_width: f32,
+        logical_height: f32,
+    ) {
+        self.pipeline.bindings.pane.render(
+            queue,
+            &mut self.atlas,
+            &mut self.font_system,
+            pane_state,
+            uniform,
+            scale_factor,
+            show_toolbar,
+            custom_buttons,
+            logical_width,
+            logical_height,
+        );
+    }
+
+    pub fn measure_pane_title_width(&mut self, scale_factor: f32) -> f32 {
+        self.pipeline
+            .bindings
+            .pane
+            .measure(&mut self.font_system, scale_factor)
     }
 
     pub fn configure(&mut self, queue: &Queue, screen: &Screen) {

@@ -23,6 +23,7 @@ impl RedrawRequestedHandler {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let tabs_bounds = engine.tabs_bounds_scissor();
         let tabs_unpinned_bounds = engine.tabs_unpinned_scissor();
+        let pane_instances = engine.renderer.pane.instance_count;
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -53,7 +54,6 @@ impl RedrawRequestedHandler {
                 let title_drag_start = title.drag_vertex_start;
                 let title_unpinned_start = title.unpinned_vertex_start;
 
-                // Pinned tabs draw inside the full tab-bar scissor.
                 pass.draw_tab(&engine.renderer.tab.pipeline, 0..tab_unpinned_start);
                 pass.draw_text(
                     &engine.renderer.text.pipeline,
@@ -61,8 +61,6 @@ impl RedrawRequestedHandler {
                     0..title_unpinned_start,
                 );
 
-                // Unpinned tabs draw clipped to the region right of the pinned strip when the
-                // pinned region is sticky, so scrolling unpinned tabs cannot bleed underneath.
                 if let Some((ux, uy, uw, uh)) = tabs_unpinned_bounds {
                     pass.set_scissor_rect(ux, uy, uw, uh);
                 }
@@ -76,7 +74,6 @@ impl RedrawRequestedHandler {
                     title_unpinned_start..title_drag_start,
                 );
 
-                // Drag instance + fades use the full tab-bar scissor again.
                 pass.set_scissor_rect(x, y, w, h);
                 pass.draw_tab(&engine.renderer.tab.pipeline, tab_drag_start..tab_total);
                 pass.draw_text(
@@ -94,9 +91,19 @@ impl RedrawRequestedHandler {
             }
 
             // Pass 3: Pane
-            pass.draw_pane(&engine.renderer.pane.pipeline);
+            pass.draw_pane(&engine.renderer.pane.pipeline, 0..pane_instances);
 
-            // Pass 4: Menu
+            // Pass 4: Pane Text
+            let pane_text = &engine.renderer.text.pipeline.bindings.pane;
+            if pane_text.should_render() {
+                pass.draw_text(
+                    &engine.renderer.text.pipeline,
+                    &pane_text.buffer,
+                    0..pane_text.count,
+                );
+            }
+
+            // Pass 5: Menu
             pass.draw_menu(&engine.renderer.menu.pipeline);
 
             // Pass 5: Menu Text

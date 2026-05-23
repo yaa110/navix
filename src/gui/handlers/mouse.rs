@@ -30,6 +30,14 @@ impl PointerMovedHandler {
             return;
         }
 
+        if engine.is_pane_border_dragging() {
+            if engine.pane_border_drag_to(x / scale_factor, y / scale_factor) {
+                ctx.window.request_redraw();
+            }
+            engine.update_mouse_position(x, y);
+            return;
+        }
+
         let mut dirty = false;
 
         if engine.is_scrollbar_dragging() {
@@ -120,6 +128,15 @@ impl PointerButtonHandler {
             }
             HitObject::Tab(id, _pinned) => engine.tab_drag_begin(id, logical_mouse_x),
             HitObject::Pane(id) => engine.pane_focus(id),
+            HitObject::PaneBorder(split_id, direction) => {
+                engine.pane_border_drag_begin(
+                    split_id,
+                    direction,
+                    logical_mouse_x,
+                    logical_mouse_y,
+                );
+                true
+            }
             HitObject::CloseButton | HitObject::MaximizeButton | HitObject::MinimizeButton => true,
             _ => false,
         }
@@ -134,6 +151,11 @@ impl PointerButtonHandler {
     ) -> bool {
         if engine.is_tab_dragging() {
             return engine.tab_drag_end();
+        }
+
+        if engine.is_pane_border_dragging() {
+            engine.pane_border_drag_end();
+            return true;
         }
 
         if engine.is_scrollbar_dragging() {

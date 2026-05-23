@@ -45,8 +45,8 @@ pub enum Action {
     PaneGotoRight,
     PaneGotoUp,
     PaneOpenFloating,
-    PaneNewHorizontal(LogicalMousePosition),
-    PaneNewVertical(LogicalMousePosition),
+    PaneSplitHorizontal(LogicalMousePosition),
+    PaneSplitVertical(LogicalMousePosition),
     PaneResizeDown,
     PaneResizeEqualize,
     PaneResizeLeft,
@@ -164,9 +164,11 @@ impl ActionHandler {
             Action::PaneGotoLeft => engine.pane_goto(Direction::Left),
             Action::PaneGotoRight => engine.pane_goto(Direction::Right),
             Action::PaneGotoUp => engine.pane_goto(Direction::Up),
-            Action::PaneNewHorizontal(mouse_pos) => engine.pane_split(mouse_pos, Split::Horizontal),
+            Action::PaneSplitHorizontal(mouse_pos) => {
+                engine.pane_split(mouse_pos, Split::Horizontal)
+            }
             Action::PaneOpenFloating => false, // TODO
-            Action::PaneNewVertical(mouse_pos) => engine.pane_split(mouse_pos, Split::Vertical),
+            Action::PaneSplitVertical(mouse_pos) => engine.pane_split(mouse_pos, Split::Vertical),
             Action::PaneStackAdd(mouse_pos) => engine.pane_stack_add(mouse_pos),
             Action::PaneResizeDown => {
                 engine.pane_resize(Direction::Down, ctx.config.pane.resize_step)

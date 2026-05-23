@@ -135,7 +135,7 @@ impl Theme {
     }
 
     pub fn default_dark() -> Self {
-        Self::Owned(Box::new(ThemeSpec::default_dark()))
+        Self::Owned(Box::default())
     }
 }
 
