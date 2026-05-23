@@ -2,7 +2,10 @@ use crate::gui::{
     Context, Engine,
     handlers::{Action, ActionHandler, HitObject},
     uniforms::TOOLBAR_HEIGHT,
-    widgets::{MenuCacheKey, MenuItem, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS},
+    widgets::{
+        MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA, SCROLLBAR_WHEEL_STEP,
+        TABS_LEFT_INSET_SHOW_BUTTONS,
+    },
 };
 use cursor_icon::CursorIcon;
 use winit::{
@@ -72,7 +75,81 @@ impl PointerMovedHandler {
                 ctx.window.request_redraw();
             }
             engine.update_mouse_position(x, y);
+            let border_count = engine.pane_border_drag_count();
+            let cursor = if border_count >= 2 {
+                CursorIcon::Move
+            } else if let Some(direction) = engine.pane_border_drag_direction() {
+                use navix_bsp_tree::Direction;
+                match direction {
+                    Direction::Up | Direction::Down => CursorIcon::NsResize,
+                    Direction::Left | Direction::Right => CursorIcon::EwResize,
+                }
+            } else {
+                CursorIcon::Default
+            };
+            ctx.window.set_cursor(winit::cursor::Cursor::Icon(cursor));
             return;
+        }
+
+        // Check hover on pane borders
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+            let borders =
+                pane_state.find_borders(x / scale_factor, y / scale_factor, PANE_BORDER_HIT_AREA);
+            if !borders.is_empty() {
+                let cursor = if borders.len() >= 2 {
+                    CursorIcon::Move
+                } else if let Some((_, split)) = borders.first() {
+                    use navix_bsp_tree::Split;
+                    match split {
+                        Split::Vertical => CursorIcon::EwResize,
+                        Split::Horizontal => CursorIcon::NsResize,
+                    }
+                } else {
+                    CursorIcon::Default
+                };
+                ctx.window.set_cursor(winit::cursor::Cursor::Icon(cursor));
+            } else {
+                // Cursor: diagonal resize when hovering resize area
+                let fp = &engine
+                    .renderer
+                    .floating_pane
+                    .pipeline
+                    .bindings
+                    .floating_pane;
+                if fp.is_visible
+                    && matches!(
+                        fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
+                        HitObject::FloatingPaneResize(_)
+                    )
+                {
+                    ctx.window
+                        .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::NwseResize));
+                } else {
+                    ctx.window
+                        .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::Default));
+                }
+            }
+        } else {
+            // Cursor: diagonal resize when hovering resize area
+            let fp = &engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane;
+            if fp.is_visible
+                && matches!(
+                    fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
+                    HitObject::FloatingPaneResize(_)
+                )
+            {
+                ctx.window
+                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::NwseResize));
+            } else {
+                ctx.window
+                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::Default));
+            }
         }
 
         let mut dirty = engine.floating_pane_update_hover(x / scale_factor, y / scale_factor);

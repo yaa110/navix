@@ -920,6 +920,20 @@ impl Engine {
         self.pane_border_drag.is_some()
     }
 
+    pub fn pane_border_drag_direction(&self) -> Option<Direction> {
+        self.pane_border_drag
+            .as_ref()
+            .and_then(|drag| drag.borders.first())
+            .map(|(_, dir)| *dir)
+    }
+
+    pub fn pane_border_drag_count(&self) -> usize {
+        self.pane_border_drag
+            .as_ref()
+            .map(|drag| drag.borders.len())
+            .unwrap_or(0)
+    }
+
     pub fn tab_close(&mut self, id: TabId) {
         self.hide_menu();
 
