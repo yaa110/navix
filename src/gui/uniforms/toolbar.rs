@@ -13,9 +13,9 @@ pub const TOOLBAR_BORDER_THICKNESS: f32 = 1.0;
 pub struct ToolbarUniform {
     rgba: [f32; 4],
     border_rgba: [f32; 4],
+    _padding: [f32; 2],
     pub height: f32,
     border_thickness: f32,
-    _padding: [f32; 2],
 }
 
 impl ToolbarUniform {

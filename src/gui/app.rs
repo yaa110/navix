@@ -56,6 +56,7 @@ impl ApplicationHandler for App {
         AsRef::<Context>::as_ref(self).window.set_visible(true);
     }
 
+    // TODO handle file drag into the window (can be used by some cli tools)
     fn window_event(
         &mut self,
         event_loop: &dyn ActiveEventLoop,

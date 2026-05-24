@@ -123,9 +123,12 @@ impl ChromeBindings {
 
     pub fn update_screen(&mut self, screen: &Screen) {
         self.state.update_screen(screen);
+        self.update_tabs_scrollbar();
+    }
+
+    pub fn update_pane_layout(&mut self, screen: &Screen) {
         self.tab_bar
             .update_panes(screen, self.show_toolbar(), self.custom_buttons());
-        self.update_tabs_scrollbar();
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {

@@ -23,6 +23,7 @@ pub struct FloatingPaneUniform {
     pub close_rgba: [f32; 4],
     pub bounds: [f32; 4],
     pub resize_icon_rgba: [f32; 4],
+    _padding: [f32; 2],
     pub window_radius: f32,
     pub is_visible: f32,
     pub close_hovered: f32,
@@ -33,7 +34,6 @@ pub struct FloatingPaneUniform {
     pub top_bar_height: f32,
     pub close_radius: f32,
     pub close_margin: f32,
-    _padding: [f32; 2],
 }
 
 impl FloatingPaneUniform {

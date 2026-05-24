@@ -22,21 +22,21 @@ struct ButtonUniform {
 struct ToolbarUniform {
     rgba: vec4<f32>,
     border_rgba: vec4<f32>,
+    _padding: vec2<f32>,
     height: f32,
     border_thickness: f32,
-    _padding: vec2<f32>,
 };
 
 struct OverflowUniform {
     icon_rgba: vec4<f32>,
     hover_rgba: vec4<f32>,
+    _padding: vec2<f32>,
     size: f32,
     margin_right: f32,
     line_thickness: f32,
     line_width: f32,
     line_gap: f32,
     hover_radius: f32,
-    _padding: vec2<f32>,
 };
 
 struct NewTabUniform {

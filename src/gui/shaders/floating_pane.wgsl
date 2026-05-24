@@ -13,6 +13,7 @@ struct FloatingPaneUniform {
     close_rgba: vec4<f32>,
     bounds: vec4<f32>,
     resize_icon_rgba: vec4<f32>,
+    _padding: vec2<f32>,
     window_radius: f32,
     is_visible: f32,
     close_hovered: f32,
@@ -23,7 +24,6 @@ struct FloatingPaneUniform {
     top_bar_height: f32,
     close_radius: f32,
     close_margin: f32,
-    _padding: vec2<f32>,
 };
 
 struct VertexOutput {

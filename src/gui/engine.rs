@@ -225,14 +225,7 @@ impl Engine {
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
-        self.renderer.chrome.update_screen(&self.queue, screen);
-        self.renderer.text.configure(&self.queue, screen);
-        self.renderer.tab.update_screen(&self.queue, screen);
-        self.renderer.pane.update_screen(&self.queue, screen);
-        self.renderer.menu.update_screen(&self.queue, screen);
-        self.renderer
-            .floating_pane
-            .update_screen(&self.queue, screen);
+        self.update_screen_uniforms(screen);
         // Clamp floating pane to new screen bounds
         {
             let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
@@ -250,6 +243,17 @@ impl Engine {
         self.render_panes();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         self.renderer.chrome.update_new_tab(&self.queue);
+    }
+
+    pub fn update_screen_uniforms(&mut self, screen: &Screen) {
+        self.renderer.chrome.update_screen(&self.queue, screen);
+        self.renderer.text.configure(&self.queue, screen);
+        self.renderer.tab.update_screen(&self.queue, screen);
+        self.renderer.pane.update_screen(&self.queue, screen);
+        self.renderer.menu.update_screen(&self.queue, screen);
+        self.renderer
+            .floating_pane
+            .update_screen(&self.queue, screen);
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
@@ -307,14 +311,12 @@ impl Engine {
         self.config.width = screen.width;
         self.config.height = screen.height;
         self.surface.configure(&self.device, &self.config);
-        self.renderer.chrome.update_screen(&self.queue, screen);
-        self.renderer.text.configure(&self.queue, screen);
-        self.renderer.tab.update_screen(&self.queue, screen);
-        self.renderer.pane.update_screen(&self.queue, screen);
-        self.renderer.menu.update_screen(&self.queue, screen);
+        self.update_screen_uniforms(screen);
         self.renderer
-            .floating_pane
-            .update_screen(&self.queue, screen);
+            .chrome
+            .pipeline
+            .bindings
+            .update_pane_layout(screen);
         {
             let content_top = PaneState::top(self.show_toolbar(), self.show_custom_buttons());
             let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;

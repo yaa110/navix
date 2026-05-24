@@ -7,13 +7,13 @@ use navix_macros::Std140;
 pub struct OverflowUniform {
     pub icon_rgba: [f32; 4],
     pub hover_rgba: [f32; 4],
+    _padding: [f32; 2],
     pub size: f32,
     pub margin_right: f32,
     pub line_thickness: f32,
     pub line_width: f32,
     pub line_gap: f32,
     pub hover_radius: f32,
-    _padding: [f32; 2],
 }
 
 impl OverflowUniform {
