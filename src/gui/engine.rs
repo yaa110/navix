@@ -17,8 +17,8 @@ use crate::{
 use navix_bsp_tree::{Direction, NodeId, Split};
 use wgpu::{
     BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
-    InstanceDescriptor, Limits, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode,
-    Queue, RequestAdapterOptions, Surface, TextureFormat, Trace,
+    InstanceDescriptor, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode, Queue,
+    RequestAdapterOptions, Surface, TextureFormat, Trace,
     rwh::{DisplayHandle, HandleError, HasDisplayHandle},
     wgt::{DeviceDescriptor, SurfaceConfiguration},
 };
@@ -121,7 +121,7 @@ impl Engine {
             .request_device(&DeviceDescriptor {
                 label: Some("terminal_device"),
                 required_features: Features::empty(),
-                required_limits: Limits::defaults(),
+                required_limits: adapter.limits(),
                 experimental_features: ExperimentalFeatures::disabled(),
                 memory_hints: MemoryHints::Performance,
                 trace: Trace::Off,
