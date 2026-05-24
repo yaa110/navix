@@ -14,7 +14,6 @@ pub const PANE_OUTER_GAP: f32 = 8.0;
 pub const PANE_STACK_OFFSET: f32 = 24.0;
 pub const PANE_TITLE_FONT_SIZE: f32 = 12.0;
 pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
-pub const BROADCAST_ICON: char = '\u{e142}';
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 

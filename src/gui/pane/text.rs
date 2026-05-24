@@ -1,12 +1,11 @@
 use crate::gui::{
-    FONT_ICON, FONT_UI, Screen,
+    FONT_UI, Screen,
     text::{Atlas, TextVertex},
     uniforms::PaneUniform,
     widgets::{
-        BROADCAST_ICON, BROADCAST_ICON_PADDING, BROADCAST_ICON_SIZE, FLOATING_PANE_CLOSE_MARGIN,
-        FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP, FLOATING_PANE_TOP_BAR_HEIGHT,
-        FloatingPane, PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS, PANE_OUTER_GAP, PANE_STACK_OFFSET,
-        PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, PaneState,
+        FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
+        FLOATING_PANE_TOP_BAR_HEIGHT, FloatingPane, PANE_BORDER_THICKNESS, PANE_OUTER_GAP,
+        PANE_STACK_OFFSET, PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, PaneState,
     },
 };
 use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
@@ -95,12 +94,10 @@ impl PaneText {
         };
         let logical_height = screen.logical_height();
 
-        if matches!(border, PaneBorderStyle::Borderless) {
-            if !pane_state.broadcast {
-                self.count = 0;
-                return;
-            }
-        } else if pane_state.zoomed.is_some() || pane_state.total_panes() < 2 {
+        if matches!(border, PaneBorderStyle::Borderless)
+            || pane_state.zoomed.is_some()
+            || pane_state.total_panes() < 2
+        {
             self.count = 0;
             return;
         }
@@ -127,72 +124,6 @@ impl PaneText {
 
             let is_left_edge = (rect.x).abs() < f32::EPSILON;
             let is_top_edge = (rect.y - top).abs() < f32::EPSILON;
-
-            let icon_base_y = match border {
-                PaneBorderStyle::Frame | PaneBorderStyle::Outline => {
-                    let top_inset = if is_top_edge { gap } else { gap * 0.5 };
-                    rect.y + top_inset
-                }
-                PaneBorderStyle::Compact | PaneBorderStyle::Borderless => {
-                    let top_inset = if is_top_edge {
-                        0.0
-                    } else {
-                        PANE_BORDER_THICKNESS
-                    };
-                    rect.y + top_inset
-                }
-            };
-
-            let is_frame_or_outline =
-                matches!(border, PaneBorderStyle::Frame | PaneBorderStyle::Outline);
-
-            // Render broadcast icon — once per stack.
-            if pane_state.broadcast {
-                let icon_str = BROADCAST_ICON.to_string();
-                let icon_size = BROADCAST_ICON_SIZE * screen.scale_factor;
-                let icon_buf = self.cache.get_or_insert_ref(&icon_str, || {
-                    let mut buf =
-                        TextBuffer::new(font_system, Metrics::new(icon_size, icon_size * 1.2));
-                    buf.set_text(&icon_str, &FONT_ICON, Shaping::Advanced, None);
-                    buf.shape_until_scroll(font_system, false);
-                    CachedTitle {
-                        buffer: buf,
-                        width: 0.0,
-                    }
-                });
-
-                let icon_w_physical = BROADCAST_ICON_SIZE * screen.scale_factor;
-                let icon_pad = BROADCAST_ICON_PADDING * screen.scale_factor;
-                let x_radius_offset = if is_frame_or_outline {
-                    2.0 * PANE_BORDER_RADIUS * screen.scale_factor
-                } else {
-                    0.0
-                };
-                let icon_x = (rect.x + rect.w) * screen.scale_factor
-                    - icon_w_physical
-                    - icon_pad
-                    - x_radius_offset;
-                let icon_y = if is_frame_or_outline {
-                    icon_base_y * screen.scale_factor
-                        + PANE_BORDER_THICKNESS * screen.scale_factor * 0.5
-                        + (icon_size * 1.2 * 0.5)
-                } else {
-                    icon_base_y * screen.scale_factor
-                        + PANE_BORDER_THICKNESS * screen.scale_factor
-                        + BROADCAST_ICON_PADDING * screen.scale_factor
-                        + 2.0 * screen.scale_factor
-                        + (icon_size * 1.2 * 0.5)
-                };
-
-                vertices.extend(TextVertex::new(
-                    &icon_buf.buffer,
-                    atlas,
-                    queue,
-                    font_system,
-                    (icon_x, icon_y),
-                    uniform.broadcast_rgba,
-                ));
-            }
 
             let (box_x, box_y, box_h) = match border {
                 PaneBorderStyle::Frame | PaneBorderStyle::Outline => {

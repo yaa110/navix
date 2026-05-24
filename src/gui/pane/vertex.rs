@@ -11,7 +11,7 @@ pub struct PaneVertex {
     pub size: [f32; 2],
     pub edges: [f32; 2],
     pub title_gap: [f32; 2],
-    pub broadcast_gap: [f32; 2],
+    pub broadcast_icon: [f32; 2],
     pub _padding: [f32; 2],
 }
 

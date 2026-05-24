@@ -27,7 +27,8 @@ struct VertexInput {
     @location(2) size: vec2<f32>,
     @location(3) edges: vec2<f32>,
     @location(4) title_gap: vec2<f32>,
-    @location(5) broadcast_gap: vec2<f32>,
+    @location(5) broadcast_icon: vec2<f32>,
+
 };
 
 struct VertexOutput {
@@ -37,7 +38,8 @@ struct VertexOutput {
     @location(2) size: vec2<f32>,
     @location(3) edges: vec2<f32>,
     @location(4) title_gap: vec2<f32>,
-    @location(5) broadcast_gap: vec2<f32>,
+    @location(5) broadcast_icon: vec2<f32>,
+
     @location(6) origin: vec2<f32>,
 };
 
@@ -88,15 +90,34 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.size = in.size;
     out.edges = in.edges;
     out.title_gap = in.title_gap;
-    out.broadcast_gap = in.broadcast_gap;
+    out.broadcast_icon = in.broadcast_icon;
     out.origin = in.origin;
 
     return out;
 }
 
+fn sd_circle(p: vec2<f32>, r: f32) -> f32 {
+    return length(p) - r;
+}
+
 fn sd_box(p: vec2<f32>, b: vec2<f32>) -> f32 {
     let d = abs(p) - b;
     return length(max(d, vec2<f32>(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+fn sd_broadcast_icon(p: vec2<f32>, cx: f32, cy: f32, size: f32) -> f32 {
+    let pc = p - vec2(cx, cy);
+    var d: f32 = sd_circle(pc, size * 0.17);
+    let th = size * 0.04;
+    let r1 = size * 0.50;
+    let r2 = size * 0.83;
+    let a1 = abs(sd_circle(pc, r1)) - th;
+    let a2 = abs(sd_circle(pc, r2)) - th;
+    d = min(d, max(a1, pc.x));
+    d = min(d, max(a2, pc.x));
+    d = min(d, max(a1, -pc.x));
+    d = min(d, max(a2, -pc.x));
+    return d;
 }
 
 @fragment
@@ -151,21 +172,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let gap_dist = sd_box(local_pos - gap_center, gap_half);
     let gap_cov = coverage(gap_dist, aa) * has_gap;
 
-    // Broadcast gap: mask out border for the broadcast icon (top-right)
-    let bcast_x = in.broadcast_gap.x;
-    let bcast_w = in.broadcast_gap.y;
+    let bcast_x = in.broadcast_icon.x;
+    let bcast_w = in.broadcast_icon.y;
     let has_bcast = step(0.5, bcast_w);
     let bcast_center = vec2<f32>(
         -half_ext.x + bcast_x + bcast_w * 0.5,
         -half_ext.y,
     );
-    let bcast_half = vec2<f32>(bcast_w * 0.5, th * 2.0);
-    let bcast_dist = sd_box(local_pos - bcast_center, bcast_half);
-    let bcast_cov = coverage(bcast_dist, aa) * has_bcast;
 
-    let total_gap_cov = saturate(gap_cov + bcast_cov);
-
-    let border_with_gap = (border_ring + internal_mask) * (1.0 - total_gap_cov);
+    let border_with_gap = (border_ring + internal_mask) * (1.0 - gap_cov);
 
     var color = vec4<f32>(0.0);
     color = composite(color, border_color.rgb, border_with_gap * border_color.a);
@@ -197,8 +212,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_unfocused = 1.0 - is_focused;
     let focused_mask = 1.0 - (inside_focused * is_unfocused * is_compact);
 
-    let compact_border = (top_mask + bot_mask + left_mask + right_mask) * (1.0 - total_gap_cov) * focused_mask;
+    let compact_border = (top_mask + bot_mask + left_mask + right_mask) * (1.0 - gap_cov) * focused_mask;
     color = composite(color, border_color.rgb, compact_border * border_color.a);
+
+    // Broadcast icon (SDF)
+    if has_bcast > 0.0 {
+        let icon_center_x = bcast_center.x;
+        let icon_center_y = -half_ext.y + max(th, 2.0 * scale) * 0.5;
+        let icon_size = bcast_w * 0.45;
+        let icon_sdf = sd_broadcast_icon(local_pos, icon_center_x, icon_center_y, icon_size);
+        let icon_cov = coverage(icon_sdf, aa);
+        let broadcast_color = pane.broadcast_rgba;
+        color = composite(color, broadcast_color.rgb, icon_cov * broadcast_color.a);
+    }
 
     return color;
 }

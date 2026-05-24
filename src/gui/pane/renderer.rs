@@ -69,13 +69,23 @@ impl PaneRenderer {
     ) {
         let border = self.pipeline.bindings.border;
 
-        if pane_state.zoomed.is_some() || matches!(border, PaneBorderStyle::Borderless) {
+        if pane_state.zoomed.is_some() {
             self.instance_count = 0;
             return;
         }
 
+        let broadcast_active = pane_state.broadcast;
+
+        if matches!(border, PaneBorderStyle::Borderless) {
+            if !broadcast_active {
+                self.instance_count = 0;
+                return;
+            }
+            self.instance_count = 0;
+        }
+
         let total_panes = pane_state.total_panes();
-        if total_panes < 2 {
+        if total_panes < 2 && !matches!(border, PaneBorderStyle::Borderless) {
             self.instance_count = 0;
             return;
         }
@@ -127,9 +137,8 @@ impl PaneRenderer {
         let gap_w_physical = title_width + 2.0 * PANE_TITLE_GAP_PADDING * screen.scale_factor;
         let stack_offset = PANE_STACK_OFFSET;
 
-        let broadcast_active = pane_state.broadcast;
-        let bcast_gap_w = (BROADCAST_ICON_SIZE + BROADCAST_ICON_PADDING) * screen.scale_factor;
-        let bcast_gap_zero = [0.0f32; 2];
+        let bcast_icon_w = (BROADCAST_ICON_SIZE + BROADCAST_ICON_PADDING) * screen.scale_factor;
+        let bcast_icon_off = [0.0f32; 2];
 
         let screen_w = screen.logical_width();
         let screen_h = screen.logical_height();
@@ -215,10 +224,10 @@ impl PaneRenderer {
                         state: [is_focused.into(), 1.0, 1.0, 1.0],
                         edges: [1.0, 1.0],
                         title_gap: [outer_gap_x, outer_gap_w],
-                        broadcast_gap: if broadcast_active {
-                            [bcast_main_x, bcast_gap_w]
+                        broadcast_icon: if broadcast_active {
+                            [bcast_main_x, bcast_icon_w]
                         } else {
-                            bcast_gap_zero
+                            bcast_icon_off
                         },
                         _padding: [0.0; 2],
                     });
@@ -244,7 +253,7 @@ impl PaneRenderer {
                             state: [is_focused.into(), 1.0, 1.0, 1.0],
                             edges: [1.0, 2.0],
                             title_gap: [gap_x, gap_w],
-                            broadcast_gap: bcast_gap_zero,
+                            broadcast_icon: bcast_icon_off,
                             _padding: [0.0; 2],
                         });
                     }
@@ -271,6 +280,17 @@ impl PaneRenderer {
                         vertices
                     };
 
+                    let bcast_main_x = if broadcast_active {
+                        let icon_x_in_rect = (rect.x + rect.w) * screen.scale_factor
+                            - BROADCAST_ICON_SIZE * screen.scale_factor
+                            - BROADCAST_ICON_PADDING * screen.scale_factor;
+                        let icon_x_in_box = icon_x_in_rect - box_x * screen.scale_factor;
+                        (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * screen.scale_factor)
+                            .max(0.0)
+                    } else {
+                        0.0
+                    };
+
                     pushing.push(PaneVertex {
                         origin: [box_x * screen.scale_factor, box_y * screen.scale_factor],
                         size: [box_w * screen.scale_factor, box_h * screen.scale_factor],
@@ -282,7 +302,11 @@ impl PaneRenderer {
                         ],
                         edges: [draw_bottom.into(), 1.0],
                         title_gap: [0.0, 0.0],
-                        broadcast_gap: bcast_gap_zero,
+                        broadcast_icon: if broadcast_active {
+                            [bcast_main_x, bcast_icon_w]
+                        } else {
+                            bcast_icon_off
+                        },
                         _padding: [0.0; 2],
                     });
 
@@ -306,12 +330,33 @@ impl PaneRenderer {
                             state: [is_focused.into(), 0.0, 1.0, 0.0],
                             edges: [0.0, 2.0],
                             title_gap: [gap_x_physical, gap_w_physical],
-                            broadcast_gap: bcast_gap_zero,
+                            broadcast_icon: bcast_icon_off,
                             _padding: [0.0; 2],
                         });
                     }
                 }
-                PaneBorderStyle::Borderless => {}
+                PaneBorderStyle::Borderless => {
+                    if !broadcast_active {
+                        continue;
+                    }
+                    let icon_x_in_rect = (rect.x + rect.w) * screen.scale_factor
+                        - BROADCAST_ICON_SIZE * screen.scale_factor
+                        - BROADCAST_ICON_PADDING * screen.scale_factor;
+                    let icon_x_in_box = icon_x_in_rect - rect.x * screen.scale_factor;
+                    let bcast_main_x = (icon_x_in_box
+                        - BROADCAST_ICON_PADDING * 0.5 * screen.scale_factor)
+                        .max(0.0);
+
+                    vertices.push(PaneVertex {
+                        origin: [rect.x * screen.scale_factor, rect.y * screen.scale_factor],
+                        size: [rect.w * screen.scale_factor, rect.h * screen.scale_factor],
+                        state: [0.0, 0.0, 0.0, 0.0],
+                        edges: [0.0, 1.0],
+                        title_gap: [0.0, 0.0],
+                        broadcast_icon: [bcast_main_x, bcast_icon_w],
+                        _padding: [0.0; 2],
+                    });
+                }
             }
         }
 
