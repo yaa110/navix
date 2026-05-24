@@ -229,6 +229,7 @@ impl BspTree {
         let mut updated = false;
 
         let all_ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+        let ancestor_opposite = self.first_opposite_ancestor(ancestor, split_type);
 
         // Save old absolute positions of nested same-type splits that are not
         // co-located with the ancestor. When the ancestor's ratio changes,
@@ -267,7 +268,9 @@ impl BspTree {
                 };
                 let node_coord = start + node_dim * node.split_ratio;
 
-                if (node_coord - split_coord).abs() < 1.0 {
+                if (node_coord - split_coord).abs() < 1.0
+                    && self.first_opposite_ancestor(k, split_type) == ancestor_opposite
+                {
                     let new_ratio = (target_coord - start) / node_dim;
                     let clamped = new_ratio.clamp(0.05, 0.95);
                     self.nodes.get_mut(&k).unwrap().split_ratio = clamped;
@@ -628,6 +631,21 @@ impl BspTree {
         }
 
         fallback
+    }
+
+    fn first_opposite_ancestor(&self, mut id: NodeId, split_type: Split) -> Option<NodeId> {
+        let opposite = match split_type {
+            Split::Vertical => Split::Horizontal,
+            Split::Horizontal => Split::Vertical,
+        };
+        loop {
+            let parent_id = self.nodes.get(&id).and_then(|n| n.parent)?;
+            let parent = self.nodes.get(&parent_id)?;
+            if parent.split == Some(opposite) {
+                return Some(parent_id);
+            }
+            id = parent_id;
+        }
     }
 
     fn recompute_rects(&mut self, id: NodeId) {
