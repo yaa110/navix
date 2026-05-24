@@ -12,7 +12,7 @@ struct FloatingPaneUniform {
     top_bar_border_rgba: vec4<f32>,
     close_rgba: vec4<f32>,
     bounds: vec4<f32>,
-    _padding: vec2<f32>,
+    resize_icon_rgba: vec4<f32>,
     window_radius: f32,
     is_visible: f32,
     close_hovered: f32,
@@ -23,6 +23,7 @@ struct FloatingPaneUniform {
     top_bar_height: f32,
     close_radius: f32,
     close_margin: f32,
+    _padding: vec2<f32>,
 };
 
 struct VertexOutput {
@@ -144,6 +145,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     );
     let x_mask = coverage(x_dist - scale, aa) * is_hover * visibility;
     color = composite(color, vec3(0.0), x_mask);
+
+    // Resize grip icon: 3 rows of dots (1, 2, 3), right-aligned at bottom-right corner
+    let icon_padding = 6.0 * scale;
+    let icon_anchor = vec2<f32>(
+        center.x + half_ext.x - icon_padding,
+        center.y + half_ext.y - icon_padding,
+    );
+    let dot_spacing = 3.0 * scale;
+    let dot_radius = 1.3 * scale;
+    var dot_dist = 1e10;
+    dot_dist = min(dot_dist, sd_circle(pos - icon_anchor, dot_radius));
+    dot_dist = min(dot_dist, sd_circle(pos - (icon_anchor - vec2(dot_spacing, 0.0)), dot_radius));
+    dot_dist = min(dot_dist, sd_circle(pos - (icon_anchor - vec2(2.0 * dot_spacing, 0.0)), dot_radius));
+    dot_dist = min(dot_dist, sd_circle(pos - (icon_anchor - vec2(0.0, dot_spacing)), dot_radius));
+    dot_dist = min(dot_dist, sd_circle(pos - (icon_anchor - vec2(dot_spacing, dot_spacing)), dot_radius));
+    dot_dist = min(dot_dist, sd_circle(pos - (icon_anchor - vec2(0.0, 2.0 * dot_spacing)), dot_radius));
+    let icon_mask = coverage(dot_dist, aa) * visibility * fill_mask;
+    color = composite(color, fp.resize_icon_rgba.rgb, icon_mask * fp.resize_icon_rgba.a);
 
     // Border
     let border_aa = fp.border_thickness * scale;

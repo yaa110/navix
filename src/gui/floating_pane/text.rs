@@ -1,9 +1,8 @@
 use crate::color::Color;
 use crate::gui::text::{Atlas, TextVertex};
 use crate::gui::widgets::{
-    FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_RESIZE_ICON,
-    FLOATING_PANE_RESIZE_ICON_SIZE, FLOATING_PANE_TITLE_GAP, FLOATING_PANE_TOP_BAR_HEIGHT,
-    FloatingPane,
+    FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
+    FLOATING_PANE_TOP_BAR_HEIGHT, FloatingPane,
 };
 use crate::manifest::Theme;
 use cosmic_text::{Attrs, Buffer as TextBuffer, Family, FontSystem, Metrics, Shaping};
@@ -38,8 +37,6 @@ impl FloatingPaneText {
         fp: &FloatingPane,
         theme: &Theme,
         scale_factor: f32,
-        screen_w: f32,
-        screen_h: f32,
         is_dark: bool,
     ) {
         if !fp.is_visible {
@@ -74,41 +71,6 @@ impl FloatingPaneText {
             (title_x, title_y),
             title_color,
         ));
-
-        // Resize icon: Lucide font, bottom-right corner
-        // Hide when pane is near the window's bottom-right corner
-        let pane_right = fp.x + fp.width;
-        let pane_bottom = fp.y + fp.height;
-        let corner_threshold = 30.0;
-        let near_bottom_right =
-            pane_right > screen_w - corner_threshold && pane_bottom > screen_h - corner_threshold;
-
-        if !near_bottom_right {
-            let icon_str = FLOATING_PANE_RESIZE_ICON.to_string();
-            let icon_font = Attrs::new().family(Family::Name("lucide"));
-            let icon_size = FLOATING_PANE_RESIZE_ICON_SIZE * scale_factor;
-            let mut icon_buf =
-                TextBuffer::new(font_system, Metrics::new(icon_size, icon_size * 1.2));
-            icon_buf.set_text(&icon_str, &icon_font, Shaping::Advanced, None);
-            icon_buf.shape_until_scroll(font_system, false);
-
-            let icon_alpha = if is_dark { 0.14 } else { 0.7 };
-            let icon_color: [f32; 4] = {
-                let mut c = Color::from(theme.surface.primary.foreground.clone());
-                c.alpha = icon_alpha;
-                c.into()
-            };
-            let icon_x = (fp.x + fp.width) * scale_factor - icon_size - 2.0 * scale_factor;
-            let icon_y = (fp.y + fp.height) * scale_factor - icon_size + 11.0 * scale_factor;
-            all_vertices.extend(TextVertex::new(
-                &icon_buf,
-                atlas,
-                queue,
-                font_system,
-                (icon_x, icon_y),
-                icon_color,
-            ));
-        }
 
         self.count = all_vertices.len() as u32;
         if self.count > 0 {

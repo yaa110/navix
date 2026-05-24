@@ -1369,18 +1369,13 @@ impl Engine {
 
     fn render_floating_pane_text(&mut self) {
         if let Some(ref theme) = self.renderer.floating_pane.pipeline.bindings.theme {
-            let state = &self.renderer.chrome.pipeline.bindings.state;
             let scale = self.scale_factor();
-            let screen_w = state.resolution[0] / scale;
-            let screen_h = state.resolution[1] / scale;
             self.renderer.text.render_floating_pane(
                 &self.queue,
                 &self.renderer.floating_pane.pipeline.bindings.floating_pane,
                 theme,
                 scale,
                 &mut self.renderer.floating_pane.text,
-                screen_w,
-                screen_h,
                 self.is_dark,
             );
         }

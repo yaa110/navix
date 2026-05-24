@@ -89,8 +89,6 @@ impl TextRenderer {
         theme: &crate::manifest::Theme,
         scale_factor: f32,
         text: &mut crate::gui::floating_pane::FloatingPaneText,
-        screen_w: f32,
-        screen_h: f32,
         is_dark: bool,
     ) {
         text.render(
@@ -100,8 +98,6 @@ impl TextRenderer {
             fp,
             theme,
             scale_factor,
-            screen_w,
-            screen_h,
             is_dark,
         );
     }

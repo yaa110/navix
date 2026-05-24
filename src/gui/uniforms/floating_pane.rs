@@ -22,7 +22,7 @@ pub struct FloatingPaneUniform {
     pub top_bar_border_rgba: [f32; 4],
     pub close_rgba: [f32; 4],
     pub bounds: [f32; 4],
-    _padding: [f32; 2],
+    pub resize_icon_rgba: [f32; 4],
     pub window_radius: f32,
     pub is_visible: f32,
     pub close_hovered: f32,
@@ -33,6 +33,7 @@ pub struct FloatingPaneUniform {
     pub top_bar_height: f32,
     pub close_radius: f32,
     pub close_margin: f32,
+    _padding: [f32; 2],
 }
 
 impl FloatingPaneUniform {
@@ -45,6 +46,7 @@ impl FloatingPaneUniform {
             top_bar_border_rgba: ToolbarUniform::border_color(is_dark),
             close_rgba: ButtonUniform::color(is_dark),
             bounds: [0.0; 4],
+            resize_icon_rgba: Self::resize_icon_default(is_dark),
             window_radius: 20.0,
             is_visible: 0.0,
             close_hovered: 0.0,
@@ -66,6 +68,7 @@ impl FloatingPaneUniform {
         self.top_bar_rgba = ToolbarUniform::color(is_dark);
         self.top_bar_border_rgba = ToolbarUniform::border_color(is_dark);
         self.close_rgba = ButtonUniform::color(is_dark);
+        self.resize_icon_rgba = Self::resize_icon_color(is_dark, theme);
     }
 
     fn border_color(is_dark: bool) -> [f32; 4] {
@@ -84,5 +87,21 @@ impl FloatingPaneUniform {
             Color::new(0, 0, 0, 0.18)
         }
         .into()
+    }
+
+    fn resize_icon_default(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(255, 255, 255, 0.14)
+        } else {
+            Color::new(0, 0, 0, 0.7)
+        }
+        .into()
+    }
+
+    fn resize_icon_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        let alpha = if is_dark { 0.14 } else { 0.7 };
+        let mut c = Color::from(theme.surface.primary.foreground.clone());
+        c.alpha = alpha;
+        c.into()
     }
 }
