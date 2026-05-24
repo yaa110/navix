@@ -57,7 +57,7 @@ impl FloatingPaneText {
         let close_right = FLOATING_PANE_CLOSE_MARGIN + FLOATING_PANE_CLOSE_RADIUS * 2.0;
         let title_alpha = if is_dark { 0.35 } else { 0.8 };
         let title_color: [f32; 4] = {
-            let mut c = Color::from(theme.surface.primary.foreground.clone());
+            let mut c = theme.surface.primary.foreground.clone();
             c.alpha = title_alpha;
             c.into()
         };

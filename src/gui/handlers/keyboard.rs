@@ -38,12 +38,11 @@ impl KeyboardInputHandler {
             if is_pressed
                 && !Self::is_modifier(key)
                 && let Some(action) = ctx.config.keymap.action(binding)
+                && (!event.repeat || Self::allow_repeat(action))
             {
-                if !event.repeat || Self::allow_repeat(action) {
-                    let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-                    if dirty {
-                        ctx.window.request_redraw();
-                    }
+                let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                if dirty {
+                    ctx.window.request_redraw();
                 }
             }
         }

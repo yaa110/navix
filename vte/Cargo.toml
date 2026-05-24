@@ -1,0 +1,4 @@
+[package]
+edition = "2024"
+name = "navix-vte"
+version = "1.0.0"

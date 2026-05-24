@@ -100,7 +100,7 @@ impl FloatingPaneUniform {
 
     fn resize_icon_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
         let alpha = if is_dark { 0.14 } else { 0.7 };
-        let mut c = Color::from(theme.surface.primary.foreground.clone());
+        let mut c = theme.surface.primary.foreground.clone();
         c.alpha = alpha;
         c.into()
     }

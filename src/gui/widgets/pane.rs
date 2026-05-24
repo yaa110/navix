@@ -102,19 +102,23 @@ impl PaneState {
                 Split::Vertical => {
                     let cx = rect.x + rect.w * ratio;
                     let dist = (x - cx).abs();
-                    if y >= rect.y && y <= rect.y + rect.h && dist < hit_area {
-                        if best_v.is_none_or(|(_, d)| dist < d) {
-                            best_v = Some((parent, dist));
-                        }
+                    if y >= rect.y
+                        && y <= rect.y + rect.h
+                        && dist < hit_area
+                        && best_v.is_none_or(|(_, d)| dist < d)
+                    {
+                        best_v = Some((parent, dist));
                     }
                 }
                 Split::Horizontal => {
                     let cy = rect.y + rect.h * ratio;
                     let dist = (y - cy).abs();
-                    if x >= rect.x && x <= rect.x + rect.w && dist < hit_area {
-                        if best_h.is_none_or(|(_, d)| dist < d) {
-                            best_h = Some((parent, dist));
-                        }
+                    if x >= rect.x
+                        && x <= rect.x + rect.w
+                        && dist < hit_area
+                        && best_h.is_none_or(|(_, d)| dist < d)
+                    {
+                        best_h = Some((parent, dist));
                     }
                 }
             }

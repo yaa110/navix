@@ -8,8 +8,9 @@ version = "1.0.0"
 [workspace]
 members = [
   ".",
-  "macros",
   "bsp-tree",
+  "macros",
+  "vte",
 ]
 
 [dependencies]
@@ -23,6 +24,7 @@ etagere = "0.3"
 lru = {version = "0.18", default-features = false}
 navix-bsp-tree = {path = "./bsp-tree"}
 navix-macros = {path = "./macros"}
+navix-vte = {path = "./vte"}
 pollster = "0.4"
 rolling-file = "0.2"
 rustc-hash = "2.1"
