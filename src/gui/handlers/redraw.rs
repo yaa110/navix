@@ -107,12 +107,11 @@ impl RedrawRequestedHandler {
             pass.draw_floating_pane(&engine.renderer.floating_pane.pipeline);
 
             // Pass 6: Floating pane text
-            let fp_text = &engine.renderer.floating_pane.text;
-            if fp_text.count > 0 {
+            if pane_text.should_render_floating() {
                 pass.draw_text(
                     &engine.renderer.text.pipeline,
-                    &fp_text.buffer,
-                    0..fp_text.count,
+                    &pane_text.fp_buffer,
+                    0..pane_text.fp_count,
                 );
             }
 

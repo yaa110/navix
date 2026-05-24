@@ -1,4 +1,5 @@
 use crate::gui::{
+    FONT_ICON, FONT_UI,
     text::{Atlas, TextVertex},
     widgets::{
         MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT,
@@ -6,11 +7,11 @@ use crate::gui::{
         MENU_WIDTH, Menu, MenuCacheKey, MenuItem,
     },
 };
-use cosmic_text::{Attrs, Buffer as TextBuffer, Family, FontSystem, Metrics, Shaping};
+use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use std::collections::HashMap;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
-pub struct MenuLabelVertex {
+pub struct MenuText {
     pub buffer: Buffer,
     pub count: u32,
     cached_scale_factor: f32,
@@ -27,7 +28,7 @@ struct CachedAction {
     label: TextBuffer,
 }
 
-impl MenuLabelVertex {
+impl MenuText {
     pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
@@ -61,13 +62,10 @@ impl MenuLabelVertex {
             self.count = 0;
             return;
         }
-
-        let icon_font = Attrs::new().family(Family::Name("lucide"));
-        let label_font = Attrs::new().family(Family::Name("Inter"));
-
-        let shape = self.cache.entry(menu.cache_key).or_insert_with(|| {
-            Self::build_cache(font_system, menu, scale_factor, &icon_font, &label_font)
-        });
+        let shape = self
+            .cache
+            .entry(menu.cache_key)
+            .or_insert_with(|| Self::build_cache(font_system, menu, scale_factor));
 
         let menu_x = menu.x * scale_factor;
         let menu_y = menu.y * scale_factor;
@@ -141,8 +139,6 @@ impl MenuLabelVertex {
         font_system: &mut FontSystem,
         menu: &Menu,
         scale_factor: f32,
-        icon_font: &Attrs<'_>,
-        label_font: &Attrs<'_>,
     ) -> Vec<CachedShape> {
         menu.items
             .iter()
@@ -152,13 +148,13 @@ impl MenuLabelVertex {
                         icon: Self::shape(
                             font_system,
                             icon,
-                            icon_font,
+                            &FONT_ICON,
                             MENU_ICON_SIZE * scale_factor,
                         ),
                         label: Self::shape(
                             font_system,
                             label,
-                            label_font,
+                            &FONT_UI,
                             MENU_FONT_SIZE * scale_factor,
                         ),
                     }))

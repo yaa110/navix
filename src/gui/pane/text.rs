@@ -1,28 +1,38 @@
 use crate::gui::{
+    FONT_ICON, FONT_UI, Screen,
     text::{Atlas, TextVertex},
     uniforms::PaneUniform,
     widgets::{
-        BROADCAST_ICON, BROADCAST_ICON_PADDING, BROADCAST_ICON_SIZE, PANE_BORDER_RADIUS,
-        PANE_BORDER_THICKNESS, PANE_OUTER_GAP, PANE_STACK_OFFSET, PANE_TITLE_FONT_SIZE,
-        PANE_TITLE_GAP_PADDING, PaneState,
+        BROADCAST_ICON, BROADCAST_ICON_PADDING, BROADCAST_ICON_SIZE, FLOATING_PANE_CLOSE_MARGIN,
+        FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP, FLOATING_PANE_TOP_BAR_HEIGHT,
+        FloatingPane, PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS, PANE_OUTER_GAP, PANE_STACK_OFFSET,
+        PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, PaneState,
     },
 };
-use cosmic_text::{Attrs, Buffer as TextBuffer, Family, FontSystem, Metrics, Shaping};
+use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
 use std::num::NonZeroUsize;
 use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
 const PANE_TITLE: &str = env!("CARGO_PKG_NAME");
+const FLOATING_TITLE_FONT_SIZE: f32 = 12.0;
 
-pub struct PaneTitleVertex {
+pub struct PaneText {
     pub buffer: Buffer,
     pub count: u32,
+    pub fp_buffer: Buffer,
+    pub fp_count: u32,
     pub title_width: f32,
     cached_scale_factor: f32,
-    cache: LruCache<String, TextBuffer>,
+    pub cache: LruCache<String, CachedTitle>,
 }
 
-impl PaneTitleVertex {
+pub struct CachedTitle {
+    pub buffer: TextBuffer,
+    pub width: f32,
+}
+
+impl PaneText {
     pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
@@ -31,7 +41,14 @@ impl PaneTitleVertex {
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            fp_buffer: device.create_buffer(&BufferDescriptor {
+                label: Some("floating_pane.text.buffer"),
+                size: 4096,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             count: 0,
+            fp_count: 0,
             title_width: 0.0,
             cached_scale_factor: scale_factor,
             cache: LruCache::new(NonZeroUsize::new(16).unwrap()),
@@ -45,26 +62,17 @@ impl PaneTitleVertex {
         self.cached_scale_factor = scale_factor;
     }
 
-    pub fn measure(&mut self, font_system: &mut FontSystem, scale_factor: f32) -> f32 {
+    pub fn measure_width(&mut self, font_system: &mut FontSystem, scale_factor: f32) -> f32 {
         self.invalidate_cache(scale_factor);
-        let font = Attrs::new().family(Family::Name("Inter"));
         let font_size = PANE_TITLE_FONT_SIZE * scale_factor;
 
-        let buf = self.cache.get_or_insert_ref(PANE_TITLE, || {
-            let mut buf = TextBuffer::new(font_system, Metrics::new(font_size, font_size * 1.2));
-            buf.set_text(PANE_TITLE, &font, Shaping::Advanced, None);
-            buf.shape_until_scroll(font_system, false);
-            buf
-        });
+        let cached = self
+            .cache
+            .get_or_insert_ref(PANE_TITLE, || CachedTitle::new(font_system, font_size));
 
-        let mut width = 0.0f32;
-        for run in buf.layout_runs() {
-            for glyph in run.glyphs {
-                width = width.max(glyph.x + glyph.w);
-            }
-        }
-        self.title_width = width;
-        width
+        self.title_width = cached.width;
+
+        self.title_width
     }
 
     pub fn render(
@@ -74,10 +82,9 @@ impl PaneTitleVertex {
         font_system: &mut FontSystem,
         pane_state: &PaneState,
         uniform: &PaneUniform,
-        scale_factor: f32,
+        screen: &Screen,
         show_toolbar: bool,
         custom_buttons: bool,
-        logical_height: f32,
     ) {
         use crate::manifest::PaneBorderStyle;
         let border = match uniform.border_style {
@@ -86,6 +93,7 @@ impl PaneTitleVertex {
             x if x < 2.5 => PaneBorderStyle::Compact,
             _ => PaneBorderStyle::Borderless,
         };
+        let logical_height = screen.logical_height();
 
         if matches!(border, PaneBorderStyle::Borderless) {
             if !pane_state.broadcast {
@@ -97,8 +105,7 @@ impl PaneTitleVertex {
             return;
         }
 
-        let font = Attrs::new().family(Family::Name("Inter"));
-        let font_size = PANE_TITLE_FONT_SIZE * scale_factor;
+        let font_size = PANE_TITLE_FONT_SIZE * screen.scale_factor;
 
         let top = PaneState::top(show_toolbar, custom_buttons);
         let gap = PANE_OUTER_GAP;
@@ -142,39 +149,43 @@ impl PaneTitleVertex {
             // Render broadcast icon — once per stack.
             if pane_state.broadcast {
                 let icon_str = BROADCAST_ICON.to_string();
-                let icon_font = Attrs::new().family(Family::Name("lucide"));
-                let icon_size = BROADCAST_ICON_SIZE * scale_factor;
+                let icon_size = BROADCAST_ICON_SIZE * screen.scale_factor;
                 let icon_buf = self.cache.get_or_insert_ref(&icon_str, || {
                     let mut buf =
                         TextBuffer::new(font_system, Metrics::new(icon_size, icon_size * 1.2));
-                    buf.set_text(&icon_str, &icon_font, Shaping::Advanced, None);
+                    buf.set_text(&icon_str, &FONT_ICON, Shaping::Advanced, None);
                     buf.shape_until_scroll(font_system, false);
-                    buf
+                    CachedTitle {
+                        buffer: buf,
+                        width: 0.0,
+                    }
                 });
 
-                let icon_w_physical = BROADCAST_ICON_SIZE * scale_factor;
-                let icon_pad = BROADCAST_ICON_PADDING * scale_factor;
+                let icon_w_physical = BROADCAST_ICON_SIZE * screen.scale_factor;
+                let icon_pad = BROADCAST_ICON_PADDING * screen.scale_factor;
                 let x_radius_offset = if is_frame_or_outline {
-                    2.0 * PANE_BORDER_RADIUS * scale_factor
+                    2.0 * PANE_BORDER_RADIUS * screen.scale_factor
                 } else {
                     0.0
                 };
-                let icon_x =
-                    (rect.x + rect.w) * scale_factor - icon_w_physical - icon_pad - x_radius_offset;
+                let icon_x = (rect.x + rect.w) * screen.scale_factor
+                    - icon_w_physical
+                    - icon_pad
+                    - x_radius_offset;
                 let icon_y = if is_frame_or_outline {
-                    icon_base_y * scale_factor
-                        + PANE_BORDER_THICKNESS * scale_factor * 0.5
+                    icon_base_y * screen.scale_factor
+                        + PANE_BORDER_THICKNESS * screen.scale_factor * 0.5
                         + (icon_size * 1.2 * 0.5)
                 } else {
-                    icon_base_y * scale_factor
-                        + PANE_BORDER_THICKNESS * scale_factor
-                        + BROADCAST_ICON_PADDING * scale_factor
-                        + 2.0 * scale_factor
+                    icon_base_y * screen.scale_factor
+                        + PANE_BORDER_THICKNESS * screen.scale_factor
+                        + BROADCAST_ICON_PADDING * screen.scale_factor
+                        + 2.0 * screen.scale_factor
                         + (icon_size * 1.2 * 0.5)
                 };
 
                 vertices.extend(TextVertex::new(
-                    icon_buf,
+                    &icon_buf.buffer,
                     atlas,
                     queue,
                     font_system,
@@ -216,13 +227,9 @@ impl PaneTitleVertex {
             };
 
             {
-                let buf = self.cache.get_or_insert_ref(PANE_TITLE, || {
-                    let mut buf =
-                        TextBuffer::new(font_system, Metrics::new(font_size, font_size * 1.2));
-                    buf.set_text(PANE_TITLE, &font, Shaping::Advanced, None);
-                    buf.shape_until_scroll(font_system, false);
-                    buf
-                });
+                let cached = self
+                    .cache
+                    .get_or_insert_ref(PANE_TITLE, || CachedTitle::new(font_system, font_size));
 
                 for i in 0..num_panes {
                     if i == 0 && !matches!(border, PaneBorderStyle::Frame) {
@@ -236,17 +243,17 @@ impl PaneTitleVertex {
 
                     let current_y = box_y + y_offset;
 
-                    let title_x =
-                        (PANE_BORDER_THICKNESS + PANE_TITLE_GAP_PADDING + 8.0) * scale_factor;
-                    let title_y = current_y * scale_factor - (font_size * 0.5)
-                        + (PANE_BORDER_THICKNESS * scale_factor * 0.5)
+                    let title_x = (PANE_BORDER_THICKNESS + PANE_TITLE_GAP_PADDING + 8.0)
+                        * screen.scale_factor;
+                    let title_y = current_y * screen.scale_factor - (font_size * 0.5)
+                        + (PANE_BORDER_THICKNESS * screen.scale_factor * 0.5)
                         + (font_size * 1.2 * 0.5)
-                        + 2.0 * scale_factor;
-                    let x = box_x * scale_factor + title_x;
+                        + 2.0 * screen.scale_factor;
+                    let x = box_x * screen.scale_factor + title_x;
                     let y = title_y;
 
                     vertices.extend(TextVertex::new(
-                        buf,
+                        &cached.buffer,
                         atlas,
                         queue,
                         font_system,
@@ -265,5 +272,61 @@ impl PaneTitleVertex {
 
     pub fn should_render(&self) -> bool {
         self.count > 0
+    }
+
+    pub fn render_floating(
+        &mut self,
+        queue: &Queue,
+        atlas: &mut Atlas,
+        font_system: &mut FontSystem,
+        fp: &FloatingPane,
+        scale_factor: f32,
+    ) {
+        if !fp.is_visible {
+            self.fp_count = 0;
+            return;
+        }
+
+        let mut all_vertices = Vec::new();
+
+        let title_size = FLOATING_TITLE_FONT_SIZE * scale_factor;
+        let title_buf = self
+            .cache
+            .get_or_insert_ref(PANE_TITLE, || CachedTitle::new(font_system, title_size));
+
+        let close_right = FLOATING_PANE_CLOSE_MARGIN + FLOATING_PANE_CLOSE_RADIUS * 2.0;
+        let title_x = (fp.x + close_right + FLOATING_PANE_TITLE_GAP) * scale_factor;
+        let title_y = (fp.y + FLOATING_PANE_TOP_BAR_HEIGHT * 0.5) * scale_factor + title_size * 0.3;
+        all_vertices.extend(TextVertex::new(
+            &title_buf.buffer,
+            atlas,
+            queue,
+            font_system,
+            (title_x, title_y),
+            fp.title_color,
+        ));
+
+        self.fp_count = all_vertices.len() as u32;
+        if self.fp_count > 0 {
+            queue.write_buffer(&self.fp_buffer, 0, bytemuck::cast_slice(&all_vertices));
+        }
+    }
+
+    pub fn should_render_floating(&self) -> bool {
+        self.fp_count > 0
+    }
+}
+
+impl CachedTitle {
+    fn new(font_system: &mut FontSystem, font_size: f32) -> Self {
+        let mut buf = TextBuffer::new(font_system, Metrics::new(font_size, font_size * 1.2));
+        buf.set_text(PANE_TITLE, &FONT_UI, Shaping::Advanced, None);
+        buf.shape_until_scroll(font_system, false);
+        let width = buf
+            .layout_runs()
+            .flat_map(|run| run.glyphs)
+            .map(|glyph| glyph.x + glyph.w)
+            .fold(0.0f32, f32::max);
+        CachedTitle { buffer: buf, width }
     }
 }

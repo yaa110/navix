@@ -1,4 +1,5 @@
 use crate::gui::{
+    FONT_ICON, FONT_UI,
     text::{Atlas, TextVertex},
     uniforms::TabUniform,
     widgets::{
@@ -7,12 +8,12 @@ use crate::gui::{
         TAB_TITLE_CAP_HEIGHT, TabBar,
     },
 };
-use cosmic_text::{Attrs, Buffer as TextBuffer, Family, FontSystem, Metrics, Shaping};
+use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
 use std::num::NonZeroUsize;
 use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
-pub struct TabTitleVertex {
+pub struct TabText {
     pub buffer: Buffer,
     pub count: u32,
     pub drag_vertex_start: u32,
@@ -21,7 +22,7 @@ pub struct TabTitleVertex {
     cache: LruCache<String, TextBuffer>,
 }
 
-impl TabTitleVertex {
+impl TabText {
     pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
@@ -61,9 +62,6 @@ impl TabTitleVertex {
             return;
         }
 
-        let font = Attrs::new().family(Family::Name("Inter"));
-        let lucide_font = Attrs::new().family(Family::Name("lucide"));
-
         let estimated_chars = tab_bar.tabs.len() * 15;
         let mut vertices = Vec::with_capacity(estimated_chars);
 
@@ -97,8 +95,6 @@ impl TabTitleVertex {
                     atlas,
                     queue,
                     font_system,
-                    &font,
-                    &lucide_font,
                     index,
                     [tab_x, y, tab_w, TAB_HEIGHT * scale_factor],
                     scale_factor,
@@ -108,7 +104,12 @@ impl TabTitleVertex {
             }
 
             let buf = self.cache.get_or_insert_ref(&tab.title, || {
-                Self::build_cache(font_system, &tab.title, TAB_FONT_SIZE * scale_factor, &font)
+                Self::build_cache(
+                    font_system,
+                    &tab.title,
+                    TAB_FONT_SIZE * scale_factor,
+                    &FONT_UI,
+                )
             });
 
             let is_selected = tab_bar.is_selected(tab.id);
@@ -141,7 +142,7 @@ impl TabTitleVertex {
                         font_system,
                         &index_text,
                         TAB_FONT_SIZE * 0.8 * scale_factor,
-                        &font,
+                        &FONT_UI,
                     )
                 });
 
@@ -186,8 +187,6 @@ impl TabTitleVertex {
                     atlas,
                     queue,
                     font_system,
-                    &font,
-                    &lucide_font,
                     drag_index,
                     [drag_x, y, tab_w, TAB_HEIGHT * scale_factor],
                     scale_factor,
@@ -195,7 +194,12 @@ impl TabTitleVertex {
                 );
             } else {
                 let buf = self.cache.get_or_insert_ref(&tab.title, || {
-                    Self::build_cache(font_system, &tab.title, TAB_FONT_SIZE * scale_factor, &font)
+                    Self::build_cache(
+                        font_system,
+                        &tab.title,
+                        TAB_FONT_SIZE * scale_factor,
+                        &FONT_UI,
+                    )
                 });
 
                 let color = if tab_bar.is_selected(tab.id) {
@@ -236,8 +240,6 @@ impl TabTitleVertex {
         atlas: &mut Atlas,
         queue: &Queue,
         font_system: &mut FontSystem,
-        text_font: &Attrs<'_>,
-        icon_font: &Attrs<'_>,
         index: usize,
         tab_bounds: [f32; 4],
         scale_factor: f32,
@@ -248,13 +250,13 @@ impl TabTitleVertex {
                 std::char::from_u32(0x2780 + index as u32)
                     .unwrap()
                     .to_string(),
-                text_font,
+                &FONT_UI,
                 TAB_PINNED_NUMBER_FONT_SIZE * scale_factor,
             )
         } else {
             (
                 TAB_PINNED_OVERFLOW_GLYPH.to_string(),
-                icon_font,
+                &FONT_ICON,
                 TAB_PINNED_ICON_FONT_SIZE * scale_factor,
             )
         };

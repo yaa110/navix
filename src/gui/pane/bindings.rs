@@ -25,8 +25,7 @@ impl PaneBindings {
     }
 
     pub fn update_screen(&mut self, screen: &Screen) {
-        self.screen.resolution = [screen.width as f32, screen.height as f32];
-        self.screen.scale_factor = screen.scale_factor;
+        self.screen.update(screen);
     }
 
     pub fn update_appearance(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {

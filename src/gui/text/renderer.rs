@@ -1,8 +1,9 @@
 use crate::gui::{
     Screen,
+    floating_pane::FloatingPaneRenderer,
     text::{Atlas, TextPipeline},
     uniforms::{PaneUniform, TabUniform},
-    widgets::{FloatingPane, Menu, PaneState, TabBar},
+    widgets::{Menu, PaneState, TabBar},
 };
 use cosmic_text::FontSystem;
 use wgpu::{Device, Queue, TextureFormat};
@@ -64,10 +65,9 @@ impl TextRenderer {
         queue: &Queue,
         pane_state: &PaneState,
         uniform: &PaneUniform,
-        scale_factor: f32,
+        screen: &Screen,
         show_toolbar: bool,
         custom_buttons: bool,
-        logical_height: f32,
     ) {
         self.pipeline.bindings.pane.render(
             queue,
@@ -75,30 +75,24 @@ impl TextRenderer {
             &mut self.font_system,
             pane_state,
             uniform,
-            scale_factor,
+            screen,
             show_toolbar,
             custom_buttons,
-            logical_height,
         );
     }
 
     pub fn render_floating_pane(
         &mut self,
         queue: &Queue,
-        fp: &FloatingPane,
-        theme: &crate::manifest::Theme,
+        fp: &mut FloatingPaneRenderer,
         scale_factor: f32,
-        text: &mut crate::gui::floating_pane::FloatingPaneText,
-        is_dark: bool,
     ) {
-        text.render(
+        self.pipeline.bindings.pane.render_floating(
             queue,
             &mut self.atlas,
             &mut self.font_system,
-            fp,
-            theme,
+            &fp.pipeline.bindings.floating_pane,
             scale_factor,
-            is_dark,
         );
     }
 
@@ -106,7 +100,7 @@ impl TextRenderer {
         self.pipeline
             .bindings
             .pane
-            .measure(&mut self.font_system, scale_factor)
+            .measure_width(&mut self.font_system, scale_factor)
     }
 
     pub fn configure(&mut self, queue: &Queue, screen: &Screen) {

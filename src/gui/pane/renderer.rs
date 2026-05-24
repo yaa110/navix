@@ -62,7 +62,6 @@ impl PaneRenderer {
         device: &Device,
         queue: &Queue,
         pane_state: &PaneState,
-        scale_factor: f32,
         screen: &Screen,
         show_toolbar: bool,
         custom_buttons: bool,
@@ -87,9 +86,9 @@ impl PaneRenderer {
         let content_bottom = screen.logical_height();
         let outer_gap = PANE_OUTER_GAP;
 
-        let thickness = (PANE_BORDER_THICKNESS * scale_factor).max(1.0);
+        let thickness = (PANE_BORDER_THICKNESS * screen.scale_factor).max(1.0);
         let half_th_physical = thickness * 0.5;
-        let half_th_logical = half_th_physical / scale_factor;
+        let half_th_logical = half_th_physical / screen.scale_factor;
         let mut focused_rect_physical = [0.0; 4];
         if let Some(focused_stack) = pane_state.stacks.get(&pane_state.focused) {
             let rect = focused_stack.bounds;
@@ -108,10 +107,10 @@ impl PaneRenderer {
             };
 
             focused_rect_physical = [
-                (rect.x - exp_left) * scale_factor,
-                (rect.y - exp_top) * scale_factor,
-                (rect.w + exp_left + exp_right) * scale_factor,
-                (rect.h + exp_top + exp_bottom) * scale_factor,
+                (rect.x - exp_left) * screen.scale_factor,
+                (rect.y - exp_top) * screen.scale_factor,
+                (rect.w + exp_left + exp_right) * screen.scale_factor,
+                (rect.h + exp_top + exp_bottom) * screen.scale_factor,
             ];
         }
         self.pipeline.bindings.pane.focused_rect = focused_rect_physical;
@@ -124,12 +123,12 @@ impl PaneRenderer {
         let vertices = &mut self.pipeline.bindings.vertices;
         vertices.clear();
 
-        let gap_x_physical = (PANE_BORDER_THICKNESS + 8.0) * scale_factor;
-        let gap_w_physical = title_width + 2.0 * PANE_TITLE_GAP_PADDING * scale_factor;
+        let gap_x_physical = (PANE_BORDER_THICKNESS + 8.0) * screen.scale_factor;
+        let gap_w_physical = title_width + 2.0 * PANE_TITLE_GAP_PADDING * screen.scale_factor;
         let stack_offset = PANE_STACK_OFFSET;
 
         let broadcast_active = pane_state.broadcast;
-        let bcast_gap_w = (BROADCAST_ICON_SIZE + BROADCAST_ICON_PADDING) * scale_factor;
+        let bcast_gap_w = (BROADCAST_ICON_SIZE + BROADCAST_ICON_PADDING) * screen.scale_factor;
         let bcast_gap_zero = [0.0f32; 2];
 
         let screen_w = screen.logical_width();
@@ -199,19 +198,20 @@ impl PaneRenderer {
                     };
 
                     let bcast_main_x = if broadcast_active {
-                        let icon_x_in_rect = (rect.x + rect.w) * scale_factor
-                            - BROADCAST_ICON_SIZE * scale_factor
-                            - BROADCAST_ICON_PADDING * scale_factor
-                            - 2.0 * PANE_BORDER_RADIUS * scale_factor;
-                        let icon_x_in_box = icon_x_in_rect - box_x * scale_factor;
-                        (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * scale_factor).max(0.0)
+                        let icon_x_in_rect = (rect.x + rect.w) * screen.scale_factor
+                            - BROADCAST_ICON_SIZE * screen.scale_factor
+                            - BROADCAST_ICON_PADDING * screen.scale_factor
+                            - 2.0 * PANE_BORDER_RADIUS * screen.scale_factor;
+                        let icon_x_in_box = icon_x_in_rect - box_x * screen.scale_factor;
+                        (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * screen.scale_factor)
+                            .max(0.0)
                     } else {
                         0.0
                     };
 
                     target_vertices.push(PaneVertex {
-                        origin: [box_x * scale_factor, box_y * scale_factor],
-                        size: [box_w * scale_factor, box_h * scale_factor],
+                        origin: [box_x * screen.scale_factor, box_y * screen.scale_factor],
+                        size: [box_w * screen.scale_factor, box_h * screen.scale_factor],
                         state: [is_focused.into(), 1.0, 1.0, 1.0],
                         edges: [1.0, 1.0],
                         title_gap: [outer_gap_x, outer_gap_w],
@@ -233,8 +233,14 @@ impl PaneRenderer {
                         let splitter_y = box_y + y_offset;
 
                         target_vertices.push(PaneVertex {
-                            origin: [box_x * scale_factor, splitter_y * scale_factor],
-                            size: [box_w * scale_factor, stack_offset * scale_factor],
+                            origin: [
+                                box_x * screen.scale_factor,
+                                splitter_y * screen.scale_factor,
+                            ],
+                            size: [
+                                box_w * screen.scale_factor,
+                                stack_offset * screen.scale_factor,
+                            ],
                             state: [is_focused.into(), 1.0, 1.0, 1.0],
                             edges: [1.0, 2.0],
                             title_gap: [gap_x, gap_w],
@@ -266,8 +272,8 @@ impl PaneRenderer {
                     };
 
                     pushing.push(PaneVertex {
-                        origin: [box_x * scale_factor, box_y * scale_factor],
-                        size: [box_w * scale_factor, box_h * scale_factor],
+                        origin: [box_x * screen.scale_factor, box_y * screen.scale_factor],
+                        size: [box_w * screen.scale_factor, box_h * screen.scale_factor],
                         state: [
                             is_focused.into(),
                             draw_left.into(),
@@ -289,8 +295,14 @@ impl PaneRenderer {
                         let splitter_y = box_y + y_offset;
 
                         pushing.push(PaneVertex {
-                            origin: [box_x * scale_factor, splitter_y * scale_factor],
-                            size: [box_w * scale_factor, stack_offset * scale_factor],
+                            origin: [
+                                box_x * screen.scale_factor,
+                                splitter_y * screen.scale_factor,
+                            ],
+                            size: [
+                                box_w * screen.scale_factor,
+                                stack_offset * screen.scale_factor,
+                            ],
                             state: [is_focused.into(), 0.0, 1.0, 0.0],
                             edges: [0.0, 2.0],
                             title_gap: [gap_x_physical, gap_w_physical],

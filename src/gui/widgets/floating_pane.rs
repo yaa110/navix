@@ -20,6 +20,7 @@ pub const FLOATING_PANE_WIDTH_RATIO: f32 = 0.65;
 
 #[derive(Debug, Clone)]
 pub struct FloatingPane {
+    pub title_color: [f32; 4],
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -40,8 +41,9 @@ pub struct FloatingPane {
 }
 
 impl FloatingPane {
-    pub fn new(is_dark: bool) -> Self {
+    pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
+            title_color: Self::title_color(is_dark, theme),
             x: 0.0,
             y: 0.0,
             width: 0.0,
@@ -57,7 +59,7 @@ impl FloatingPane {
             resize_grab_y: 0.0,
             resize_grab_w: 0.0,
             resize_grab_h: 0.0,
-            uniform: FloatingPaneUniform::new(is_dark),
+            uniform: FloatingPaneUniform::new(is_dark, theme),
             first_open: true,
         }
     }
@@ -175,6 +177,7 @@ impl FloatingPane {
 
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
         self.uniform.set_colors(is_dark, theme);
+        self.title_color = Self::title_color(is_dark, theme);
     }
 
     pub fn close_button_center(&self, scale_factor: f32) -> (f32, f32) {
@@ -236,5 +239,11 @@ impl FloatingPane {
 
     pub fn set_window_radius(&mut self, radius: f32) {
         self.uniform.window_radius = radius;
+    }
+
+    fn title_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        let mut color = theme.surface.primary.foreground.clone();
+        color.alpha = if is_dark { 0.35 } else { 0.8 };
+        color.into()
     }
 }

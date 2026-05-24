@@ -144,15 +144,9 @@ impl BspTree {
         if !self.is_leaf(id) {
             return None;
         }
-        let parent_id = match self.nodes.get(&id).and_then(|n| n.parent) {
-            Some(p) => p,
-            None => return None,
-        };
+        let parent_id = self.nodes.get(&id).and_then(|n| n.parent)?;
         let sibling_id = {
-            let parent = match self.nodes.get(&parent_id) {
-                Some(p) => p,
-                None => return None,
-            };
+            let parent = self.nodes.get(&parent_id)?;
             match (parent.first, parent.second) {
                 (Some(f), Some(s)) => {
                     if f == id {
@@ -340,19 +334,9 @@ impl BspTree {
     }
 
     pub fn swap(&mut self, id: NodeId, direction: Direction) -> Option<NodeId> {
-        let target = match self.navigate_uncached(id, direction) {
-            Some(t) => t,
-            None => return None,
-        };
-
-        let parent_a = match self.nodes.get(&id).and_then(|n| n.parent) {
-            Some(p) => p,
-            None => return None,
-        };
-        let parent_b = match self.nodes.get(&target).and_then(|n| n.parent) {
-            Some(p) => p,
-            None => return None,
-        };
+        let target = self.navigate_uncached(id, direction)?;
+        let parent_a = self.nodes.get(&id).and_then(|n| n.parent)?;
+        let parent_b = self.nodes.get(&target).and_then(|n| n.parent)?;
 
         if parent_a == parent_b {
             let is_first = self.nodes.get(&parent_a).unwrap().first == Some(id);
@@ -496,7 +480,7 @@ impl BspTree {
             if self
                 .nodes
                 .get(&first)
-                .map_or(false, |f| f.rect.contains_point(x, y))
+                .is_some_and(|f| f.rect.contains_point(x, y))
             {
                 current = first;
             } else {
@@ -506,7 +490,7 @@ impl BspTree {
     }
 
     pub fn is_leaf(&self, id: NodeId) -> bool {
-        self.nodes.get(&id).map_or(false, |n| n.first.is_none())
+        self.nodes.get(&id).is_some_and(|n| n.first.is_none())
     }
 
     pub fn root_id(&self) -> NodeId {
@@ -612,11 +596,7 @@ impl BspTree {
         let mut current = id;
         let mut fallback = None;
 
-        loop {
-            let parent_id = match self.nodes.get(&current).and_then(|n| n.parent) {
-                Some(p) => p,
-                None => break,
-            };
+        while let Some(parent_id) = self.nodes.get(&current).and_then(|n| n.parent) {
             let parent = self.nodes.get(&parent_id)?;
             let is_first = parent.first == Some(current);
 

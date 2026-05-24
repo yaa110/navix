@@ -1,3 +1,4 @@
+use crate::gui::Screen;
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
@@ -16,5 +17,10 @@ impl ScreenUniform {
             scale_factor,
             _padding: 0.0,
         }
+    }
+
+    pub fn update(&mut self, screen: &Screen) {
+        self.resolution = [screen.width as f32, screen.height as f32];
+        self.scale_factor = screen.scale_factor;
     }
 }

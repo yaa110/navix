@@ -25,8 +25,37 @@ pub mod gui {
     mod app;
     mod context;
     mod engine;
+    mod fonts;
 
     pub mod floating_pane {
+        mod bindings;
+        mod drawer;
+        mod pipeline;
+        mod renderer;
+
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::pipeline::*;
+        pub use self::renderer::*;
+    }
+
+    pub mod pane {
+        mod bindings;
+        mod drawer;
+        mod pipeline;
+        mod renderer;
+        mod text;
+        mod vertex;
+
+        pub use self::bindings::*;
+        pub use self::drawer::*;
+        pub use self::pipeline::*;
+        pub use self::renderer::*;
+        pub use self::text::*;
+        pub use self::vertex::*;
+    }
+
+    pub mod menu {
         mod bindings;
         mod drawer;
         mod pipeline;
@@ -38,32 +67,6 @@ pub mod gui {
         pub use self::pipeline::*;
         pub use self::renderer::*;
         pub use self::text::*;
-    }
-
-    pub mod pane {
-        mod bindings;
-        mod drawer;
-        mod pipeline;
-        mod renderer;
-        mod vertex;
-
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
-        pub use self::vertex::*;
-    }
-
-    pub mod menu {
-        mod bindings;
-        mod drawer;
-        mod pipeline;
-        mod renderer;
-
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
     }
 
     pub mod widgets {
@@ -110,21 +113,15 @@ pub mod gui {
         mod atlas;
         mod bindings;
         mod drawer;
-        mod menu;
-        mod pane;
         mod pipeline;
         mod renderer;
-        mod tab;
         mod vertex;
 
         pub use self::atlas::*;
         pub use self::bindings::*;
         pub use self::drawer::*;
-        pub use self::menu::*;
-        pub use self::pane::*;
         pub use self::pipeline::*;
         pub use self::renderer::*;
-        pub use self::tab::*;
         pub use self::vertex::*;
     }
 
@@ -145,12 +142,14 @@ pub mod gui {
         mod drawer;
         mod pipeline;
         mod renderer;
+        mod text;
         mod vertex;
 
         pub use self::bindings::*;
         pub use self::drawer::*;
         pub use self::pipeline::*;
         pub use self::renderer::*;
+        pub use self::text::*;
         pub use self::vertex::*;
     }
 
@@ -183,6 +182,7 @@ pub mod gui {
     pub use self::app::*;
     pub use self::context::*;
     pub use self::engine::*;
+    pub use self::fonts::*;
 }
 
 mod utils {

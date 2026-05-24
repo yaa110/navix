@@ -2,8 +2,9 @@ use crate::gui::{Context, menu::MenuBindings};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
-    ColorTargetState, ColorWrites, Device, FragmentState, PipelineLayoutDescriptor, PrimitiveState,
-    RenderPipeline, RenderPipelineDescriptor, ShaderStages, TextureFormat, VertexState,
+    ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
+    PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
+    ShaderStages, TextureFormat, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -91,7 +92,7 @@ impl MenuPipeline {
             }),
             primitive: PrimitiveState::default(),
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: MultisampleState::default(),
             multiview_mask: None,
             cache: None,
         });

@@ -37,10 +37,10 @@ pub struct FloatingPaneUniform {
 }
 
 impl FloatingPaneUniform {
-    pub fn new(is_dark: bool) -> Self {
+    pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            background_rgba: [0.0; 4],
-            border_rgba: [0.0; 4],
+            background_rgba: Self::background_color(theme),
+            border_rgba: Self::border_color(is_dark),
             shadow_rgba: Self::shadow_color(is_dark),
             top_bar_rgba: ToolbarUniform::color(is_dark),
             top_bar_border_rgba: ToolbarUniform::border_color(is_dark),
@@ -62,13 +62,17 @@ impl FloatingPaneUniform {
     }
 
     pub fn set_colors(&mut self, is_dark: bool, theme: &Theme) {
-        self.background_rgba = (&theme.surface.primary.background).into();
+        self.background_rgba = Self::background_color(theme);
         self.border_rgba = Self::border_color(is_dark);
         self.shadow_rgba = Self::shadow_color(is_dark);
         self.top_bar_rgba = ToolbarUniform::color(is_dark);
         self.top_bar_border_rgba = ToolbarUniform::border_color(is_dark);
         self.close_rgba = ButtonUniform::color(is_dark);
         self.resize_icon_rgba = Self::resize_icon_color(is_dark, theme);
+    }
+
+    fn background_color(theme: &Theme) -> [f32; 4] {
+        (&theme.surface.primary.background).into()
     }
 
     fn border_color(is_dark: bool) -> [f32; 4] {

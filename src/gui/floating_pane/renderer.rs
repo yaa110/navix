@@ -1,18 +1,16 @@
-use crate::gui::floating_pane::{FloatingPanePipeline, FloatingPaneText};
+use crate::gui::floating_pane::FloatingPanePipeline;
 use crate::gui::{Context, Screen};
 use crate::manifest::Theme;
 use wgpu::{Device, Queue, TextureFormat};
 
 pub struct FloatingPaneRenderer {
     pub pipeline: FloatingPanePipeline,
-    pub text: FloatingPaneText,
 }
 
 impl FloatingPaneRenderer {
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         Self {
             pipeline: FloatingPanePipeline::new(ctx, device, format),
-            text: FloatingPaneText::new(device),
         }
     }
 

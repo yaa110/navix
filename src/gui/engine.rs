@@ -616,6 +616,7 @@ impl Engine {
         self.renderer
             .floating_pane
             .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
     }
 
     pub fn floating_pane_resize(&mut self, dw: f32, dh: f32) {
@@ -632,6 +633,7 @@ impl Engine {
         self.renderer
             .floating_pane
             .update_floating_pane(&self.queue);
+        self.render_floating_pane_text();
     }
 
     pub fn floating_pane_update_hover(&mut self, logical_x: f32, logical_y: f32) -> bool {
@@ -1349,7 +1351,6 @@ impl Engine {
             &self.device,
             &self.queue,
             pane_state,
-            scale_factor,
             &screen,
             show_toolbar,
             custom_buttons,
@@ -1359,26 +1360,20 @@ impl Engine {
             &self.queue,
             pane_state,
             &self.renderer.pane.pipeline.bindings.pane,
-            scale_factor,
+            &screen,
             show_toolbar,
-            custom_buttons || state.native_decorations > 0.5,
-            screen.logical_height(),
+            custom_buttons,
         );
         self.render_floating_pane_text();
     }
 
     fn render_floating_pane_text(&mut self) {
-        if let Some(ref theme) = self.renderer.floating_pane.pipeline.bindings.theme {
-            let scale = self.scale_factor();
-            self.renderer.text.render_floating_pane(
-                &self.queue,
-                &self.renderer.floating_pane.pipeline.bindings.floating_pane,
-                theme,
-                scale,
-                &mut self.renderer.floating_pane.text,
-                self.is_dark,
-            );
-        }
+        let scale_factor = self.scale_factor();
+        self.renderer.text.render_floating_pane(
+            &self.queue,
+            &mut self.renderer.floating_pane,
+            scale_factor,
+        );
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::gui::floating_pane::FloatingPaneBindings;
 use crate::gui::{Context, Screen};
+use wgpu::MultisampleState;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
@@ -93,7 +94,7 @@ impl FloatingPanePipeline {
             }),
             primitive: PrimitiveState::default(),
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: MultisampleState::default(),
             multiview_mask: None,
             cache: None,
         });

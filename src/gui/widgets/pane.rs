@@ -86,10 +86,7 @@ impl PaneState {
         let mut best_v: Option<(NodeId, f32)> = None;
         let mut best_h: Option<(NodeId, f32)> = None;
         let mut current = leaf;
-        loop {
-            let Some(parent) = self.bsp.parent(current) else {
-                break;
-            };
+        while let Some(parent) = self.bsp.parent(current) {
             let Some((split, ratio)) = self.bsp.split_info(parent) else {
                 current = parent;
                 continue;

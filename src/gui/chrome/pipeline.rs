@@ -2,8 +2,9 @@ use crate::gui::{Context, chrome::ChromeBindings};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
-    ColorTargetState, ColorWrites, Device, FragmentState, PipelineLayoutDescriptor, RenderPipeline,
-    RenderPipelineDescriptor, ShaderStages, TextureFormat, VertexState,
+    ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
+    PipelineLayoutDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderStages,
+    TextureFormat, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
     wgt::SurfaceConfiguration,
 };
@@ -157,7 +158,7 @@ impl ChromePipeline {
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: MultisampleState::default(),
             multiview_mask: None,
             cache: None,
         });
