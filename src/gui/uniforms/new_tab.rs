@@ -1,0 +1,73 @@
+use crate::gui::{
+    uniforms::{OverflowUniform, TOOLBAR_HEIGHT},
+    widgets::{TAB_MAX_WIDTH, TabBar},
+};
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
+pub const NEW_TAB_SIZE_FOLLOW: f32 = 10.0;
+pub const NEW_TAB_SIZE_FIXED: f32 = 14.0;
+pub const NEW_TAB_GAP: f32 = 8.0;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
+pub struct NewTabUniform {
+    pub icon_rgba: [f32; 4],
+    pub hover_rgba: [f32; 4],
+    pub size: f32,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub line_thickness: f32,
+    pub line_width: f32,
+    pub line_gap: f32,
+    pub hover_radius: f32,
+    _padding: f32,
+}
+
+impl NewTabUniform {
+    pub fn new(is_dark: bool) -> Self {
+        Self {
+            icon_rgba: OverflowUniform::icon_color(is_dark),
+            hover_rgba: OverflowUniform::hover_color(is_dark),
+            size: NEW_TAB_SIZE_FIXED,
+            center_x: 0.0,
+            center_y: 0.0,
+            line_thickness: 1.0,
+            line_width: 3.5,
+            line_gap: NEW_TAB_SIZE_FIXED,
+            hover_radius: 4.0,
+            _padding: 0.0,
+        }
+    }
+
+    pub fn set_color(&mut self, is_dark: bool) {
+        self.icon_rgba = OverflowUniform::icon_color(is_dark);
+        self.hover_rgba = OverflowUniform::hover_color(is_dark);
+    }
+
+    pub fn update_position(&mut self, tab_bar: &TabBar) {
+        let content_right = tab_bar.bounds.x + tab_bar.content_width();
+        let at_right = tab_bar.has_overflow()
+            || (tab_bar.unpinned_count() > 0 && tab_bar.tab_width < TAB_MAX_WIDTH);
+        if at_right {
+            self.size = NEW_TAB_SIZE_FIXED;
+            self.center_y = TOOLBAR_HEIGHT * 0.5;
+            self.center_x = tab_bar.bounds.x + tab_bar.bounds.width + self.size + NEW_TAB_GAP;
+        } else {
+            self.size = NEW_TAB_SIZE_FOLLOW;
+            self.center_y = tab_bar.bounds.y + tab_bar.bounds.height * 0.5;
+            self.center_x = content_right + self.size + NEW_TAB_GAP;
+        }
+    }
+
+    pub fn hit_test(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> bool {
+        let center_x = self.center_x * scale_factor;
+        let center_y = self.center_y * scale_factor;
+        let half_size = self.size * scale_factor;
+
+        mouse_x >= center_x - half_size
+            && mouse_x <= center_x + half_size
+            && mouse_y >= center_y - half_size
+            && mouse_y <= center_y + half_size
+    }
+}

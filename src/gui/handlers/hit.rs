@@ -15,6 +15,7 @@ pub enum HitObject {
     Pane(NodeId),
     Tab(TabId, bool),
     TabCloseButton(TabId),
+    TabNewButton,
     TabsScrollbarThumb,
     TabsScrollbarTrack,
     Toolbar,

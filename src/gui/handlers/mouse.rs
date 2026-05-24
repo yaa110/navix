@@ -363,6 +363,10 @@ impl PointerButtonHandler {
                 }
                 true
             }
+            HitObject::TabNewButton => {
+                engine.tab_create_new_button();
+                true
+            }
             HitObject::Toolbar => {
                 if bindings
                     .toolbar_double_click

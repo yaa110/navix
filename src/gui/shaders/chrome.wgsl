@@ -39,6 +39,19 @@ struct OverflowUniform {
     _padding: vec2<f32>,
 };
 
+struct NewTabUniform {
+    icon_rgba: vec4<f32>,
+    hover_rgba: vec4<f32>,
+    size: f32,
+    center_x: f32,
+    center_y: f32,
+    line_thickness: f32,
+    line_width: f32,
+    line_gap: f32,
+    hover_radius: f32,
+    _padding: f32,
+};
+
 struct ScrollbarUniform {
     rgba: vec4<f32>,
     thumb_rgba: vec4<f32>,
@@ -61,6 +74,7 @@ struct VertexOutput {
 @group(0) @binding(2) var<uniform> toolbar: ToolbarUniform;
 @group(0) @binding(3) var<uniform> overflow: OverflowUniform;
 @group(0) @binding(4) var<uniform> tabs_scrollbar: ScrollbarUniform;
+@group(0) @binding(5) var<uniform> new_tab: NewTabUniform;
 
 // Anti-alias half-width in logical pixels.
 const AA: f32 = 0.5;
@@ -140,6 +154,32 @@ fn apply_overflow(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) 
     return composite(result, overflow.icon_rgba.rgb, icon_a);
 }
 
+fn apply_new_tab(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
+    let center = vec2<f32>(new_tab.center_x * scale, new_tab.center_y * scale);
+    let local_pos = pos - center;
+    let mouse_local = state.mouse_position - center;
+    let half_ext = vec2<f32>(new_tab.size * scale);
+    let radius = new_tab.hover_radius * scale;
+    let aa = AA * scale;
+    let visibility = state.show_toolbar;
+
+    let hover_dist = sd_rounded_box(local_pos, half_ext, radius);
+    let mouse_dist = sd_rounded_box(mouse_local, half_ext, radius);
+    let is_hovered = 1.0 - step(0.0, mouse_dist);
+    let hover_mask = coverage(hover_dist, aa) * is_hovered * visibility;
+    let hover_a = hover_mask * new_tab.hover_rgba.a;
+    var result = composite(color, new_tab.hover_rgba.rgb, hover_a);
+
+    let th = new_tab.line_thickness * scale;
+    let hw = new_tab.line_width * scale;
+    let horizontal = sd_segment(local_pos, vec2<f32>(-hw, 0.0), vec2<f32>(hw, 0.0));
+    let vertical = sd_segment(local_pos, vec2<f32>(0.0, -hw), vec2<f32>(0.0, hw));
+    let icon_dist = min(horizontal, vertical) - th;
+    let icon_mask = coverage(icon_dist, aa) * visibility;
+    let icon_a = icon_mask * new_tab.icon_rgba.a;
+    return composite(result, new_tab.icon_rgba.rgb, icon_a);
+}
+
 fn apply_button(color: vec4<f32>, pos: vec2<f32>, scale: f32, index: f32, icon_dist: f32, buttons_hover: f32) -> vec4<f32> {
     let margin = button.margin * scale;
     let radius = button.radius * scale;
@@ -209,6 +249,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     color = apply_toolbar(color, local_pos, scale);
     color = apply_scrollbar(color, local_pos, scale);
+    color = apply_new_tab(color, local_pos, res, scale);
     color = apply_overflow(color, local_pos, res, scale);
 
     let margin = button.margin * scale;

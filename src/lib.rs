@@ -158,6 +158,7 @@ pub mod gui {
         mod button;
         mod floating_pane;
         mod menu;
+        mod new_tab;
         mod overflow;
         mod pane;
         mod screen;
@@ -169,6 +170,7 @@ pub mod gui {
         pub use self::button::*;
         pub use self::floating_pane::*;
         pub use self::menu::*;
+        pub use self::new_tab::*;
         pub use self::overflow::*;
         pub use self::pane::*;
         pub use self::screen::*;

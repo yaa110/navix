@@ -2,7 +2,10 @@ use crate::{
     gui::{
         Context, Screen,
         handlers::HitObject,
-        uniforms::{ButtonUniform, OverflowUniform, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform},
+        uniforms::{
+            ButtonUniform, NEW_TAB_GAP, NEW_TAB_SIZE_FIXED, NewTabUniform, OverflowUniform,
+            StateUniform, TOOLBAR_HEIGHT, ToolbarUniform,
+        },
         widgets::{
             Scrollbar, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS,
             TabBar, TabBarBounds,
@@ -17,6 +20,7 @@ pub struct ChromeBindings {
     pub button: ButtonUniform,
     pub toolbar: ToolbarUniform,
     pub overflow: OverflowUniform,
+    pub new_tab: NewTabUniform,
     pub tab_bar: TabBar,
     pub tabs_scrollbar: Scrollbar,
     pub toolbar_double_click: DoubleClick,
@@ -37,6 +41,7 @@ impl ChromeBindings {
             button: ButtonUniform::new(ctx.is_dark),
             toolbar: ToolbarUniform::new(ctx.is_dark),
             overflow: OverflowUniform::new(ctx.is_dark),
+            new_tab: NewTabUniform::new(ctx.is_dark),
             tab_bar: TabBar::new(),
             tabs_scrollbar: Scrollbar::new(ctx.is_dark),
             prev_hover_class: 0,
@@ -74,14 +79,19 @@ impl ChromeBindings {
             TABS_LEFT_INSET_HIDE_BUTTONS
         };
 
-        let right = (logical_w - self.overflow.margin_right * 2.0 - self.overflow.size)
-            .max(x + self.overflow.margin_right);
+        let buttons_space = self.overflow.margin_right
+            + self.overflow.size
+            + NEW_TAB_GAP
+            + NEW_TAB_SIZE_FIXED * 2.0
+            + NEW_TAB_GAP;
+        let right = (logical_w - buttons_space).max(x + self.overflow.margin_right);
         self.tab_bar.relayout(TabBarBounds {
             x,
             y: TOOLBAR_HEIGHT - TAB_HEIGHT,
             width: right - x,
             height: TAB_HEIGHT,
         });
+        self.new_tab.update_position(&self.tab_bar);
         self.update_tabs_scrollbar();
     }
 
@@ -107,6 +117,7 @@ impl ChromeBindings {
         self.button.set_color(is_dark);
         self.toolbar.set_color(is_dark);
         self.overflow.set_color(is_dark);
+        self.new_tab.set_color(is_dark);
         self.tabs_scrollbar.uniform.set_color(is_dark);
     }
 
@@ -165,6 +176,14 @@ impl ChromeBindings {
             ) {
                 return HitObject::Overflow;
             }
+
+            if self.new_tab.hit_test(
+                self.state.scale_factor,
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            ) {
+                return HitObject::TabNewButton;
+            }
         }
 
         match self.tab_bar.hit_test(
@@ -217,6 +236,16 @@ impl ChromeBindings {
             )
         {
             return 2;
+        }
+
+        if self.show_toolbar()
+            && self.new_tab.hit_test(
+                self.state.scale_factor,
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            )
+        {
+            return 3;
         }
 
         0

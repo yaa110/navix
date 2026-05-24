@@ -199,6 +199,8 @@ impl Engine {
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.render_tabs();
         self.render_panes();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
     }
 
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme, focused_color: &Tint) {
@@ -247,6 +249,7 @@ impl Engine {
         self.render_tabs();
         self.render_panes();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
     }
 
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
@@ -327,6 +330,7 @@ impl Engine {
         self.render_tabs();
         self.render_panes();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
     }
 
     pub fn escape(&mut self) -> bool {
@@ -396,6 +400,7 @@ impl Engine {
             .bindings
             .update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
         self.refresh_tab_hover();
         self.render_tabs();
         true
@@ -415,6 +420,7 @@ impl Engine {
             .bindings
             .update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
     }
 
     pub fn tab_create(&mut self, source_id: Option<TabId>, title: &str, position: TabPosition) {
@@ -453,9 +459,14 @@ impl Engine {
         }
         bindings.update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
         self.refresh_tab_hover();
         self.render_tabs();
         self.render_panes();
+    }
+
+    pub fn tab_create_new_button(&mut self) {
+        self.tab_create(None, env!("CARGO_PKG_NAME"), TabPosition::Last);
     }
 
     pub fn pane_broadcast(&mut self) {
@@ -956,6 +967,7 @@ impl Engine {
             .bindings
             .update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
     }
 
     pub fn tab_close_others(&mut self, id: Option<TabId>) -> bool {
@@ -982,6 +994,7 @@ impl Engine {
                 .bindings
                 .update_tabs_scrollbar();
             self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+            self.renderer.chrome.update_new_tab(&self.queue);
         }
 
         menu_dirty || dirty

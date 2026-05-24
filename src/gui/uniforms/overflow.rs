@@ -5,14 +5,14 @@ use navix_macros::Std140;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct OverflowUniform {
-    icon_rgba: [f32; 4],
-    hover_rgba: [f32; 4],
+    pub icon_rgba: [f32; 4],
+    pub hover_rgba: [f32; 4],
     pub size: f32,
     pub margin_right: f32,
-    line_thickness: f32,
-    line_width: f32,
+    pub line_thickness: f32,
+    pub line_width: f32,
     pub line_gap: f32,
-    hover_radius: f32,
+    pub hover_radius: f32,
     _padding: [f32; 2],
 }
 
@@ -31,7 +31,7 @@ impl OverflowUniform {
         }
     }
 
-    fn icon_color(is_dark: bool) -> [f32; 4] {
+    pub fn icon_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(227, 227, 227, 1.0)
         } else {
@@ -40,7 +40,7 @@ impl OverflowUniform {
         .into()
     }
 
-    fn hover_color(is_dark: bool) -> [f32; 4] {
+    pub fn hover_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(60, 60, 60, 1.0)
         } else {

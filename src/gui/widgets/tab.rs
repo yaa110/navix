@@ -17,7 +17,7 @@ pub const TAB_DRAG_AUTOSCROLL_MAX: f32 = 18.0;
 pub const TAB_DRAG_EDGE_AUTOSCROLL: f32 = 24.0;
 pub const TAB_FADE_WIDTH: f32 = 30.0;
 pub const TAB_FONT_SIZE: f32 = 12.0;
-pub const TAB_HEIGHT_INSET: f32 = 8.0;
+pub const TAB_HEIGHT_INSET: f32 = 6.0;
 pub const TAB_HEIGHT: f32 = TOOLBAR_HEIGHT - TAB_HEIGHT_INSET;
 pub const TAB_MAX_WIDTH: f32 = 200.0 + TAB_PADDING_LEFT + TAB_PADDING_RIGHT;
 pub const TAB_MIN_WIDTH: f32 = 100.0 + TAB_PADDING_LEFT + TAB_PADDING_RIGHT;
@@ -716,10 +716,13 @@ impl TabBar {
     }
 
     pub fn is_right_splitter_visible(&self, idx: usize) -> bool {
-        if idx + 1 >= self.tabs.len() {
+        if idx >= self.tabs.len() {
             return false;
         }
         let this_id = self.tabs[idx].id;
+        if idx + 1 >= self.tabs.len() {
+            return !self.is_selected(this_id) && !self.is_hovered(this_id);
+        }
         let next_id = self.tabs[idx + 1].id;
         !self.is_selected(this_id)
             && !self.is_selected(next_id)

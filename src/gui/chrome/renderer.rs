@@ -51,6 +51,7 @@ impl ChromeRenderer {
         self.update_buttons(queue);
         self.update_toolbar(queue);
         self.update_overflow(queue);
+        self.update_new_tab(queue);
         self.update_state(queue);
         self.update_tabs_scrollbar(queue);
     }
@@ -104,6 +105,14 @@ impl ChromeRenderer {
             &self.pipeline.buffers.overflow,
             0,
             bytemuck::cast_slice(&[self.pipeline.bindings.overflow]),
+        );
+    }
+
+    pub fn update_new_tab(&mut self, queue: &Queue) {
+        queue.write_buffer(
+            &self.pipeline.buffers.new_tab,
+            0,
+            bytemuck::cast_slice(&[self.pipeline.bindings.new_tab]),
         );
     }
 
