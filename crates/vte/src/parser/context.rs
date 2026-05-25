@@ -1,0 +1,268 @@
+use crate::handler::Handler;
+use crate::parser::state::ParserState;
+use crate::state::State;
+use crate::utils::{find_non_printable, find_non_utf8};
+use core::str;
+
+const MAX_PARAMS: usize = 16;
+const MAX_INTERMEDIATES: usize = 2;
+
+pub struct ParserContext {
+    state: State,
+    params: [u16; MAX_PARAMS],
+    params_len: usize,
+    intermediates: [u8; MAX_INTERMEDIATES],
+    intermediates_len: usize,
+    utf8_buffer: [u8; 4],
+    utf8_len: usize,
+    utf8_needed: usize,
+}
+
+impl ParserContext {
+    pub fn from_state(state: &ParserState) -> Self {
+        ParserContext {
+            state: state.state,
+            params: state.params,
+            params_len: state.params_len,
+            intermediates: state.intermediates,
+            intermediates_len: state.intermediates_len,
+            utf8_buffer: state.utf8_buffer,
+            utf8_len: state.utf8_len,
+            utf8_needed: state.utf8_needed,
+        }
+    }
+
+    pub fn into_state(self) -> ParserState {
+        ParserState {
+            state: self.state,
+            params: self.params,
+            params_len: self.params_len,
+            intermediates: self.intermediates,
+            intermediates_len: self.intermediates_len,
+            utf8_buffer: self.utf8_buffer,
+            utf8_len: self.utf8_len,
+            utf8_needed: self.utf8_needed,
+        }
+    }
+
+    fn clear(&mut self) {
+        let pl = self.params_len;
+        if pl > 0 {
+            self.params[..pl].fill(0);
+            self.intermediates[..self.intermediates_len].fill(0);
+        }
+        self.params_len = 0;
+        self.intermediates_len = 0;
+    }
+
+    #[allow(clippy::manual_range_contains)]
+    pub fn process<H: Handler>(&mut self, data: &[u8], handler: &mut H) {
+        let mut i = 0;
+
+        while i < data.len() {
+            let byte = data[i];
+
+            if self.state == State::Ground {
+                if self.utf8_len > 0 {
+                    if (byte & 0xC0) == 0x80 {
+                        self.utf8_buffer[self.utf8_len] = byte;
+                        self.utf8_len += 1;
+                        if self.utf8_len == self.utf8_needed {
+                            if let Ok(s) = str::from_utf8(&self.utf8_buffer[..self.utf8_len])
+                                && let Some(c) = s.chars().next()
+                            {
+                                handler.print(c);
+                            }
+                            self.utf8_len = 0;
+                        }
+                        i += 1;
+                        continue;
+                    } else {
+                        self.utf8_len = 0;
+                    }
+                }
+
+                if byte >= 0x20 && byte <= 0x7E {
+                    let end = find_non_printable(data, i);
+                    let text = unsafe { str::from_utf8_unchecked(&data[i..end]) };
+                    handler.print_bulk(text);
+                    i = end;
+                    continue;
+                }
+
+                if byte >= 0xC2 && byte < 0xF5 {
+                    let end = find_non_utf8(data, i);
+                    if end > i {
+                        match str::from_utf8(&data[i..end]) {
+                            Ok(s) => {
+                                handler.print_bulk(s);
+                                i = end;
+                                continue;
+                            }
+                            Err(e) => {
+                                let valid = e.valid_up_to();
+                                if valid > 0 {
+                                    let s =
+                                        unsafe { str::from_utf8_unchecked(&data[i..i + valid]) };
+                                    handler.print_bulk(s);
+                                    i += valid;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    let seq_len = if byte < 0xE0 {
+                        2
+                    } else if byte < 0xF0 {
+                        3
+                    } else {
+                        4
+                    };
+
+                    if i + seq_len <= data.len() {
+                        let all_cont = data[i + 1..i + seq_len].iter().all(|&b| b & 0xC0 == 0x80);
+                        if all_cont
+                            && let Ok(s) = str::from_utf8(&data[i..i + seq_len])
+                            && let Some(c) = s.chars().next()
+                        {
+                            handler.print(c);
+                            i += seq_len;
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            self.advance(byte, handler);
+            i += 1;
+        }
+    }
+
+    fn advance<H: Handler>(&mut self, byte: u8, handler: &mut H) {
+        if byte == 0x1b {
+            match self.state {
+                State::OscString => handler.osc_end(),
+                State::DcsPassthrough => handler.dcs_unhook(),
+                State::SosPmApcString => handler.apc_end(),
+                _ => {}
+            }
+            self.clear();
+            self.utf8_len = 0;
+            self.state = State::Escape;
+            return;
+        }
+        if byte == 0x18 || byte == 0x1a {
+            match self.state {
+                State::OscString => handler.osc_end(),
+                State::DcsPassthrough => handler.dcs_unhook(),
+                State::SosPmApcString => handler.apc_end(),
+                _ => {}
+            }
+            self.clear();
+            self.utf8_len = 0;
+            handler.execute(byte);
+            self.state = State::Ground;
+            return;
+        }
+
+        let packed = unsafe {
+            crate::transitions::TRANSITIONS
+                .get_unchecked(self.state as usize)
+                .get_unchecked(byte as usize)
+        };
+        let action = (packed >> 8) as u8;
+        let next_state = (packed & 0xFF) as u8;
+        self.perform_action(action, byte, handler);
+        self.state = crate::transitions::u8_to_state(next_state);
+    }
+
+    fn perform_action<H: Handler>(&mut self, action: u8, byte: u8, handler: &mut H) {
+        match action {
+            1 => self.handle_print(byte, handler),
+            2 => {
+                self.utf8_len = 0;
+                handler.execute(byte);
+            }
+            3 => self.clear(),
+            4 => {
+                if self.intermediates_len < MAX_INTERMEDIATES {
+                    self.intermediates[self.intermediates_len] = byte;
+                    self.intermediates_len += 1;
+                }
+            }
+            5 => {
+                if self.params_len == 0 {
+                    self.params_len = 1;
+                }
+                if byte == b';' {
+                    if self.params_len < MAX_PARAMS {
+                        self.params_len += 1;
+                    }
+                } else {
+                    let idx = self.params_len - 1;
+                    let val = &mut self.params[idx];
+                    *val = val.wrapping_mul(10).wrapping_add((byte - b'0') as u16);
+                }
+            }
+            6 => {
+                handler.esc_dispatch(&self.intermediates[..self.intermediates_len], byte as char);
+            }
+            7 => {
+                handler.csi_dispatch(
+                    &self.params[..self.params_len],
+                    &self.intermediates[..self.intermediates_len],
+                    byte as char,
+                );
+            }
+            8 => {
+                handler.dcs_hook(
+                    &self.params[..self.params_len],
+                    &self.intermediates[..self.intermediates_len],
+                    byte as char,
+                );
+            }
+            9 => handler.dcs_put(byte),
+            10 => handler.osc_start(),
+            11 => handler.osc_put(byte),
+            12 => handler.osc_end(),
+            13 => handler.apc_start(),
+            14 => handler.apc_put(byte),
+            _ => {
+                self.utf8_len = 0;
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn handle_print<H: Handler>(&mut self, byte: u8, handler: &mut H) {
+        if self.utf8_len == 0 {
+            if byte <= 0x7F {
+                handler.print(byte as char);
+            } else if (0xC2..=0xDF).contains(&byte) {
+                self.utf8_needed = 2;
+                self.utf8_buffer[0] = byte;
+                self.utf8_len = 1;
+            } else if (0xE0..=0xEF).contains(&byte) {
+                self.utf8_needed = 3;
+                self.utf8_buffer[0] = byte;
+                self.utf8_len = 1;
+            } else if (0xF0..=0xF4).contains(&byte) {
+                self.utf8_needed = 4;
+                self.utf8_buffer[0] = byte;
+                self.utf8_len = 1;
+            }
+        } else {
+            self.utf8_buffer[self.utf8_len] = byte;
+            self.utf8_len += 1;
+            if self.utf8_len == self.utf8_needed {
+                if let Ok(s) = str::from_utf8(&self.utf8_buffer[..self.utf8_len])
+                    && let Some(c) = s.chars().next()
+                {
+                    handler.print(c);
+                }
+
+                self.utf8_len = 0;
+            }
+        }
+    }
+}

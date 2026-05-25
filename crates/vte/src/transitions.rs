@@ -1,0 +1,286 @@
+use crate::state::{Action, State};
+
+const fn pack(action: Action, state: State) -> u16 {
+    (action as u16) << 8 | (state as u16)
+}
+
+const STATE_COUNT: usize = 14;
+
+const IGNORE: u16 = pack(Action::Ignore, State::Ground);
+const PRINT: u16 = pack(Action::Print, State::Ground);
+const EXECUTE: u16 = pack(Action::Execute, State::Ground);
+
+pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
+    let mut table = [[IGNORE; 256]; STATE_COUNT];
+
+    let mut ground = [PRINT; 256];
+    let mut i = 0x00usize;
+    while i <= 0x17 {
+        ground[i] = EXECUTE;
+        i += 1;
+    }
+    ground[0x18] = EXECUTE;
+    ground[0x1a] = EXECUTE;
+    let mut i = 0x1cusize;
+    while i <= 0x1f {
+        ground[i] = EXECUTE;
+        i += 1;
+    }
+    ground[0x19] = EXECUTE;
+    ground[0x1b] = pack(Action::Ignore, State::Escape);
+    ground[0x7f] = IGNORE;
+    table[State::Ground as usize] = ground;
+
+    let mut escape = [EXECUTE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        escape[i] = pack(Action::Collect, State::EscapeIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x4f {
+        escape[i] = pack(Action::EscDispatch, State::Ground);
+        i += 1;
+    }
+    escape[0x50] = pack(Action::Clear, State::DcsEntry);
+    let mut i = 0x51usize;
+    while i <= 0x57 {
+        escape[i] = pack(Action::EscDispatch, State::Ground);
+        i += 1;
+    }
+    escape[0x58] = pack(Action::ApcStart, State::SosPmApcString);
+    escape[0x59] = pack(Action::EscDispatch, State::Ground);
+    escape[0x5a] = pack(Action::EscDispatch, State::Ground);
+    escape[0x5b] = pack(Action::Clear, State::CsiEntry);
+    escape[0x5c] = pack(Action::EscDispatch, State::Ground);
+    escape[0x5d] = pack(Action::OscStart, State::OscString);
+    escape[0x5e] = pack(Action::ApcStart, State::SosPmApcString);
+    escape[0x5f] = pack(Action::ApcStart, State::SosPmApcString);
+    let mut i = 0x60usize;
+    while i <= 0x7e {
+        escape[i] = pack(Action::EscDispatch, State::Ground);
+        i += 1;
+    }
+    escape[0x7f] = IGNORE;
+    table[State::Escape as usize] = escape;
+
+    let mut escape_interm = [EXECUTE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        escape_interm[i] = pack(Action::Collect, State::EscapeIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x7e {
+        escape_interm[i] = pack(Action::EscDispatch, State::Ground);
+        i += 1;
+    }
+    escape_interm[0x7f] = IGNORE;
+    table[State::EscapeIntermediate as usize] = escape_interm;
+
+    let mut csi_entry = [EXECUTE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        csi_entry[i] = pack(Action::Collect, State::CsiIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x39 {
+        csi_entry[i] = pack(Action::Param, State::CsiParam);
+        i += 1;
+    }
+    csi_entry[0x3b] = pack(Action::Param, State::CsiParam);
+    let mut i = 0x3cusize;
+    while i <= 0x3f {
+        csi_entry[i] = pack(Action::Collect, State::CsiParam);
+        i += 1;
+    }
+    let mut i = 0x40usize;
+    while i <= 0x7e {
+        csi_entry[i] = pack(Action::CsiDispatch, State::Ground);
+        i += 1;
+    }
+    csi_entry[0x7f] = IGNORE;
+    table[State::CsiEntry as usize] = csi_entry;
+
+    let mut csi_param = [EXECUTE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        csi_param[i] = pack(Action::Collect, State::CsiIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x39 {
+        csi_param[i] = pack(Action::Param, State::CsiParam);
+        i += 1;
+    }
+    csi_param[0x3b] = pack(Action::Param, State::CsiParam);
+    let mut i = 0x40usize;
+    while i <= 0x7e {
+        csi_param[i] = pack(Action::CsiDispatch, State::Ground);
+        i += 1;
+    }
+    csi_param[0x3a] = pack(Action::Ignore, State::CsiIgnore);
+    let mut i = 0x3cusize;
+    while i <= 0x3f {
+        csi_param[i] = pack(Action::Ignore, State::CsiIgnore);
+        i += 1;
+    }
+    csi_param[0x7f] = IGNORE;
+    table[State::CsiParam as usize] = csi_param;
+
+    let mut csi_interm = [EXECUTE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        csi_interm[i] = pack(Action::Collect, State::CsiIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x3f {
+        csi_interm[i] = pack(Action::Ignore, State::CsiIgnore);
+        i += 1;
+    }
+    let mut i = 0x40usize;
+    while i <= 0x7e {
+        csi_interm[i] = pack(Action::CsiDispatch, State::Ground);
+        i += 1;
+    }
+    csi_interm[0x7f] = IGNORE;
+    table[State::CsiIntermediate as usize] = csi_interm;
+
+    let mut csi_ignore = [EXECUTE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x3f {
+        csi_ignore[i] = pack(Action::Ignore, State::CsiIgnore);
+        i += 1;
+    }
+    let mut i = 0x40usize;
+    while i <= 0x7e {
+        csi_ignore[i] = pack(Action::Ignore, State::Ground);
+        i += 1;
+    }
+    csi_ignore[0x7f] = IGNORE;
+    table[State::CsiIgnore as usize] = csi_ignore;
+
+    let mut dcs_entry = [IGNORE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        dcs_entry[i] = pack(Action::Collect, State::DcsIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x39 {
+        dcs_entry[i] = pack(Action::Param, State::DcsParam);
+        i += 1;
+    }
+    dcs_entry[0x3b] = pack(Action::Param, State::DcsParam);
+    dcs_entry[0x3a] = pack(Action::Ignore, State::DcsIgnore);
+    let mut i = 0x3cusize;
+    while i <= 0x3f {
+        dcs_entry[i] = pack(Action::Collect, State::DcsParam);
+        i += 1;
+    }
+    let mut i = 0x40usize;
+    while i <= 0x7e {
+        dcs_entry[i] = pack(Action::Hook, State::DcsPassthrough);
+        i += 1;
+    }
+    table[State::DcsEntry as usize] = dcs_entry;
+
+    let mut dcs_param = [IGNORE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        dcs_param[i] = pack(Action::Collect, State::DcsIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x39 {
+        dcs_param[i] = pack(Action::Param, State::DcsParam);
+        i += 1;
+    }
+    dcs_param[0x3b] = pack(Action::Param, State::DcsParam);
+    dcs_param[0x3a] = pack(Action::Ignore, State::DcsIgnore);
+    let mut i = 0x3cusize;
+    while i <= 0x3f {
+        dcs_param[i] = pack(Action::Ignore, State::DcsIgnore);
+        i += 1;
+    }
+    let mut i = 0x40usize;
+    while i <= 0x7e {
+        dcs_param[i] = pack(Action::Hook, State::DcsPassthrough);
+        i += 1;
+    }
+    table[State::DcsParam as usize] = dcs_param;
+
+    let mut dcs_interm = [IGNORE; 256];
+    let mut i = 0x20usize;
+    while i <= 0x2f {
+        dcs_interm[i] = pack(Action::Collect, State::DcsIntermediate);
+        i += 1;
+    }
+    let mut i = 0x30usize;
+    while i <= 0x3f {
+        dcs_interm[i] = pack(Action::Ignore, State::DcsIgnore);
+        i += 1;
+    }
+    let mut i = 0x40usize;
+    while i <= 0x7e {
+        dcs_interm[i] = pack(Action::Hook, State::DcsPassthrough);
+        i += 1;
+    }
+    table[State::DcsIntermediate as usize] = dcs_interm;
+
+    let mut dcs_passthrough = [pack(Action::Put, State::DcsPassthrough); 256];
+    dcs_passthrough[0x7f] = IGNORE;
+    table[State::DcsPassthrough as usize] = dcs_passthrough;
+
+    let dcs_ignore = [IGNORE; 256];
+    table[State::DcsIgnore as usize] = dcs_ignore;
+
+    let mut osc_string = [pack(Action::OscPut, State::OscString); 256];
+    let mut i = 0x00usize;
+    while i <= 0x06 {
+        osc_string[i] = IGNORE;
+        i += 1;
+    }
+    osc_string[0x07] = pack(Action::OscEnd, State::Ground);
+    let mut i = 0x08usize;
+    while i <= 0x17 {
+        osc_string[i] = IGNORE;
+        i += 1;
+    }
+    osc_string[0x18] = IGNORE;
+    osc_string[0x1a] = IGNORE;
+    let mut i = 0x1cusize;
+    while i <= 0x1f {
+        osc_string[i] = IGNORE;
+        i += 1;
+    }
+    table[State::OscString as usize] = osc_string;
+
+    let mut sos_pm_apc = [pack(Action::ApcPut, State::SosPmApcString); 256];
+    sos_pm_apc[0x7f] = IGNORE;
+    table[State::SosPmApcString as usize] = sos_pm_apc;
+
+    table
+};
+
+pub const fn u8_to_state(n: u8) -> State {
+    match n {
+        0 => State::Ground,
+        1 => State::Escape,
+        2 => State::EscapeIntermediate,
+        3 => State::CsiEntry,
+        4 => State::CsiParam,
+        5 => State::CsiIntermediate,
+        6 => State::CsiIgnore,
+        7 => State::DcsEntry,
+        8 => State::DcsParam,
+        9 => State::DcsIntermediate,
+        10 => State::DcsPassthrough,
+        11 => State::DcsIgnore,
+        12 => State::OscString,
+        13 => State::SosPmApcString,
+        _ => State::Ground,
+    }
+}
