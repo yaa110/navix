@@ -1,6 +1,6 @@
 use crate::gui::{
     Context,
-    tab::{TabBindings, TabVertex},
+    render::components::tab::{TabBindings, TabVertex},
 };
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
@@ -28,7 +28,7 @@ pub struct Buffers {
 
 impl TabPipeline {
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/tab.wgsl"));
+        let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/tab.wgsl"));
         let bindings = TabBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 

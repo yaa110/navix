@@ -1,7 +1,11 @@
 use crate::{
     gui::{
-        Context, Engine,
+        Context,
         handlers::RedrawRequestedHandler,
+        render::{
+            Engine,
+            operators::{FloatingPaneOperator, PaneOperator, TabOperator},
+        },
         widgets::{PaneCloseResult, TabId},
     },
     manifest::TabPosition,
@@ -120,7 +124,7 @@ impl ActionHandler {
         match action {
             Action::About => false,             // TODO
             Action::KeyboardShortcuts => false, // TODO
-            Action::Escape => engine.escape(),
+            Action::Escape => engine.escape(ctx),
             Action::Clear => false, // TODO
             Action::ConfigReload => ctx
                 .reload_config(engine, conf_path)
@@ -137,20 +141,20 @@ impl ActionHandler {
             Action::FontSizeIncrease => false,  // TODO
             Action::FontSizeReset => false,     // TODO
             Action::PaneBroadcast => {
-                engine.pane_broadcast();
+                engine.pane_broadcast(ctx);
                 true
             }
             Action::PaneClose(mouse_pos) => {
-                if matches!(engine.pane_close(mouse_pos), PaneCloseResult::CloseTab) {
+                if matches!(engine.pane_close(ctx, mouse_pos), PaneCloseResult::CloseTab) {
                     Self::handle(ctx, engine, event_loop, conf_path, Action::TabClose(None))
                 } else {
                     true
                 }
             }
-            Action::PaneCloseOthers(mouse_pos) => engine.pane_close_others(mouse_pos),
+            Action::PaneCloseOthers(mouse_pos) => engine.pane_close_others(ctx, mouse_pos),
             Action::PaneCloseStack(mouse_pos) => {
                 if matches!(
-                    engine.pane_stack_close(mouse_pos),
+                    engine.pane_stack_close(ctx, mouse_pos),
                     PaneCloseResult::CloseTab
                 ) {
                     Self::handle(ctx, engine, event_loop, conf_path, Action::TabClose(None))
@@ -158,95 +162,97 @@ impl ActionHandler {
                     true
                 }
             }
-            Action::PaneStackGotoNext => engine.pane_stack_activate(Direction::Down),
-            Action::PaneStackGotoPrevious => engine.pane_stack_activate(Direction::Up),
+            Action::PaneStackGotoNext => engine.pane_stack_activate(ctx, Direction::Down),
+            Action::PaneStackGotoPrevious => engine.pane_stack_activate(ctx, Direction::Up),
             Action::PaneGotoDown => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
-                    engine.floating_pane_move(0.0, FLOATING_PANE_MOVE_STEP);
+                    engine.floating_pane_move(ctx, 0.0, FLOATING_PANE_MOVE_STEP);
                     true
                 } else {
-                    engine.pane_goto(Direction::Down)
+                    engine.pane_goto(ctx, Direction::Down)
                 }
             }
             Action::PaneGotoLeft => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
-                    engine.floating_pane_move(-FLOATING_PANE_MOVE_STEP, 0.0);
+                    engine.floating_pane_move(ctx, -FLOATING_PANE_MOVE_STEP, 0.0);
                     true
                 } else {
-                    engine.pane_goto(Direction::Left)
+                    engine.pane_goto(ctx, Direction::Left)
                 }
             }
             Action::PaneGotoRight => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
-                    engine.floating_pane_move(FLOATING_PANE_MOVE_STEP, 0.0);
+                    engine.floating_pane_move(ctx, FLOATING_PANE_MOVE_STEP, 0.0);
                     true
                 } else {
-                    engine.pane_goto(Direction::Right)
+                    engine.pane_goto(ctx, Direction::Right)
                 }
             }
             Action::PaneGotoUp => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
-                    engine.floating_pane_move(0.0, -FLOATING_PANE_MOVE_STEP);
+                    engine.floating_pane_move(ctx, 0.0, -FLOATING_PANE_MOVE_STEP);
                     true
                 } else {
-                    engine.pane_goto(Direction::Up)
+                    engine.pane_goto(ctx, Direction::Up)
                 }
             }
             Action::PaneSplitHorizontal(mouse_pos) => {
-                engine.pane_split(mouse_pos, Split::Horizontal)
+                engine.pane_split(ctx, Split::Horizontal, mouse_pos)
             }
             Action::PaneOpenFloating => {
-                engine.pane_open_floating();
+                engine.floating_pane_open(ctx);
                 true
             }
-            Action::PaneSplitVertical(mouse_pos) => engine.pane_split(mouse_pos, Split::Vertical),
-            Action::PaneStackAdd(mouse_pos) => engine.pane_stack_add(mouse_pos),
+            Action::PaneSplitVertical(mouse_pos) => {
+                engine.pane_split(ctx, Split::Vertical, mouse_pos)
+            }
+            Action::PaneStackAdd(mouse_pos) => engine.pane_stack_add(ctx, mouse_pos),
             Action::PaneResizeDown => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
-                    engine.floating_pane_resize(0.0, FLOATING_PANE_RESIZE_STEP);
+                    engine.floating_pane_resize(ctx, 0.0, FLOATING_PANE_RESIZE_STEP);
                     true
                 } else {
-                    engine.pane_resize(Direction::Down, ctx.config.pane.resize_step)
+                    engine.pane_resize(ctx, Direction::Down)
                 }
             }
             Action::PaneResizeLeft => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
-                    engine.floating_pane_resize(-FLOATING_PANE_RESIZE_STEP, 0.0);
+                    engine.floating_pane_resize(ctx, -FLOATING_PANE_RESIZE_STEP, 0.0);
                     true
                 } else {
-                    engine.pane_resize(Direction::Left, ctx.config.pane.resize_step)
+                    engine.pane_resize(ctx, Direction::Left)
                 }
             }
             Action::PaneResizeRight => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
-                    engine.floating_pane_resize(FLOATING_PANE_RESIZE_STEP, 0.0);
+                    engine.floating_pane_resize(ctx, FLOATING_PANE_RESIZE_STEP, 0.0);
                     true
                 } else {
-                    engine.pane_resize(Direction::Right, ctx.config.pane.resize_step)
+                    engine.pane_resize(ctx, Direction::Right)
                 }
             }
             Action::PaneResizeUp => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
-                    engine.floating_pane_resize(0.0, -FLOATING_PANE_RESIZE_STEP);
+                    engine.floating_pane_resize(ctx, 0.0, -FLOATING_PANE_RESIZE_STEP);
                     true
                 } else {
-                    engine.pane_resize(Direction::Up, ctx.config.pane.resize_step)
+                    engine.pane_resize(ctx, Direction::Up)
                 }
             }
-            Action::PaneResizeEqualize => engine.pane_equalize(ctx.config.pane.equalize_mode),
-            Action::PaneSwapDown => engine.pane_swap(Direction::Down),
-            Action::PaneSwapLeft => engine.pane_swap(Direction::Left),
-            Action::PaneSwapRight => engine.pane_swap(Direction::Right),
-            Action::PaneSwapUp => engine.pane_swap(Direction::Up),
-            Action::PaneZoom(mouse_pos) => engine.pane_zoom(mouse_pos),
+            Action::PaneResizeEqualize => engine.pane_equalize(ctx),
+            Action::PaneSwapDown => engine.pane_swap(ctx, Direction::Down),
+            Action::PaneSwapLeft => engine.pane_swap(ctx, Direction::Left),
+            Action::PaneSwapRight => engine.pane_swap(ctx, Direction::Right),
+            Action::PaneSwapUp => engine.pane_swap(ctx, Direction::Up),
+            Action::PaneZoom(mouse_pos) => engine.pane_zoom(ctx, mouse_pos),
             Action::Paste => false, // TODO
             Action::PrefixInvalidCombination => false,
             Action::PrefixMode => false,
@@ -274,49 +280,49 @@ impl ActionHandler {
             Action::SelectUp => false,        // TODO
             Action::SettingsOpen => false,    // TODO
             Action::TabClose(id) => {
-                let target = id.unwrap_or_else(|| engine.selected_tab_id());
+                let target = id.unwrap_or_else(|| engine.tab_selected_id());
                 if engine.tab_is_pinned(target) && id.is_none() {
                     // pinned tab closed by keyboard
                     if engine.tab_pending_close_id() == Some(target) {
                         engine.tab_reset_pending_close();
-                        engine.tab_close(target);
+                        engine.tab_close(ctx, target);
                     } else {
                         engine.tab_set_pending_close(target);
                         return true;
                     }
                 } else {
-                    engine.tab_close(target);
+                    engine.tab_close(ctx, target);
                 }
 
-                if engine.tabs_is_empty() {
+                if engine.tab_is_empty() {
                     event_loop.exit();
                 }
                 true
             }
-            Action::TabCloseOthers(id) => engine.tab_close_others(id),
-            Action::TabGoto1 => engine.tab_select_index(0),
-            Action::TabGoto2 => engine.tab_select_index(1),
-            Action::TabGoto3 => engine.tab_select_index(2),
-            Action::TabGoto4 => engine.tab_select_index(3),
-            Action::TabGoto5 => engine.tab_select_index(4),
-            Action::TabGoto6 => engine.tab_select_index(5),
-            Action::TabGoto7 => engine.tab_select_index(6),
-            Action::TabGoto8 => engine.tab_select_index(7),
-            Action::TabGoto9 => engine.tab_select_index(8),
-            Action::TabGotoFirst => engine.tab_select_position(TabPosition::First),
-            Action::TabGotoLast => engine.tab_select_position(TabPosition::Last),
-            Action::TabGotoNext => engine.tab_select_position(TabPosition::Next),
-            Action::TabGotoPrevious => engine.tab_select_position(TabPosition::Previous),
+            Action::TabCloseOthers(id) => engine.tab_close_others(ctx, id),
+            Action::TabGoto1 => engine.tab_select_index(ctx, 0),
+            Action::TabGoto2 => engine.tab_select_index(ctx, 1),
+            Action::TabGoto3 => engine.tab_select_index(ctx, 2),
+            Action::TabGoto4 => engine.tab_select_index(ctx, 3),
+            Action::TabGoto5 => engine.tab_select_index(ctx, 4),
+            Action::TabGoto6 => engine.tab_select_index(ctx, 5),
+            Action::TabGoto7 => engine.tab_select_index(ctx, 6),
+            Action::TabGoto8 => engine.tab_select_index(ctx, 7),
+            Action::TabGoto9 => engine.tab_select_index(ctx, 8),
+            Action::TabGotoFirst => engine.tab_select_position(ctx, TabPosition::First),
+            Action::TabGotoLast => engine.tab_select_position(ctx, TabPosition::Last),
+            Action::TabGotoNext => engine.tab_select_position(ctx, TabPosition::Next),
+            Action::TabGotoPrevious => engine.tab_select_position(ctx, TabPosition::Previous),
             Action::TabPin(id) => {
-                let target = id.unwrap_or_else(|| engine.selected_tab_id());
-                engine.tab_toggle_pin(target)
+                let target = id.unwrap_or_else(|| engine.tab_selected_id());
+                engine.tab_toggle_pin(ctx, target)
             }
             Action::TabNew(id) => {
-                engine.tab_create(id, env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
+                engine.tab_create(ctx, id, env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
                 true
             }
             Action::WindowFullscreen => {
-                if engine.hide_menu() {
+                if engine.escape(ctx) {
                     RedrawRequestedHandler::handle(ctx, engine);
                 }
                 ctx.window
@@ -328,14 +334,14 @@ impl ActionHandler {
                 false
             }
             Action::WindowMaximize => {
-                if engine.hide_menu() {
+                if engine.escape(ctx) {
                     RedrawRequestedHandler::handle(ctx, engine);
                 }
                 ctx.window.set_maximized(!ctx.window.is_maximized());
                 false
             }
             Action::WindowMinimize => {
-                if engine.hide_menu() {
+                if engine.escape(ctx) {
                     RedrawRequestedHandler::handle(ctx, engine);
                 }
                 ctx.window.set_minimized(true);

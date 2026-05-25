@@ -1,5 +1,5 @@
 use crate::{
-    gui::{Context, Screen, chrome::ChromePipeline},
+    gui::{Context, Screen, render::EventListener, render::components::chrome::ChromePipeline},
     manifest::Theme,
 };
 use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
@@ -17,10 +17,6 @@ impl ChromeRenderer {
         Self {
             pipeline: ChromePipeline::new(ctx, device, config),
         }
-    }
-
-    pub fn scale_factor(&self) -> f32 {
-        self.pipeline.bindings.state.scale_factor
     }
 
     pub fn update_theme(&mut self, queue: &Queue, theme: &Theme) {
@@ -122,5 +118,105 @@ impl ChromeRenderer {
             0,
             bytemuck::cast_slice(&[self.pipeline.bindings.tabs_scrollbar.uniform]),
         );
+    }
+
+    pub fn is_scrollbar_dragging(&self) -> bool {
+        self.pipeline.bindings.tabs_scrollbar.is_dragging()
+    }
+
+    pub fn is_tab_dragging(&self) -> bool {
+        self.pipeline.bindings.tab_bar.is_dragging()
+    }
+
+    fn tabs_bar_drop(&mut self, queue: &Queue) {
+        let bar = &mut self.pipeline.bindings.tab_bar;
+        if !bar.drop_tabs() {
+            return;
+        }
+        self.pipeline.bindings.update_tab_bar();
+        self.refresh_tab_hover();
+        self.pipeline.bindings.update_tabs_scrollbar();
+        self.update_tabs_scrollbar(queue);
+        self.update_new_tab(queue);
+    }
+
+    fn refresh_tab_hover(&mut self) {
+        let mouse_position = self.pipeline.bindings.state.mouse_position;
+        let scale_factor = self.pipeline.bindings.state.scale_factor;
+        self.pipeline.bindings.tab_bar.update_hover(
+            mouse_position[0] / scale_factor,
+            mouse_position[1] / scale_factor,
+        );
+    }
+}
+
+impl EventListener for ChromeRenderer {
+    fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_theme(queue, theme);
+        self.update_appearance(queue, ctx.is_dark, theme);
+
+        let decorations = ctx.config.window.decorations_state();
+        self.update_visibility(
+            queue,
+            &ctx.screen,
+            decorations.native,
+            decorations.custom_buttons,
+            decorations.toolbar,
+        );
+        self.pipeline.bindings.update_tab_bar();
+        self.update_tabs_scrollbar(queue);
+        self.update_new_tab(queue);
+        if !decorations.toolbar {
+            self.tabs_bar_drop(queue);
+        }
+    }
+
+    fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_appearance(queue, ctx.is_dark, theme);
+    }
+
+    fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.update_screen(queue, &ctx.screen);
+        self.pipeline.bindings.update_pane_layout(&ctx.screen);
+        self.pipeline.bindings.update_tab_bar();
+        self.update_tabs_scrollbar(queue);
+        self.update_new_tab(queue);
+    }
+
+    fn on_cursor_move(
+        &mut self,
+        ctx: &Context,
+        _device: &Device,
+        queue: &Queue,
+        physical_x: f32,
+        physical_y: f32,
+    ) -> bool {
+        let mut dirty = self.update_mouse_position(queue, physical_x, physical_y);
+        if self.is_scrollbar_dragging() || self.is_tab_dragging() {
+            return dirty;
+        }
+
+        if ctx.config.window.toolbar
+            && self.pipeline.bindings.tab_bar.update_hover(
+                physical_x / ctx.screen.scale_factor,
+                physical_y / ctx.screen.scale_factor,
+            )
+        {
+            dirty = true;
+        }
+
+        dirty
+    }
+
+    fn on_mouse_press(
+        &mut self,
+        _ctx: &Context,
+        _device: &Device,
+        queue: &Queue,
+        is_pressed: bool,
+    ) {
+        self.update_mouse_pressed(queue, is_pressed);
     }
 }

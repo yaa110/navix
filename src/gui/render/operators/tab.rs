@@ -1,0 +1,470 @@
+use crate::{
+    gui::{
+        Context,
+        render::{Engine, EventListener},
+        widgets::{PaneState, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
+    },
+    manifest::TabPosition,
+};
+
+pub trait TabOperator {
+    fn tab_bar_in_zone(&self, x_logical: f32, y_logical: f32) -> bool;
+    fn tab_bounds_scissor(&self, ctx: &Context) -> Option<(u32, u32, u32, u32)>;
+    fn tab_close_others(&mut self, ctx: &Context, id: Option<TabId>) -> bool;
+    fn tab_close(&mut self, ctx: &Context, id: TabId);
+    fn tab_create_new_button(&mut self, ctx: &Context);
+    fn tab_create(
+        &mut self,
+        ctx: &Context,
+        source_id: Option<TabId>,
+        title: &str,
+        position: TabPosition,
+    );
+    fn tab_drag_begin(&mut self, ctx: &Context, id: TabId, logical_mouse_x: f32) -> bool;
+    fn tab_drag_end(&mut self, ctx: &Context) -> bool;
+    fn tab_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool;
+    fn tab_is_dragging(&self) -> bool;
+    fn tab_is_empty(&self) -> bool;
+    fn tab_is_pinned(&self, id: TabId) -> bool;
+    fn tab_is_scrollbar_dragging(&self) -> bool;
+    fn tab_pending_close_id(&self) -> Option<TabId>;
+    fn tab_refresh_hover(&mut self, ctx: &Context);
+    fn tab_refresh_select(&mut self, ctx: &Context);
+    fn tab_reset_pending_close(&mut self);
+    fn tab_scroll(&mut self, ctx: &Context, dx_logical: f32) -> bool;
+    fn tab_scrollbar_drag_begin(&mut self);
+    fn tab_scrollbar_drag_end(&mut self);
+    fn tab_scrollbar_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool;
+    fn tab_scrollbar_jump(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool;
+    fn tab_select_index(&mut self, ctx: &Context, index: usize) -> bool;
+    fn tab_select_position(&mut self, ctx: &Context, position: TabPosition) -> bool;
+    fn tab_select(&mut self, ctx: &Context, id: TabId) -> bool;
+    fn tab_selected_id(&self) -> TabId;
+    fn tab_set_pending_close(&mut self, id: TabId);
+    fn tab_toggle_pin(&mut self, ctx: &Context, id: TabId) -> bool;
+    fn tab_unpinned_scissor(&self, ctx: &Context) -> Option<(u32, u32, u32, u32)>;
+}
+
+impl TabOperator for Engine {
+    fn tab_reset_pending_close(&mut self) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .pinned_pending_close = None;
+    }
+
+    fn tab_selected_id(&self) -> TabId {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .selected
+    }
+
+    fn tab_is_pinned(&self, id: TabId) -> bool {
+        self.renderer.chrome.pipeline.bindings.tab_bar.is_pinned(id)
+    }
+
+    fn tab_pending_close_id(&self) -> Option<TabId> {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .pinned_pending_close
+    }
+
+    fn tab_drag_end(&mut self, ctx: &Context) -> bool {
+        self.renderer.tab_drag_end(ctx, &self.queue)
+    }
+
+    fn tab_scrollbar_drag_end(&mut self) {
+        self.renderer.tabs_scrollbar_drag_end(&self.queue);
+    }
+
+    fn tab_set_pending_close(&mut self, id: TabId) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .pinned_pending_close = Some(id);
+    }
+
+    fn tab_toggle_pin(&mut self, ctx: &Context, id: TabId) -> bool {
+        if !ctx.config.window.toolbar {
+            return false;
+        }
+
+        let dirty = self.renderer.on_escape(ctx, &self.device, &self.queue);
+
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if !tab_bar.toggle_pin(id) {
+            return dirty;
+        }
+
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        true
+    }
+
+    fn tab_create(
+        &mut self,
+        ctx: &Context,
+        source_id: Option<TabId>,
+        title: &str,
+        position: TabPosition,
+    ) {
+        if !ctx.config.window.toolbar {
+            return;
+        }
+
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+
+        let decorations = ctx.config.window.decorations_state();
+        let pane = PaneState::new(&ctx.screen, decorations.toolbar, decorations.custom_buttons);
+
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let id = bindings.tab_bar.create(source_id, title, position, pane);
+
+        bindings.update_tab_bar();
+        if let Some(index) = bindings.tab_bar.position(id) {
+            bindings.tab_bar.ensure_visible(index);
+        }
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        self.renderer.render_panes(ctx, &self.device, &self.queue);
+    }
+
+    fn tab_create_new_button(&mut self, ctx: &Context) {
+        self.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::Last);
+    }
+
+    fn tab_close_others(&mut self, ctx: &Context, id: Option<TabId>) -> bool {
+        let mut dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_others(id);
+
+        let menu_dirty = self.renderer.on_escape(ctx, &self.device, &self.queue);
+        if let Some(id) = id {
+            dirty |= self.tab_select(ctx, id);
+        }
+
+        if dirty {
+            self.renderer.chrome.pipeline.bindings.update_tab_bar();
+            self.tab_refresh_hover(ctx);
+            self.renderer.render_tabs(ctx, &self.queue);
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .update_tabs_scrollbar();
+            self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+            self.renderer.chrome.update_new_tab(&self.queue);
+        }
+
+        menu_dirty || dirty
+    }
+
+    fn tab_select(&mut self, ctx: &Context, id: TabId) -> bool {
+        let dirty = self.renderer.on_escape(ctx, &self.device, &self.queue);
+        if self.renderer.chrome.pipeline.bindings.tab_bar.select(id) {
+            self.tab_refresh_select(ctx);
+            return true;
+        }
+        dirty
+    }
+
+    fn tab_select_index(&mut self, ctx: &Context, index: usize) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if bindings.state.show_toolbar < 0.5 {
+            return false;
+        }
+
+        let dirty = if bindings.tab_bar.select_index(index) {
+            self.tab_refresh_select(ctx);
+            true
+        } else {
+            false
+        };
+
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn tab_select_position(&mut self, ctx: &Context, position: TabPosition) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if bindings.state.show_toolbar < 0.5 {
+            return false;
+        }
+
+        let dirty = if bindings.tab_bar.select_position(position) {
+            self.tab_refresh_select(ctx);
+            true
+        } else {
+            false
+        };
+
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn tab_is_empty(&self) -> bool {
+        self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
+    }
+
+    fn tab_bounds_scissor(&self, ctx: &Context) -> Option<(u32, u32, u32, u32)> {
+        if !ctx.config.window.toolbar {
+            return None;
+        }
+
+        let tabs = &self.renderer.chrome.pipeline.bindings.tab_bar;
+        let scale_factor = ctx.screen.scale_factor;
+
+        let x = ((tabs.bounds.x * scale_factor).round() as i32).max(0) as u32;
+        let y = ((tabs.bounds.y * scale_factor).round() as i32).max(0) as u32;
+        let w = ((tabs.bounds.width * scale_factor).round() as i32).max(0) as u32;
+        let h = ((tabs.bounds.height * scale_factor).round() as i32).max(0) as u32;
+
+        if w == 0 || h == 0 {
+            return None;
+        }
+
+        let w = w.min(self.config.width.saturating_sub(x));
+        let h = h.min(self.config.height.saturating_sub(y));
+        if w == 0 || h == 0 {
+            return None;
+        }
+
+        Some((x, y, w, h))
+    }
+
+    // Scissor rect for the unpinned region only, when pinned tabs are sticky and would
+    // otherwise have scrolling unpinned tabs draw under them. Returns None when no clipping
+    // is required (no pinned tabs, scrolls-together mode, or empty bar).
+    fn tab_unpinned_scissor(&self, ctx: &Context) -> Option<(u32, u32, u32, u32)> {
+        if !ctx.config.window.toolbar {
+            return None;
+        }
+
+        let tabs = &self.renderer.chrome.pipeline.bindings.tab_bar;
+        if tabs.state.pinned_count == 0 || tabs.pinned_scrolls() {
+            return None;
+        }
+
+        let base = self.tab_bounds_scissor(ctx)?;
+        let scale_factor = ctx.screen.scale_factor;
+        let pinned_w_px = (tabs.pinned_region_width() * scale_factor).round() as u32;
+        let new_x = base.0.saturating_add(pinned_w_px);
+        let new_w = base.2.saturating_sub(pinned_w_px);
+        if new_w == 0 {
+            return None;
+        }
+        Some((new_x, base.1, new_w, base.3))
+    }
+
+    fn tab_is_dragging(&self) -> bool {
+        self.renderer.chrome.pipeline.bindings.tab_bar.is_dragging()
+    }
+
+    fn tab_drag_begin(&mut self, ctx: &Context, id: TabId, logical_mouse_x: f32) -> bool {
+        let selected = self.tab_select(ctx, id);
+        let started = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .begin_drag(id, logical_mouse_x);
+        if started {
+            self.renderer.render_tabs(ctx, &self.queue);
+        }
+        selected || started
+    }
+
+    fn tab_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool {
+        if !self.tab_is_dragging() {
+            return false;
+        }
+
+        let scroll_dirty = {
+            let bindings = &mut self.renderer.chrome.pipeline.bindings;
+            if bindings.tab_bar.has_overflow() {
+                let bounds = &bindings.tab_bar.bounds;
+                let left_edge = bounds.x + TAB_DRAG_EDGE_AUTOSCROLL;
+                let right_edge = bounds.x + bounds.width - TAB_DRAG_EDGE_AUTOSCROLL;
+
+                let into_left = (left_edge - logical_mouse_x).max(0.0);
+                let into_right = (logical_mouse_x - right_edge).max(0.0);
+                let dx = (into_right - into_left)
+                    .clamp(-TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_AUTOSCROLL_MAX);
+
+                dx.abs() > f32::EPSILON && bindings.tab_bar.scroll_by(dx)
+            } else {
+                false
+            }
+        };
+        if scroll_dirty {
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .update_tabs_scrollbar();
+            self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        }
+
+        let update = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .drag_to(logical_mouse_x);
+        if !update.cursor_moved && !update.swapped && !scroll_dirty {
+            return false;
+        }
+        self.renderer.render_tabs(ctx, &self.queue);
+        true
+    }
+
+    fn tab_bar_in_zone(&self, x_logical: f32, y_logical: f32) -> bool {
+        let bounds = &self.renderer.chrome.pipeline.bindings.tab_bar.bounds;
+        x_logical >= bounds.x
+            && x_logical <= bounds.x + bounds.width
+            && y_logical >= bounds.y
+            && y_logical <= bounds.y + bounds.height
+    }
+
+    fn tab_scroll(&mut self, ctx: &Context, dx_logical: f32) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+
+        if !bindings.tab_bar.has_overflow() || !bindings.tab_bar.scroll_by(dx_logical) {
+            return false;
+        }
+
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        true
+    }
+
+    fn tab_is_scrollbar_dragging(&self) -> bool {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tabs_scrollbar
+            .is_dragging()
+    }
+
+    fn tab_scrollbar_drag_begin(&mut self) {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        bindings
+            .tabs_scrollbar
+            .begin_drag(bindings.state.mouse_position[0] / bindings.state.scale_factor);
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+    }
+
+    fn tab_scrollbar_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let Some(t) = bindings.tabs_scrollbar.drag_to(logical_mouse_x) else {
+            return false;
+        };
+        if !bindings
+            .tab_bar
+            .set_scroll_offset(t * bindings.tab_bar.max_scroll())
+        {
+            return false;
+        }
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.render_tabs(ctx, &self.queue);
+        true
+    }
+
+    fn tab_scrollbar_jump(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let Some(t) = bindings.tabs_scrollbar.jump_to(logical_mouse_x) else {
+            return false;
+        };
+        let scrolled = bindings
+            .tab_bar
+            .set_scroll_offset(t * bindings.tab_bar.max_scroll());
+        bindings.update_tabs_scrollbar();
+        bindings.tabs_scrollbar.begin_drag(logical_mouse_x);
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        if scrolled {
+            self.renderer.render_tabs(ctx, &self.queue);
+        }
+        scrolled
+    }
+
+    fn tab_refresh_select(&mut self, ctx: &Context) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        self.renderer.render_panes(ctx, &self.device, &self.queue);
+    }
+
+    fn tab_refresh_hover(&mut self, ctx: &Context) {
+        let mouse_position = self.renderer.chrome.pipeline.bindings.state.mouse_position;
+        let scale_factor = ctx.screen.scale_factor;
+        self.renderer.chrome.pipeline.bindings.tab_bar.update_hover(
+            mouse_position[0] / scale_factor,
+            mouse_position[1] / scale_factor,
+        );
+    }
+
+    fn tab_close(&mut self, ctx: &Context, id: TabId) {
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+
+        if !ctx.config.window.toolbar {
+            return;
+        }
+
+        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if bar.position(id).is_none() {
+            return;
+        }
+        bar.close(id);
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        self.renderer.render_panes(ctx, &self.device, &self.queue);
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
+    }
+}

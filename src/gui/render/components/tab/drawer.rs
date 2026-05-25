@@ -1,4 +1,4 @@
-use crate::gui::tab::TabPipeline;
+use crate::gui::render::components::tab::TabPipeline;
 use std::ops::Range;
 use wgpu::RenderPass;
 

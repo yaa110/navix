@@ -1,5 +1,5 @@
 use crate::{
-    gui::{Context, Engine},
+    gui::{Context, render::Engine},
     manifest::Appearance,
 };
 use winit::window::Theme;
@@ -13,11 +13,7 @@ impl ThemeChangedHandler {
             Appearance::Light => false,
             Appearance::Dark => true,
         };
-        engine.update_appearance(
-            ctx.is_dark,
-            ctx.config.theme(ctx.is_dark),
-            &ctx.config.pane.focused_color,
-        );
+        engine.update_appearance(ctx);
         ctx.window.request_redraw();
     }
 }

@@ -22,6 +22,6 @@ pub enum HitObject {
     FloatingPaneClose,
     FloatingPaneTopBar,
     FloatingPaneBody,
-    FloatingPaneResize(u8),
+    FloatingPaneResize,
     None,
 }

@@ -1,4 +1,4 @@
-use crate::gui::pane::PanePipeline;
+use crate::gui::render::components::pane::PanePipeline;
 use std::ops::Range;
 use wgpu::RenderPass;
 

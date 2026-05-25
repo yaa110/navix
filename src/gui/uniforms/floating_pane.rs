@@ -1,7 +1,7 @@
 use crate::{
     color::Color,
     gui::{
-        uniforms::{ButtonUniform, ToolbarUniform},
+        uniforms::{ButtonUniform, ToolbarUniform, WINDOW_RADIUS},
         widgets::{
             FLOATING_PANE_BORDER_THICKNESS, FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS,
             FLOATING_PANE_RADIUS, FLOATING_PANE_SHADOW_SOFTNESS, FLOATING_PANE_TOP_BAR_HEIGHT,
@@ -47,7 +47,7 @@ impl FloatingPaneUniform {
             close_rgba: ButtonUniform::color(is_dark),
             bounds: [0.0; 4],
             resize_icon_rgba: Self::resize_icon_default(is_dark),
-            window_radius: 20.0,
+            window_radius: WINDOW_RADIUS,
             is_visible: 0.0,
             close_hovered: 0.0,
             close_pressed: 0.0,

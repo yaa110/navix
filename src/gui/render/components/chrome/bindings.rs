@@ -103,10 +103,7 @@ impl ChromeBindings {
         };
         self.tabs_scrollbar.update(
             self.state.resolution[0] / self.state.scale_factor,
-            self.tab_bar.bounds.width,
-            self.tab_bar.content_width(),
-            self.tab_bar.state.scroll_offset,
-            self.tab_bar.has_overflow(),
+            &self.tab_bar,
             self.show_toolbar(),
             logical_mouse_y,
         )

@@ -1,4 +1,4 @@
-use crate::gui::{Context, chrome::ChromeBindings};
+use crate::gui::{Context, render::components::chrome::ChromeBindings};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
@@ -31,7 +31,8 @@ impl ChromePipeline {
         device: &Device,
         config: &SurfaceConfiguration<Vec<TextureFormat>>,
     ) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/chrome.wgsl"));
+        let shader =
+            device.create_shader_module(wgpu::include_wgsl!("../../../shaders/chrome.wgsl"));
         let bindings = ChromeBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 

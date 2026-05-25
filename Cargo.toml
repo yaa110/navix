@@ -8,9 +8,10 @@ version = "1.0.0"
 [workspace]
 members = [
   ".",
-  "bsp-tree",
-  "macros",
-  "vte",
+  "crates/bsp-tree",
+  "crates/macros",
+  "crates/vte",
+  "crates/pty",
 ]
 
 [dependencies]
@@ -22,9 +23,10 @@ cursor-icon = "1"
 directories = "6"
 etagere = "0.3"
 lru = {version = "0.18", default-features = false}
-navix-bsp-tree = {path = "./bsp-tree"}
-navix-macros = {path = "./macros"}
-navix-vte = {path = "./vte"}
+navix-bsp-tree = {path = "./crates/bsp-tree"}
+navix-macros = {path = "./crates/macros"}
+navix-pty = {path = "./crates/pty"}
+navix-vte = {path = "./crates/vte"}
 pollster = "0.4"
 rolling-file = "0.2"
 rustc-hash = "2.1"

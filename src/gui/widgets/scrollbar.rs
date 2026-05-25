@@ -1,6 +1,7 @@
 use crate::gui::{
     handlers::HitObject,
     uniforms::{ScrollbarUniform, TOOLBAR_HEIGHT},
+    widgets::TabBar,
 };
 
 pub const SCROLLBAR_HEIGHT: f32 = 4.0;
@@ -89,13 +90,15 @@ impl Scrollbar {
     pub fn update(
         &mut self,
         window_width: f32,
-        tab_viewport: f32,
-        tab_content: f32,
-        scroll_offset: f32,
-        has_overflow: bool,
+        tab_bar: &TabBar,
         show_toolbar: bool,
         logical_mouse_y: f32,
     ) -> bool {
+        let tab_viewport = tab_bar.bounds.width;
+        let tab_content = tab_bar.content_width();
+        let scroll_offset = tab_bar.state.scroll_offset;
+        let has_overflow = tab_bar.has_overflow();
+
         let track = window_width.max(0.0);
         self.uniform.track_x = 0.0;
         self.uniform.track_width = track;

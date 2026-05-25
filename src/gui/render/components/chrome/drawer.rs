@@ -1,4 +1,4 @@
-use crate::gui::chrome::ChromePipeline;
+use crate::gui::render::components::chrome::ChromePipeline;
 use wgpu::RenderPass;
 
 pub trait ChromeDrawer<'a> {

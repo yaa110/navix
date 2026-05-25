@@ -1,6 +1,10 @@
 use crate::gui::{
-    Context, Engine,
+    Context,
     handlers::{Action, ActionHandler, HitObject},
+    render::{
+        Engine,
+        operators::{FloatingPaneOperator, MenuOperator, PaneOperator, TabOperator},
+    },
     uniforms::TOOLBAR_HEIGHT,
     widgets::{
         MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA, SCROLLBAR_WHEEL_STEP,
@@ -27,20 +31,19 @@ impl PointerMovedHandler {
         let scale_factor = ctx.screen.scale_factor;
 
         if engine.floating_pane_is_dragging() {
-            engine.floating_pane_drag_to(x / scale_factor, y / scale_factor);
+            engine.floating_pane_drag_to(ctx, x / scale_factor, y / scale_factor);
             ctx.window.request_redraw();
-            engine.update_mouse_position(x, y);
+            engine.update_mouse_position(ctx, x, y);
             return;
         }
 
         if engine.floating_pane_is_resizing() {
-            engine.floating_pane_resize_to(x / scale_factor, y / scale_factor);
+            engine.floating_pane_resize_to(ctx, x / scale_factor, y / scale_factor);
             ctx.window.request_redraw();
-            engine.update_mouse_position(x, y);
+            engine.update_mouse_position(ctx, x, y);
             return;
         }
 
-        // Cursor: diagonal resize when hovering resize area
         {
             let fp = &engine
                 .renderer
@@ -51,7 +54,7 @@ impl PointerMovedHandler {
             if fp.is_visible
                 && matches!(
                     fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
-                    HitObject::FloatingPaneResize(_)
+                    HitObject::FloatingPaneResize
                 )
             {
                 ctx.window
@@ -62,21 +65,24 @@ impl PointerMovedHandler {
             }
         }
 
-        if engine.is_tab_dragging() {
-            if engine.tab_drag_to(x / scale_factor) {
+        if engine.tab_is_dragging() {
+            if engine.tab_drag_to(ctx, x / scale_factor) {
                 ctx.window.request_redraw();
             }
-            engine.update_mouse_position(x, y);
+            engine.update_mouse_position(ctx, x, y);
             return;
         }
 
-        if engine.is_pane_border_dragging() {
-            if engine.pane_border_drag_to(x / scale_factor, y / scale_factor) {
+        if engine.pane_is_border_dragging() {
+            if engine.pane_border_drag_to(ctx, x / scale_factor, y / scale_factor) {
                 ctx.window.request_redraw();
             }
-            engine.update_mouse_position(x, y);
+            engine.update_mouse_position(ctx, x, y);
             let border_count = engine.pane_border_drag_count();
-            let cursor = if border_count >= 2 {
+
+            let cursor = if engine.renderer.menu.pipeline.bindings.menu.is_visible {
+                CursorIcon::Default
+            } else if border_count >= 2 {
                 CursorIcon::Move
             } else if let Some(direction) = engine.pane_border_drag_direction() {
                 use navix_bsp_tree::Direction;
@@ -88,6 +94,7 @@ impl PointerMovedHandler {
                 CursorIcon::Default
             };
             ctx.window.set_cursor(winit::cursor::Cursor::Icon(cursor));
+
             return;
         }
 
@@ -97,7 +104,9 @@ impl PointerMovedHandler {
             let borders =
                 pane_state.find_borders(x / scale_factor, y / scale_factor, PANE_BORDER_HIT_AREA);
             if !borders.is_empty() {
-                let cursor = if borders.len() >= 2 {
+                let cursor = if engine.renderer.menu.pipeline.bindings.menu.is_visible {
+                    CursorIcon::Default
+                } else if borders.len() >= 2 {
                     CursorIcon::Move
                 } else if let Some((_, split)) = borders.first() {
                     use navix_bsp_tree::Split;
@@ -120,7 +129,7 @@ impl PointerMovedHandler {
                 if fp.is_visible
                     && matches!(
                         fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
-                        HitObject::FloatingPaneResize(_)
+                        HitObject::FloatingPaneResize
                     )
                 {
                     ctx.window
@@ -141,7 +150,7 @@ impl PointerMovedHandler {
             if fp.is_visible
                 && matches!(
                     fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
-                    HitObject::FloatingPaneResize(_)
+                    HitObject::FloatingPaneResize
                 )
             {
                 ctx.window
@@ -154,8 +163,8 @@ impl PointerMovedHandler {
 
         let mut dirty = engine.floating_pane_update_hover(x / scale_factor, y / scale_factor);
 
-        if engine.is_scrollbar_dragging() {
-            dirty |= engine.tabs_scrollbar_drag_to(x / scale_factor);
+        if engine.tab_is_scrollbar_dragging() {
+            dirty |= engine.tab_scrollbar_drag_to(ctx, x / scale_factor);
         } else if engine.renderer.menu.pipeline.bindings.menu.is_visible {
             dirty = engine
                 .renderer
@@ -165,11 +174,11 @@ impl PointerMovedHandler {
                 .menu
                 .update_hover(x / scale_factor, y / scale_factor);
             if dirty {
-                engine.update_menu();
+                engine.menu_update();
             }
         }
 
-        dirty |= engine.update_mouse_position(x, y);
+        dirty |= engine.update_mouse_position(ctx, x, y);
 
         if dirty {
             ctx.window.request_redraw();
@@ -207,7 +216,7 @@ impl PointerButtonHandler {
             };
         }
 
-        engine.update_mouse_pressed(is_pressed);
+        engine.update_mouse_pressed(ctx, is_pressed);
 
         if dirty {
             ctx.window.request_redraw();
@@ -241,8 +250,8 @@ impl PointerButtonHandler {
                     engine.floating_pane_drag_begin(logical_mouse_x, logical_mouse_y);
                     return true;
                 }
-                HitObject::FloatingPaneResize(edge) => {
-                    engine.floating_pane_resize_begin(edge, logical_mouse_x, logical_mouse_y);
+                HitObject::FloatingPaneResize => {
+                    engine.floating_pane_resize_begin(logical_mouse_x, logical_mouse_y);
                     return true;
                 }
                 HitObject::FloatingPaneBody => {
@@ -261,15 +270,15 @@ impl PointerButtonHandler {
                 false
             }
             HitObject::TabsScrollbarThumb => {
-                engine.tabs_scrollbar_drag_begin();
+                engine.tab_scrollbar_drag_begin();
                 true
             }
             HitObject::TabsScrollbarTrack => {
-                engine.tabs_scrollbar_jump(logical_mouse_x);
+                engine.tab_scrollbar_jump(ctx, logical_mouse_x);
                 true
             }
-            HitObject::Tab(id, _) => engine.tab_drag_begin(id, logical_mouse_x),
-            HitObject::Pane(id) => engine.pane_focus(id),
+            HitObject::Tab(id, _) => engine.tab_drag_begin(ctx, id, logical_mouse_x),
+            HitObject::Pane(id) => engine.pane_focus(ctx, id),
             HitObject::PaneBorder(split_id, direction) => {
                 engine.pane_border_drag_begin(
                     split_id,
@@ -302,21 +311,21 @@ impl PointerButtonHandler {
         }
 
         if engine.floating_pane_close_is_pressed() {
-            engine.floating_pane_close();
+            engine.floating_pane_close(ctx);
             return true;
         }
 
-        if engine.is_tab_dragging() {
-            return engine.tab_drag_end();
+        if engine.tab_is_dragging() {
+            return engine.tab_drag_end(ctx);
         }
 
-        if engine.is_pane_border_dragging() {
+        if engine.pane_is_border_dragging() {
             engine.pane_border_drag_end();
             return true;
         }
 
-        if engine.is_scrollbar_dragging() {
-            engine.tabs_scrollbar_drag_end();
+        if engine.tab_is_scrollbar_dragging() {
+            engine.tab_scrollbar_drag_end();
             return true;
         }
 
@@ -326,12 +335,12 @@ impl PointerButtonHandler {
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         match menu.hit_test(logical_mouse_x, logical_mouse_y) {
             HitObject::MenuAction(action) => {
-                let mut dirty = engine.hide_menu();
+                let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
             }
             HitObject::MenuSplitter => return false,
-            HitObject::MenuOutside => return engine.hide_menu(),
+            HitObject::MenuOutside => return engine.escape(ctx),
             _ => (),
         };
 
@@ -353,18 +362,18 @@ impl PointerButtonHandler {
                         ctx.screen.logical_width(),
                         bindings.toolbar.height - bindings.overflow.line_gap,
                     );
-                engine.render_menu();
+                engine.menu_render(ctx);
                 true
             }
             HitObject::TabCloseButton(id) => {
-                engine.tab_close(id);
-                if engine.tabs_is_empty() {
+                engine.tab_close(ctx, id);
+                if engine.tab_is_empty() {
                     event_loop.exit();
                 }
                 true
             }
             HitObject::TabNewButton => {
-                engine.tab_create_new_button();
+                engine.tab_create_new_button(ctx);
                 true
             }
             HitObject::Toolbar => {
@@ -411,11 +420,11 @@ impl PointerButtonHandler {
                 let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
                 menu.set_items(MenuCacheKey::FloatingPane, MenuItem::floating_pane_items())
                     .show(ctx, logical_mouse_x, logical_mouse_y);
-                engine.render_menu();
+                engine.menu_render(ctx);
                 return true;
             }
             if !matches!(hit, HitObject::None) {
-                engine.hide_menu();
+                engine.escape(ctx);
                 return true;
             }
         }
@@ -423,7 +432,7 @@ impl PointerButtonHandler {
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         match menu.hit_test(logical_mouse_x, logical_mouse_y) {
             HitObject::MenuAction(action) => {
-                let mut dirty = engine.hide_menu();
+                let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
             }
@@ -445,17 +454,16 @@ impl PointerButtonHandler {
                 MenuItem::tab_items(id, pinned),
             )
             .show(ctx, logical_mouse_x, logical_mouse_y);
-            engine.render_menu();
+            engine.menu_render(ctx);
             return true;
         };
 
-        let show_custom_buttons = bindings.state.custom_buttons > 0.5;
-        let show_toolbar = bindings.state.show_toolbar > 0.5;
+        let decorations = ctx.config.window.decorations_state();
         if logical_mouse_y < TOOLBAR_HEIGHT
-            && (show_toolbar
-                || (show_custom_buttons && logical_mouse_x < TABS_LEFT_INSET_SHOW_BUTTONS))
+            && (decorations.toolbar
+                || (decorations.custom_buttons && logical_mouse_x < TABS_LEFT_INSET_SHOW_BUTTONS))
         {
-            return engine.hide_menu();
+            return engine.escape(ctx);
         }
 
         // Show context menu.
@@ -464,7 +472,7 @@ impl PointerButtonHandler {
             MenuItem::context_items(logical_mouse_x, logical_mouse_y),
         )
         .show(ctx, logical_mouse_x, logical_mouse_y);
-        engine.render_menu();
+        engine.menu_render(ctx);
         true
     }
 }
@@ -492,7 +500,7 @@ impl MouseWheelHandler {
         }
 
         // Wheel right (positive dx) → scroll content left → scroll_offset increases.
-        if engine.scroll_tab_bar(-dx) {
+        if engine.tab_scroll(ctx, -dx) {
             ctx.window.request_redraw();
         }
     }

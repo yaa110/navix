@@ -1,7 +1,7 @@
 use crate::{
     gui::{
         Context, Screen,
-        tab::TabVertex,
+        render::components::tab::TabVertex,
         uniforms::{ScreenUniform, TabUniform},
     },
     manifest::Theme,

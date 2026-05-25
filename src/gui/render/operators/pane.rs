@@ -1,0 +1,338 @@
+use crate::gui::{
+    Context,
+    render::{Engine, EventListener},
+    widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult},
+};
+use navix_bsp_tree::{Direction, NodeId, Split};
+
+#[derive(Debug, Clone)]
+pub struct PaneBorderDrag {
+    borders: Vec<(NodeId, Direction)>,
+    last_x: f32,
+    last_y: f32,
+}
+
+pub trait PaneOperator {
+    fn pane_is_border_dragging(&self) -> bool;
+    fn pane_border_drag_begin(
+        &mut self,
+        split_id: NodeId,
+        split: Split,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    );
+    fn pane_border_drag_count(&self) -> usize;
+    fn pane_border_drag_direction(&self) -> Option<Direction>;
+    fn pane_border_drag_end(&mut self);
+    fn pane_border_drag_to(
+        &mut self,
+        ctx: &Context,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool;
+    fn pane_broadcast(&mut self, ctx: &Context);
+    fn pane_close_others(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool;
+    fn pane_close(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> PaneCloseResult;
+    fn pane_equalize(&mut self, ctx: &Context) -> bool;
+    fn pane_focus(&mut self, ctx: &Context, id: NodeId) -> bool;
+    fn pane_goto(&mut self, ctx: &Context, direction: Direction) -> bool;
+    fn pane_resize(&mut self, ctx: &Context, direction: Direction) -> bool;
+    fn pane_split(
+        &mut self,
+        ctx: &Context,
+        split: Split,
+        mouse_pos: Option<(usize, usize)>,
+    ) -> bool;
+    fn pane_stack_activate(&mut self, ctx: &Context, direction: Direction) -> bool;
+    fn pane_stack_add(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool;
+    fn pane_stack_close(
+        &mut self,
+        ctx: &Context,
+        mouse_pos: Option<(usize, usize)>,
+    ) -> PaneCloseResult;
+    fn pane_swap(&mut self, ctx: &Context, direction: Direction) -> bool;
+    fn pane_zoom(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool;
+}
+
+impl PaneOperator for Engine {
+    fn pane_stack_activate(&mut self, ctx: &Context, direction: Direction) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .pane_stack_activate(direction);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_equalize(&mut self, ctx: &Context) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .equalize_panes(ctx.config.pane.equalize_mode);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_goto(&mut self, ctx: &Context, direction: Direction) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .goto_pane(direction);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_resize(&mut self, ctx: &Context, direction: Direction) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .resize_pane(direction, ctx.config.pane.resize_step);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_swap(&mut self, ctx: &Context, direction: Direction) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .swap_pane(direction);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_zoom(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .zoom_pane(mouse_pos);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_focus(&mut self, ctx: &Context, id: NodeId) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .pane_focus(id);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_close(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> PaneCloseResult {
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+        let res = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_pane(mouse_pos);
+        if matches!(res, PaneCloseResult::Merge) {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        res
+    }
+
+    fn pane_stack_close(
+        &mut self,
+        ctx: &Context,
+        mouse_pos: Option<(usize, usize)>,
+    ) -> PaneCloseResult {
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+        let res = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_pane_stack(mouse_pos);
+        if matches!(res, PaneCloseResult::Merge) {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        res
+    }
+
+    fn pane_stack_add(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .pane_stack_add(mouse_pos);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_close_others(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .close_other_panes(mouse_pos);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_split(
+        &mut self,
+        ctx: &Context,
+        split: Split,
+        mouse_pos: Option<(usize, usize)>,
+    ) -> bool {
+        let dirty = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .split(mouse_pos, split);
+        if dirty {
+            self.renderer.render_panes(ctx, &self.device, &self.queue);
+        }
+        self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_border_drag_begin(
+        &mut self,
+        split_id: NodeId,
+        split: Split,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) {
+        let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+            // Prioritise the hit-tested border, then add any other borders from
+            // the proximity search (e.g. at intersections).
+            let mut borders = Vec::new();
+            if let Some(info) = pane_state.border_drag_info(split_id, split) {
+                borders.push(info);
+            }
+
+            let found =
+                pane_state.find_borders(logical_mouse_x, logical_mouse_y, PANE_BORDER_HIT_AREA);
+
+            for (id, s) in found {
+                if id == split_id {
+                    continue;
+                }
+                if let Some(info) = pane_state.border_drag_info(id, s) {
+                    borders.push(info);
+                }
+            }
+
+            if !borders.is_empty() {
+                self.pane_border_drag = Some(PaneBorderDrag {
+                    borders,
+                    last_x: logical_mouse_x,
+                    last_y: logical_mouse_y,
+                });
+            }
+        }
+    }
+
+    fn pane_border_drag_to(
+        &mut self,
+        ctx: &Context,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool {
+        let Some(ref mut drag) = self.pane_border_drag else {
+            return false;
+        };
+        let dx = logical_mouse_x - drag.last_x;
+        let dy = logical_mouse_y - drag.last_y;
+        if dx.abs() < 0.5 && dy.abs() < 0.5 {
+            return false;
+        }
+
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get_mut(&tab_bar.state.selected) {
+            for &(leaf_id, direction) in &drag.borders {
+                let delta = match direction {
+                    Direction::Right | Direction::Left => dx,
+                    Direction::Up | Direction::Down => dy,
+                };
+                pane_state.resize_delta(leaf_id, direction, delta);
+            }
+        }
+        drag.last_x = logical_mouse_x;
+        drag.last_y = logical_mouse_y;
+        self.renderer.render_panes(ctx, &self.device, &self.queue);
+        true
+    }
+
+    fn pane_border_drag_end(&mut self) {
+        self.pane_border_drag = None;
+    }
+
+    fn pane_is_border_dragging(&self) -> bool {
+        self.pane_border_drag.is_some()
+    }
+
+    fn pane_border_drag_direction(&self) -> Option<Direction> {
+        self.pane_border_drag
+            .as_ref()
+            .and_then(|drag| drag.borders.first())
+            .map(|(_, dir)| *dir)
+    }
+
+    fn pane_border_drag_count(&self) -> usize {
+        self.pane_border_drag
+            .as_ref()
+            .map(|drag| drag.borders.len())
+            .unwrap_or(0)
+    }
+
+    fn pane_broadcast(&mut self, ctx: &Context) {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .broadcast_panes();
+        self.renderer.render_panes(ctx, &self.device, &self.queue);
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+    }
+}

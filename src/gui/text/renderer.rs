@@ -1,6 +1,6 @@
 use crate::gui::{
-    Screen,
-    floating_pane::FloatingPaneRenderer,
+    Context, Screen,
+    render::{EventListener, components::floating_pane::FloatingPaneRenderer},
     text::{Atlas, TextPipeline},
     uniforms::{PaneUniform, TabUniform},
     widgets::{Menu, PaneState, TabBar},
@@ -62,22 +62,18 @@ impl TextRenderer {
 
     pub fn render_panes(
         &mut self,
+        ctx: &Context,
         queue: &Queue,
         pane_state: &PaneState,
         uniform: &PaneUniform,
-        screen: &Screen,
-        show_toolbar: bool,
-        custom_buttons: bool,
     ) {
         self.pipeline.bindings.pane.render(
+            ctx,
             queue,
             &mut self.atlas,
             &mut self.font_system,
             pane_state,
             uniform,
-            screen,
-            show_toolbar,
-            custom_buttons,
         );
     }
 
@@ -110,5 +106,11 @@ impl TextRenderer {
             0,
             bytemuck::cast_slice(&[self.pipeline.bindings.screen]),
         );
+    }
+}
+
+impl EventListener for TextRenderer {
+    fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.configure(queue, &ctx.screen);
     }
 }

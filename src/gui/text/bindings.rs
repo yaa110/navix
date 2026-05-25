@@ -1,4 +1,8 @@
-use crate::gui::{Screen, menu::MenuText, pane::PaneText, tab::TabText, uniforms::ScreenUniform};
+use crate::gui::{
+    Screen,
+    render::components::{menu::MenuText, pane::PaneText, tab::TabText},
+    uniforms::ScreenUniform,
+};
 use wgpu::Device;
 
 pub struct TextBindings {

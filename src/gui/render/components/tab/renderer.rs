@@ -1,7 +1,8 @@
 use crate::{
     gui::{
         Context, Screen,
-        tab::{TabPipeline, TabVertex},
+        render::EventListener,
+        render::components::tab::{TabPipeline, TabVertex},
         widgets::{TAB_FADE_WIDTH, TAB_HEIGHT, TabBar},
     },
     manifest::Theme,
@@ -185,5 +186,21 @@ impl TabRenderer {
         }
 
         tab_bar.dirty = false;
+    }
+}
+
+impl EventListener for TabRenderer {
+    fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_appearance(queue, ctx.is_dark, theme);
+    }
+
+    fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_appearance(queue, ctx.is_dark, theme);
+    }
+
+    fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.update_screen(queue, &ctx.screen);
     }
 }

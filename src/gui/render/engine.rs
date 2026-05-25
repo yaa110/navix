@@ -1,0 +1,144 @@
+use crate::gui::{
+    Context,
+    render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
+};
+use wgpu::{
+    BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
+    InstanceDescriptor, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode, Queue,
+    RequestAdapterOptions, Surface, TextureFormat, Trace,
+    wgt::{DeviceDescriptor, SurfaceConfiguration},
+};
+use winit::event_loop::OwnedDisplayHandle;
+
+pub struct Engine {
+    pub config: SurfaceConfiguration<Vec<TextureFormat>>,
+    pub device: Device,
+    pub queue: Queue,
+    pub surface: Surface<'static>,
+    pub renderer: Renderer,
+    pub pane_border_drag: Option<PaneBorderDrag>,
+}
+
+impl Engine {
+    pub async fn new(ctx: &Context, display_handle: OwnedDisplayHandle) -> anyhow::Result<Self> {
+        let backends = if cfg!(target_os = "macos") {
+            Backends::METAL
+        } else {
+            Backends::VULKAN | Backends::GL
+        };
+
+        let instance = Instance::new(InstanceDescriptor {
+            backends,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: BackendOptions::default(),
+            memory_budget_thresholds: MemoryBudgetThresholds::default(),
+            display: Some(Box::new(ThreadSafeDisplayHandle::from(display_handle))),
+        });
+
+        let surface = instance.create_surface(ctx.window.clone())?;
+
+        let adapter = instance
+            .request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+            })
+            .await?;
+
+        let caps = surface.get_capabilities(&adapter);
+
+        let surface_format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+        let alpha_mode = caps
+            .alpha_modes
+            .iter()
+            .copied()
+            .find(|&m| matches!(m, CompositeAlphaMode::PreMultiplied))
+            .or_else(|| {
+                caps.alpha_modes
+                    .iter()
+                    .copied()
+                    .find(|&m| matches!(m, CompositeAlphaMode::PostMultiplied))
+            })
+            .unwrap_or(caps.alpha_modes[0]);
+
+        let config = surface
+            .get_default_config(&adapter, ctx.screen.width, ctx.screen.height)
+            .map(|mut config| {
+                config.alpha_mode = alpha_mode;
+                config.format = surface_format;
+                config.present_mode = PresentMode::Fifo;
+                config.desired_maximum_frame_latency = 2;
+                config
+            })
+            .unwrap_or_else(|| wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: surface_format,
+                width: ctx.screen.width,
+                height: ctx.screen.height,
+                present_mode: PresentMode::Fifo,
+                alpha_mode,
+                view_formats: vec![],
+                desired_maximum_frame_latency: 2,
+            });
+
+        let (device, queue) = adapter
+            .request_device(&DeviceDescriptor {
+                label: Some("terminal_device"),
+                required_features: Features::empty(),
+                required_limits: adapter.limits(),
+                experimental_features: ExperimentalFeatures::disabled(),
+                memory_hints: MemoryHints::Performance,
+                trace: Trace::Off,
+            })
+            .await?;
+
+        surface.configure(&device, &config);
+
+        Ok(Self {
+            renderer: Renderer::new(ctx, &device, &queue, &config),
+            surface,
+            device,
+            queue,
+            config,
+            pane_border_drag: None,
+        })
+    }
+
+    pub fn update_config(&mut self, ctx: &Context) {
+        self.renderer.on_config(ctx, &self.device, &self.queue);
+    }
+
+    pub fn update_appearance(&mut self, ctx: &Context) {
+        self.renderer.on_appearance(ctx, &self.device, &self.queue);
+    }
+
+    pub fn update_screen(&mut self, ctx: &Context) {
+        self.renderer.on_screen(ctx, &self.device, &self.queue);
+    }
+
+    pub fn update_mouse_position(&mut self, ctx: &Context, x: f32, y: f32) -> bool {
+        self.renderer
+            .on_cursor_move(ctx, &self.device, &self.queue, x, y)
+    }
+
+    pub fn update_mouse_pressed(&mut self, ctx: &Context, is_pressed: bool) {
+        self.renderer
+            .on_mouse_press(ctx, &self.device, &self.queue, is_pressed);
+    }
+
+    pub fn configure(&mut self, ctx: &Context) {
+        self.config.width = ctx.screen.width;
+        self.config.height = ctx.screen.height;
+        self.surface.configure(&self.device, &self.config);
+        self.renderer.on_screen(ctx, &self.device, &self.queue);
+    }
+
+    pub fn escape(&mut self, ctx: &Context) -> bool {
+        self.renderer.on_escape(ctx, &self.device, &self.queue)
+    }
+}

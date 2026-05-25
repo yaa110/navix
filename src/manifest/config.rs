@@ -90,6 +90,22 @@ pub enum PaneEqualizeMode {
     Axis,
 }
 
+pub struct DecorationsState {
+    pub native: bool,
+    pub custom_buttons: bool,
+    pub toolbar: bool,
+}
+
+impl Window {
+    pub fn decorations_state(&self) -> DecorationsState {
+        DecorationsState {
+            native: matches!(self.decorations, Decorations::Native),
+            custom_buttons: matches!(self.decorations, Decorations::Custom),
+            toolbar: self.toolbar,
+        }
+    }
+}
+
 impl PaneBorderStyle {
     pub fn as_f32(self) -> f32 {
         match self {

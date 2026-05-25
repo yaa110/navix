@@ -1,6 +1,14 @@
 use crate::gui::{
-    Context, Engine, chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
-    pane::PaneDrawer, tab::TabDrawer, text::TextDrawer,
+    Context,
+    render::{
+        Engine,
+        components::{
+            chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
+            pane::PaneDrawer, tab::TabDrawer,
+        },
+        operators::TabOperator,
+    },
+    text::TextDrawer,
 };
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
@@ -21,8 +29,8 @@ impl RedrawRequestedHandler {
         let mut encoder = engine
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let tabs_bounds = engine.tabs_bounds_scissor();
-        let tabs_unpinned_bounds = engine.tabs_unpinned_scissor();
+        let tabs_bounds = engine.tab_bounds_scissor(ctx);
+        let tabs_unpinned_bounds = engine.tab_unpinned_scissor(ctx);
         let pane_instances = engine.renderer.pane.instance_count;
 
         {

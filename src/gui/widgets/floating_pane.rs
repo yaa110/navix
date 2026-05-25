@@ -205,7 +205,7 @@ impl FloatingPane {
             && logical_y <= bottom_edge + FLOATING_PANE_RESIZE_BORDER;
 
         if on_right_bottom {
-            return HitObject::FloatingPaneResize(0);
+            return HitObject::FloatingPaneResize;
         }
 
         if logical_x < self.x || logical_x > self.x + self.width {
@@ -235,10 +235,6 @@ impl FloatingPane {
         self.uniform.is_visible = if self.is_visible { 1.0 } else { 0.0 };
         self.uniform.close_hovered = if self.close_hovered { 1.0 } else { 0.0 };
         self.uniform.close_pressed = if self.close_pressed { 1.0 } else { 0.0 };
-    }
-
-    pub fn set_window_radius(&mut self, radius: f32) {
-        self.uniform.window_radius = radius;
     }
 
     fn title_color(is_dark: bool, theme: &Theme) -> [f32; 4] {

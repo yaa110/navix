@@ -1,89 +1,37 @@
-use std::mem;
-
-use crate::gui::{
-    Context,
-    pane::{PaneBindings, PaneVertex},
-};
+use crate::gui::{Context, render::components::menu::MenuBindings};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
-    BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
+    BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
+    ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
     PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
     ShaderStages, TextureFormat, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
-pub struct PanePipeline {
+pub struct MenuPipeline {
     pub render_pipeline: RenderPipeline,
     pub bind_group: BindGroup,
-    pub bindings: PaneBindings,
+    pub bindings: MenuBindings,
     pub buffers: Buffers,
 }
 
 pub struct Buffers {
     pub screen: Buffer,
-    pub pane: Buffer,
-    pub vertices: Buffer,
-    pub vertices_capacity: u32,
+    pub menu: Buffer,
 }
 
-impl Buffers {
-    const MIN_BUFFER_SIZE: u64 = 64 * 1024;
-    const MAX_BUFFER_SIZE: u64 = 16 * 1024 * 1024;
-
-    pub fn new(device: &Device, bindings: &PaneBindings) -> Self {
-        let initial_capacity = Self::MIN_BUFFER_SIZE;
-        Self {
-            screen: device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("pane.screen.buffer"),
-                contents: bytemuck::cast_slice(&[bindings.screen]),
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            }),
-            pane: device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("pane.pane.buffer"),
-                contents: bytemuck::cast_slice(&[bindings.pane]),
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            }),
-            vertices: device.create_buffer(&BufferDescriptor {
-                label: Some("pane.vertices.buffer"),
-                size: initial_capacity,
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            vertices_capacity: initial_capacity as u32,
-        }
-    }
-
-    pub fn ensure_capacity(&mut self, device: &Device, required: u32) {
-        let vertex_size = mem::size_of::<PaneVertex>() as u64;
-        let required_bytes = required as u64 * vertex_size;
-        if required_bytes > self.vertices_capacity as u64 {
-            let new_size = (required_bytes * 2)
-                .next_power_of_two()
-                .clamp(Self::MIN_BUFFER_SIZE, Self::MAX_BUFFER_SIZE);
-            self.vertices = device.create_buffer(&BufferDescriptor {
-                label: Some("pane.vertices.buffer"),
-                size: new_size,
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.vertices_capacity = new_size as u32;
-        }
-    }
-}
-
-impl PanePipeline {
+impl MenuPipeline {
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/pane.wgsl"));
-        let bindings = PaneBindings::new(ctx);
+        let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/menu.wgsl"));
+        let bindings = MenuBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("pane.layout"),
+            label: Some("menu.layout"),
             entries: &[
                 BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
                     ty: BindingType::Buffer {
                         ty: BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -93,7 +41,7 @@ impl PanePipeline {
                 },
                 BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Buffer {
                         ty: BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -105,7 +53,7 @@ impl PanePipeline {
         });
 
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("pane.bind_group"),
+            label: Some("menu.bind_group"),
             layout: &layout,
             entries: &[
                 BindGroupEntry {
@@ -114,22 +62,22 @@ impl PanePipeline {
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: buffers.pane.as_entire_binding(),
+                    resource: buffers.menu.as_entire_binding(),
                 },
             ],
         });
 
         let render_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("pane.render.pipeline"),
+            label: Some("menu.render.pipeline"),
             layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor {
-                label: Some("pane.pipeline.layout"),
+                label: Some("menu.pipeline.layout"),
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             })),
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[PaneVertex::layout()],
+                buffers: &[],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
@@ -154,6 +102,23 @@ impl PanePipeline {
             bind_group,
             bindings,
             buffers,
+        }
+    }
+}
+
+impl Buffers {
+    pub fn new(device: &Device, bindings: &MenuBindings) -> Self {
+        Self {
+            screen: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("menu.screen.buffer"),
+                contents: bytemuck::cast_slice(&[bindings.screen]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            menu: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("menu.menu.buffer"),
+                contents: bytemuck::cast_slice(&[bindings.menu.uniform]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
         }
     }
 }

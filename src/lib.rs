@@ -24,50 +24,7 @@ pub mod manifest {
 pub mod gui {
     mod app;
     mod context;
-    mod engine;
     mod fonts;
-
-    pub mod floating_pane {
-        mod bindings;
-        mod drawer;
-        mod pipeline;
-        mod renderer;
-
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
-    }
-
-    pub mod pane {
-        mod bindings;
-        mod drawer;
-        mod pipeline;
-        mod renderer;
-        mod text;
-        mod vertex;
-
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
-        pub use self::text::*;
-        pub use self::vertex::*;
-    }
-
-    pub mod menu {
-        mod bindings;
-        mod drawer;
-        mod pipeline;
-        mod renderer;
-        mod text;
-
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
-        pub use self::text::*;
-    }
 
     pub mod widgets {
         mod floating_pane;
@@ -125,34 +82,6 @@ pub mod gui {
         pub use self::vertex::*;
     }
 
-    pub mod chrome {
-        mod bindings;
-        mod drawer;
-        mod pipeline;
-        mod renderer;
-
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
-    }
-
-    pub mod tab {
-        mod bindings;
-        mod drawer;
-        mod pipeline;
-        mod renderer;
-        mod text;
-        mod vertex;
-
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
-        pub use self::text::*;
-        pub use self::vertex::*;
-    }
-
     pub mod uniforms {
         mod button;
         mod floating_pane;
@@ -179,9 +108,104 @@ pub mod gui {
         pub use self::toolbar::*;
     }
 
+    pub mod render {
+        mod display;
+        mod engine;
+        mod listener;
+        mod renderer;
+
+        pub mod operators {
+            mod floating_pane;
+            mod menu;
+            mod pane;
+            mod tab;
+
+            pub use self::floating_pane::*;
+            pub use self::menu::*;
+            pub use self::pane::*;
+            pub use self::tab::*;
+        }
+
+        pub mod components {
+            pub mod floating_pane {
+                mod bindings;
+                mod drawer;
+                mod pipeline;
+                mod renderer;
+
+                pub use self::bindings::*;
+                pub use self::drawer::*;
+                pub use self::pipeline::*;
+                pub use self::renderer::*;
+            }
+
+            pub mod pane {
+                mod bindings;
+                mod drawer;
+                mod pipeline;
+                mod renderer;
+                mod text;
+                mod vertex;
+
+                pub use self::bindings::*;
+                pub use self::drawer::*;
+                pub use self::pipeline::*;
+                pub use self::renderer::*;
+                pub use self::text::*;
+                pub use self::vertex::*;
+            }
+
+            pub mod menu {
+                mod bindings;
+                mod drawer;
+                mod pipeline;
+                mod renderer;
+                mod text;
+
+                pub use self::bindings::*;
+                pub use self::drawer::*;
+                pub use self::pipeline::*;
+                pub use self::renderer::*;
+                pub use self::text::*;
+            }
+
+            pub mod chrome {
+                mod bindings;
+                mod drawer;
+                mod pipeline;
+                mod renderer;
+
+                pub use self::bindings::*;
+                pub use self::drawer::*;
+                pub use self::pipeline::*;
+                pub use self::renderer::*;
+            }
+
+            pub mod tab {
+                mod bindings;
+                mod drawer;
+                mod pipeline;
+                mod renderer;
+                mod text;
+                mod vertex;
+
+                pub use self::bindings::*;
+                pub use self::drawer::*;
+                pub use self::pipeline::*;
+                pub use self::renderer::*;
+                pub use self::text::*;
+                pub use self::vertex::*;
+            }
+        }
+
+        pub use self::display::*;
+        pub use self::engine::*;
+        pub use self::listener::*;
+        pub use self::renderer::*;
+    }
+
     pub use self::app::*;
     pub use self::context::*;
-    pub use self::engine::*;
     pub use self::fonts::*;
 }
 

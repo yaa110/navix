@@ -2,6 +2,8 @@ use crate::{color::Color, gui::Screen};
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+pub const WINDOW_RADIUS: f32 = 20.0;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct StateUniform {
@@ -29,7 +31,7 @@ impl StateUniform {
             background_rgba: color.into(),
             mouse_position: [0.0; 2],
             resolution: [screen.width as _, screen.height as _],
-            window_radius: 20.0,
+            window_radius: WINDOW_RADIUS,
             scale_factor: screen.scale_factor,
             left_is_pressed: 0.0,
             native_decorations: native_decorations.into(),

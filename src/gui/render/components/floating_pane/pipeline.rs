@@ -1,4 +1,4 @@
-use crate::gui::floating_pane::FloatingPaneBindings;
+use crate::gui::render::components::floating_pane::FloatingPaneBindings;
 use crate::gui::{Context, Screen};
 use wgpu::MultisampleState;
 use wgpu::{
@@ -24,7 +24,7 @@ pub struct Buffers {
 impl FloatingPanePipeline {
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         let shader =
-            device.create_shader_module(wgpu::include_wgsl!("../shaders/floating_pane.wgsl"));
+            device.create_shader_module(wgpu::include_wgsl!("../../../shaders/floating_pane.wgsl"));
         let bindings = FloatingPaneBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 

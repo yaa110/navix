@@ -1,5 +1,5 @@
 use crate::{
-    gui::Engine,
+    gui::render::Engine,
     manifest::{Appearance, Config, Decorations, Spec},
 };
 use std::sync::Arc;
@@ -73,21 +73,7 @@ impl Context {
         self.is_dark = is_dark;
         self.config = conf;
 
-        if is_appearance_changed {
-            engine.update_theme(self);
-        }
-        if is_decorations_changed {
-            engine.update_visibility(
-                &self.screen,
-                matches!(self.config.window.decorations, Decorations::Native),
-                matches!(self.config.window.decorations, Decorations::Custom),
-                self.config.window.toolbar,
-            );
-        }
-        if !is_appearance_changed && is_pane_changed {
-            engine.update_pane_style(self);
-        }
-
+        engine.update_config(self);
         Ok(is_appearance_changed || is_decorations_changed || is_pane_changed)
     }
 }

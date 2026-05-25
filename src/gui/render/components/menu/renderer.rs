@@ -1,4 +1,4 @@
-use crate::gui::{Context, Screen, menu::MenuPipeline};
+use crate::gui::{Context, Screen, render::EventListener, render::components::menu::MenuPipeline};
 use wgpu::{Device, Queue, TextureFormat};
 
 pub struct MenuRenderer {
@@ -32,5 +32,29 @@ impl MenuRenderer {
             0,
             bytemuck::cast_slice(&[self.pipeline.bindings.menu.uniform]),
         );
+    }
+}
+
+impl EventListener for MenuRenderer {
+    fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.update_appearance(queue, ctx.is_dark);
+        self.update_menu(queue);
+    }
+
+    fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.update_appearance(queue, ctx.is_dark);
+    }
+
+    fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.update_screen(queue, &ctx.screen);
+    }
+
+    fn on_escape(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) -> bool {
+        let menu = &mut self.pipeline.bindings.menu;
+        if menu.is_visible {
+            menu.hide();
+            return true;
+        }
+        false
     }
 }

@@ -1,12 +1,13 @@
 use crate::{
     gui::{
-        Context, Engine,
+        Context,
         handlers::{
             CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, ModifiersChangedHandler,
             MouseWheelHandler, OccludedHandler, PointerButtonHandler, PointerMovedHandler,
             RedrawRequestedHandler, ScaleFactorChangedHandler, SurfaceResizedHandler,
             ThemeChangedHandler,
         },
+        render::{Engine, operators::TabOperator},
     },
     manifest::{Config, Spec, TabPosition},
 };
@@ -50,10 +51,13 @@ impl ApplicationHandler for App {
         self.ctx = Some(ctx);
         self.engine = Some(engine);
 
-        AsMut::<Engine>::as_mut(self).tab_create(None, env!("CARGO_PKG_NAME"), TabPosition::First);
+        let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+        let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
+
+        engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
 
         RedrawRequestedHandler::handle(self.as_ref(), self.as_ref());
-        AsRef::<Context>::as_ref(self).window.set_visible(true);
+        ctx.window.set_visible(true);
     }
 
     // TODO handle file drag into the window (can be used by some cli tools)

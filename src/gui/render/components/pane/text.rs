@@ -1,5 +1,5 @@
 use crate::gui::{
-    FONT_UI, Screen,
+    Context, FONT_UI,
     text::{Atlas, TextVertex},
     uniforms::PaneUniform,
     widgets::{
@@ -76,14 +76,12 @@ impl PaneText {
 
     pub fn render(
         &mut self,
+        ctx: &Context,
         queue: &Queue,
         atlas: &mut Atlas,
         font_system: &mut FontSystem,
         pane_state: &PaneState,
         uniform: &PaneUniform,
-        screen: &Screen,
-        show_toolbar: bool,
-        custom_buttons: bool,
     ) {
         use crate::manifest::PaneBorderStyle;
         let border = match uniform.border_style {
@@ -92,7 +90,7 @@ impl PaneText {
             x if x < 2.5 => PaneBorderStyle::Compact,
             _ => PaneBorderStyle::Borderless,
         };
-        let logical_height = screen.logical_height();
+        let logical_height = ctx.screen.logical_height();
 
         if matches!(border, PaneBorderStyle::Borderless)
             || pane_state.zoomed.is_some()
@@ -102,9 +100,10 @@ impl PaneText {
             return;
         }
 
-        let font_size = PANE_TITLE_FONT_SIZE * screen.scale_factor;
+        let font_size = PANE_TITLE_FONT_SIZE * ctx.screen.scale_factor;
+        let decorations = ctx.config.window.decorations_state();
 
-        let top = PaneState::top(show_toolbar, custom_buttons);
+        let top = PaneState::top(decorations.toolbar, decorations.custom_buttons);
         let gap = PANE_OUTER_GAP;
 
         let estimated_vertices = pane_state
@@ -175,12 +174,12 @@ impl PaneText {
                     let current_y = box_y + y_offset;
 
                     let title_x = (PANE_BORDER_THICKNESS + PANE_TITLE_GAP_PADDING + 8.0)
-                        * screen.scale_factor;
-                    let title_y = current_y * screen.scale_factor - (font_size * 0.5)
-                        + (PANE_BORDER_THICKNESS * screen.scale_factor * 0.5)
+                        * ctx.screen.scale_factor;
+                    let title_y = current_y * ctx.screen.scale_factor - (font_size * 0.5)
+                        + (PANE_BORDER_THICKNESS * ctx.screen.scale_factor * 0.5)
                         + (font_size * 1.2 * 0.5)
-                        + 2.0 * screen.scale_factor;
-                    let x = box_x * screen.scale_factor + title_x;
+                        + 2.0 * ctx.screen.scale_factor;
+                    let x = box_x * ctx.screen.scale_factor + title_x;
                     let y = title_y;
 
                     vertices.extend(TextVertex::new(

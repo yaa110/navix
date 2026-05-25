@@ -1,0 +1,223 @@
+use crate::gui::{
+    Context,
+    render::{
+        EventListener,
+        components::{
+            chrome::ChromeRenderer, floating_pane::FloatingPaneRenderer, menu::MenuRenderer,
+            pane::PaneRenderer, tab::TabRenderer,
+        },
+    },
+    text::TextRenderer,
+};
+use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
+
+pub struct Renderer {
+    pub chrome: ChromeRenderer,
+    pub floating_pane: FloatingPaneRenderer,
+    pub menu: MenuRenderer,
+    pub pane: PaneRenderer,
+    pub tab: TabRenderer,
+    pub text: TextRenderer,
+}
+
+impl Renderer {
+    pub fn new(
+        ctx: &Context,
+        device: &Device,
+        queue: &Queue,
+        config: &SurfaceConfiguration<Vec<TextureFormat>>,
+    ) -> Self {
+        let mut text = TextRenderer::new(device, config.format, ctx.screen.scale_factor);
+        text.configure(queue, &ctx.screen);
+
+        Self {
+            chrome: ChromeRenderer::new(ctx, device, config),
+            tab: TabRenderer::new(ctx, device, config.format),
+            menu: MenuRenderer::new(ctx, device, config.format),
+            pane: PaneRenderer::new(ctx, device, config.format),
+            floating_pane: FloatingPaneRenderer::new(ctx, device, config.format),
+            text,
+        }
+    }
+
+    pub fn render_menu(&mut self, ctx: &Context, queue: &Queue) {
+        self.menu.update_menu(queue);
+        self.text.render_menu(
+            queue,
+            &self.menu.pipeline.bindings.menu,
+            ctx.screen.scale_factor,
+        );
+    }
+
+    pub fn render_tabs(&mut self, ctx: &Context, queue: &Queue) {
+        let scale_factor = ctx.screen.scale_factor;
+        self.tab.render(
+            queue,
+            &mut self.chrome.pipeline.bindings.tab_bar,
+            scale_factor,
+            self.chrome
+                .pipeline
+                .bindings
+                .tabs_scrollbar
+                .uniform
+                .is_visible,
+        );
+        self.text.render_tabs(
+            queue,
+            &self.chrome.pipeline.bindings.tab_bar,
+            &self.tab.pipeline.bindings.tab,
+            scale_factor,
+        );
+    }
+
+    pub fn render_panes(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+        let tab_bar = &self.chrome.pipeline.bindings.tab_bar;
+        let selected = tab_bar.state.selected;
+        let Some(pane_state) = tab_bar.panes.get(&selected) else {
+            self.pane.instance_count = 0;
+            self.text.pipeline.bindings.pane.count = 0;
+            return;
+        };
+
+        self.pane.render(
+            ctx,
+            device,
+            queue,
+            pane_state,
+            self.text.measure_pane_title_width(ctx.screen.scale_factor),
+        );
+        self.text
+            .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
+        self.render_floating_pane_text(ctx, queue);
+    }
+
+    pub fn render_floating_pane_text(&mut self, ctx: &Context, queue: &Queue) {
+        let scale_factor = ctx.screen.scale_factor;
+        self.text
+            .render_floating_pane(queue, &mut self.floating_pane, scale_factor);
+    }
+
+    pub fn tab_drag_end(&mut self, ctx: &Context, queue: &Queue) -> bool {
+        let bindings = &mut self.chrome.pipeline.bindings;
+        if !bindings.tab_bar.end_drag() {
+            return false;
+        }
+        self.render_tabs(ctx, queue);
+        true
+    }
+
+    pub fn tabs_scrollbar_drag_end(&mut self, queue: &Queue) {
+        let bindings = &mut self.chrome.pipeline.bindings;
+        if !bindings.tabs_scrollbar.is_dragging() {
+            return;
+        }
+        bindings.tabs_scrollbar.end_drag();
+        bindings.update_tabs_scrollbar();
+        self.chrome.update_tabs_scrollbar(queue);
+    }
+}
+
+impl EventListener for Renderer {
+    fn on_config(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+        self.chrome.on_config(ctx, device, queue);
+        self.floating_pane.on_config(ctx, device, queue);
+        self.menu.on_config(ctx, device, queue);
+        self.pane.on_config(ctx, device, queue);
+        self.tab.on_config(ctx, device, queue);
+        self.text.on_config(ctx, device, queue);
+
+        if !ctx.config.window.toolbar {
+            self.tab_drag_end(ctx, queue);
+            self.tabs_scrollbar_drag_end(queue);
+        }
+
+        self.render_menu(ctx, queue);
+        self.render_tabs(ctx, queue);
+        self.render_panes(ctx, device, queue);
+    }
+
+    fn on_appearance(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+        self.chrome.on_appearance(ctx, device, queue);
+        self.floating_pane.on_appearance(ctx, device, queue);
+        self.menu.on_appearance(ctx, device, queue);
+        self.pane.on_appearance(ctx, device, queue);
+        self.tab.on_appearance(ctx, device, queue);
+        self.text.on_appearance(ctx, device, queue);
+
+        self.render_menu(ctx, queue);
+        self.render_tabs(ctx, queue);
+        self.render_panes(ctx, device, queue);
+    }
+
+    fn on_screen(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+        self.chrome.on_screen(ctx, device, queue);
+        self.floating_pane.on_screen(ctx, device, queue);
+        self.menu.on_screen(ctx, device, queue);
+        self.pane.on_screen(ctx, device, queue);
+        self.tab.on_screen(ctx, device, queue);
+        self.text.on_screen(ctx, device, queue);
+
+        self.render_tabs(ctx, queue);
+        self.render_panes(ctx, device, queue);
+    }
+
+    fn on_cursor_move(
+        &mut self,
+        ctx: &Context,
+        device: &Device,
+        queue: &Queue,
+        physical_x: f32,
+        physical_y: f32,
+    ) -> bool {
+        let mut dirty = false;
+        dirty |= self
+            .chrome
+            .on_cursor_move(ctx, device, queue, physical_x, physical_y);
+        dirty |= self
+            .floating_pane
+            .on_cursor_move(ctx, device, queue, physical_x, physical_y);
+        dirty |= self
+            .menu
+            .on_cursor_move(ctx, device, queue, physical_x, physical_y);
+        dirty |= self
+            .pane
+            .on_cursor_move(ctx, device, queue, physical_x, physical_y);
+        dirty |= self
+            .tab
+            .on_cursor_move(ctx, device, queue, physical_x, physical_y);
+        dirty |= self
+            .text
+            .on_cursor_move(ctx, device, queue, physical_x, physical_y);
+
+        if dirty {
+            self.render_tabs(ctx, queue);
+        }
+        dirty
+    }
+
+    fn on_mouse_press(&mut self, ctx: &Context, device: &Device, queue: &Queue, is_pressed: bool) {
+        self.chrome.on_mouse_press(ctx, device, queue, is_pressed);
+        self.floating_pane
+            .on_mouse_press(ctx, device, queue, is_pressed);
+        self.menu.on_mouse_press(ctx, device, queue, is_pressed);
+        self.pane.on_mouse_press(ctx, device, queue, is_pressed);
+        self.tab.on_mouse_press(ctx, device, queue, is_pressed);
+        self.text.on_mouse_press(ctx, device, queue, is_pressed);
+
+        self.render_tabs(ctx, queue);
+    }
+
+    fn on_escape(&mut self, ctx: &Context, device: &Device, queue: &Queue) -> bool {
+        let mut dirty = self.chrome.on_escape(ctx, device, queue);
+        dirty |= self.floating_pane.on_escape(ctx, device, queue);
+        dirty |= self.menu.on_escape(ctx, device, queue);
+        dirty |= self.pane.on_escape(ctx, device, queue);
+        dirty |= self.tab.on_escape(ctx, device, queue);
+        dirty |= self.text.on_escape(ctx, device, queue);
+
+        if dirty {
+            self.render_menu(ctx, queue);
+        }
+        dirty
+    }
+}

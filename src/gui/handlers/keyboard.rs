@@ -1,5 +1,9 @@
 use crate::{
-    gui::{Context, Engine, handlers::ActionHandler},
+    gui::{
+        Context,
+        handlers::ActionHandler,
+        render::{Engine, operators::TabOperator},
+    },
     manifest::KeyBinding,
 };
 use winit::{
@@ -25,7 +29,7 @@ impl KeyboardInputHandler {
         // TODO consider raw terminal modes
 
         let is_pressed = matches!(event.state, ElementState::Pressed);
-        if is_pressed && engine.tab_drag_end() {
+        if is_pressed && engine.tab_drag_end(ctx) {
             ctx.window.request_redraw();
         }
 

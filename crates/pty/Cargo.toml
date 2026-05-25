@@ -1,0 +1,4 @@
+[package]
+edition = "2024"
+name = "navix-pty"
+version = "1.0.0"

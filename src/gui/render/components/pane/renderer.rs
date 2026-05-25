@@ -1,10 +1,11 @@
-use crate::gui::pane::PaneVertex;
+use crate::gui::render::EventListener;
+use crate::gui::render::components::pane::PaneVertex;
 use crate::gui::widgets::{
     BROADCAST_ICON_PADDING, BROADCAST_ICON_SIZE, PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS,
     PANE_OUTER_GAP, PANE_STACK_OFFSET, PANE_TITLE_GAP_PADDING,
 };
 use crate::{
-    gui::{Context, Screen, pane::PanePipeline, widgets::PaneState},
+    gui::{Context, Screen, render::components::pane::PanePipeline, widgets::PaneState},
     manifest::{PaneBorderStyle, Theme, Tint},
 };
 use wgpu::{Device, Queue, TextureFormat};
@@ -59,12 +60,10 @@ impl PaneRenderer {
 
     pub fn render(
         &mut self,
+        ctx: &Context,
         device: &Device,
         queue: &Queue,
         pane_state: &PaneState,
-        screen: &Screen,
-        show_toolbar: bool,
-        custom_buttons: bool,
         title_width: f32,
     ) {
         let border = self.pipeline.bindings.border;
@@ -90,15 +89,16 @@ impl PaneRenderer {
             return;
         }
 
+        let decorations = ctx.config.window.decorations_state();
         let content_left = 0.0f32;
-        let content_top = PaneState::top(show_toolbar, custom_buttons);
-        let content_right = screen.logical_width();
-        let content_bottom = screen.logical_height();
+        let content_top = PaneState::top(decorations.toolbar, decorations.custom_buttons);
+        let content_right = ctx.screen.logical_width();
+        let content_bottom = ctx.screen.logical_height();
         let outer_gap = PANE_OUTER_GAP;
 
-        let thickness = (PANE_BORDER_THICKNESS * screen.scale_factor).max(1.0);
+        let thickness = (PANE_BORDER_THICKNESS * ctx.screen.scale_factor).max(1.0);
         let half_th_physical = thickness * 0.5;
-        let half_th_logical = half_th_physical / screen.scale_factor;
+        let half_th_logical = half_th_physical / ctx.screen.scale_factor;
         let mut focused_rect_physical = [0.0; 4];
         if let Some(focused_stack) = pane_state.stacks.get(&pane_state.focused) {
             let rect = focused_stack.bounds;
@@ -117,10 +117,10 @@ impl PaneRenderer {
             };
 
             focused_rect_physical = [
-                (rect.x - exp_left) * screen.scale_factor,
-                (rect.y - exp_top) * screen.scale_factor,
-                (rect.w + exp_left + exp_right) * screen.scale_factor,
-                (rect.h + exp_top + exp_bottom) * screen.scale_factor,
+                (rect.x - exp_left) * ctx.screen.scale_factor,
+                (rect.y - exp_top) * ctx.screen.scale_factor,
+                (rect.w + exp_left + exp_right) * ctx.screen.scale_factor,
+                (rect.h + exp_top + exp_bottom) * ctx.screen.scale_factor,
             ];
         }
         self.pipeline.bindings.pane.focused_rect = focused_rect_physical;
@@ -133,15 +133,15 @@ impl PaneRenderer {
         let vertices = &mut self.pipeline.bindings.vertices;
         vertices.clear();
 
-        let gap_x_physical = (PANE_BORDER_THICKNESS + 8.0) * screen.scale_factor;
-        let gap_w_physical = title_width + 2.0 * PANE_TITLE_GAP_PADDING * screen.scale_factor;
+        let gap_x_physical = (PANE_BORDER_THICKNESS + 8.0) * ctx.screen.scale_factor;
+        let gap_w_physical = title_width + 2.0 * PANE_TITLE_GAP_PADDING * ctx.screen.scale_factor;
         let stack_offset = PANE_STACK_OFFSET;
 
-        let bcast_icon_w = (BROADCAST_ICON_SIZE + BROADCAST_ICON_PADDING) * screen.scale_factor;
+        let bcast_icon_w = (BROADCAST_ICON_SIZE + BROADCAST_ICON_PADDING) * ctx.screen.scale_factor;
         let bcast_icon_off = [0.0f32; 2];
 
-        let screen_w = screen.logical_width();
-        let screen_h = screen.logical_height();
+        let screen_w = ctx.screen.logical_width();
+        let screen_h = ctx.screen.logical_height();
 
         let mut focused_vertices = Vec::with_capacity(10);
 
@@ -207,20 +207,26 @@ impl PaneRenderer {
                     };
 
                     let bcast_main_x = if broadcast_active {
-                        let icon_x_in_rect = (rect.x + rect.w) * screen.scale_factor
-                            - BROADCAST_ICON_SIZE * screen.scale_factor
-                            - BROADCAST_ICON_PADDING * screen.scale_factor
-                            - 2.0 * PANE_BORDER_RADIUS * screen.scale_factor;
-                        let icon_x_in_box = icon_x_in_rect - box_x * screen.scale_factor;
-                        (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * screen.scale_factor)
+                        let icon_x_in_rect = (rect.x + rect.w) * ctx.screen.scale_factor
+                            - BROADCAST_ICON_SIZE * ctx.screen.scale_factor
+                            - BROADCAST_ICON_PADDING * ctx.screen.scale_factor
+                            - 2.0 * PANE_BORDER_RADIUS * ctx.screen.scale_factor;
+                        let icon_x_in_box = icon_x_in_rect - box_x * ctx.screen.scale_factor;
+                        (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * ctx.screen.scale_factor)
                             .max(0.0)
                     } else {
                         0.0
                     };
 
                     target_vertices.push(PaneVertex {
-                        origin: [box_x * screen.scale_factor, box_y * screen.scale_factor],
-                        size: [box_w * screen.scale_factor, box_h * screen.scale_factor],
+                        origin: [
+                            box_x * ctx.screen.scale_factor,
+                            box_y * ctx.screen.scale_factor,
+                        ],
+                        size: [
+                            box_w * ctx.screen.scale_factor,
+                            box_h * ctx.screen.scale_factor,
+                        ],
                         state: [is_focused.into(), 1.0, 1.0, 1.0],
                         edges: [1.0, 1.0],
                         title_gap: [outer_gap_x, outer_gap_w],
@@ -243,12 +249,12 @@ impl PaneRenderer {
 
                         target_vertices.push(PaneVertex {
                             origin: [
-                                box_x * screen.scale_factor,
-                                splitter_y * screen.scale_factor,
+                                box_x * ctx.screen.scale_factor,
+                                splitter_y * ctx.screen.scale_factor,
                             ],
                             size: [
-                                box_w * screen.scale_factor,
-                                stack_offset * screen.scale_factor,
+                                box_w * ctx.screen.scale_factor,
+                                stack_offset * ctx.screen.scale_factor,
                             ],
                             state: [is_focused.into(), 1.0, 1.0, 1.0],
                             edges: [1.0, 2.0],
@@ -281,19 +287,25 @@ impl PaneRenderer {
                     };
 
                     let bcast_main_x = if broadcast_active {
-                        let icon_x_in_rect = (rect.x + rect.w) * screen.scale_factor
-                            - BROADCAST_ICON_SIZE * screen.scale_factor
-                            - BROADCAST_ICON_PADDING * screen.scale_factor;
-                        let icon_x_in_box = icon_x_in_rect - box_x * screen.scale_factor;
-                        (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * screen.scale_factor)
+                        let icon_x_in_rect = (rect.x + rect.w) * ctx.screen.scale_factor
+                            - BROADCAST_ICON_SIZE * ctx.screen.scale_factor
+                            - BROADCAST_ICON_PADDING * ctx.screen.scale_factor;
+                        let icon_x_in_box = icon_x_in_rect - box_x * ctx.screen.scale_factor;
+                        (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * ctx.screen.scale_factor)
                             .max(0.0)
                     } else {
                         0.0
                     };
 
                     pushing.push(PaneVertex {
-                        origin: [box_x * screen.scale_factor, box_y * screen.scale_factor],
-                        size: [box_w * screen.scale_factor, box_h * screen.scale_factor],
+                        origin: [
+                            box_x * ctx.screen.scale_factor,
+                            box_y * ctx.screen.scale_factor,
+                        ],
+                        size: [
+                            box_w * ctx.screen.scale_factor,
+                            box_h * ctx.screen.scale_factor,
+                        ],
                         state: [
                             is_focused.into(),
                             draw_left.into(),
@@ -320,12 +332,12 @@ impl PaneRenderer {
 
                         pushing.push(PaneVertex {
                             origin: [
-                                box_x * screen.scale_factor,
-                                splitter_y * screen.scale_factor,
+                                box_x * ctx.screen.scale_factor,
+                                splitter_y * ctx.screen.scale_factor,
                             ],
                             size: [
-                                box_w * screen.scale_factor,
-                                stack_offset * screen.scale_factor,
+                                box_w * ctx.screen.scale_factor,
+                                stack_offset * ctx.screen.scale_factor,
                             ],
                             state: [is_focused.into(), 0.0, 1.0, 0.0],
                             edges: [0.0, 2.0],
@@ -339,17 +351,23 @@ impl PaneRenderer {
                     if !broadcast_active {
                         continue;
                     }
-                    let icon_x_in_rect = (rect.x + rect.w) * screen.scale_factor
-                        - BROADCAST_ICON_SIZE * screen.scale_factor
-                        - BROADCAST_ICON_PADDING * screen.scale_factor;
-                    let icon_x_in_box = icon_x_in_rect - rect.x * screen.scale_factor;
+                    let icon_x_in_rect = (rect.x + rect.w) * ctx.screen.scale_factor
+                        - BROADCAST_ICON_SIZE * ctx.screen.scale_factor
+                        - BROADCAST_ICON_PADDING * ctx.screen.scale_factor;
+                    let icon_x_in_box = icon_x_in_rect - rect.x * ctx.screen.scale_factor;
                     let bcast_main_x = (icon_x_in_box
-                        - BROADCAST_ICON_PADDING * 0.5 * screen.scale_factor)
+                        - BROADCAST_ICON_PADDING * 0.5 * ctx.screen.scale_factor)
                         .max(0.0);
 
                     vertices.push(PaneVertex {
-                        origin: [rect.x * screen.scale_factor, rect.y * screen.scale_factor],
-                        size: [rect.w * screen.scale_factor, rect.h * screen.scale_factor],
+                        origin: [
+                            rect.x * ctx.screen.scale_factor,
+                            rect.y * ctx.screen.scale_factor,
+                        ],
+                        size: [
+                            rect.w * ctx.screen.scale_factor,
+                            rect.h * ctx.screen.scale_factor,
+                        ],
                         state: [0.0, 0.0, 0.0, 0.0],
                         edges: [0.0, 1.0],
                         title_gap: [0.0, 0.0],
@@ -371,5 +389,22 @@ impl PaneRenderer {
                 bytemuck::cast_slice(vertices),
             );
         }
+    }
+}
+
+impl EventListener for PaneRenderer {
+    fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_appearance(queue, theme, &ctx.config.pane.focused_color, ctx.is_dark);
+        self.update_border_style(queue, ctx.config.pane.border);
+    }
+
+    fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_appearance(queue, theme, &ctx.config.pane.focused_color, ctx.is_dark);
+    }
+
+    fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.update_screen(queue, &ctx.screen);
     }
 }

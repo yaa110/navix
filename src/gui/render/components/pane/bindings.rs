@@ -1,7 +1,7 @@
 use crate::{
     gui::{
         Context, Screen,
-        pane::PaneVertex,
+        render::components::pane::PaneVertex,
         uniforms::{PaneUniform, ScreenUniform},
     },
     manifest::{PaneBorderStyle, Theme, Tint},
