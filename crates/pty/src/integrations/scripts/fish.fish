@@ -1,0 +1,126 @@
+# Navix Shell Integration for Fish
+# Enables OSC 7 (CWD), OSC 133 (Semantic Prompts), and SSH/Sudo wrappers.
+
+status --is-interactive || exit 0
+
+function __navix_setup --on-event fish_prompt
+    functions -e __navix_setup
+
+    set -l features (string split , $NAVIX_SHELL_FEATURES)
+
+    set -g __navix_prompt_start_mark "\e]133;A\a"
+
+    function __navix_urlencode
+        set -l input $argv[1]
+        set -l output ""
+        set -l i 1
+        set -l len (string length $input)
+
+        while test $i -le $len
+            set -l char (string sub -s $i -l 1 -- $input)
+            switch $char
+                case 'a'-'z' 'A'-'Z' '0'-'9' '-' '_' '.' '~'
+                    set -a output $char
+                case '*'
+                    set -l c (printf '%d' "'$char")
+                    set -a output "%" (printf '%02X' $c)
+            end
+            set i (math $i + 1)
+        end
+        string join '' -- $output
+    end
+
+    if contains path $features; and test -n "$NAVIX_BIN_DIR"
+        fish_add_path --global --path --append "$NAVIX_BIN_DIR"
+    end
+
+    if string match -q 'cursor*' -- $features
+        set -l cursor 5
+        contains cursor:steady $features && set cursor 6
+
+        function __navix_set_cursor_beam --on-event fish_prompt -V cursor
+            if not functions -q fish_vi_cursor_handle
+                echo -en "\e[$cursor q"
+            end
+        end
+        function __navix_reset_cursor --on-event fish_preexec
+            if not functions -q fish_vi_cursor_handle
+                echo -en "\e[0 q"
+            end
+        end
+    end
+
+    if contains title $features
+        function __navix_set_title_prompt --on-event fish_prompt
+            echo -en "\e]2;"(prompt_pwd)"\a"
+        end
+        function __navix_set_title_preexec --on-event fish_preexec
+            echo -en "\e]2;"(string replace -ra '[[:cntrl:]]' '' -- $argv[1])"\a"
+        end
+    end
+
+    if contains sudo $features; and test -n "$TERMINFO"; and command -sq sudo; and not functions -q sudo
+        function sudo
+            set --function sudo_has_sudoedit_flags no
+            for arg in $argv
+                if string match -q -- -e "$arg"; or string match -q -- --edit "$arg"
+                    set --function sudo_has_sudoedit_flags yes
+                    break
+                end
+                if not string match -r -q -- "^-" "$arg"; and not string match -r -q -- "=" "$arg"
+                    break
+                end
+            end
+            if test "$sudo_has_sudoedit_flags" = yes
+                command sudo $argv
+            else
+                command sudo --preserve-env=TERMINFO $argv
+            end
+        end
+    end
+
+    if contains ssh-env $features
+        function ssh --wraps=ssh
+            set -l ssh_term xterm-256color
+            set -l ssh_opts
+            
+            set -a ssh_opts -o "SetEnv COLORTERM=truecolor"
+            set -a ssh_opts -o "SendEnv TERM_PROGRAM TERM_PROGRAM_VERSION"
+
+            TERM="$ssh_term" command ssh $ssh_opts $argv
+        end
+    end
+
+    function __navix_mark_prompt_start --on-event fish_prompt --on-event fish_posterror
+        if test "$__navix_prompt_state" != prompt-start
+            echo -en "\e]133;D\a"
+        end
+        set --global __navix_prompt_state prompt-start
+        echo -en $__navix_prompt_start_mark
+    end
+
+    function __navix_mark_output_start --on-event fish_preexec
+        set --global __navix_prompt_state pre-exec
+        echo -en "\e]133;C\a"
+    end
+
+    function __navix_mark_output_end --on-event fish_postexec
+        set --global __navix_prompt_state post-exec
+        echo -en "\e]133;D;$status\a"
+    end
+
+    function __navix_update_cwd_osc --on-variable PWD
+        if status --is-command-substitution || set -q INSIDE_EMACS
+            return
+        end
+        printf \e\]7\;file://%s%s\a $hostname (__navix_urlencode "$PWD")
+    end
+
+    set --global fish_handle_reflow 1
+
+    if string match -q 'cursor*' -- $features
+        __navix_set_cursor_beam
+    end
+    __navix_mark_prompt_start
+    __navix_update_cwd_osc
+end

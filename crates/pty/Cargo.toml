@@ -2,3 +2,10 @@
 edition = "2024"
 name = "navix-pty"
 version = "1.0.0"
+
+[dependencies]
+libc = "0.2"
+mio = {version = "1", default-features = false, features = ["os-poll", "os-ext"]}
+
+[target.'cfg(target_os = "linux")'.dependencies]
+io-uring = "0.7"
