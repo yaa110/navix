@@ -1,6 +1,10 @@
 [package]
+authors = ["Navid <yaa110@gmail.com>"]
 edition = "2024"
+license-file = "LICENSE"
 name = "navix-pty"
+readme = "README.md"
+repository = "https://github.com/navixterm/navix"
 version = "1.0.0"
 
 [dependencies]
