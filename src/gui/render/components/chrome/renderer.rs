@@ -4,11 +4,13 @@ use crate::{
 };
 use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
 
+/// Specialized renderer for chrome elements (toolbar, buttons, etc.).
 pub struct ChromeRenderer {
     pub pipeline: ChromePipeline,
 }
 
 impl ChromeRenderer {
+    /// Creates a new chrome renderer.
     pub fn new(
         ctx: &Context,
         device: &Device,
@@ -19,11 +21,13 @@ impl ChromeRenderer {
         }
     }
 
+    /// Updates the theme used by chrome elements.
     pub fn update_theme(&mut self, queue: &Queue, theme: &Theme) {
         self.pipeline.bindings.update_theme(theme);
         self.update_state(queue);
     }
 
+    /// Updates the visibility of chrome elements and re-syncs buffers.
     pub fn update_visibility(
         &mut self,
         queue: &Queue,
@@ -42,6 +46,7 @@ impl ChromeRenderer {
         self.update_tabs_scrollbar(queue);
     }
 
+    /// Updates appearance-specific properties (colors).
     pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
         self.pipeline.bindings.update_appearance(is_dark, theme);
         self.update_buttons(queue);
@@ -52,12 +57,14 @@ impl ChromeRenderer {
         self.update_tabs_scrollbar(queue);
     }
 
+    /// Updates screen dimensions and re-syncs buffers.
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);
         self.update_state(queue);
         self.update_tabs_scrollbar(queue);
     }
 
+    /// Updates the mouse position in the chrome bindings.
     pub fn update_mouse_position(&mut self, queue: &Queue, x: f32, y: f32) -> bool {
         let dirty = self.pipeline.bindings.update_mouse_position(x, y);
         if dirty {
@@ -67,6 +74,7 @@ impl ChromeRenderer {
         dirty
     }
 
+    /// Updates the mouse button press state in the chrome bindings.
     pub fn update_mouse_pressed(&mut self, queue: &Queue, is_pressed: bool) {
         self.pipeline.bindings.update_mouse_pressed(is_pressed);
         self.update_state(queue);
@@ -104,6 +112,7 @@ impl ChromeRenderer {
         );
     }
 
+    /// Updates the "New Tab" button uniform buffer.
     pub fn update_new_tab(&mut self, queue: &Queue) {
         queue.write_buffer(
             &self.pipeline.buffers.new_tab,
@@ -112,6 +121,7 @@ impl ChromeRenderer {
         );
     }
 
+    /// Updates the tabs scrollbar uniform buffer.
     pub fn update_tabs_scrollbar(&mut self, queue: &Queue) {
         queue.write_buffer(
             &self.pipeline.buffers.tabs_scrollbar,
@@ -120,10 +130,12 @@ impl ChromeRenderer {
         );
     }
 
+    /// Returns true if the scrollbar is currently being dragged.
     pub fn is_scrollbar_dragging(&self) -> bool {
         self.pipeline.bindings.tabs_scrollbar.is_dragging()
     }
 
+    /// Returns true if a tab is currently being dragged.
     pub fn is_tab_dragging(&self) -> bool {
         self.pipeline.bindings.tab_bar.is_dragging()
     }

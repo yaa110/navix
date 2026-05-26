@@ -14,8 +14,9 @@ pub const MENU_SPLITTER_HEIGHT: f32 = 9.0;
 pub const MENU_SPLITTER_LINE_THICKNESS: f32 = 1.0;
 pub const MENU_FONT_SIZE: f32 = 13.0;
 pub const MENU_ICON_SIZE: f32 = 14.0;
-pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73; // Inter cap-height ratio
+pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73;
 
+/// Identifies the type of menu for caching purposes.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum MenuCacheKey {
     ContextMenu,
@@ -26,6 +27,7 @@ pub enum MenuCacheKey {
     None,
 }
 
+/// Logical state and layout manager for UI menus.
 #[derive(Debug, Clone)]
 pub struct Menu {
     pub items: Vec<MenuItem>,
@@ -34,22 +36,25 @@ pub struct Menu {
     pub is_visible: bool,
     pub x: f32,
     pub y: f32,
-    hover_bounds: Option<[f32; 4]>, // (x, y, w, h)
+    hover_bounds: Option<[f32; 4]>,
     pub uniform: MenuUniform,
 }
 
+/// Enumerates possible menu items.
 #[derive(Debug, Clone)]
 pub enum MenuItem {
+    /// Triggers an application action.
     Action {
         action: Action,
         label: &'static str,
-        // icons from Lucide font: https://unpkg.com/lucide-static@1.14.0/font/info.json
         icon: &'static str,
     },
+    /// Visual separator.
     Splitter,
 }
 
 impl Menu {
+    /// Creates a new menu widget.
     pub fn new(is_dark: bool) -> Self {
         Self {
             items: Vec::new(),
@@ -63,6 +68,7 @@ impl Menu {
         }
     }
 
+    /// Sets the current menu items and recomputes the menu height.
     pub fn set_items(&mut self, cache_key: MenuCacheKey, items: Vec<MenuItem>) -> &mut Self {
         self.cache_key = cache_key;
         self.height = items
@@ -72,6 +78,7 @@ impl Menu {
         self
     }
 
+    /// Displays the menu at the specified coordinates, clamping to screen bounds.
     pub fn show(&mut self, ctx: &Context, mut x: f32, mut y: f32) {
         let w = ctx.screen.logical_width();
         let h = ctx.screen.logical_height();
@@ -95,11 +102,13 @@ impl Menu {
         }
     }
 
+    /// Hides the menu.
     pub fn hide(&mut self) {
         self.is_visible = false;
         self.uniform.is_visible = 0.0;
     }
 
+    /// Updates the hover state based on mouse coordinates.
     pub fn update_hover(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) -> bool {
         let old = self.hover_bounds;
         self.hover_bounds = self
@@ -117,6 +126,7 @@ impl Menu {
         self.hover_bounds != old
     }
 
+    /// Performs hit testing on menu items.
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
         if !self.is_visible {
             return HitObject::None;
@@ -156,6 +166,7 @@ impl Menu {
 }
 
 impl MenuItem {
+    /// Returns the logical height of the menu item.
     pub fn height(&self) -> f32 {
         match self {
             MenuItem::Action { .. } => MENU_ITEM_HEIGHT,
@@ -163,6 +174,7 @@ impl MenuItem {
         }
     }
 
+    /// Generates context menu items for a tab.
     pub fn tab_items(id: TabId, pinned: bool) -> Vec<Self> {
         vec![
             MenuItem::Action {
@@ -190,6 +202,7 @@ impl MenuItem {
         ]
     }
 
+    /// Generates items for the toolbar overflow menu.
     pub fn overflow_items() -> Vec<Self> {
         vec![
             MenuItem::Action {
@@ -233,6 +246,7 @@ impl MenuItem {
         ]
     }
 
+    /// Generates context menu items for the main viewport.
     pub fn context_items(logical_x: f32, logical_y: f32) -> Vec<Self> {
         vec![
             MenuItem::Action {
@@ -314,6 +328,7 @@ impl MenuItem {
         ]
     }
 
+    /// Generates context menu items for the floating pane.
     pub fn floating_pane_items() -> Vec<Self> {
         vec![
             MenuItem::Action {

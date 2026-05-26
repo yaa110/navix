@@ -11,6 +11,7 @@ use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use std::collections::HashMap;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
+/// Manages text rendering for menus, including glyph caching.
 pub struct MenuText {
     pub buffer: Buffer,
     pub count: u32,
@@ -29,6 +30,7 @@ struct CachedAction {
 }
 
 impl MenuText {
+    /// Creates a new menu text renderer.
     pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
@@ -43,6 +45,7 @@ impl MenuText {
         }
     }
 
+    /// Invalidates the text cache if the scale factor has changed.
     pub fn invalidate_cache(&mut self, scale_factor: f32) {
         if (self.cached_scale_factor - scale_factor).abs() > f32::EPSILON {
             self.cache.clear();
@@ -50,6 +53,7 @@ impl MenuText {
         self.cached_scale_factor = scale_factor;
     }
 
+    /// Rasterizes and uploads menu text to the GPU.
     pub fn render(
         &mut self,
         queue: &Queue,
@@ -131,6 +135,7 @@ impl MenuText {
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));
     }
 
+    /// Returns true if there is text to render.
     pub fn should_render(&self) -> bool {
         self.count > 0
     }
@@ -177,7 +182,6 @@ impl MenuText {
     }
 
     fn push_quad(out: &mut Vec<TextVertex>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
-        // uv = (-1, -1) signals "solid color, skip texture sample" to the fragment shader.
         let solid = [-1.0, -1.0];
         let tl = TextVertex {
             position: [x, y],

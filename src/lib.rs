@@ -1,3 +1,8 @@
+//! Core library for the Navix terminal emulator.
+//!
+//! This crate contains the main application logic, including the GUI,
+//! configuration management, and terminal emulation drivers.
+
 pub mod cmd {
     mod args;
     mod terminal;

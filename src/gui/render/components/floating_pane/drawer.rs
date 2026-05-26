@@ -1,11 +1,13 @@
 use crate::gui::render::components::floating_pane::FloatingPanePipeline;
 use wgpu::RenderPass;
 
+/// Interface for drawing the floating pane component.
 pub trait FloatingPaneDrawer<'a> {
     fn draw_floating_pane(&mut self, pipeline: &'a FloatingPanePipeline);
 }
 
 impl<'a> FloatingPaneDrawer<'a> for RenderPass<'a> {
+    /// Draws the floating pane if it is visible.
     fn draw_floating_pane(&mut self, pipeline: &'a FloatingPanePipeline) {
         if pipeline.bindings.floating_pane.is_visible {
             self.set_pipeline(&pipeline.render_pipeline);

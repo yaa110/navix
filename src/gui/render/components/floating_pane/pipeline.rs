@@ -9,6 +9,7 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
 };
 
+/// WGPU pipeline for floating pane rendering.
 pub struct FloatingPanePipeline {
     pub render_pipeline: RenderPipeline,
     pub bind_group: BindGroup,
@@ -16,12 +17,14 @@ pub struct FloatingPanePipeline {
     pub buffers: Buffers,
 }
 
+/// GPU buffers for floating pane uniforms.
 pub struct Buffers {
     pub screen: Buffer,
     pub floating_pane: Buffer,
 }
 
 impl FloatingPanePipeline {
+    /// Creates a new floating pane pipeline.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         let shader =
             device.create_shader_module(wgpu::include_wgsl!("../../../shaders/floating_pane.wgsl"));
@@ -107,6 +110,7 @@ impl FloatingPanePipeline {
         }
     }
 
+    /// Updates screen dimensions and re-syncs the buffer.
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.bindings.update_screen(screen);
         queue.write_buffer(
@@ -118,6 +122,7 @@ impl FloatingPanePipeline {
 }
 
 impl Buffers {
+    /// Creates and initializes the floating pane uniform buffers.
     pub fn new(device: &Device, bindings: &FloatingPaneBindings) -> Self {
         Self {
             screen: device.create_buffer_init(&BufferInitDescriptor {

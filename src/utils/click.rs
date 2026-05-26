@@ -3,6 +3,7 @@ use std::time::Instant;
 const DEFAULT_DURATION_MS: u64 = 500;
 const DEFAULT_DISTANCE: f32 = 5.0;
 
+/// Detector for double-click mouse events.
 pub struct DoubleClick {
     last_click: Option<(Instant, f32, f32)>,
     duration_ms: u64,
@@ -10,6 +11,7 @@ pub struct DoubleClick {
 }
 
 impl DoubleClick {
+    /// Creates a new double-click detector with default thresholds.
     pub fn new() -> Self {
         Self {
             last_click: None,
@@ -18,16 +20,19 @@ impl DoubleClick {
         }
     }
 
+    /// Sets the maximum duration between clicks.
     pub fn with_duration_ms(mut self, ms: u64) -> Self {
         self.duration_ms = ms;
         self
     }
 
+    /// Sets the maximum pixel distance between clicks.
     pub fn with_distance(mut self, d: f32) -> Self {
         self.distance = d;
         self
     }
 
+    /// Checks if a click at the given coordinates constitutes a double-click.
     pub fn check(&mut self, x: f32, y: f32) -> bool {
         let now = Instant::now();
         if let Some((time, lx, ly)) = self.last_click {
@@ -45,6 +50,7 @@ impl DoubleClick {
         false
     }
 
+    /// Resets the detector state.
     pub fn reset(&mut self) {
         self.last_click = None;
     }

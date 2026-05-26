@@ -4,6 +4,7 @@ use navix_macros::Std140;
 
 pub const WINDOW_RADIUS: f32 = 20.0;
 
+/// GPU uniform for general application state.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct StateUniform {
@@ -20,6 +21,7 @@ pub struct StateUniform {
 }
 
 impl StateUniform {
+    /// Creates a new state uniform.
     pub fn new(
         color: &Color,
         screen: &Screen,
@@ -41,6 +43,7 @@ impl StateUniform {
         }
     }
 
+    /// Updates visibility flags for UI regions.
     pub fn set_visiblity(
         &mut self,
         native_decorations: bool,
@@ -52,10 +55,12 @@ impl StateUniform {
         self.native_decorations = native_decorations.into();
     }
 
+    /// Updates the main background color.
     pub fn set_color(&mut self, color: &Color) {
         self.background_rgba = color.into();
     }
 
+    /// Updates the resolution and scale factor.
     pub fn update_screen(&mut self, screen: &Screen) {
         self.resolution = [screen.width as _, screen.height as _];
         self.scale_factor = screen.scale_factor;

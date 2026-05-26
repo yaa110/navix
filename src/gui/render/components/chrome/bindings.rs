@@ -15,6 +15,7 @@ use crate::{
     utils::click::DoubleClick,
 };
 
+/// High-level CPU-side state for the chrome renderer.
 pub struct ChromeBindings {
     pub state: StateUniform,
     pub button: ButtonUniform,
@@ -29,6 +30,7 @@ pub struct ChromeBindings {
 }
 
 impl ChromeBindings {
+    /// Creates new chrome bindings based on the application context.
     pub fn new(ctx: &Context) -> Self {
         let mut bindings = Self {
             state: StateUniform::new(
@@ -52,6 +54,7 @@ impl ChromeBindings {
         bindings
     }
 
+    /// Updates visibility flags for chrome elements.
     pub fn update_visibility(
         &mut self,
         screen: &Screen,
@@ -66,6 +69,7 @@ impl ChromeBindings {
         self.update_tabs_scrollbar();
     }
 
+    /// Recomputes the tab bar layout.
     pub fn update_tab_bar(&mut self) {
         if !self.show_toolbar() {
             self.tab_bar.relayout(TabBarBounds::default());
@@ -95,6 +99,7 @@ impl ChromeBindings {
         self.update_tabs_scrollbar();
     }
 
+    /// Updates the scrollbar state.
     pub fn update_tabs_scrollbar(&mut self) -> bool {
         let logical_mouse_y = if self.mouse_seen {
             self.state.mouse_position[1] / self.state.scale_factor
@@ -109,6 +114,7 @@ impl ChromeBindings {
         )
     }
 
+    /// Updates colors for all chrome elements.
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
         self.state.set_color(&theme.surface.primary.background);
         self.button.set_color(is_dark);
@@ -118,16 +124,19 @@ impl ChromeBindings {
         self.tabs_scrollbar.uniform.set_color(is_dark);
     }
 
+    /// Updates screen dimensions.
     pub fn update_screen(&mut self, screen: &Screen) {
         self.state.update_screen(screen);
         self.update_tabs_scrollbar();
     }
 
+    /// Triggers a layout update for all panes.
     pub fn update_pane_layout(&mut self, screen: &Screen) {
         self.tab_bar
             .update_panes(screen, self.show_toolbar(), self.custom_buttons());
     }
 
+    /// Updates the mouse position and re-evaluates hover states.
     pub fn update_mouse_position(&mut self, x: f32, y: f32) -> bool {
         self.state.mouse_position = [x, y];
         self.mouse_seen = true;
@@ -138,14 +147,17 @@ impl ChromeBindings {
         dirty
     }
 
+    /// Updates the primary mouse button state.
     pub fn update_mouse_pressed(&mut self, is_pressed: bool) {
         self.state.left_is_pressed = is_pressed.into();
     }
 
+    /// Updates the theme-specific background color.
     pub fn update_theme(&mut self, theme: &Theme) {
         self.state.set_color(&theme.surface.primary.background);
     }
 
+    /// Performs picking on chrome elements.
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
         if self.custom_buttons() {
             match self.button.hit_test(

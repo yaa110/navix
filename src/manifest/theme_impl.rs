@@ -18,6 +18,7 @@ impl Default for ThemeSpec {
 }
 
 impl ThemeSpec {
+    /// Returns the default light theme specification.
     pub fn default_light() -> Self {
         Self {
             palettes: Palettes {
@@ -59,6 +60,7 @@ impl ThemeSpec {
         }
     }
 
+    /// Returns the default dark theme specification.
     pub fn default_dark() -> Self {
         Self {
             palettes: Palettes {
@@ -112,6 +114,7 @@ impl<'de> Deserialize<'de> for Theme {
 }
 
 impl Theme {
+    /// Loads a theme by name (builtin) or file path.
     pub fn load(name: &str) -> Theme {
         load_theme(name)
             .map(Theme::Builtin)
@@ -126,14 +129,17 @@ impl Theme {
             .unwrap_or_else(|_| Theme::Owned(Box::default()))
     }
 
+    /// Returns a list of all builtin theme names.
     pub fn all() -> &'static [&'static str] {
         THEME_NAMES
     }
 
+    /// Returns the default light theme.
     pub fn default_light() -> Self {
         Self::Owned(Box::new(ThemeSpec::default_light()))
     }
 
+    /// Returns the default dark theme.
     pub fn default_dark() -> Self {
         Self::Owned(Box::default())
     }

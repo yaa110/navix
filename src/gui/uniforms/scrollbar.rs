@@ -5,6 +5,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+/// GPU uniform for scrollbars.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct ScrollbarUniform {
@@ -21,6 +22,7 @@ pub struct ScrollbarUniform {
 }
 
 impl ScrollbarUniform {
+    /// Creates a new scrollbar uniform.
     pub fn new(is_dark: bool) -> Self {
         Self {
             rgba: Self::color(is_dark),
@@ -36,6 +38,7 @@ impl ScrollbarUniform {
         }
     }
 
+    /// Updates colors based on appearance.
     pub fn set_color(&mut self, is_dark: bool) {
         self.rgba = Self::color(is_dark);
         self.thumb_rgba = Self::thumb_color(is_dark);

@@ -9,6 +9,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+/// GPU uniform for terminal tabs.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct TabUniform {
@@ -39,6 +40,7 @@ pub struct TabUniform {
 }
 
 impl TabUniform {
+    /// Creates a new tab uniform.
     pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
             normal_rgba: Self::normal_color(is_dark),
@@ -68,6 +70,7 @@ impl TabUniform {
         }
     }
 
+    /// Updates tab colors based on theme and appearance.
     pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
         self.normal_rgba = Self::normal_color(is_dark);
         self.selected_rgba = theme.surface.primary.background.clone().into();

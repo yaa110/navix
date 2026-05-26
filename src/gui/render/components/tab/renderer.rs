@@ -9,6 +9,7 @@ use crate::{
 };
 use wgpu::{Device, Queue, TextureFormat};
 
+/// Specialized renderer for terminal tabs.
 pub struct TabRenderer {
     pub pipeline: TabPipeline,
     pub drag_instance_start: u32,
@@ -17,6 +18,7 @@ pub struct TabRenderer {
 }
 
 impl TabRenderer {
+    /// Creates a new tab renderer.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         Self {
             pipeline: TabPipeline::new(ctx, device, format),
@@ -26,10 +28,12 @@ impl TabRenderer {
         }
     }
 
+    /// Returns the total number of tab instances (vertices).
     pub fn vertices_count(&self) -> u32 {
         self.pipeline.bindings.vertices.len() as _
     }
 
+    /// Updates screen dimensions and re-syncs the pipeline buffer.
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);
         queue.write_buffer(
@@ -39,6 +43,7 @@ impl TabRenderer {
         );
     }
 
+    /// Updates appearance-specific properties (colors) and re-syncs the buffer.
     pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
         self.pipeline.bindings.update_appearance(is_dark, theme);
         queue.write_buffer(
@@ -48,6 +53,7 @@ impl TabRenderer {
         );
     }
 
+    /// Generates instance data for all visible tabs and uploads it to the GPU.
     pub fn render(
         &mut self,
         queue: &Queue,
@@ -148,9 +154,6 @@ impl TabRenderer {
         let mut fade_vertices = Vec::with_capacity(2);
         let is_dragging = tab_bar.is_dragging();
         let pinned_fixed = !tab_bar.pinned_scrolls();
-        // While dragging, both fades sit at the bar edges so the floating tab passes under them
-        // regardless of pin state; otherwise, in pinned-fixed mode the left fade clears the
-        // pinned region.
         let left_fade_x = if pinned_fixed && !is_dragging {
             tab_bar.bounds.x + tab_bar.pinned_region_width()
         } else {

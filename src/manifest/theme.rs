@@ -3,24 +3,30 @@
 use crate::color::Color;
 use serde::Deserialize;
 
+/// Represents a UI color scheme.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Theme {
+    /// Statically-linked builtin theme.
     Builtin(&'static ThemeSpec),
+    /// User-defined theme loaded from a file.
     Owned(Box<ThemeSpec>),
 }
 
+/// Root specification of a theme.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct ThemeSpec {
     pub palettes: Palettes,
     pub surface: Surface,
 }
 
+/// Color palettes for terminal content.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Palettes {
     pub normal: Palette,
     pub bright: Palette,
 }
 
+/// Standard 8-color palette.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Palette {
     pub black: Color,
@@ -33,6 +39,7 @@ pub struct Palette {
     pub white: Color,
 }
 
+/// Colors for main UI surfaces.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Surface {
     pub primary: TextColor,
@@ -40,6 +47,7 @@ pub struct Surface {
     pub cursor: TextColor,
 }
 
+/// Foreground and background color pair.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct TextColor {
     pub background: Color,

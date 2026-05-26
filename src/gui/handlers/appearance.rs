@@ -4,9 +4,11 @@ use crate::{
 };
 use winit::window::Theme;
 
+/// Responds to system-wide theme changes.
 pub struct ThemeChangedHandler;
 
 impl ThemeChangedHandler {
+    /// Updates the application theme and triggers a redraw.
     pub fn handle(ctx: &mut Context, engine: &mut Engine, theme: Theme) {
         ctx.is_dark = match ctx.config.appearance {
             Appearance::System => matches!(theme, Theme::Dark),

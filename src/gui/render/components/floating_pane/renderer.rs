@@ -5,26 +5,31 @@ use crate::gui::{Context, Screen};
 use crate::manifest::Theme;
 use wgpu::{Device, Queue, TextureFormat};
 
+/// Specialized renderer for the floating pane component.
 pub struct FloatingPaneRenderer {
     pub pipeline: FloatingPanePipeline,
 }
 
 impl FloatingPaneRenderer {
+    /// Creates a new floating pane renderer.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         Self {
             pipeline: FloatingPanePipeline::new(ctx, device, format),
         }
     }
 
+    /// Updates screen dimensions and re-syncs the pipeline buffer.
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.update_screen(queue, screen);
     }
 
+    /// Updates appearance-specific properties (colors) and re-syncs the buffer.
     pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
         self.pipeline.bindings.update_appearance(is_dark, theme);
         self.update_buffer(queue);
     }
 
+    /// Synchronizes the floating pane uniform buffer with the CPU state.
     pub fn update_buffer(&mut self, queue: &Queue) {
         queue.write_buffer(
             &self.pipeline.buffers.floating_pane,

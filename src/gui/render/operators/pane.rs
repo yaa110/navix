@@ -5,6 +5,7 @@ use crate::gui::{
 };
 use navix_bsp_tree::{Direction, NodeId, Split};
 
+/// State for an ongoing pane border drag interaction.
 #[derive(Debug, Clone)]
 pub struct PaneBorderDrag {
     borders: Vec<(NodeId, Direction)>,
@@ -12,6 +13,7 @@ pub struct PaneBorderDrag {
     last_y: f32,
 }
 
+/// High-level operations for managing terminal panes and splits.
 pub trait PaneOperator {
     fn pane_is_border_dragging(&self) -> bool;
     fn pane_border_drag_begin(
@@ -243,8 +245,6 @@ impl PaneOperator for Engine {
     ) {
         let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
-            // Prioritise the hit-tested border, then add any other borders from
-            // the proximity search (e.g. at intersections).
             let mut borders = Vec::new();
             if let Some(info) = pane_state.border_drag_info(split_id, split) {
                 borders.push(info);

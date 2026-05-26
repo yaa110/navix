@@ -10,6 +10,7 @@ use std::{
 use strum::IntoEnumIterator;
 use winit::keyboard::{KeyCode, ModifiersState};
 
+/// Manages keyboard shortcut mappings and input modes.
 #[derive(Debug, Clone)]
 pub struct Keymap {
     spec: KeymapSpec,
@@ -17,6 +18,7 @@ pub struct Keymap {
     in_prefix_mode: bool,
 }
 
+/// Serialized specification of a keymap.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct KeymapSpec {
@@ -26,15 +28,20 @@ pub struct KeymapSpec {
     pub bindings: HashMap<Action, KeyBinding>,
 }
 
+/// Defines how key bindings are resolved.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyMapping {
+    /// Shortcuts trigger actions directly.
     #[default]
     Direct,
+    /// Shortcuts require an initial prefix key.
     Prefix,
+    /// All key bindings are disabled.
     None,
 }
 
+/// Represents a specific key and its required modifiers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyBinding {
     pub modifiers: ModifiersState,
@@ -42,6 +49,7 @@ pub struct KeyBinding {
 }
 
 impl Keymap {
+    /// Resolves a key binding into an action, accounting for prefix modes.
     pub fn action(&mut self, binding: KeyBinding) -> Option<Action> {
         match self.spec.mapping {
             KeyMapping::Prefix => {
@@ -234,6 +242,15 @@ impl<'de> Deserialize<'de> for Keymap {
                 );
             })
             .unwrap_or_default())
+    }
+}
+
+impl KeyBinding {
+    fn disabled() -> Self {
+        Self {
+            key: KeyCode::Unidentified,
+            modifiers: ModifiersState::empty(),
+        }
     }
 }
 
@@ -487,15 +504,6 @@ impl Action {
             Self::WindowFullscreen => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::META | ModifiersState::CONTROL},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META | ModifiersState::CONTROL},
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META},
-        }
-    }
-}
-
-impl KeyBinding {
-    fn disabled() -> Self {
-        Self {
-            key: KeyCode::Unidentified,
-            modifiers: ModifiersState::empty(),
         }
     }
 }

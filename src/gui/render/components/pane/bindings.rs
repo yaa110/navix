@@ -7,6 +7,7 @@ use crate::{
     manifest::{PaneBorderStyle, Theme, Tint},
 };
 
+/// High-level CPU-side state for the pane renderer.
 pub struct PaneBindings {
     pub screen: ScreenUniform,
     pub pane: PaneUniform,
@@ -15,6 +16,7 @@ pub struct PaneBindings {
 }
 
 impl PaneBindings {
+    /// Creates new pane bindings based on the application context.
     pub fn new(ctx: &Context) -> Self {
         Self {
             screen: ScreenUniform::new(ctx.screen.scale_factor),
@@ -24,14 +26,17 @@ impl PaneBindings {
         }
     }
 
+    /// Updates screen dimensions.
     pub fn update_screen(&mut self, screen: &Screen) {
         self.screen.update(screen);
     }
 
+    /// Updates appearance-specific properties (colors).
     pub fn update_appearance(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {
         self.pane.set_color(theme, focused_color, is_dark);
     }
 
+    /// Updates the pane border style.
     pub fn set_border_style(&mut self, style: PaneBorderStyle) {
         self.border = style;
         self.pane.set_border_style(style);

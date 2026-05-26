@@ -10,12 +10,14 @@ use crate::{
 };
 use wgpu::{Device, Queue, TextureFormat};
 
+/// Specialized renderer for terminal panes.
 pub struct PaneRenderer {
     pub pipeline: PanePipeline,
     pub instance_count: u32,
 }
 
 impl PaneRenderer {
+    /// Creates a new pane renderer.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         Self {
             pipeline: PanePipeline::new(ctx, device, format),
@@ -23,6 +25,7 @@ impl PaneRenderer {
         }
     }
 
+    /// Updates appearance-specific properties (colors) and re-syncs the buffer.
     pub fn update_appearance(
         &mut self,
         queue: &Queue,
@@ -36,11 +39,13 @@ impl PaneRenderer {
         self.update_pane(queue);
     }
 
+    /// Updates the border style and re-syncs the buffer.
     pub fn update_border_style(&mut self, queue: &Queue, style: PaneBorderStyle) {
         self.pipeline.bindings.set_border_style(style);
         self.update_pane(queue);
     }
 
+    /// Updates screen dimensions and re-syncs the pipeline buffer.
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);
         queue.write_buffer(
@@ -50,6 +55,7 @@ impl PaneRenderer {
         );
     }
 
+    /// Synchronizes the pane uniform buffer with the CPU state.
     pub fn update_pane(&mut self, queue: &Queue) {
         queue.write_buffer(
             &self.pipeline.buffers.pane,
@@ -58,6 +64,7 @@ impl PaneRenderer {
         );
     }
 
+    /// Generates instance data for all visible panes and uploads it to the GPU.
     pub fn render(
         &mut self,
         ctx: &Context,

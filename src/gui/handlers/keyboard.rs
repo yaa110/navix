@@ -14,11 +14,14 @@ use winit::{
 
 use crate::gui::handlers::action::Action;
 
+/// Responds to physical keyboard input.
 pub struct KeyboardInputHandler;
 
+/// Responds to modifier key changes (Ctrl, Shift, etc.).
 pub struct ModifiersChangedHandler;
 
 impl KeyboardInputHandler {
+    /// Dispatches keyboard events to actions or the terminal.
     pub fn handle(
         ctx: &mut Context,
         engine: &mut Engine,
@@ -84,6 +87,7 @@ impl KeyboardInputHandler {
 }
 
 impl ModifiersChangedHandler {
+    /// Updates the global modifier state in the context.
     pub fn handle(ctx: &mut Context, modifiers: Modifiers) {
         ctx.key_modifiers = modifiers.state()
     }

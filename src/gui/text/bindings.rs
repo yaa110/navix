@@ -5,6 +5,7 @@ use crate::gui::{
 };
 use wgpu::Device;
 
+/// CPU-side state for text rendering across components.
 pub struct TextBindings {
     pub screen: ScreenUniform,
     pub menu: MenuText,
@@ -13,6 +14,7 @@ pub struct TextBindings {
 }
 
 impl TextBindings {
+    /// Creates new text bindings.
     pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             screen: ScreenUniform::new(scale_factor),
@@ -22,6 +24,7 @@ impl TextBindings {
         }
     }
 
+    /// Updates screen dimensions and invalidates text caches.
     pub fn update_screen(&mut self, screen: &Screen) {
         self.menu.invalidate_cache(screen.scale_factor);
         self.tab.invalidate_cache(screen.scale_factor);

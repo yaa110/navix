@@ -2,6 +2,7 @@ use crate::gui::Screen;
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+/// GPU uniform for screen resolution and scale factor.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct ScreenUniform {
@@ -11,6 +12,7 @@ pub struct ScreenUniform {
 }
 
 impl ScreenUniform {
+    /// Creates a new screen uniform.
     pub fn new(scale_factor: f32) -> Self {
         Self {
             resolution: [0.0; 2],
@@ -19,6 +21,7 @@ impl ScreenUniform {
         }
     }
 
+    /// Updates the resolution and scale factor from screen state.
     pub fn update(&mut self, screen: &Screen) {
         self.resolution = [screen.width as f32, screen.height as f32];
         self.scale_factor = screen.scale_factor;

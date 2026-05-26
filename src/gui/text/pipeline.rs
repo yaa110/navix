@@ -9,6 +9,7 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
 };
 
+/// WGPU pipeline for text rendering.
 pub struct TextPipeline {
     pub render_pipeline: RenderPipeline,
     pub screen_bind_group: BindGroup,
@@ -17,11 +18,13 @@ pub struct TextPipeline {
     pub buffers: Buffers,
 }
 
+/// GPU buffers for text uniforms.
 pub struct Buffers {
     pub screen: Buffer,
 }
 
 impl TextPipeline {
+    /// Creates a new text rendering pipeline.
     pub fn new(device: &Device, format: TextureFormat, atlas: &Atlas, scale_factor: f32) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/text.wgsl"));
         let bindings = TextBindings::new(device, scale_factor);
@@ -134,6 +137,7 @@ impl TextPipeline {
 }
 
 impl Buffers {
+    /// Creates and initializes the text uniform buffers.
     pub fn new(device: &Device, bindings: &TextBindings) -> Self {
         Self {
             screen: device.create_buffer_init(&BufferInitDescriptor {

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("This application only supports Linux and macOS.");
 
+/// Application entry point for the Navix terminal emulator.
 fn main() -> ExitCode {
     let args = Args::parse();
 

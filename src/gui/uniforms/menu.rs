@@ -2,6 +2,7 @@ use crate::color::Color;
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+/// GPU uniform for context menus.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct MenuUniform {
@@ -19,6 +20,7 @@ pub struct MenuUniform {
 }
 
 impl MenuUniform {
+    /// Creates a new menu uniform.
     pub fn new(is_dark: bool) -> Self {
         Self {
             rgba: Self::color(is_dark),
@@ -35,6 +37,7 @@ impl MenuUniform {
         }
     }
 
+    /// Updates all menu colors based on appearance.
     pub fn set_color(&mut self, is_dark: bool) {
         self.rgba = Self::color(is_dark);
         self.border_rgba = Self::border_color(is_dark);
@@ -71,8 +74,6 @@ impl MenuUniform {
     }
 
     fn hover_color(is_dark: bool) -> [f32; 4] {
-        // Translucent grey fill — reads as a soft selection over the menu's
-        // glass background in either appearance.
         if is_dark {
             Color::new(255, 255, 255, 0.12)
         } else {

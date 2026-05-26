@@ -2,6 +2,7 @@ use crate::color::Color;
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+/// GPU uniform for the toolbar overflow menu button.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct OverflowUniform {
@@ -17,6 +18,7 @@ pub struct OverflowUniform {
 }
 
 impl OverflowUniform {
+    /// Creates a new overflow button uniform.
     pub fn new(is_dark: bool) -> Self {
         Self {
             icon_rgba: Self::icon_color(is_dark),
@@ -31,6 +33,7 @@ impl OverflowUniform {
         }
     }
 
+    /// Returns the icon color based on appearance.
     pub fn icon_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(227, 227, 227, 1.0)
@@ -40,6 +43,7 @@ impl OverflowUniform {
         .into()
     }
 
+    /// Returns the hover background color based on appearance.
     pub fn hover_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(60, 60, 60, 1.0)
@@ -49,11 +53,13 @@ impl OverflowUniform {
         .into()
     }
 
+    /// Updates colors based on appearance.
     pub fn set_color(&mut self, is_dark: bool) {
         self.icon_rgba = Self::icon_color(is_dark);
         self.hover_rgba = Self::hover_color(is_dark);
     }
 
+    /// Performs hit testing for the overflow button.
     pub fn hit_test(
         &self,
         scale_factor: f32,

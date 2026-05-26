@@ -1,6 +1,7 @@
 use wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle};
 use winit::event_loop::OwnedDisplayHandle;
 
+/// Wrapper to provide a thread-safe display handle for WGPU.
 #[derive(Debug)]
 pub struct ThreadSafeDisplayHandle(OwnedDisplayHandle);
 

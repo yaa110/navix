@@ -10,6 +10,7 @@ pub const SCROLLBAR_THUMB_RADIUS: f32 = 2.0;
 pub const SCROLLBAR_HIDE_FACTOR: f32 = 2.0;
 pub const SCROLLBAR_WHEEL_STEP: f32 = 40.0;
 
+/// Logical state for a UI scrollbar.
 #[derive(Debug, Clone)]
 pub struct Scrollbar {
     pub uniform: ScrollbarUniform,
@@ -17,6 +18,7 @@ pub struct Scrollbar {
 }
 
 impl Scrollbar {
+    /// Creates a new scrollbar widget.
     pub fn new(is_dark: bool) -> Self {
         Self {
             uniform: ScrollbarUniform::new(is_dark),
@@ -24,10 +26,12 @@ impl Scrollbar {
         }
     }
 
+    /// Returns true if the scrollbar is currently being dragged.
     pub fn is_dragging(&self) -> bool {
         self.drag_anchor.is_some()
     }
 
+    /// Performs hit testing for the scrollbar and its thumb.
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
         if self.uniform.is_visible < 0.5 || self.uniform.thumb_width <= 0.0 {
             return HitObject::None;
@@ -55,14 +59,17 @@ impl Scrollbar {
         HitObject::None
     }
 
+    /// Begins a drag operation.
     pub fn begin_drag(&mut self, logical_mouse_x: f32) {
         self.drag_anchor = Some(logical_mouse_x - self.uniform.track_x - self.uniform.thumb_x);
     }
 
+    /// Ends the current drag operation.
     pub fn end_drag(&mut self) {
         self.drag_anchor = None;
     }
 
+    /// Updates the normalized scroll position based on a drag interaction.
     pub fn drag_to(&self, logical_mouse_x: f32) -> Option<f32> {
         let anchor = self.drag_anchor?;
 
@@ -75,8 +82,7 @@ impl Scrollbar {
         Some(tx / max_thumb_x)
     }
 
-    // Centers the thumb on mouse_x. Returns normalized thumb position in [0, 1],
-    // or None when there's no room to move (no overflow).
+    /// Returns a normalized scroll position for centering the thumb on mouse_x.
     pub fn jump_to(&self, logical_mouse_x: f32) -> Option<f32> {
         let max_thumb_x = (self.uniform.track_width - self.uniform.thumb_width).max(0.0);
         if max_thumb_x <= 0.0 {
@@ -87,6 +93,7 @@ impl Scrollbar {
         Some(desired.clamp(0.0, max_thumb_x) / max_thumb_x)
     }
 
+    /// Updates the scrollbar logical state based on the associated tab bar.
     pub fn update(
         &mut self,
         window_width: f32,

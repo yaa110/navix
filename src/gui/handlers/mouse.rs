@@ -18,13 +18,17 @@ use winit::{
     event_loop::ActiveEventLoop,
 };
 
+/// Responds to mouse movement.
 pub struct PointerMovedHandler;
 
+/// Responds to mouse button clicks and presses.
 pub struct PointerButtonHandler;
 
+/// Responds to mouse wheel scrolling.
 pub struct MouseWheelHandler;
 
 impl PointerMovedHandler {
+    /// Updates mouse position and handles hover and drag interactions.
     pub fn handle(ctx: &mut Context, engine: &mut Engine, position: PhysicalPosition<f64>) {
         let x = position.x as f32;
         let y = position.y as f32;
@@ -98,7 +102,6 @@ impl PointerMovedHandler {
             return;
         }
 
-        // Check hover on pane borders
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
             let borders =
@@ -119,7 +122,6 @@ impl PointerMovedHandler {
                 };
                 ctx.window.set_cursor(winit::cursor::Cursor::Icon(cursor));
             } else {
-                // Cursor: diagonal resize when hovering resize area
                 let fp = &engine
                     .renderer
                     .floating_pane
@@ -140,7 +142,6 @@ impl PointerMovedHandler {
                 }
             }
         } else {
-            // Cursor: diagonal resize when hovering resize area
             let fp = &engine
                 .renderer
                 .floating_pane
@@ -187,6 +188,7 @@ impl PointerMovedHandler {
 }
 
 impl PointerButtonHandler {
+    /// Handles mouse button events by performing picking and dispatching actions.
     pub fn handle(
         ctx: &mut Context,
         engine: &mut Engine,
@@ -233,7 +235,6 @@ impl PointerButtonHandler {
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 
-        // Floating pane takes priority over pane and tab hits.
         {
             let fp = &engine
                 .renderer
@@ -407,7 +408,6 @@ impl PointerButtonHandler {
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 
-        // Check floating pane first
         {
             let fp = &engine
                 .renderer
@@ -443,7 +443,6 @@ impl PointerButtonHandler {
 
         let bindings = &mut engine.renderer.chrome.pipeline.bindings;
 
-        // Show tab menu.
         if let HitObject::Tab(id, pinned) = bindings.hit_test(logical_mouse_x, logical_mouse_y) {
             menu.set_items(
                 if pinned {
@@ -466,7 +465,6 @@ impl PointerButtonHandler {
             return engine.escape(ctx);
         }
 
-        // Show context menu.
         menu.set_items(
             MenuCacheKey::ContextMenu,
             MenuItem::context_items(logical_mouse_x, logical_mouse_y),
@@ -478,6 +476,7 @@ impl PointerButtonHandler {
 }
 
 impl MouseWheelHandler {
+    /// Handles mouse wheel scrolling, particularly for the tab bar.
     pub fn handle(
         ctx: &Context,
         engine: &mut Engine,
@@ -499,7 +498,6 @@ impl MouseWheelHandler {
             return;
         }
 
-        // Wheel right (positive dx) → scroll content left → scroll_offset increases.
         if engine.tab_scroll(ctx, -dx) {
             ctx.window.request_redraw();
         }

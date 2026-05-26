@@ -1,9 +1,11 @@
 use crate::gui::{Context, render::Engine};
 use winit::event::SurfaceSizeWriter;
 
+/// Responds to scale factor changes (DPI updates).
 pub struct ScaleFactorChangedHandler;
 
 impl ScaleFactorChangedHandler {
+    /// Updates the application scale factor and reconfigures the UI.
     pub fn handle(
         ctx: &mut Context,
         engine: &mut Engine,

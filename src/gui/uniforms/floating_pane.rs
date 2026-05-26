@@ -12,6 +12,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+/// GPU uniform for the floating pane.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct FloatingPaneUniform {
@@ -37,6 +38,7 @@ pub struct FloatingPaneUniform {
 }
 
 impl FloatingPaneUniform {
+    /// Creates a new floating pane uniform.
     pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
             background_rgba: Self::background_color(theme),
@@ -61,6 +63,7 @@ impl FloatingPaneUniform {
         }
     }
 
+    /// Updates colors based on theme and appearance.
     pub fn set_colors(&mut self, is_dark: bool, theme: &Theme) {
         self.background_rgba = Self::background_color(theme);
         self.border_rgba = Self::border_color(is_dark);

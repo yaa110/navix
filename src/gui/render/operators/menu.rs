@@ -1,5 +1,6 @@
 use crate::gui::{Context, render::Engine};
 
+/// High-level operations for managing UI menus.
 pub trait MenuOperator {
     fn menu_update(&mut self);
     fn menu_render(&mut self, ctx: &Context);

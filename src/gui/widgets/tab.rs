@@ -25,7 +25,7 @@ pub const TAB_PADDING_LEFT: f32 = 20.0;
 pub const TAB_PADDING_RIGHT: f32 = 8.0;
 pub const TAB_PINNED_ICON_FONT_SIZE: f32 = 16.0;
 pub const TAB_PINNED_NUMBER_FONT_SIZE: f32 = 11.0;
-pub const TAB_PINNED_OVERFLOW_GLYPH: &str = "\u{e345}"; // Lucide icon
+pub const TAB_PINNED_OVERFLOW_GLYPH: &str = "\u{e345}";
 pub const TAB_PINNED_SCROLL_THRESHOLD_RATIO: f32 = 1.0 / 3.0;
 pub const TAB_PINNED_WIDTH: f32 = 60.0;
 pub const TAB_TITLE_CAP_HEIGHT: f32 = TAB_FONT_SIZE * 0.73;
@@ -35,6 +35,7 @@ pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
 
 pub type TabId = u64;
 
+/// Logical state and layout manager for the tab bar.
 #[derive(Debug, Clone)]
 pub struct TabBar {
     pub bounds: TabBarBounds,
@@ -45,6 +46,7 @@ pub struct TabBar {
     pub dirty: bool,
 }
 
+/// Dynamic state for the tab bar.
 #[derive(Debug, Clone)]
 pub struct TabState {
     pub selected: TabId,
@@ -58,6 +60,7 @@ pub struct TabState {
     next_id: TabId,
 }
 
+/// State for an ongoing tab drag interaction.
 #[derive(Debug, Clone)]
 pub struct TabDrag {
     pub id: TabId,
@@ -66,6 +69,7 @@ pub struct TabDrag {
     pub pinned: bool,
 }
 
+/// Data for a single terminal tab.
 #[derive(Debug, Clone)]
 pub struct Tab {
     pub id: TabId,
@@ -73,6 +77,7 @@ pub struct Tab {
     pub pinned: bool,
 }
 
+/// Layout bounds for the tab bar.
 #[derive(Debug, Clone, Default)]
 pub struct TabBarBounds {
     pub x: f32,
@@ -81,6 +86,7 @@ pub struct TabBarBounds {
     pub height: f32,
 }
 
+/// Outcome of a tab drag update.
 #[derive(Debug, Clone, Copy)]
 pub struct TabDragState {
     pub cursor_moved: bool,
@@ -88,6 +94,7 @@ pub struct TabDragState {
 }
 
 impl TabBar {
+    /// Creates a new tab bar widget.
     pub fn new() -> Self {
         Self {
             bounds: TabBarBounds::default(),
@@ -220,13 +227,10 @@ impl TabBar {
         self.state.pinned_count as f32 * TAB_PINNED_WIDTH
     }
 
-    // Returns true when pinned tabs participate in scrolling.
     pub fn pinned_scrolls(&self) -> bool {
         self.pinned_region_width() > self.bounds.width * TAB_PINNED_SCROLL_THRESHOLD_RATIO
     }
 
-    // Effective scroll offset applied to a tab at `index` when laying it out.
-    // Pinned tabs in the sticky regime are not scrolled; everything else uses the bar's scroll.
     pub fn scroll_offset_for(&self, index: usize) -> f32 {
         if index < self.state.pinned_count && !self.pinned_scrolls() {
             0.0
@@ -281,6 +285,7 @@ impl TabBar {
         Some(cursor_local)
     }
 
+    /// Initiates a tab drag interaction.
     pub fn begin_drag(&mut self, id: TabId, logical_mouse_x: f32) -> bool {
         let Some(index) = self.position(id) else {
             return false;
@@ -304,6 +309,7 @@ impl TabBar {
         true
     }
 
+    /// Ends the current tab drag interaction.
     pub fn end_drag(&mut self) -> bool {
         if self.state.drag.take().is_some() {
             self.dirty = true;
@@ -313,6 +319,7 @@ impl TabBar {
         }
     }
 
+    /// Updates the dragged tab's position and reorders tabs if necessary.
     pub fn drag_to(&mut self, logical_mouse_x: f32) -> TabDragState {
         let Some(drag) = self.state.drag.as_mut() else {
             return TabDragState {
@@ -383,6 +390,7 @@ impl TabBar {
         }
     }
 
+    /// Spawns a new tab and its associated pane state.
     pub fn create<S>(
         &mut self,
         source_id: Option<TabId>,
@@ -432,7 +440,7 @@ impl TabBar {
         id
     }
 
-    // Move tab to end of pinned region (pin) or to start of unpinned region (unpin).
+    /// Toggles the pinned state of a tab.
     pub fn toggle_pin(&mut self, id: TabId) -> bool {
         let Some(index) = self.position(id) else {
             return false;
@@ -464,6 +472,7 @@ impl TabBar {
         true
     }
 
+    /// Closes the specified tab.
     pub fn close(&mut self, id: TabId) {
         let Some(index) = self.position(id) else {
             return;
@@ -506,10 +515,7 @@ impl TabBar {
         self.clamp_scroll();
     }
 
-    pub fn close_selected(&mut self) {
-        self.close(self.state.selected);
-    }
-
+    /// Closes all tabs except the specified one.
     pub fn close_others(&mut self, id: Option<TabId>) -> bool {
         let id = id.unwrap_or(self.state.selected);
         let pc = self.state.pinned_count;
@@ -553,7 +559,7 @@ impl TabBar {
         dirty
     }
 
-    // Drop every tab, including pinned except the select one. Used when the toolbar disappears.
+    /// Drops all tabs except the currently selected one.
     pub fn drop_tabs(&mut self) -> bool {
         if self.is_empty() {
             return false;
@@ -571,7 +577,7 @@ impl TabBar {
         true
     }
 
-    // Returns true if selection changed.
+    /// Sets the selected tab by ID.
     pub fn select(&mut self, id: TabId) -> bool {
         let Some(index) = self.position(id) else {
             return false;
@@ -586,6 +592,7 @@ impl TabBar {
         true
     }
 
+    /// Sets the selected tab by index.
     pub fn select_index(&mut self, index: usize) -> bool {
         self.tabs
             .get(index)
@@ -594,6 +601,7 @@ impl TabBar {
             .unwrap_or(false)
     }
 
+    /// Sets the selected tab based on a relative position.
     pub fn select_position(&mut self, position: TabPosition) -> bool {
         if self.is_empty() {
             return false;
@@ -608,6 +616,7 @@ impl TabBar {
         }
     }
 
+    /// Performs hit testing on the tab bar and its contents.
     pub fn hit_test(&self, x: f32, y: f32, show_toolbar: bool, custom_buttons: bool) -> HitObject {
         use crate::gui::widgets::PANE_BORDER_HIT_AREA;
 
@@ -636,7 +645,6 @@ impl TabBar {
         let local_x_raw = x - self.bounds.x;
         let scroll_pinned = self.pinned_scrolls();
 
-        // Resolve which tab (and region) the cursor is over.
         let index = if scroll_pinned {
             let scrolled = local_x_raw + self.state.scroll_offset;
             if scrolled < pinned_w {
@@ -690,7 +698,7 @@ impl TabBar {
         }
     }
 
-    // Returns true when hover state changed.
+    /// Updates the hover state based on mouse coordinates.
     pub fn update_hover(&mut self, x: f32, y: f32) -> bool {
         let prev_hover = self.state.hover_id;
         let prev_close = self.state.close_hover_id;
@@ -715,6 +723,7 @@ impl TabBar {
         changed
     }
 
+    /// Returns true if a visual splitter should be drawn to the right of the tab.
     pub fn is_right_splitter_visible(&self, idx: usize) -> bool {
         if idx >= self.tabs.len() {
             return false;
@@ -730,6 +739,7 @@ impl TabBar {
             && !self.is_hovered(next_id)
     }
 
+    /// Recalculates tab layout and width.
     pub fn relayout(&mut self, bounds: TabBarBounds) {
         self.bounds = bounds;
         self.dirty = true;
@@ -757,10 +767,12 @@ impl TabBar {
         }
     }
 
+    /// Returns the total width required to draw all tabs.
     pub fn content_width(&self) -> f32 {
         self.pinned_region_width() + self.unpinned_count() as f32 * self.tab_width
     }
 
+    /// Returns the maximum possible scroll offset.
     pub fn max_scroll(&self) -> f32 {
         if self.pinned_scrolls() {
             (self.content_width() - self.bounds.width).max(0.0)
@@ -771,7 +783,7 @@ impl TabBar {
         }
     }
 
-    // Logical x of tab[index]'s left edge, relative to bounds.x.
+    /// Returns the logical X coordinate of a tab relative to the bar.
     pub fn tab_left_local(&self, index: usize) -> f32 {
         if index < self.state.pinned_count {
             index as f32 * TAB_PINNED_WIDTH
@@ -780,6 +792,7 @@ impl TabBar {
         }
     }
 
+    /// Returns the logical width of a tab at the specified index.
     pub fn tab_width_at(&self, index: usize) -> f32 {
         if index < self.state.pinned_count {
             TAB_PINNED_WIDTH
@@ -788,11 +801,12 @@ impl TabBar {
         }
     }
 
+    /// Returns true if the tab bar has more content than can fit in its bounds.
     pub fn has_overflow(&self) -> bool {
         self.max_scroll() > 0.0
     }
 
-    // Returns true if scroll_offset changed.
+    /// Scrolls the tab bar by the specified amount.
     pub fn scroll_by(&mut self, dx: f32) -> bool {
         let prev = self.state.scroll_offset;
         let next = (prev + dx).clamp(0.0, self.max_scroll());
@@ -804,7 +818,7 @@ impl TabBar {
         true
     }
 
-    // Returns true if scroll_offset changed.
+    /// Directly sets the scroll offset.
     pub fn set_scroll_offset(&mut self, offset: f32) -> bool {
         let prev = self.state.scroll_offset;
         let next = offset.clamp(0.0, self.max_scroll());
@@ -817,13 +831,12 @@ impl TabBar {
         true
     }
 
-    // Smallest scroll that keeps tab[index] fully visible.
+    /// Ensures the tab at the specified index is visible.
     pub fn ensure_visible(&mut self, index: usize) {
         if self.bounds.width <= 0.0 || index >= self.tabs.len() {
             return;
         }
 
-        // Pinned tabs are always visible when the pinned region fits.
         if index < self.state.pinned_count && !self.pinned_scrolls() {
             return;
         }
@@ -834,7 +847,6 @@ impl TabBar {
         }
 
         let viewport_left_local = if index < self.state.pinned_count || self.pinned_scrolls() {
-            // entire bar is the viewport
             0.0
         } else {
             self.pinned_region_width()

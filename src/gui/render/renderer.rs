@@ -1,16 +1,15 @@
 use crate::gui::{
     Context,
     render::{
-        EventListener,
-        components::{
-            chrome::ChromeRenderer, floating_pane::FloatingPaneRenderer, menu::MenuRenderer,
-            pane::PaneRenderer, tab::TabRenderer,
-        },
+        EventListener, components::chrome::ChromeRenderer,
+        components::floating_pane::FloatingPaneRenderer, components::menu::MenuRenderer,
+        components::pane::PaneRenderer, components::tab::TabRenderer,
     },
     text::TextRenderer,
 };
 use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
 
+/// Aggregates all specialized UI component renderers.
 pub struct Renderer {
     pub chrome: ChromeRenderer,
     pub floating_pane: FloatingPaneRenderer,
@@ -21,6 +20,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// Creates a new composite renderer.
     pub fn new(
         ctx: &Context,
         device: &Device,
@@ -40,6 +40,7 @@ impl Renderer {
         }
     }
 
+    /// Renders the menu and its associated text.
     pub fn render_menu(&mut self, ctx: &Context, queue: &Queue) {
         self.menu.update_menu(queue);
         self.text.render_menu(
@@ -49,6 +50,7 @@ impl Renderer {
         );
     }
 
+    /// Renders the tab bar and its associated text.
     pub fn render_tabs(&mut self, ctx: &Context, queue: &Queue) {
         let scale_factor = ctx.screen.scale_factor;
         self.tab.render(
@@ -70,6 +72,7 @@ impl Renderer {
         );
     }
 
+    /// Renders the panes and their associated text.
     pub fn render_panes(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
         let tab_bar = &self.chrome.pipeline.bindings.tab_bar;
         let selected = tab_bar.state.selected;
@@ -91,12 +94,14 @@ impl Renderer {
         self.render_floating_pane_text(ctx, queue);
     }
 
+    /// Renders the text associated with the floating pane.
     pub fn render_floating_pane_text(&mut self, ctx: &Context, queue: &Queue) {
         let scale_factor = ctx.screen.scale_factor;
         self.text
             .render_floating_pane(queue, &mut self.floating_pane, scale_factor);
     }
 
+    /// Finalizes tab dragging and re-renders tabs.
     pub fn tab_drag_end(&mut self, ctx: &Context, queue: &Queue) -> bool {
         let bindings = &mut self.chrome.pipeline.bindings;
         if !bindings.tab_bar.end_drag() {
@@ -106,6 +111,7 @@ impl Renderer {
         true
     }
 
+    /// Finalizes scrollbar dragging and updates its state.
     pub fn tabs_scrollbar_drag_end(&mut self, queue: &Queue) {
         let bindings = &mut self.chrome.pipeline.bindings;
         if !bindings.tabs_scrollbar.is_dragging() {

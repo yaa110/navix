@@ -2,6 +2,7 @@ use crate::gui::text::TextPipeline;
 use std::ops::Range;
 use wgpu::{Buffer, RenderPass};
 
+/// Interface for drawing text.
 pub trait TextDrawer<'a> {
     fn draw_text(
         &mut self,
@@ -12,6 +13,7 @@ pub trait TextDrawer<'a> {
 }
 
 impl<'a> TextDrawer<'a> for RenderPass<'a> {
+    /// Draws the specified range of text vertices using the provided buffer.
     fn draw_text(
         &mut self,
         pipeline: &'a TextPipeline,

@@ -15,9 +15,12 @@ where
     pub spec: T,
 }
 
+/// Common trait for all versioned manifest files.
 pub trait Spec: for<'a> Deserialize<'a> + Clone + Default {
+    /// Returns the expected manifest kind.
     fn kind() -> Kind;
 
+    /// Loads and validates a manifest file from the given path.
     fn new<P>(path: P) -> anyhow::Result<Self>
     where
         P: AsRef<Path>,

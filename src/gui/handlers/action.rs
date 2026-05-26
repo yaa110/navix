@@ -15,10 +15,13 @@ use serde::Deserialize;
 use strum_macros::EnumIter;
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 
+/// Dispatches high-level application actions.
 pub struct ActionHandler;
 
+/// Represents a mouse position in terminal character coordinates.
 pub type LogicalMousePosition = Option<(usize, usize)>;
 
+/// Enumerates all possible actions that can be triggered by shortcuts or UI elements.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
@@ -110,6 +113,9 @@ pub enum Action {
 }
 
 impl ActionHandler {
+    /// Executes the specified action, updating the engine and context.
+    ///
+    /// Returns true if the action requires a screen redraw.
     pub fn handle(
         ctx: &mut Context,
         engine: &mut Engine,
@@ -282,7 +288,6 @@ impl ActionHandler {
             Action::TabClose(id) => {
                 let target = id.unwrap_or_else(|| engine.tab_selected_id());
                 if engine.tab_is_pinned(target) && id.is_none() {
-                    // pinned tab closed by keyboard
                     if engine.tab_pending_close_id() == Some(target) {
                         engine.tab_reset_pending_close();
                         engine.tab_close(ctx, target);

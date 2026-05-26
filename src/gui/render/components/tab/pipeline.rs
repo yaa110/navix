@@ -11,6 +11,7 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
 };
 
+/// WGPU pipeline for tab rendering, including specialized fade effects.
 pub struct TabPipeline {
     pub render_pipeline: RenderPipeline,
     pub render_pipeline_fade: RenderPipeline,
@@ -19,6 +20,7 @@ pub struct TabPipeline {
     pub buffers: Buffers,
 }
 
+/// GPU buffers for tab uniforms and instance data.
 pub struct Buffers {
     pub screen: Buffer,
     pub tab: Buffer,
@@ -27,6 +29,7 @@ pub struct Buffers {
 }
 
 impl TabPipeline {
+    /// Creates a new tab pipeline.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/tab.wgsl"));
         let bindings = TabBindings::new(ctx);
@@ -144,6 +147,7 @@ impl TabPipeline {
 }
 
 impl Buffers {
+    /// Creates and initializes the tab buffers.
     pub fn new(device: &Device, bindings: &TabBindings) -> Self {
         Self {
             screen: device.create_buffer_init(&BufferInitDescriptor {

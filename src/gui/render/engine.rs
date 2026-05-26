@@ -10,6 +10,7 @@ use wgpu::{
 };
 use winit::event_loop::OwnedDisplayHandle;
 
+/// Main rendering engine utilizing WGPU.
 pub struct Engine {
     pub config: SurfaceConfiguration<Vec<TextureFormat>>,
     pub device: Device,
@@ -20,6 +21,7 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Asynchronously initializes the WGPU engine and creates the rendering surface.
     pub async fn new(ctx: &Context, display_handle: OwnedDisplayHandle) -> anyhow::Result<Self> {
         let backends = if cfg!(target_os = "macos") {
             Backends::METAL
@@ -109,28 +111,34 @@ impl Engine {
         })
     }
 
+    /// Notifies the renderer of a configuration update.
     pub fn update_config(&mut self, ctx: &Context) {
         self.renderer.on_config(ctx, &self.device, &self.queue);
     }
 
+    /// Notifies the renderer of an appearance (theme) change.
     pub fn update_appearance(&mut self, ctx: &Context) {
         self.renderer.on_appearance(ctx, &self.device, &self.queue);
     }
 
+    /// Notifies the renderer of a screen dimension or scale change.
     pub fn update_screen(&mut self, ctx: &Context) {
         self.renderer.on_screen(ctx, &self.device, &self.queue);
     }
 
+    /// Updates the cached mouse position in the renderer.
     pub fn update_mouse_position(&mut self, ctx: &Context, x: f32, y: f32) -> bool {
         self.renderer
             .on_cursor_move(ctx, &self.device, &self.queue, x, y)
     }
 
+    /// Updates the cached mouse button state in the renderer.
     pub fn update_mouse_pressed(&mut self, ctx: &Context, is_pressed: bool) {
         self.renderer
             .on_mouse_press(ctx, &self.device, &self.queue, is_pressed);
     }
 
+    /// Reconfigures the rendering surface.
     pub fn configure(&mut self, ctx: &Context) {
         self.config.width = ctx.screen.width;
         self.config.height = ctx.screen.height;
@@ -138,6 +146,7 @@ impl Engine {
         self.renderer.on_screen(ctx, &self.device, &self.queue);
     }
 
+    /// Dispatches an escape command to the renderer components.
     pub fn escape(&mut self, ctx: &Context) -> bool {
         self.renderer.on_escape(ctx, &self.device, &self.queue)
     }

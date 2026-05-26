@@ -8,6 +8,7 @@ use crate::gui::{
 use cosmic_text::FontSystem;
 use wgpu::{Device, Queue, TextureFormat};
 
+/// High-level text renderer coordinating the atlas and text pipelines.
 pub struct TextRenderer {
     pub pipeline: TextPipeline,
     atlas: Atlas,
@@ -15,6 +16,7 @@ pub struct TextRenderer {
 }
 
 impl TextRenderer {
+    /// Creates a new text renderer and initializes fonts.
     pub fn new(device: &Device, format: TextureFormat, scale_factor: f32) -> Self {
         let mut font_system = FontSystem::new();
         font_system
@@ -33,6 +35,7 @@ impl TextRenderer {
         }
     }
 
+    /// Renders text for the given menu.
     pub fn render_menu(&mut self, queue: &Queue, menu: &Menu, scale_factor: f32) {
         self.pipeline.bindings.menu.render(
             queue,
@@ -43,6 +46,7 @@ impl TextRenderer {
         );
     }
 
+    /// Renders text for the tab bar.
     pub fn render_tabs(
         &mut self,
         queue: &Queue,
@@ -60,6 +64,7 @@ impl TextRenderer {
         );
     }
 
+    /// Renders text for terminal panes.
     pub fn render_panes(
         &mut self,
         ctx: &Context,
@@ -77,6 +82,7 @@ impl TextRenderer {
         );
     }
 
+    /// Renders title text for the floating pane.
     pub fn render_floating_pane(
         &mut self,
         queue: &Queue,
@@ -92,6 +98,7 @@ impl TextRenderer {
         );
     }
 
+    /// Measures the width of a pane title.
     pub fn measure_pane_title_width(&mut self, scale_factor: f32) -> f32 {
         self.pipeline
             .bindings
@@ -99,6 +106,7 @@ impl TextRenderer {
             .measure_width(&mut self.font_system, scale_factor)
     }
 
+    /// Reconfigures the text pipeline for new screen dimensions.
     pub fn configure(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);
         queue.write_buffer(

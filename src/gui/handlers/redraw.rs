@@ -12,9 +12,11 @@ use crate::gui::{
 };
 use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
+/// Orchestrates the entire redraw process.
 pub struct RedrawRequestedHandler;
 
 impl RedrawRequestedHandler {
+    /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &Engine) {
         let frame = match engine.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {

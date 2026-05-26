@@ -17,11 +17,13 @@ pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 
+/// Represents a single terminal emulator instance.
 #[derive(Debug, Clone)]
 pub struct Pane {
     // TODO
 }
 
+/// A vertical collection of panes occupying a single BSP leaf.
 #[derive(Debug, Clone)]
 pub struct PaneStack {
     pub bounds: Rect,
@@ -29,6 +31,7 @@ pub struct PaneStack {
     pub active: usize,
 }
 
+/// Manages the layout and focus of all panes within a single tab.
 #[derive(Debug, Clone)]
 pub struct PaneState {
     pub focused: NodeId,
@@ -38,12 +41,16 @@ pub struct PaneState {
     bsp: BspTree,
 }
 
+/// Outcome of a pane close operation.
 pub enum PaneCloseResult {
+    /// The entire tab should be closed.
     CloseTab,
+    /// A single pane was closed, and remaining panes should be merged.
     Merge,
 }
 
 impl PaneState {
+    /// Creates a new pane state, initializing the BSP tree.
     pub fn new(screen: &Screen, show_toolbar: bool, custom_buttons: bool) -> Self {
         let top = Self::top(show_toolbar, custom_buttons);
         let bsp = BspTree::new(
@@ -64,6 +71,7 @@ impl PaneState {
         }
     }
 
+    /// Finds the pane at the specified logical coordinates.
     pub fn find(&self, logical_x: f32, logical_y: f32) -> Option<NodeId> {
         if let Some(zoomed) = self.zoomed {
             return Some(zoomed);
@@ -71,10 +79,12 @@ impl PaneState {
         self.bsp.find_at(logical_x, logical_y)
     }
 
+    /// Finds a single pane border at the specified coordinates.
     pub fn find_border(&self, x: f32, y: f32, hit_area: f32) -> Option<(NodeId, Split)> {
         self.find_borders(x, y, hit_area).into_iter().next()
     }
 
+    /// Finds all pane borders within the hit area of the specified coordinates.
     pub fn find_borders(&self, x: f32, y: f32, hit_area: f32) -> Vec<(NodeId, Split)> {
         if self.zoomed.is_some() {
             return Vec::new();
@@ -130,6 +140,7 @@ impl PaneState {
         result
     }
 
+    /// Moves focus to an adjacent pane.
     pub fn goto(&mut self, direction: Direction) -> bool {
         self.zoomed = None;
         if self.stacks.len() < 2 {
@@ -146,6 +157,7 @@ impl PaneState {
             .unwrap_or(false)
     }
 
+    /// Sets focus to the specified pane.
     pub fn focus(&mut self, id: NodeId) -> bool {
         if self.zoomed.is_some() || self.stacks.len() < 2 {
             return false;
@@ -156,6 +168,7 @@ impl PaneState {
         dirty
     }
 
+    /// Resizes the focused pane.
     pub fn resize(&mut self, direction: Direction, step_size: usize) -> bool {
         self.zoomed = None;
         if self.stacks.len() < 2 {
@@ -169,6 +182,7 @@ impl PaneState {
         dirty
     }
 
+    /// Resizes a specific leaf node.
     pub fn resize_delta(&mut self, leaf_id: NodeId, direction: Direction, delta: f32) -> bool {
         self.zoomed = None;
         if self.stacks.len() < 2 {
@@ -181,11 +195,9 @@ impl PaneState {
         dirty
     }
 
+    /// Returns metadata for initiating a border drag.
     pub fn border_drag_info(&self, split_id: NodeId, split: Split) -> Option<(NodeId, Direction)> {
         let first = self.bsp.first_child(split_id)?;
-        // Use last_leaf (rightmost/bottommost) so that find_resize_ancestor
-        // skips any intermediate splits of the same type nested inside the
-        // first child's subtree.
         let leaf = self.bsp.last_leaf(first)?;
         let direction = match split {
             Split::Vertical => Direction::Right,
@@ -206,6 +218,7 @@ impl PaneState {
         });
     }
 
+    /// Swaps the focused pane with an adjacent neighbor.
     pub fn swap(&mut self, direction: Direction) -> bool {
         self.zoomed = None;
         if self.stacks.len() < 2 {
@@ -227,6 +240,7 @@ impl PaneState {
             .unwrap_or(false)
     }
 
+    /// Splits the specified pane.
     pub fn split(&mut self, id: Option<NodeId>, split: Split) {
         let id = id.unwrap_or(self.focused);
         let new_id = self.bsp.split(id, split);
@@ -254,6 +268,7 @@ impl PaneState {
         self.zoomed = None;
     }
 
+    /// Toggles zoom for the specified pane.
     pub fn zoom(&mut self, id: Option<NodeId>) -> bool {
         if self.stacks.len() < 2 {
             return false;
@@ -271,6 +286,7 @@ impl PaneState {
         true
     }
 
+    /// Closes a single pane within a stack or deletes the entire stack if only one pane remains.
     pub fn close(&mut self, id: Option<NodeId>) -> PaneCloseResult {
         self.zoomed = None;
         let target = id.unwrap_or(self.focused);
@@ -287,6 +303,7 @@ impl PaneState {
         PaneCloseResult::Merge
     }
 
+    /// Deletes the entire pane stack and removes it from the BSP tree.
     pub fn close_stack(&mut self, id: Option<NodeId>) -> PaneCloseResult {
         self.zoomed = None;
         if self.stacks.len() < 2 {
@@ -308,6 +325,7 @@ impl PaneState {
         PaneCloseResult::Merge
     }
 
+    /// Closes all panes except the specified one.
     pub fn close_others(&mut self, id: Option<NodeId>) -> bool {
         self.zoomed = None;
         self.broadcast = false;
@@ -340,8 +358,7 @@ impl PaneState {
         true
     }
 
-    // TODO should be called when the window size or scale changes.
-    // TODO should be called when decorations and toolbar status changes.
+    /// Updates the layout based on new screen dimensions.
     pub fn update(&mut self, screen: &Screen, show_toolbar: bool, custom_buttons: bool) {
         let top = Self::top(show_toolbar, custom_buttons);
         self.bsp.relayout(
@@ -353,6 +370,7 @@ impl PaneState {
         self.sync_rects();
     }
 
+    /// Equalizes split ratios.
     pub fn equalize(&mut self, mode: PaneEqualizeMode) -> bool {
         self.zoomed = None;
         if self.stacks.len() < 2 {
@@ -365,6 +383,7 @@ impl PaneState {
         true
     }
 
+    /// Toggles input broadcasting.
     pub fn broadcast(&mut self) {
         self.zoomed = None;
         if self.stacks.len() < 2 {
@@ -375,6 +394,7 @@ impl PaneState {
         self.broadcast = !self.broadcast;
     }
 
+    /// Adds a new terminal pane to the stack at the specified location.
     pub fn stack_add(&mut self, id: Option<NodeId>) -> bool {
         self.zoomed = None;
         let target = id.unwrap_or(self.focused);
@@ -387,6 +407,7 @@ impl PaneState {
         true
     }
 
+    /// Cycles focus between panes within the active stack.
     pub fn stack_activate(&mut self, direction: Direction) -> bool {
         self.zoomed = None;
         let Some(stack) = self.stacks.get_mut(&self.focused) else {
@@ -409,6 +430,7 @@ impl PaneState {
         }
     }
 
+    /// Returns the logical Y coordinate where panes start.
     pub fn top(show_toolbar: bool, custom_buttons: bool) -> f32 {
         if show_toolbar || custom_buttons {
             TOOLBAR_HEIGHT
@@ -417,6 +439,7 @@ impl PaneState {
         }
     }
 
+    /// Returns the total number of terminal panes.
     pub fn total_panes(&self) -> usize {
         self.stacks.values().map(|s| s.panes.len()).sum()
     }

@@ -36,6 +36,7 @@ impl PartialOrd for LruEntry {
     }
 }
 
+/// Dynamic texture atlas for font glyphs.
 pub struct Atlas {
     alloc: AtlasAllocator,
     scale_ctx: ScaleContext,
@@ -46,6 +47,7 @@ pub struct Atlas {
     access_counter: u64,
 }
 
+/// Metadata for a rasterized glyph in the atlas.
 #[derive(Clone)]
 pub struct Glyph {
     pub uv: [f32; 4],
@@ -57,6 +59,7 @@ pub struct Glyph {
 }
 
 impl Atlas {
+    /// Creates a new glyph atlas of the specified size.
     pub fn new(device: &Device, size: u32) -> Self {
         Self {
             alloc: AtlasAllocator::new(Size::new(size as _, size as _)),
@@ -82,6 +85,7 @@ impl Atlas {
         }
     }
 
+    /// Retrieves a glyph from the atlas, rasterizing it if necessary.
     pub fn get(
         &mut self,
         queue: &Queue,

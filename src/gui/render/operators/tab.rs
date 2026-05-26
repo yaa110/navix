@@ -7,6 +7,7 @@ use crate::{
     manifest::TabPosition,
 };
 
+/// High-level operations for managing terminal tabs.
 pub trait TabOperator {
     fn tab_bar_in_zone(&self, x_logical: f32, y_logical: f32) -> bool;
     fn tab_bounds_scissor(&self, ctx: &Context) -> Option<(u32, u32, u32, u32)>;
@@ -259,9 +260,6 @@ impl TabOperator for Engine {
         Some((x, y, w, h))
     }
 
-    // Scissor rect for the unpinned region only, when pinned tabs are sticky and would
-    // otherwise have scrolling unpinned tabs draw under them. Returns None when no clipping
-    // is required (no pinned tabs, scrolls-together mode, or empty bar).
     fn tab_unpinned_scissor(&self, ctx: &Context) -> Option<(u32, u32, u32, u32)> {
         if !ctx.config.window.toolbar {
             return None;

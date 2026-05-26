@@ -8,6 +8,7 @@ use navix_macros::Std140;
 pub const TOOLBAR_HEIGHT: f32 = (BUTTON_MARGIN + BUTTON_RADIUS) * 2.0;
 pub const TOOLBAR_BORDER_THICKNESS: f32 = 1.0;
 
+/// GPU uniform for the application toolbar.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct ToolbarUniform {
@@ -19,6 +20,7 @@ pub struct ToolbarUniform {
 }
 
 impl ToolbarUniform {
+    /// Creates a new toolbar uniform.
     pub fn new(is_dark: bool) -> Self {
         Self {
             rgba: Self::color(is_dark),
@@ -29,15 +31,18 @@ impl ToolbarUniform {
         }
     }
 
+    /// Performs hit testing for the toolbar area.
     pub fn hit_test(&self, scale_factor: f32, mouse_y: f32) -> bool {
         mouse_y > 0.0 && mouse_y <= self.height * scale_factor
     }
 
+    /// Updates colors based on appearance.
     pub fn set_color(&mut self, is_dark: bool) {
         self.rgba = Self::color(is_dark);
         self.border_rgba = Self::border_color(is_dark);
     }
 
+    /// Returns the toolbar border color based on appearance.
     pub fn border_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(20, 20, 20, 1.0)
@@ -47,6 +52,7 @@ impl ToolbarUniform {
         .into()
     }
 
+    /// Returns the toolbar background color based on appearance.
     pub fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(30, 30, 30, 1.0)

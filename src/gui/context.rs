@@ -9,6 +9,7 @@ use winit::{
     window::{Theme, Window, WindowAttributes, WindowButtons},
 };
 
+/// Shared state for the GUI and renderer.
 pub struct Context {
     pub config: Config,
     pub window: Arc<Box<dyn Window>>,
@@ -17,6 +18,7 @@ pub struct Context {
     pub key_modifiers: ModifiersState,
 }
 
+/// Physical screen dimensions and scale factor.
 pub struct Screen {
     pub scale_factor: f32,
     pub width: u32,
@@ -24,6 +26,7 @@ pub struct Screen {
 }
 
 impl Context {
+    /// Creates a new context, including the application window.
     pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
         let window = Arc::new(
             event_loop.create_window(
@@ -57,6 +60,7 @@ impl Context {
         })
     }
 
+    /// Reloads the configuration and updates the engine.
     pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> anyhow::Result<bool> {
         let conf = Config::new(conf_path)?;
         let is_dark = match conf.appearance {
@@ -79,10 +83,12 @@ impl Context {
 }
 
 impl Screen {
+    /// Returns the logical width of the screen.
     pub fn logical_width(&self) -> f32 {
         self.width as f32 / self.scale_factor
     }
 
+    /// Returns the logical height of the screen.
     pub fn logical_height(&self) -> f32 {
         self.height as f32 / self.scale_factor
     }

@@ -13,6 +13,7 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
 };
 
+/// WGPU pipeline for pane rendering.
 pub struct PanePipeline {
     pub render_pipeline: RenderPipeline,
     pub bind_group: BindGroup,
@@ -20,6 +21,7 @@ pub struct PanePipeline {
     pub buffers: Buffers,
 }
 
+/// GPU buffers for pane uniforms and instance data.
 pub struct Buffers {
     pub screen: Buffer,
     pub pane: Buffer,
@@ -31,6 +33,7 @@ impl Buffers {
     const MIN_BUFFER_SIZE: u64 = 64 * 1024;
     const MAX_BUFFER_SIZE: u64 = 16 * 1024 * 1024;
 
+    /// Creates and initializes the pane buffers.
     pub fn new(device: &Device, bindings: &PaneBindings) -> Self {
         let initial_capacity = Self::MIN_BUFFER_SIZE;
         Self {
@@ -54,6 +57,7 @@ impl Buffers {
         }
     }
 
+    /// Dynamically resizes the instance buffer if the required capacity exceeds the current.
     pub fn ensure_capacity(&mut self, device: &Device, required: u32) {
         let vertex_size = mem::size_of::<PaneVertex>() as u64;
         let required_bytes = required as u64 * vertex_size;
@@ -73,6 +77,7 @@ impl Buffers {
 }
 
 impl PanePipeline {
+    /// Creates a new pane pipeline.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/pane.wgsl"));
         let bindings = PaneBindings::new(ctx);

@@ -16,6 +16,7 @@ use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 const PANE_TITLE: &str = env!("CARGO_PKG_NAME");
 const FLOATING_TITLE_FONT_SIZE: f32 = 12.0;
 
+/// Manages text rendering for panes, including layout and title caching.
 pub struct PaneText {
     pub buffer: Buffer,
     pub count: u32,
@@ -26,12 +27,14 @@ pub struct PaneText {
     pub cache: LruCache<String, CachedTitle>,
 }
 
+/// A cached text layout and its measured width.
 pub struct CachedTitle {
     pub buffer: TextBuffer,
     pub width: f32,
 }
 
 impl PaneText {
+    /// Creates a new pane text renderer.
     pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
@@ -54,6 +57,7 @@ impl PaneText {
         }
     }
 
+    /// Invalidates the title cache if the scale factor has changed.
     pub fn invalidate_cache(&mut self, scale_factor: f32) {
         if (self.cached_scale_factor - scale_factor).abs() > f32::EPSILON {
             self.cache.clear();
@@ -61,6 +65,7 @@ impl PaneText {
         self.cached_scale_factor = scale_factor;
     }
 
+    /// Measures the width of the pane title text.
     pub fn measure_width(&mut self, font_system: &mut FontSystem, scale_factor: f32) -> f32 {
         self.invalidate_cache(scale_factor);
         let font_size = PANE_TITLE_FONT_SIZE * scale_factor;
@@ -74,6 +79,7 @@ impl PaneText {
         self.title_width
     }
 
+    /// Rasterizes and uploads pane titles to the GPU.
     pub fn render(
         &mut self,
         ctx: &Context,
@@ -200,10 +206,12 @@ impl PaneText {
         }
     }
 
+    /// Returns true if there is pane text to render.
     pub fn should_render(&self) -> bool {
         self.count > 0
     }
 
+    /// Rasterizes and uploads floating pane title text to the GPU.
     pub fn render_floating(
         &mut self,
         queue: &Queue,
@@ -242,6 +250,7 @@ impl PaneText {
         }
     }
 
+    /// Returns true if there is floating pane text to render.
     pub fn should_render_floating(&self) -> bool {
         self.fp_count > 0
     }

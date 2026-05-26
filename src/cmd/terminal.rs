@@ -4,11 +4,12 @@ use crate::{
 };
 use winit::event_loop::{ControlFlow, EventLoop};
 
+/// Main terminal process manager.
 pub struct Terminal;
 
 impl Terminal {
+    /// Initializes the terminal environment and starts the application event loop.
     pub fn run(conf_path: String) -> anyhow::Result<()> {
-        // If this is dropped, the background thread for non blocking logger stops and flushes the remaining logs.
         let _log_guard = Log::init(if cfg!(debug_assertions) {
             LogOutput::Stderr
         } else {

@@ -4,6 +4,7 @@ use crate::{
 };
 use serde::Deserialize;
 
+/// Root configuration structure.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
@@ -16,6 +17,7 @@ pub struct Config {
     pub pane: Pane,
 }
 
+/// System-wide appearance mode.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
@@ -25,13 +27,14 @@ pub enum Appearance {
     System,
 }
 
+/// Theme configuration for dark and light modes.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct ColorTheme {
-    // one of: builtin theme name or a file path.
     pub dark: Theme,
     pub light: Theme,
 }
 
+/// Window-specific configuration.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Window {
     pub decorations: Decorations,
@@ -39,6 +42,7 @@ pub struct Window {
     pub maximized: bool,
 }
 
+/// Window decoration style.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Decorations {
@@ -48,11 +52,13 @@ pub enum Decorations {
     Native,
 }
 
+/// Tab-specific configuration.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Tab {
     pub new_position: TabPosition,
 }
 
+/// Position where new tabs are created.
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum TabPosition {
@@ -63,6 +69,7 @@ pub enum TabPosition {
     First,
 }
 
+/// Pane-specific configuration.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Pane {
     pub border: PaneBorderStyle,
@@ -72,16 +79,22 @@ pub struct Pane {
     pub equalize_mode: PaneEqualizeMode,
 }
 
+/// Style of pane borders.
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum PaneBorderStyle {
-    Frame,   // Box + Title.
-    Outline, // Box only.
+    /// Box border with title.
+    Frame,
+    /// Box border only.
+    Outline,
+    /// Line-based borders.
     #[default]
-    Compact, // Lines only.
-    Borderless, // No borders.
+    Compact,
+    /// No borders.
+    Borderless,
 }
 
+/// Mode for equalizing pane sizes.
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum PaneEqualizeMode {
@@ -90,6 +103,7 @@ pub enum PaneEqualizeMode {
     Axis,
 }
 
+/// Snapshot of window decoration state.
 pub struct DecorationsState {
     pub native: bool,
     pub custom_buttons: bool,
@@ -97,6 +111,7 @@ pub struct DecorationsState {
 }
 
 impl Window {
+    /// Returns the current decoration visibility state.
     pub fn decorations_state(&self) -> DecorationsState {
         DecorationsState {
             native: matches!(self.decorations, Decorations::Native),
@@ -107,6 +122,7 @@ impl Window {
 }
 
 impl PaneBorderStyle {
+    /// Returns a numeric representation of the border style for shaders.
     pub fn as_f32(self) -> f32 {
         match self {
             Self::Frame => 0.0,
@@ -117,6 +133,7 @@ impl PaneBorderStyle {
     }
 }
 
+/// Named colors or direct RGB values for UI elements.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Tint {
@@ -170,6 +187,7 @@ impl Spec for Config {
 }
 
 impl Config {
+    /// Returns the active theme based on the current appearance mode.
     pub fn theme(&self, is_dark: bool) -> &Theme {
         if is_dark {
             &self.theme.dark
@@ -180,6 +198,7 @@ impl Config {
 }
 
 impl Tint {
+    /// Resolves the tint into a concrete color using the provided theme.
     pub fn to_color(&self, theme: &Theme) -> Color {
         match self {
             Self::Black => theme.palettes.normal.black.clone(),

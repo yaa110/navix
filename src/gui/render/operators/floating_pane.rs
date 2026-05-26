@@ -4,6 +4,7 @@ use crate::gui::{
     widgets::{FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, PaneState},
 };
 
+/// High-level operations for managing the floating pane.
 pub trait FloatingPaneOperator {
     fn floating_pane_close_is_pressed(&self) -> bool;
     fn floating_pane_close_pressed(&mut self);

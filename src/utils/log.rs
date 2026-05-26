@@ -4,15 +4,24 @@ use std::{env, fs, io, path::Path};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt::Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
+/// Logging subsystem initialization.
 pub struct Log;
 
+/// Defines where log output should be directed.
 pub enum LogOutput<'a> {
+    /// Log to a file at the specified path.
     File(Box<dyn AsRef<Path> + 'a>),
+    /// Log to standard output.
     Stdout,
+    /// Log to standard error.
     Stderr,
 }
 
 impl Log {
+    /// Initializes the global tracing subscriber.
+    ///
+    /// Returns a `WorkerGuard` that must be kept alive for the duration of the
+    /// application to ensure logs are flushed.
     pub fn init(output: LogOutput) -> anyhow::Result<WorkerGuard> {
         let (writer, guard) = match &output {
             LogOutput::File(path) => {
@@ -48,6 +57,7 @@ impl Log {
         Ok(guard)
     }
 
+    /// Returns the default OS-specific log file path.
     pub fn path() -> String {
         ProjectDirs::from("org", "navixterm", env!("CARGO_PKG_NAME"))
             .map(|dirs| dirs.data_local_dir().to_path_buf())

@@ -5,6 +5,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
+/// GPU uniform for terminal panes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct PaneUniform {
@@ -21,6 +22,7 @@ pub struct PaneUniform {
 }
 
 impl PaneUniform {
+    /// Creates a new pane uniform.
     pub fn new(conf: &Config, is_dark: bool) -> Self {
         let theme = conf.theme(is_dark);
         Self {
@@ -37,12 +39,14 @@ impl PaneUniform {
         }
     }
 
+    /// Updates colors based on theme and focus state.
     pub fn set_color(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {
         self.border_rgba = Self::border_color(theme, is_dark);
         self.focused_rgba = focused_color.to_color(theme).into();
         self.broadcast_rgba = Self::foreground_color(theme);
     }
 
+    /// Updates the border style.
     pub fn set_border_style(&mut self, style: PaneBorderStyle) {
         self.border_style = style.as_f32();
     }

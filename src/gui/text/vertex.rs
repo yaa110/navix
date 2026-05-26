@@ -6,6 +6,7 @@ use wgpu::{Queue, VertexAttribute, VertexBufferLayout, VertexFormat, VertexStepM
 
 use crate::gui::text::Atlas;
 
+/// GPU vertex data for text glyphs.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct TextVertex {
@@ -15,6 +16,7 @@ pub struct TextVertex {
 }
 
 impl TextVertex {
+    /// Generates a set of vertices for the given text buffer.
     pub fn new(
         buffer: &Buffer,
         atlas: &mut Atlas,
@@ -49,39 +51,32 @@ impl TextVertex {
                 };
 
                 let [u_min, v_min, u_max, v_max] = glyph.uv;
-                // Add two triangles
                 vertices.extend_from_slice(&[
-                    // Top-Left
                     Self {
                         position: [x, y],
                         uv: [u_min, v_min],
                         color,
                     },
-                    // Bottom-Left
                     Self {
                         position: [x, y + h],
                         uv: [u_min, v_max],
                         color,
                     },
-                    // Bottom-Right
                     Self {
                         position: [x + w, y + h],
                         uv: [u_max, v_max],
                         color,
                     },
-                    // Top-Left
                     Self {
                         position: [x, y],
                         uv: [u_min, v_min],
                         color,
                     },
-                    // Bottom-Right
                     Self {
                         position: [x + w, y + h],
                         uv: [u_max, v_max],
                         color,
                     },
-                    // Top-Right
                     Self {
                         position: [x + w, y],
                         uv: [u_max, v_min],
@@ -94,6 +89,7 @@ impl TextVertex {
         vertices
     }
 
+    /// Returns the vertex buffer layout for text rendering.
     pub fn layout<'a>() -> VertexBufferLayout<'a> {
         VertexBufferLayout {
             array_stride: mem::size_of::<Self>() as _,

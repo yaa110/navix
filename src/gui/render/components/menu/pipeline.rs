@@ -8,6 +8,7 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
 };
 
+/// WGPU pipeline for menu rendering.
 pub struct MenuPipeline {
     pub render_pipeline: RenderPipeline,
     pub bind_group: BindGroup,
@@ -15,12 +16,14 @@ pub struct MenuPipeline {
     pub buffers: Buffers,
 }
 
+/// GPU buffers for menu uniforms.
 pub struct Buffers {
     pub screen: Buffer,
     pub menu: Buffer,
 }
 
 impl MenuPipeline {
+    /// Creates a new menu pipeline.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/menu.wgsl"));
         let bindings = MenuBindings::new(ctx);
@@ -107,6 +110,7 @@ impl MenuPipeline {
 }
 
 impl Buffers {
+    /// Creates and initializes the menu uniform buffers.
     pub fn new(device: &Device, bindings: &MenuBindings) -> Self {
         Self {
             screen: device.create_buffer_init(&BufferInitDescriptor {

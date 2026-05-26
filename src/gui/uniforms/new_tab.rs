@@ -9,6 +9,7 @@ pub const NEW_TAB_SIZE_FOLLOW: f32 = 10.0;
 pub const NEW_TAB_SIZE_FIXED: f32 = 14.0;
 pub const NEW_TAB_GAP: f32 = 8.0;
 
+/// GPU uniform for the "New Tab" button.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct NewTabUniform {
@@ -25,6 +26,7 @@ pub struct NewTabUniform {
 }
 
 impl NewTabUniform {
+    /// Creates a new "New Tab" button uniform.
     pub fn new(is_dark: bool) -> Self {
         Self {
             icon_rgba: OverflowUniform::icon_color(is_dark),
@@ -40,11 +42,13 @@ impl NewTabUniform {
         }
     }
 
+    /// Updates colors based on appearance.
     pub fn set_color(&mut self, is_dark: bool) {
         self.icon_rgba = OverflowUniform::icon_color(is_dark);
         self.hover_rgba = OverflowUniform::hover_color(is_dark);
     }
 
+    /// Updates the button's screen position based on tab bar state.
     pub fn update_position(&mut self, tab_bar: &TabBar) {
         let content_right = tab_bar.bounds.x + tab_bar.content_width();
         let at_right = tab_bar.has_overflow()
@@ -60,6 +64,7 @@ impl NewTabUniform {
         }
     }
 
+    /// Performs hit testing for the button.
     pub fn hit_test(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> bool {
         let center_x = self.center_x * scale_factor;
         let center_y = self.center_y * scale_factor;

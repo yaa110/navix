@@ -3,6 +3,7 @@
 use serde::{Deserialize, Deserializer, de::Error};
 use std::str::FromStr;
 
+/// Represents a RGBA color with linear components.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Color {
     pub red: f32,
@@ -12,6 +13,7 @@ pub struct Color {
 }
 
 impl Color {
+    /// Creates a new color from 8-bit sRGB components.
     pub fn new(red: u8, green: u8, blue: u8, alpha: f32) -> Self {
         Self {
             red: Self::srgb_to_linear(red),

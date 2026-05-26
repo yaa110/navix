@@ -17,6 +17,7 @@ use winit::{
     window::WindowId,
 };
 
+/// Main application handler for the GUI event loop.
 pub struct App {
     ctx: Option<Context>,
     engine: Option<Engine>,
@@ -157,6 +158,7 @@ impl ApplicationHandler for App {
 }
 
 impl App {
+    /// Creates a new application instance with the specified configuration path.
     pub fn new(conf_path: String) -> Self {
         Self {
             ctx: None,

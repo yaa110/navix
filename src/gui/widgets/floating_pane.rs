@@ -18,6 +18,7 @@ pub const FLOATING_PANE_TITLE_GAP: f32 = 16.0;
 pub const FLOATING_PANE_TOP_BAR_HEIGHT: f32 = 30.0;
 pub const FLOATING_PANE_WIDTH_RATIO: f32 = 0.65;
 
+/// Logical state and layout manager for the floating pane.
 #[derive(Debug, Clone)]
 pub struct FloatingPane {
     pub title_color: [f32; 4],
@@ -41,6 +42,7 @@ pub struct FloatingPane {
 }
 
 impl FloatingPane {
+    /// Creates a new floating pane widget.
     pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
             title_color: Self::title_color(is_dark, theme),
@@ -64,12 +66,14 @@ impl FloatingPane {
         }
     }
 
+    /// Initializes the pane size based on screen dimensions.
     pub fn init_size(&mut self, screen: &Screen, content_top: f32) {
         let content_h = screen.logical_height() - content_top;
         self.width = (screen.logical_width() * FLOATING_PANE_WIDTH_RATIO).round();
         self.height = (content_h * FLOATING_PANE_HEIGHT_RATIO).round();
     }
 
+    /// Toggles the pane's visibility.
     pub fn toggle(&mut self, screen: &Screen, content_top: f32) {
         if self.is_visible {
             self.hide();
@@ -78,6 +82,7 @@ impl FloatingPane {
         self.show(screen, content_top);
     }
 
+    /// Shows the pane, centering it on first open.
     pub fn show(&mut self, screen: &Screen, content_top: f32) {
         if self.is_visible {
             return;
@@ -95,24 +100,28 @@ impl FloatingPane {
         self.sync_uniform();
     }
 
+    /// Hides the pane and cancels any active drags.
     pub fn hide(&mut self) {
         self.is_visible = false;
         self.is_dragging = false;
         self.sync_uniform();
     }
 
+    /// Begins a drag operation.
     pub fn begin_drag(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
         self.is_dragging = true;
         self.drag_grab_x = logical_mouse_x - self.x;
         self.drag_grab_y = logical_mouse_y - self.y;
     }
 
+    /// Updates the pane position during a drag.
     pub fn drag_to(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
         self.x = logical_mouse_x - self.drag_grab_x;
         self.y = logical_mouse_y - self.drag_grab_y;
         self.sync_uniform();
     }
 
+    /// Clamps the pane coordinates to the screen bounds.
     pub fn clamp_to_screen(&mut self, screen_w: f32, screen_h: f32, content_top: f32) {
         if screen_w < FLOATING_PANE_MIN_WIDTH || screen_h < FLOATING_PANE_MIN_HEIGHT {
             self.hide();
@@ -129,14 +138,17 @@ impl FloatingPane {
             .clamp(content_top, (screen_h - self.height).max(content_top));
     }
 
+    /// Ends the current drag operation.
     pub fn end_drag(&mut self) {
         self.is_dragging = false;
     }
 
+    /// Returns true if the pane is currently being dragged.
     pub fn is_dragging(&self) -> bool {
         self.is_dragging
     }
 
+    /// Begins a resize operation.
     pub fn begin_resize(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
         self.is_resizing = true;
         self.resize_grab_x = logical_mouse_x;
@@ -145,6 +157,7 @@ impl FloatingPane {
         self.resize_grab_h = self.height;
     }
 
+    /// Updates the pane dimensions during a resize.
     pub fn resize_to(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) {
         let dx = logical_mouse_x - self.resize_grab_x;
         let dy = logical_mouse_y - self.resize_grab_y;
@@ -153,14 +166,17 @@ impl FloatingPane {
         self.sync_uniform();
     }
 
+    /// Ends the current resize operation.
     pub fn end_resize(&mut self) {
         self.is_resizing = false;
     }
 
+    /// Returns true if the pane is currently being resized.
     pub fn is_resizing(&self) -> bool {
         self.is_resizing
     }
 
+    /// Moves the pane by the specified offset.
     pub fn move_by(&mut self, dx: f32, dy: f32, screen_w: f32, screen_h: f32, content_top: f32) {
         self.x += dx;
         self.y += dy;
@@ -168,6 +184,7 @@ impl FloatingPane {
         self.sync_uniform();
     }
 
+    /// Resizes the pane by the specified amounts.
     pub fn resize_by(&mut self, dw: f32, dh: f32, screen_w: f32, screen_h: f32, content_top: f32) {
         self.width = (self.width + dw).max(FLOATING_PANE_MIN_WIDTH);
         self.height = (self.height + dh).max(FLOATING_PANE_MIN_HEIGHT);
@@ -175,17 +192,20 @@ impl FloatingPane {
         self.sync_uniform();
     }
 
+    /// Updates appearance-specific properties (colors).
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
         self.uniform.set_colors(is_dark, theme);
         self.title_color = Self::title_color(is_dark, theme);
     }
 
+    /// Returns the physical center of the close button.
     pub fn close_button_center(&self, scale_factor: f32) -> (f32, f32) {
         let cx = (self.x + FLOATING_PANE_CLOSE_MARGIN + FLOATING_PANE_CLOSE_RADIUS) * scale_factor;
         let cy = (self.y + FLOATING_PANE_CLOSE_MARGIN + FLOATING_PANE_CLOSE_RADIUS) * scale_factor;
         (cx, cy)
     }
 
+    /// Performs hit testing for the pane and its controls.
     pub fn hit_test(&self, logical_x: f32, logical_y: f32, scale_factor: f32) -> HitObject {
         if !self.is_visible {
             return HitObject::None;
@@ -230,6 +250,7 @@ impl FloatingPane {
         HitObject::FloatingPaneBody
     }
 
+    /// Synchronizes the logical state with the GPU uniform buffer.
     pub fn sync_uniform(&mut self) {
         self.uniform.bounds = [self.x, self.y, self.width, self.height];
         self.uniform.is_visible = if self.is_visible { 1.0 } else { 0.0 };

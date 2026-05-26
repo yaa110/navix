@@ -13,6 +13,7 @@ use lru::LruCache;
 use std::num::NonZeroUsize;
 use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
+/// Manages text rendering for tabs, including title and index caching.
 pub struct TabText {
     pub buffer: Buffer,
     pub count: u32,
@@ -23,6 +24,7 @@ pub struct TabText {
 }
 
 impl TabText {
+    /// Creates a new tab text renderer.
     pub fn new(device: &Device, scale_factor: f32) -> Self {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
@@ -39,6 +41,7 @@ impl TabText {
         }
     }
 
+    /// Invalidates the text cache if the scale factor has changed.
     pub fn invalidate_cache(&mut self, scale_factor: f32) {
         if (self.cached_scale_factor - scale_factor).abs() > f32::EPSILON {
             self.cache.clear();
@@ -46,6 +49,7 @@ impl TabText {
         self.cached_scale_factor = scale_factor;
     }
 
+    /// Rasterizes and uploads tab titles and indices to the GPU.
     pub fn render(
         &mut self,
         queue: &Queue,
@@ -230,6 +234,7 @@ impl TabText {
         }
     }
 
+    /// Returns true if there is tab text to render.
     pub fn should_render(&self) -> bool {
         self.count > 0
     }

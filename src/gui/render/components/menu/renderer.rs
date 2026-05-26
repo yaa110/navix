@@ -1,17 +1,20 @@
 use crate::gui::{Context, Screen, render::EventListener, render::components::menu::MenuPipeline};
 use wgpu::{Device, Queue, TextureFormat};
 
+/// Specialized renderer for UI menus.
 pub struct MenuRenderer {
     pub pipeline: MenuPipeline,
 }
 
 impl MenuRenderer {
+    /// Creates a new menu renderer.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         Self {
             pipeline: MenuPipeline::new(ctx, device, format),
         }
     }
 
+    /// Updates screen dimensions and re-syncs the buffer.
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);
         queue.write_buffer(
@@ -21,11 +24,13 @@ impl MenuRenderer {
         );
     }
 
+    /// Updates appearance-specific properties (colors) and re-syncs the buffer.
     pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool) {
         self.pipeline.bindings.update_appearance(is_dark);
         self.update_menu(queue);
     }
 
+    /// Synchronizes the menu uniform buffer with the CPU state.
     pub fn update_menu(&mut self, queue: &Queue) {
         queue.write_buffer(
             &self.pipeline.buffers.menu,

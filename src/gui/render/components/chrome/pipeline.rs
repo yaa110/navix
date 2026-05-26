@@ -9,6 +9,7 @@ use wgpu::{
     wgt::SurfaceConfiguration,
 };
 
+/// WGPU pipeline for chrome rendering.
 pub struct ChromePipeline {
     pub render_pipeline: RenderPipeline,
     pub bind_group: BindGroup,
@@ -16,6 +17,7 @@ pub struct ChromePipeline {
     pub buffers: Buffers,
 }
 
+/// GPU buffers for chrome uniforms.
 pub struct Buffers {
     pub buttons: Buffer,
     pub overflow: Buffer,
@@ -26,6 +28,7 @@ pub struct Buffers {
 }
 
 impl ChromePipeline {
+    /// Creates a new chrome pipeline.
     pub fn new(
         ctx: &Context,
         device: &Device,
@@ -174,6 +177,7 @@ impl ChromePipeline {
 }
 
 impl Buffers {
+    /// Creates and initializes the uniform buffers.
     pub fn new(device: &Device, bindings: &ChromeBindings) -> Self {
         Self {
             state: device.create_buffer_init(&BufferInitDescriptor {
