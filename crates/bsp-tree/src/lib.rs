@@ -25,3 +25,12 @@ pub use self::node::*;
 pub use self::rect::*;
 pub use self::tree::*;
 pub use self::types::*;
+
+#[cfg(test)]
+mod tests {
+    mod basic;
+    mod batch;
+    mod layout;
+    mod navigation;
+    mod resize;
+}
