@@ -1,5 +1,6 @@
 use crate::{Rect, Split};
 
+/// Unique identifier for a node in the BSP tree.
 pub type NodeId = u64;
 
 #[derive(Debug, Clone)]

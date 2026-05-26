@@ -1,6 +1,7 @@
 use crate::{Direction, Node, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
 
+/// A Binary Space Partitioning (BSP) tree for rectangular layout management.
 #[derive(Debug, Clone)]
 pub struct BspTree {
     nodes: FxHashMap<NodeId, Node>,
@@ -13,6 +14,7 @@ pub struct BspTree {
 }
 
 impl BspTree {
+    /// Creates a new BSP tree with the given root dimensions.
     pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         let mut tree = BspTree {
             nodes: FxHashMap::default(),
@@ -28,11 +30,12 @@ impl BspTree {
         tree
     }
 
-    // Begin a batch to recompute rects only once for multiple operations.
+    /// Begins a batch of operations, deferring coordinate recomputations.
     pub fn begin_batch(&mut self) {
         self.batch_depth += 1;
     }
 
+    /// Ends a batch of operations and triggers pending coordinate recomputations.
     pub fn end_batch(&mut self) {
         self.batch_depth = self.batch_depth.saturating_sub(1);
         if self.batch_depth == 0 {
@@ -49,6 +52,7 @@ impl BspTree {
         }
     }
 
+    /// Navigates from a node to its neighbor in the specified direction.
     pub fn navigate(&mut self, from_id: NodeId, direction: Direction) -> Option<NodeId> {
         self.ensure_adjacency();
         self.adjacency
@@ -56,6 +60,7 @@ impl BspTree {
             .and_then(|neighbors| neighbors[direction.index()])
     }
 
+    /// Splits a leaf node into two children using the specified orientation.
     pub fn split(&mut self, id: NodeId, split: Split) -> NodeId {
         let rect = self.nodes.get(&id).map(|n| n.rect).unwrap_or_else(|| Rect {
             x: 0.0,
@@ -86,6 +91,7 @@ impl BspTree {
         second_id
     }
 
+    /// Deletes a leaf node and merges its sibling into the parent.
     pub fn delete(&mut self, id: NodeId) -> Option<u64> {
         if id == self.root {
             return None;
@@ -142,6 +148,7 @@ impl BspTree {
         self.first_leaf(sibling_id)
     }
 
+    /// Resizes a leaf node by shifting the boundary in the specified direction.
     pub fn resize(&mut self, id: NodeId, direction: Direction, delta: f32) -> bool {
         if !self.is_leaf(id) {
             return false;
@@ -174,10 +181,6 @@ impl BspTree {
         let all_ids: Vec<NodeId> = self.nodes.keys().copied().collect();
         let ancestor_opposite = self.first_opposite_ancestor(ancestor, split_type);
 
-        // Save old absolute positions of nested same-type splits that are not
-        // co-located with the ancestor. When the ancestor's ratio changes,
-        // descendant rects scale proportionally, shifting their split positions.
-        // We preserve those positions by adjusting the descendants' ratios.
         let mut nested_old_positions: Vec<(NodeId, f32)> = Vec::new();
         for &k in &all_ids {
             if k == ancestor {
@@ -223,12 +226,7 @@ impl BspTree {
         }
 
         if updated {
-            // Recompute rects so nested nodes get their new (shifted) rects.
             self.recompute_rects(self.root);
-
-            // Restore old absolute positions of nested splits by adjusting
-            // their ratios to compensate for the ancestor's resize.
-            // Process by depth (top-down) so parent adjustments precede children.
             nested_old_positions.sort_by_key(|&(id, _)| self.depth(id));
 
             for (nid, old_pos) in nested_old_positions {
@@ -265,6 +263,7 @@ impl BspTree {
         d
     }
 
+    /// Iterates over all leaf nodes and their dimensions.
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, Rect)> {
         self.nodes.iter().filter_map(|(id, node)| {
             if node.first.is_none() {
@@ -275,6 +274,7 @@ impl BspTree {
         })
     }
 
+    /// Iterates over all internal nodes, their split orientation, and dimensions.
     pub fn iter_internal_nodes(&self) -> impl Iterator<Item = (NodeId, Split, Rect, f32)> + '_ {
         self.nodes.iter().filter_map(|(id, node)| {
             let split = node.split?;
@@ -282,6 +282,7 @@ impl BspTree {
         })
     }
 
+    /// Swaps the position of a node with its neighbor in the given direction.
     pub fn swap(&mut self, id: NodeId, direction: Direction) -> Option<NodeId> {
         let target = self.navigate_uncached(id, direction)?;
         let parent_a = self.nodes.get(&id).and_then(|n| n.parent)?;
@@ -329,6 +330,7 @@ impl BspTree {
         Some(target)
     }
 
+    /// Updates the root dimensions and recomputes the entire tree layout.
     pub fn relayout(&mut self, x: f32, y: f32, w: f32, h: f32) {
         if let Some(node) = self.nodes.get_mut(&self.root) {
             node.rect.x = x;
@@ -339,6 +341,7 @@ impl BspTree {
         self.mark_dirty(self.root);
     }
 
+    /// Equalizes the split ratios of the tree.
     pub fn equalize(&mut self, by_area: bool) {
         if by_area {
             self.equalize_node_area(self.root);
@@ -414,6 +417,7 @@ impl BspTree {
         }
     }
 
+    /// Finds the leaf node at the given coordinates.
     pub fn find_at(&self, x: f32, y: f32) -> Option<NodeId> {
         let mut current = self.root;
         loop {
@@ -438,14 +442,17 @@ impl BspTree {
         }
     }
 
+    /// Returns true if the node is a leaf.
     pub fn is_leaf(&self, id: NodeId) -> bool {
         self.nodes.get(&id).is_some_and(|n| n.first.is_none())
     }
 
+    /// Returns the root node ID.
     pub fn root_id(&self) -> NodeId {
         self.root
     }
 
+    /// Returns the sibling of the given node.
     pub fn sibling(&self, id: NodeId) -> Option<NodeId> {
         let parent_id = self.nodes.get(&id)?.parent?;
         let parent = self.nodes.get(&parent_id)?;
@@ -456,28 +463,34 @@ impl BspTree {
         }
     }
 
+    /// Returns the first child of an internal node.
     pub fn first_child(&self, id: NodeId) -> Option<NodeId> {
         self.nodes.get(&id)?.first
     }
 
+    /// Returns the second child of an internal node.
     pub fn second_child(&self, id: NodeId) -> Option<NodeId> {
         self.nodes.get(&id)?.second
     }
 
+    /// Returns the parent of a node.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.nodes.get(&id).and_then(|n| n.parent)
     }
 
+    /// Returns the dimensions of a node.
     pub fn get_rect(&self, id: NodeId) -> Option<Rect> {
         self.nodes.get(&id).map(|n| n.rect)
     }
 
+    /// Returns the split orientation and ratio for an internal node.
     pub fn split_info(&self, id: NodeId) -> Option<(Split, f32)> {
         let node = self.nodes.get(&id)?;
         let split = node.split?;
         Some((split, node.split_ratio))
     }
 
+    /// Returns the total number of leaf nodes in the tree.
     pub fn leaf_count(&self) -> usize {
         self.nodes
             .get(&self.root)
@@ -485,14 +498,17 @@ impl BspTree {
             .unwrap_or(0)
     }
 
+    /// Returns true if the node is the root.
     pub fn is_root(&self, id: NodeId) -> bool {
         self.root == id
     }
 
+    /// Returns true if the tree contains the given node ID.
     pub fn contains(&self, id: NodeId) -> bool {
         self.nodes.contains_key(&id)
     }
 
+    /// Sets the split ratio for an internal node.
     pub fn set_split_ratio(&mut self, id: NodeId, ratio: f32) -> bool {
         let ratio = ratio.clamp(0.05, 0.95);
         {
@@ -509,6 +525,7 @@ impl BspTree {
         true
     }
 
+    /// Rotates the split orientation of an internal node.
     pub fn rotate(&mut self, id: NodeId) -> bool {
         let new_split = {
             let node = match self.nodes.get(&id) {
@@ -914,6 +931,7 @@ impl BspTree {
         self.navigate_tree_walk(from_id, direction)
     }
 
+    /// Returns the first leaf in the subtree rooted at `id`.
     pub fn first_leaf(&self, id: NodeId) -> Option<NodeId> {
         let mut current = id;
         loop {
@@ -925,6 +943,7 @@ impl BspTree {
         }
     }
 
+    /// Returns the last leaf in the subtree rooted at `id`.
     pub fn last_leaf(&self, id: NodeId) -> Option<NodeId> {
         let mut current = id;
         loop {

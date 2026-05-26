@@ -1,9 +1,13 @@
+/// Defines the orientation of a node split.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Split {
+    /// Horizontal split, creating top and bottom children.
     Vertical,
+    /// Vertical split, creating left and right children.
     Horizontal,
 }
 
+/// Directions for navigating between adjacent nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Up,
