@@ -13,6 +13,7 @@ pub trait PtyHandler {
 }
 
 /// Describes how a PTY child process terminated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Termination {
     /// Process exited gracefully with a status code.
     Exit(i32),

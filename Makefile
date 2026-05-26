@@ -8,8 +8,12 @@ run:
 
 .PHONY: fmt
 fmt:
-	@cargo fmt
+	@cargo fmt --all
 
 .PHONY: lint
 lint:
 	@cargo clippy
+
+.PHONY: test
+test:
+	@cargo test --all

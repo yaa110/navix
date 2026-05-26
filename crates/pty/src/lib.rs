@@ -48,3 +48,12 @@ pub use self::handler::*;
 pub use self::integrations::shell::*;
 pub use self::interest::*;
 pub use self::result::*;
+
+#[cfg(test)]
+mod tests {
+    mod bimap;
+    mod common;
+    mod device;
+    mod event_loop;
+    mod shell;
+}
