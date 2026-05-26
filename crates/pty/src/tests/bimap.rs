@@ -1,4 +1,4 @@
-use crate::bimap::BiHashMap;
+use crate::collections::BiHashMap;
 
 #[test]
 fn test_insert_and_get() {

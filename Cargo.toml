@@ -24,14 +24,16 @@ cosmic-text = "0.19"
 cursor-icon = "1"
 directories = "6"
 etagere = "0.3"
+libc = "0.2"
 lru = {version = "0.18", default-features = false}
 navix-bsp-tree = {path = "./crates/bsp-tree"}
 navix-macros = {path = "./crates/macros"}
 navix-pty = {path = "./crates/pty"}
 navix-vte = {path = "./crates/vte"}
+num_cpus = "1"
 pollster = "0.4"
 rolling-file = "0.2"
-rustc-hash = "2.1"
+rustc-hash = "2"
 serde = {version = "1", features = ["derive"]}
 serde-saphyr = "0.0"
 strum = "0.28"

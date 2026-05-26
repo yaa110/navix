@@ -1,3 +1,4 @@
+use crate::gui::handlers::action::Action;
 use crate::{
     gui::{
         Context,
@@ -11,8 +12,6 @@ use winit::{
     event_loop::ActiveEventLoop,
     keyboard::{KeyCode, PhysicalKey},
 };
-
-use crate::gui::handlers::action::Action;
 
 /// Responds to physical keyboard input.
 pub struct KeyboardInputHandler;
@@ -36,25 +35,39 @@ impl KeyboardInputHandler {
             ctx.window.request_redraw();
         }
 
-        if let PhysicalKey::Code(key) = event.physical_key {
-            let binding = KeyBinding {
-                key,
-                modifiers: ctx.key_modifiers,
-            };
+        let PhysicalKey::Code(key) = event.physical_key else {
+            return;
+        };
+        let binding = KeyBinding {
+            key,
+            modifiers: ctx.key_modifiers,
+        };
 
-            if is_pressed
-                && !Self::is_modifier(key)
-                && let Some(action) = ctx.config.keymap.action(binding)
-                && (!event.repeat || Self::allow_repeat(action))
-            {
+        if is_pressed
+            && !Self::is_modifier(key)
+            && let Some(action) = ctx.config.keymap.action(binding)
+        {
+            if !event.repeat || Self::allow_repeat(action) {
                 let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 if dirty {
                     ctx.window.request_redraw();
                 }
             }
+            return;
         }
 
-        // TODO pass the key to the terminal
+        if is_pressed {
+            if let Some(text) = event.text.as_deref()
+                && !text.is_empty()
+            {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                for pty in tab_bar.active_ptys() {
+                    if let Err(err) = pty.write(text.as_bytes()) {
+                        tracing::error!(error = %err, "failed to write to pty");
+                    }
+                }
+            }
+        }
     }
 
     fn allow_repeat(action: Action) -> bool {

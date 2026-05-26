@@ -22,6 +22,12 @@ impl ShellIntegration {
         ]
     }
 
+    /// Returns the Nushell integration script.
+    pub fn nushell_integration_script() -> &'static str {
+        // TODO
+        todo!()
+    }
+
     /// Returns the Bash integration script.
     pub fn bash_integration_script() -> &'static str {
         bash::SCRIPT

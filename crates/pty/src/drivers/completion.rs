@@ -1,4 +1,4 @@
-use crate::{BiHashMap, Driver, Event, Interest, Result};
+use crate::{Driver, Event, Interest, Result, collections::BiHashMap};
 use io_uring::{
     IoUring, cqueue,
     opcode::{AsyncCancel, PollAdd, Timeout},

@@ -1,7 +1,9 @@
 use crate::{
     gui::render::Engine,
     manifest::{Appearance, Config, Decorations, Spec},
+    pty::{Shell, ThreadPool},
 };
+use navix_pty::EventLoopConfig;
 use std::sync::Arc;
 use winit::{
     event_loop::ActiveEventLoop,
@@ -16,6 +18,8 @@ pub struct Context {
     pub screen: Screen,
     pub is_dark: bool,
     pub key_modifiers: ModifiersState,
+    pub pty_pool: Arc<ThreadPool>,
+    pub shell: Arc<Shell>,
 }
 
 /// Physical screen dimensions and scale factor.
@@ -53,10 +57,12 @@ impl Context {
                 Appearance::Light => false,
                 Appearance::Dark => true,
             },
+            shell: Self::create_shell(&conf),
             config: conf,
             key_modifiers: ModifiersState::empty(),
             screen,
             window,
+            pty_pool: Arc::new(ThreadPool::new(0, EventLoopConfig::default())?),
         })
     }
 
@@ -75,10 +81,33 @@ impl Context {
         let is_pane_changed = self.config.pane.border != conf.pane.border
             || self.config.pane.focused_color != conf.pane.focused_color;
         self.is_dark = is_dark;
+        self.shell = Self::create_shell(&conf);
         self.config = conf;
 
         engine.update_config(self);
         Ok(is_appearance_changed || is_decorations_changed || is_pane_changed)
+    }
+
+    fn create_shell(conf: &Config) -> Arc<Shell> {
+        Arc::new(
+            conf.shell
+                .as_ref()
+                .and_then(|conf| {
+                    Shell::new(
+                        &conf.command,
+                        &conf.args,
+                        &conf.envs,
+                        conf.login,
+                        conf.integration,
+                    )
+                    .map_err(|err| {
+                        tracing::error!(error = %err, "failed to create shell command");
+                        err
+                    })
+                    .ok()
+                })
+                .unwrap_or_default(),
+        )
     }
 }
 

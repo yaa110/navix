@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::{
     color::Color,
     manifest::{Keymap, Kind, Spec, Theme},
@@ -15,6 +17,7 @@ pub struct Config {
     pub window: Window,
     pub tab: Tab,
     pub pane: Pane,
+    pub shell: Option<Shell>,
 }
 
 /// System-wide appearance mode.
@@ -110,6 +113,37 @@ pub struct DecorationsState {
     pub toolbar: bool,
 }
 
+/// Shell command and attributes to run on each pane.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Shell {
+    /// The full path to the executable.
+    pub command: String,
+    /// List of arguments to run the executable.
+    pub args: Vec<String>,
+    /// List of environmrnt variables to set in the shell.
+    pub envs: HashMap<String, String>,
+    /// The integration script to be injected in the command.
+    pub integration: ShellIntegrationName,
+    /// Determines whether to prefix the first argument (argv[0]) with a "-"
+    /// when launching the executable. This is typically used to signal  to
+    /// shells that they are being run as a "login shell."
+    /// For example, If true, 'zsh' will be executed with an argv[0] of "-zsh".
+    pub login: bool,
+}
+
+/// Integration scripts to be injected to the shell.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellIntegrationName {
+    Bash,
+    Fish,
+    Nushell,
+    Posix,
+    Zsh,
+    #[default]
+    None,
+}
+
 impl Window {
     /// Returns the current decoration visibility state.
     pub fn decorations_state(&self) -> DecorationsState {
@@ -176,6 +210,7 @@ impl Default for Config {
                 padding: 16,
                 equalize_mode: PaneEqualizeMode::default(),
             },
+            shell: None,
         }
     }
 }

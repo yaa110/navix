@@ -138,7 +138,13 @@ impl TabOperator for Engine {
         self.renderer.on_escape(ctx, &self.device, &self.queue);
 
         let decorations = ctx.config.window.decorations_state();
-        let pane = PaneState::new(&ctx.screen, decorations.toolbar, decorations.custom_buttons);
+        let pane = PaneState::new(
+            ctx.pty_pool.clone(),
+            ctx.shell.clone(),
+            &ctx.screen,
+            decorations.toolbar,
+            decorations.custom_buttons,
+        );
 
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
         let id = bindings.tab_bar.create(source_id, title, position, pane);

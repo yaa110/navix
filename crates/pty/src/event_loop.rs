@@ -2,8 +2,10 @@
 use crate::drivers::IoUringDriver;
 use crate::drivers::MioDriver;
 use crate::{
-    BiHashMap, Driver, Error, Interest, PtyHandler, PtyId, PtyState, Result, Termination, device,
+    Driver, Error, Interest, PtyHandler, PtyId, PtyState, Result, Termination,
+    collections::BiHashMap, device,
 };
+use std::sync::Arc;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Error as IoError,
@@ -14,7 +16,7 @@ use std::{
 
 /// Core event loop managing PTY devices and asynchronous I/O operations.
 pub struct EventLoop {
-    config: EventLoopConfig,
+    config: Arc<EventLoopConfig>,
     driver: Box<dyn Driver + Send>,
     devices: BiHashMap<RawFd, PtyState>,
     ids: BiHashMap<RawFd, PtyId>,
@@ -50,7 +52,7 @@ impl Default for EventLoopConfig {
 
 impl EventLoop {
     /// Creates a new event loop with the given configuration.
-    pub fn new(config: EventLoopConfig) -> Result<Self> {
+    pub fn new(config: Arc<EventLoopConfig>) -> Result<Self> {
         #[cfg(target_os = "linux")]
         let driver = IoUringDriver::new()
             .map(|d| Box::new(d) as Box<dyn Driver + Send>)
@@ -387,6 +389,19 @@ impl EventLoop {
         self.preempted_reads.remove(&fd);
         self.preempted_writes.remove(&fd);
         res
+    }
+
+    /// Registers an external file descriptor for read readiness monitoring.
+    /// Events for this FD will be returned by [`poll`] but ignored by the
+    /// [`EventLoop`] (the caller is responsible for draining and handling them).
+    pub fn register(&mut self, fd: RawFd) -> Result<()> {
+        self.driver.add(fd, Interest::READ)
+    }
+
+    /// Deregisters an external file descriptor previously registered with
+    /// [`register`].
+    pub fn deregister(&mut self, fd: RawFd) -> Result<()> {
+        self.driver.remove(fd)
     }
 
     fn wait_children<H: PtyHandler>(&mut self, handler: &mut H) {

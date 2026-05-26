@@ -36,7 +36,7 @@ impl Display for Error {
             Self::Io(err) => write!(f, "IO error: {err}"),
             #[cfg(target_os = "linux")]
             Self::Push(err) => write!(f, "push error: {err}"),
-            Self::PtyNotFound(id) => write!(f, "pty not found: {}", id.0),
+            Self::PtyNotFound(PtyId(id)) => write!(f, "pty not found: {id}"),
         }
     }
 }

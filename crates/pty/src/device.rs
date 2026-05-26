@@ -8,7 +8,7 @@ use std::{
     ptr,
 };
 
-/// Unique identifier for a managed PTY instance.
+/// Unique identifier for a managed PTY device.
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
 pub struct PtyId(pub u64);
 

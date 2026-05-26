@@ -34,3 +34,21 @@ pub trait Handler {
         }
     }
 }
+
+pub struct NoopHandler;
+
+impl Handler for NoopHandler {
+    fn apc_end(&mut self) {}
+    fn apc_put(&mut self, _byte: u8) {}
+    fn apc_start(&mut self) {}
+    fn csi_dispatch(&mut self, _params: &[u16], _intermediates: &[u8], _final_byte: char) {}
+    fn dcs_hook(&mut self, _params: &[u16], _intermediates: &[u8], _final_byte: char) {}
+    fn dcs_put(&mut self, _byte: u8) {}
+    fn dcs_unhook(&mut self) {}
+    fn esc_dispatch(&mut self, _intermediates: &[u8], _final_byte: char) {}
+    fn execute(&mut self, _byte: u8) {}
+    fn osc_end(&mut self) {}
+    fn osc_put(&mut self, _byte: u8) {}
+    fn osc_start(&mut self) {}
+    fn print(&mut self, _c: char) {}
+}

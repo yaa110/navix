@@ -1,10 +1,11 @@
 use crate::{
     gui::{Screen, uniforms::TOOLBAR_HEIGHT},
     manifest::PaneEqualizeMode,
+    pty::{PtyHandle, Shell, ThreadPool},
 };
 use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
-use std::mem;
+use std::{mem, sync::Arc};
 
 pub const PANE_BORDER_HIT_AREA: f32 = 5.0;
 pub const PANE_BORDER_THICKNESS: f32 = 1.0;
@@ -20,7 +21,7 @@ pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 /// Represents a single terminal emulator instance.
 #[derive(Debug, Clone)]
 pub struct Pane {
-    // TODO
+    pub pty: Option<PtyHandle>,
 }
 
 /// A vertical collection of panes occupying a single BSP leaf.
@@ -32,13 +33,15 @@ pub struct PaneStack {
 }
 
 /// Manages the layout and focus of all panes within a single tab.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PaneState {
     pub focused: NodeId,
     pub zoomed: Option<NodeId>,
     pub broadcast: bool,
     pub stacks: FxHashMap<NodeId, PaneStack>,
     bsp: BspTree,
+    pool: Arc<ThreadPool>,
+    shell: Arc<Shell>,
 }
 
 /// Outcome of a pane close operation.
@@ -51,7 +54,13 @@ pub enum PaneCloseResult {
 
 impl PaneState {
     /// Creates a new pane state, initializing the BSP tree.
-    pub fn new(screen: &Screen, show_toolbar: bool, custom_buttons: bool) -> Self {
+    pub fn new(
+        pool: Arc<ThreadPool>,
+        shell: Arc<Shell>,
+        screen: &Screen,
+        show_toolbar: bool,
+        custom_buttons: bool,
+    ) -> Self {
         let top = Self::top(show_toolbar, custom_buttons);
         let bsp = BspTree::new(
             0.0,
@@ -59,16 +68,41 @@ impl PaneState {
             screen.logical_width(),
             screen.logical_height() - top,
         );
+
+        let mut stacks = FxHashMap::default();
+        for (id, rect) in bsp.iter() {
+            let Ok(pty) = Self::create_pty(pool.as_ref(), shell.as_ref(), &rect).map_err(|err| {
+                tracing::error!(error = %err, "failed to create pty for the pane");
+                err
+            }) else {
+                continue;
+            };
+            stacks.insert(id, PaneStack::new(rect, pty));
+        }
+
         Self {
             focused: bsp.root_id(),
             zoomed: None,
             broadcast: false,
-            stacks: bsp
-                .iter()
-                .map(|(id, rect)| (id, PaneStack::new(rect)))
-                .collect(),
+            stacks,
             bsp,
+            pool,
+            shell,
         }
+    }
+
+    fn create_pty(pool: &ThreadPool, shell: &Shell, rect: &Rect) -> anyhow::Result<PtyHandle> {
+        // TODO recompute cols and rows by monopace font width.
+        let cols = ((rect.w - 2.0 * PANE_INNER_PADDING) / 8.0).max(2.0) as u16;
+        let rows = ((rect.h - 2.0 * PANE_INNER_PADDING) / 16.0).max(1.0) as u16;
+        pool.create_pty(
+            &shell.command,
+            &shell.args,
+            &shell.envs,
+            shell.login,
+            cols,
+            rows,
+        )
     }
 
     /// Finds the pane at the specified logical coordinates.
@@ -213,7 +247,7 @@ impl PaneState {
             if let Some(stack) = self.stacks.get_mut(&id) {
                 stack.bounds = rect;
             } else {
-                self.stacks.insert(id, PaneStack::new(rect));
+                self.stacks.insert(id, PaneStack::empty(rect));
             }
         });
     }
@@ -255,14 +289,20 @@ impl PaneState {
         } else {
             self.stacks.insert(
                 first_id,
-                PaneStack::new(self.bsp.get_rect(first_id).unwrap_or_default()),
+                PaneStack::empty(self.bsp.get_rect(first_id).unwrap_or_default()),
             );
         }
 
-        self.stacks.insert(
-            new_id,
-            PaneStack::new(self.bsp.get_rect(new_id).unwrap_or_default()),
-        );
+        let rect = self.bsp.get_rect(new_id).unwrap_or_default();
+        let Ok(pty) =
+            Self::create_pty(self.pool.as_ref(), self.shell.as_ref(), &rect).map_err(|err| {
+                tracing::error!(error = %err, "failed to create pty on split");
+                err
+            })
+        else {
+            return;
+        };
+        self.stacks.insert(new_id, PaneStack::new(rect, pty));
 
         self.focused = new_id;
         self.zoomed = None;
@@ -298,7 +338,12 @@ impl PaneState {
             return self.close_stack(id);
         }
 
-        stack.panes.remove(stack.active);
+        if let Some(pty) = stack.panes.remove(stack.active).pty {
+            if let Err(err) = self.pool.close(&pty) {
+                tracing::error!(error = %err, "failed to close pty");
+            }
+        }
+
         stack.active %= stack.panes.len();
         PaneCloseResult::Merge
     }
@@ -306,11 +351,20 @@ impl PaneState {
     /// Deletes the entire pane stack and removes it from the BSP tree.
     pub fn close_stack(&mut self, id: Option<NodeId>) -> PaneCloseResult {
         self.zoomed = None;
+        let target = id.unwrap_or(self.focused);
+
+        if let Some(stack) = self.stacks.get(&target) {
+            for pty in stack.panes.iter().filter_map(|p| p.pty.as_ref()) {
+                if let Err(err) = self.pool.close(pty) {
+                    tracing::error!(error = %err, "failed to close pty on stack");
+                }
+            }
+        }
+
         if self.stacks.len() < 2 {
             return PaneCloseResult::CloseTab;
         }
 
-        let target = id.unwrap_or(self.focused);
         let Some(merged_id) = self.bsp.delete(target) else {
             return PaneCloseResult::CloseTab;
         };
@@ -339,6 +393,14 @@ impl PaneState {
         let valid_ids_before: rustc_hash::FxHashSet<NodeId> = self.stacks.keys().copied().collect();
         for id in valid_ids_before {
             if id != self.focused {
+                if let Some(stack) = self.stacks.get(&id) {
+                    for pty in stack.panes.iter().filter_map(|p| p.pty.as_ref()) {
+                        if let Err(err) = self.pool.close(pty) {
+                            tracing::error!(error = %err, "failed to close pty on close others");
+                        }
+                    }
+                }
+
                 self.bsp.delete(id);
             }
         }
@@ -402,7 +464,14 @@ impl PaneState {
             return false;
         };
         self.focused = target;
-        stack.panes.push(Pane::new());
+        stack.panes.push(Pane::new(
+            Self::create_pty(self.pool.as_ref(), self.shell.as_ref(), &stack.bounds)
+                .map_err(|err| {
+                    tracing::error!(error = %err, "failed to create pty for the first pane");
+                    err
+                })
+                .ok(),
+        ));
         stack.active = stack.panes.len() - 1;
         true
     }
@@ -446,17 +515,25 @@ impl PaneState {
 }
 
 impl PaneStack {
-    fn new(bounds: Rect) -> Self {
+    fn new(bounds: Rect, pty: PtyHandle) -> Self {
         Self {
             bounds,
-            panes: vec![Pane::new()],
+            panes: vec![Pane::new(Some(pty))],
+            active: 0,
+        }
+    }
+
+    fn empty(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            panes: vec![Pane::new(None)],
             active: 0,
         }
     }
 }
 
 impl Pane {
-    fn new() -> Self {
-        Self {}
+    fn new(pty: Option<PtyHandle>) -> Self {
+        Self { pty }
     }
 }

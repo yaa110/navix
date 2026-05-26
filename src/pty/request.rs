@@ -1,0 +1,21 @@
+use crate::collections::RingReadHalf;
+use navix_pty::PtyId;
+use std::sync::{Arc, atomic::AtomicU64};
+
+/// Command sent from the GUI thread to a worker thread.
+#[derive(Debug)]
+pub enum PtyRequest {
+    Create {
+        command: Box<str>,
+        args: Box<[Box<str>]>,
+        envs: Box<[(Box<str>, Box<str>)]>,
+        login: bool,
+        cols: u16,
+        rows: u16,
+        reader: RingReadHalf,
+        result: Arc<AtomicU64>,
+    },
+    Close {
+        pty_id: PtyId,
+    },
+}

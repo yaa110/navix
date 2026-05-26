@@ -6,6 +6,7 @@ use crate::{
         widgets::{PaneCloseResult, PaneState},
     },
     manifest::{PaneEqualizeMode, TabPosition},
+    pty::PtyHandle,
 };
 use navix_bsp_tree::{Direction, NodeId, Split};
 use rustc_hash::FxHashMap;
@@ -36,7 +37,7 @@ pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
 pub type TabId = u64;
 
 /// Logical state and layout manager for the tab bar.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct TabBar {
     pub bounds: TabBarBounds,
     pub tabs: Vec<Tab>,
@@ -116,6 +117,43 @@ impl TabBar {
         }
     }
 
+    // Returns a list of active PTYs to write text.
+    pub fn active_ptys(&self) -> Vec<&PtyHandle> {
+        let Some(pane_state) = self.panes.get(&self.state.selected) else {
+            return Vec::new();
+        };
+
+        if !pane_state.broadcast {
+            let Some(stack) = pane_state.stacks.get(&pane_state.focused) else {
+                return Vec::new();
+            };
+
+            let Some(pane) = stack.panes.get(stack.active) else {
+                return Vec::new();
+            };
+
+            if let Some(pty) = pane.pty.as_ref() {
+                return vec![pty];
+            }
+
+            return Vec::new();
+        }
+
+        let mut ptys = Vec::new();
+        for (_, stack) in pane_state.stacks.iter() {
+            let Some(pane) = stack.panes.get(stack.active) else {
+                continue;
+            };
+
+            if let Some(pty) = pane.pty.as_ref() {
+                ptys.push(pty);
+            }
+        }
+
+        ptys
+    }
+
+    /// Zooms to a pane selected by the mouse position.
     pub fn zoom_pane(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
         let Some(pane) = self.panes.get_mut(&self.state.selected) else {
             return false;

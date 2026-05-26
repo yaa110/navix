@@ -15,11 +15,19 @@
 //! - **macOS**: Uses a readiness-based model backed by `mio` (kqueue). Child process
 //!   monitoring relies on the standard `waitpid` mechanism.
 
-mod bimap;
 mod device;
 mod driver;
 mod event_loop;
 mod handler;
+mod interest;
+mod result;
+
+pub mod collections {
+    mod bimap;
+
+    pub use self::bimap::*;
+}
+
 pub mod integrations {
     pub mod bash;
     pub mod fish;
@@ -27,8 +35,6 @@ pub mod integrations {
     pub mod shell;
     pub mod zsh;
 }
-mod interest;
-mod result;
 
 pub mod drivers {
     #[cfg(target_os = "linux")]
@@ -40,7 +46,6 @@ pub mod drivers {
     pub use self::readiness::*;
 }
 
-pub(crate) use self::bimap::*;
 pub use self::device::*;
 pub use self::driver::*;
 pub use self::event_loop::*;

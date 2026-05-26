@@ -11,6 +11,22 @@ pub mod cmd {
     pub use self::terminal::*;
 }
 
+pub mod pty {
+    mod context;
+    mod handle;
+    mod pool;
+    mod request;
+    mod shell;
+    mod worker;
+
+    pub use self::context::*;
+    pub use self::handle::*;
+    pub use self::pool::*;
+    pub use self::request::*;
+    pub use self::shell::*;
+    pub use self::worker::*;
+}
+
 pub mod manifest {
     mod config;
     mod keymap;
@@ -218,6 +234,14 @@ mod utils {
     pub mod click;
     pub mod color;
     pub mod log;
+
+    pub mod collections {
+        mod queue;
+        mod ring;
+
+        pub use self::queue::*;
+        pub use self::ring::*;
+    }
 }
 
 pub use self::utils::*;
@@ -227,4 +251,6 @@ mod tests {
     mod click;
     mod color;
     mod manifest;
+    mod queue;
+    mod ring;
 }

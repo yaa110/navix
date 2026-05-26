@@ -18,7 +18,7 @@ impl PtyHandler for TestHandler {
 }
 
 fn is_pty_available() -> bool {
-    let config = EventLoopConfig::default();
+    let config = Arc::new(EventLoopConfig::default());
     let mut event_loop = match EventLoop::new(config) {
         Ok(el) => el,
         Err(_) => return false,
@@ -38,7 +38,7 @@ fn test_event_loop_basic() {
     if !is_pty_available() {
         return;
     }
-    let config = EventLoopConfig::default();
+    let config = Arc::new(EventLoopConfig::default());
     let mut event_loop = EventLoop::new(config).expect("failed to create event loop");
 
     let output = Arc::new(Mutex::new(Vec::new()));
@@ -74,7 +74,7 @@ fn test_event_loop_write() {
     if !is_pty_available() {
         return;
     }
-    let config = EventLoopConfig::default();
+    let config = Arc::new(EventLoopConfig::default());
     let mut event_loop = EventLoop::new(config).expect("failed to create event loop");
 
     let output = Arc::new(Mutex::new(Vec::new()));
