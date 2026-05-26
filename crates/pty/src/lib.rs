@@ -1,3 +1,20 @@
+//! Pseudoterminal (PTY) management and asynchronous I/O.
+//!
+//! This crate provides a high-performance, asynchronous interface for creating and
+//! managing pseudoterminals. It abstracts over OS-specific terminal APIs and event
+//! loops, providing a unified interface for terminal emulators.
+//!
+//! # Architecture
+//!
+//! The core of the crate is the `EventLoop`, which manages PTY devices and handles
+//! asynchronous I/O operations. It leverages different drivers depending on the platform:
+//!
+//! - **Linux**: Uses a completion-based model backed by `io_uring` for high-throughput I/O,
+//!   falling back to a readiness-based `mio` driver if `io_uring` is unavailable.
+//!   Child process termination is efficiently monitored using `pidfd`.
+//! - **macOS**: Uses a readiness-based model backed by `mio` (kqueue). Child process
+//!   monitoring relies on the standard `waitpid` mechanism.
+
 mod bimap;
 mod device;
 mod driver;

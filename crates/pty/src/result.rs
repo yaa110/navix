@@ -8,17 +8,23 @@ use std::{
 
 use crate::PtyId;
 
+/// Result type for PTY operations.
 pub type Result<T> = result::Result<T, Error>;
 
+/// Represents errors that occur during PTY operations.
 #[derive(Debug)]
 pub enum Error {
+    /// An I/O error occurred.
     Io(io::Error),
     #[cfg(target_os = "linux")]
+    /// Failed to push an entry to the io_uring submission queue.
     Push(PushError),
+    /// The specified PTY ID was not found.
     PtyNotFound(PtyId),
 }
 
 impl Error {
+    /// Creates an error from the last OS error.
     pub fn os_error() -> Self {
         io::Error::last_os_error().into()
     }

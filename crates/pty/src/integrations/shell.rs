@@ -4,9 +4,11 @@ use crate::integrations::posix;
 use crate::integrations::zsh;
 use crate::{EventLoop, PtyId, Result};
 
+/// Provides shell integration scripts and environment configuration.
 pub struct ShellIntegration;
 
 impl ShellIntegration {
+    /// Generates environment variables for shell integration.
     pub fn environment(term_program: &str, term_version: &str) -> Vec<(String, String)> {
         vec![
             ("COLORTERM".into(), "truecolor".into()),
@@ -20,22 +22,27 @@ impl ShellIntegration {
         ]
     }
 
+    /// Returns the Bash integration script.
     pub fn bash_integration_script() -> &'static str {
         bash::SCRIPT
     }
 
+    /// Returns the Zsh integration script.
     pub fn zsh_integration_script() -> &'static str {
         zsh::SCRIPT
     }
 
+    /// Returns the Fish integration script.
     pub fn fish_integration_script() -> &'static str {
         fish::SCRIPT
     }
 
+    /// Returns the POSIX shell integration script.
     pub fn posix_integration_script() -> &'static str {
         posix::SCRIPT
     }
 
+    /// Injects an initial payload into the PTY after creation to clear the screen.
     pub fn inject_post_creation_payload(event_loop: &mut EventLoop, pty_id: PtyId) -> Result<()> {
         let payload = b"\x1b[2J\x1b[H";
         event_loop.write(pty_id, payload)?;

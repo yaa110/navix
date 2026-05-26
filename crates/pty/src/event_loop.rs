@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+/// Core event loop managing PTY devices and asynchronous I/O operations.
 pub struct EventLoop {
     config: EventLoopConfig,
     driver: Box<dyn Driver + Send>,
@@ -26,6 +27,7 @@ pub struct EventLoop {
     pidfds: HashMap<RawFd, device::Pid>,
 }
 
+/// Configuration options for the event loop.
 pub struct EventLoopConfig {
     pub read_budget: usize,
     pub write_budget: usize,
@@ -47,6 +49,7 @@ impl Default for EventLoopConfig {
 }
 
 impl EventLoop {
+    /// Creates a new event loop with the given configuration.
     pub fn new(config: EventLoopConfig) -> Result<Self> {
         #[cfg(target_os = "linux")]
         let driver = IoUringDriver::new()
@@ -71,6 +74,7 @@ impl EventLoop {
         })
     }
 
+    /// Spawns a new PTY process and registers it with the event loop.
     pub fn create_pty(
         &mut self,
         command: &str,
@@ -102,6 +106,7 @@ impl EventLoop {
         Ok(id)
     }
 
+    /// Polls for I/O events and processes them, dispatching output and exit events to the handler.
     pub fn poll<H>(&mut self, handler: &mut H) -> Result<()>
     where
         H: PtyHandler,
@@ -149,7 +154,7 @@ impl EventLoop {
                     } else if res < 0 {
                         let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
                         if errno == libc::EINTR {
-                            continue; // Retry next event loop tick
+                            continue;
                         }
                     }
 
@@ -205,7 +210,7 @@ impl EventLoop {
         loop {
             let n = unsafe { libc::readv(fd, iovs.as_ptr(), 8) };
             if n == 0 {
-                return false; // EOF, remove from interest
+                return false;
             }
             if n < 0 {
                 let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
@@ -213,9 +218,9 @@ impl EventLoop {
                     continue;
                 }
                 if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
-                    return true; // Keep in interest
+                    return true;
                 }
-                return false; // Fatal error, remove from interest
+                return false;
             }
 
             let mut remaining = n as usize;
@@ -235,6 +240,7 @@ impl EventLoop {
         }
     }
 
+    /// Enqueues data to be written to the specified PTY.
     pub fn write(&mut self, id: PtyId, data: &[u8]) -> Result<usize> {
         let fd = self
             .ids
@@ -269,12 +275,7 @@ impl EventLoop {
             written += n as usize;
             total_written += n as usize;
             if written >= self.config.write_budget {
-                if !self.enqueue_pending_write(fd, data[written..].to_vec()) {
-                    // If we hit budget but the queue is full, we still report what we wrote successfully,
-                    // but the caller might want an error. However, we did write some data.
-                    // The fairest is to just break and return the total_written, letting caller try again later.
-                    // But if we broke because of budget, we return what was written.
-                }
+                self.enqueue_pending_write(fd, data[written..].to_vec());
                 break;
             }
         }
@@ -284,7 +285,7 @@ impl EventLoop {
     fn enqueue_pending_write(&mut self, fd: RawFd, data: Vec<u8>) -> bool {
         let current_bytes = self.pending_write_bytes.get(&fd).copied().unwrap_or(0);
         if current_bytes + data.len() > self.config.write_queue_limit {
-            return false; // Queue full
+            return false;
         }
 
         self.pending_write_bytes
@@ -325,12 +326,12 @@ impl EventLoop {
         if n < 0 {
             let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
             if errno == libc::EINTR {
-                return false; // Preempted, retry immediately next cycle
+                return false;
             }
             if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
-                return true; // Wait for readiness again
+                return true;
             }
-            return true; // Ignore errors for now
+            return true;
         }
 
         let mut total_written = n as usize;
@@ -360,6 +361,8 @@ impl EventLoop {
             written_overall < self.config.write_budget
         }
     }
+
+    /// Resizes the specified PTY.
     pub fn resize(&mut self, id: PtyId, cols: u16, rows: u16) -> Result<()> {
         let fd = self
             .ids
@@ -370,6 +373,7 @@ impl EventLoop {
         Ok(())
     }
 
+    /// Closes the specified PTY and releases associated resources.
     pub fn close(&mut self, pty_id: PtyId) -> Result<()> {
         let Some(fd) = self.ids.lookup(&pty_id).copied() else {
             return Ok(());
