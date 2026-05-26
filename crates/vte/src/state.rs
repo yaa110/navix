@@ -1,3 +1,4 @@
+/// Represents the internal state of the VT state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum State {
@@ -18,6 +19,7 @@ pub enum State {
     SosPmApcString = 13,
 }
 
+/// Actions performed by the state machine during transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Action {
