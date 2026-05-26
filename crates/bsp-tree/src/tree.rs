@@ -181,25 +181,8 @@ impl BspTree {
         let all_ids: Vec<NodeId> = self.nodes.keys().copied().collect();
         let ancestor_opposite = self.first_opposite_ancestor(ancestor, split_type);
 
-        let mut nested_old_positions: Vec<(NodeId, f32)> = Vec::new();
+        let mut linked_nodes: Vec<NodeId> = Vec::new();
         for &k in &all_ids {
-            if k == ancestor {
-                continue;
-            }
-            let node = self.nodes.get(&k).unwrap();
-            if node.split == Some(split_type) {
-                let old_pos = if split_type == Split::Vertical {
-                    node.rect.x + node.rect.w * node.split_ratio
-                } else {
-                    node.rect.y + node.rect.h * node.split_ratio
-                };
-                if (old_pos - split_coord).abs() >= 1.0 && self.is_ancestor(ancestor, k) {
-                    nested_old_positions.push((k, old_pos));
-                }
-            }
-        }
-
-        for k in all_ids {
             let node = self.nodes.get(&k).unwrap();
             if node.split == Some(split_type) {
                 let node_dim = if split_type == Split::Vertical {
@@ -217,10 +200,31 @@ impl BspTree {
                 if (node_coord - split_coord).abs() < 1.0
                     && self.first_opposite_ancestor(k, split_type) == ancestor_opposite
                 {
+                    linked_nodes.push(k);
                     let new_ratio = (target_coord - start) / node_dim;
                     let clamped = new_ratio.clamp(0.05, 0.95);
                     self.nodes.get_mut(&k).unwrap().split_ratio = clamped;
                     updated = true;
+                }
+            }
+        }
+
+        let mut nested_old_positions: Vec<(NodeId, f32)> = Vec::new();
+        for &k in &all_ids {
+            if k == ancestor {
+                continue;
+            }
+            let node = self.nodes.get(&k).unwrap();
+            if node.split == Some(split_type) {
+                let old_pos = if split_type == Split::Vertical {
+                    node.rect.x + node.rect.w * node.split_ratio
+                } else {
+                    node.rect.y + node.rect.h * node.split_ratio
+                };
+                if (old_pos - split_coord).abs() >= 1.0
+                    && linked_nodes.iter().any(|&ln| self.is_ancestor(ln, k))
+                {
+                    nested_old_positions.push((k, old_pos));
                 }
             }
         }
