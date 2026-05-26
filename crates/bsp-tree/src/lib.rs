@@ -30,6 +30,7 @@ pub use self::types::*;
 mod tests {
     mod basic;
     mod batch;
+    mod join;
     mod layout;
     mod navigation;
     mod resize;

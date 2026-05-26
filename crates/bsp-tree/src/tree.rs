@@ -1,5 +1,6 @@
 use crate::{Direction, Node, NodeId, Rect, Split};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::VecDeque;
 
 /// A Binary Space Partitioning (BSP) tree for rectangular layout management.
 #[derive(Debug, Clone)]
@@ -179,9 +180,9 @@ impl BspTree {
         let mut updated = false;
 
         let all_ids: Vec<NodeId> = self.nodes.keys().copied().collect();
-        let ancestor_opposite = self.first_opposite_ancestor(ancestor, split_type);
 
-        let mut linked_nodes: Vec<NodeId> = Vec::new();
+        let mut candidates = Vec::new();
+        let mut candidate_opps = FxHashMap::default();
         for &k in &all_ids {
             let node = self.nodes.get(&k).unwrap();
             if node.split == Some(split_type) {
@@ -196,15 +197,64 @@ impl BspTree {
                     node.rect.y
                 };
                 let node_coord = start + node_dim * node.split_ratio;
+                if (node_coord - split_coord).abs() < 1.0 {
+                    let opp = self.first_opposite_ancestor(k, split_type);
+                    candidate_opps.insert(k, opp);
+                    candidates.push(k);
+                }
+            }
+        }
 
-                if (node_coord - split_coord).abs() < 1.0
-                    && self.first_opposite_ancestor(k, split_type) == ancestor_opposite
-                {
-                    linked_nodes.push(k);
-                    let new_ratio = (target_coord - start) / node_dim;
-                    let clamped = new_ratio.clamp(0.05, 0.95);
-                    self.nodes.get_mut(&k).unwrap().split_ratio = clamped;
+        let mut linked_nodes = Vec::new();
+        let mut visited = FxHashSet::default();
+        let mut queue = VecDeque::new();
+
+        if candidates.contains(&ancestor) {
+            queue.push_back(ancestor);
+            visited.insert(ancestor);
+        }
+
+        while let Some(current) = queue.pop_front() {
+            {
+                let node = self.nodes.get(&current).unwrap();
+                let start = if split_type == Split::Vertical {
+                    node.rect.x
+                } else {
+                    node.rect.y
+                };
+                let dim = if split_type == Split::Vertical {
+                    node.rect.w
+                } else {
+                    node.rect.h
+                };
+                if dim > 0.0 {
+                    let new_ratio = ((target_coord - start) / dim).clamp(0.05, 0.95);
+                    self.nodes.get_mut(&current).unwrap().split_ratio = new_ratio;
                     updated = true;
+                }
+            }
+            linked_nodes.push(current);
+
+            let current_opp = candidate_opps.get(&current).copied().flatten();
+
+            for &cand in &candidates {
+                if visited.contains(&cand) {
+                    continue;
+                }
+                let cand_opp = candidate_opps[&cand];
+                if cand_opp == current_opp {
+                    visited.insert(cand);
+                    queue.push_back(cand);
+                } else if self.opposite_chain_connected(
+                    current,
+                    current_opp,
+                    cand,
+                    cand_opp,
+                    split_type,
+                    split_coord,
+                ) {
+                    visited.insert(cand);
+                    queue.push_back(cand);
                 }
             }
         }
@@ -595,6 +645,115 @@ impl BspTree {
                 return Some(parent_id);
             }
             id = parent_id;
+        }
+    }
+
+    fn opposite_chain_connected(
+        &self,
+        a: NodeId,
+        a_opp: Option<NodeId>,
+        b: NodeId,
+        b_opp: Option<NodeId>,
+        split_type: Split,
+        coord: f32,
+    ) -> bool {
+        let a_opp = match a_opp {
+            Some(o) => o,
+            None => return false,
+        };
+        let b_opp = match b_opp {
+            Some(o) => o,
+            None => return false,
+        };
+        let opposite = match split_type {
+            Split::Vertical => Split::Horizontal,
+            Split::Horizontal => Split::Vertical,
+        };
+
+        if self.is_ancestor(a_opp, b_opp) {
+            return !self.connection_blocked(b, b_opp, a_opp, split_type, coord);
+        }
+        if self.is_ancestor(b_opp, a_opp) {
+            return !self.connection_blocked(a, a_opp, b_opp, split_type, coord);
+        }
+
+        let lca = self.find_lca(a_opp, b_opp);
+        let lca_split = self.nodes.get(&lca).and_then(|n| n.split);
+        if lca_split != Some(opposite) {
+            return false;
+        }
+
+        !self.connection_blocked(a, a_opp, lca, split_type, coord)
+            && !self.connection_blocked(b, b_opp, lca, split_type, coord)
+    }
+
+    fn connection_blocked(
+        &self,
+        lower_node: NodeId,
+        lower_opp: NodeId,
+        upper_opp: NodeId,
+        split_type: Split,
+        coord: f32,
+    ) -> bool {
+        let opposite = match split_type {
+            Split::Vertical => Split::Horizontal,
+            Split::Horizontal => Split::Vertical,
+        };
+
+        let mut path_child = self.child_of_ancestor(lower_node, lower_opp);
+        let mut current = lower_opp;
+
+        loop {
+            let current_node = self.nodes.get(&current).unwrap();
+            let sibling = if current_node.first == Some(path_child) {
+                current_node.second
+            } else {
+                current_node.first
+            };
+
+            if let Some(sib_id) = sibling {
+                let sib = self.nodes.get(&sib_id).unwrap();
+                if sib.first.is_none() {
+                    let covers = match split_type {
+                        Split::Vertical => coord >= sib.rect.x && coord <= sib.rect.x + sib.rect.w,
+                        Split::Horizontal => {
+                            coord >= sib.rect.y && coord <= sib.rect.y + sib.rect.h
+                        }
+                    };
+                    if covers {
+                        return true;
+                    }
+                }
+            }
+
+            if current == upper_opp {
+                break;
+            }
+
+            loop {
+                let parent = match self.nodes.get(&current).and_then(|n| n.parent) {
+                    Some(p) => p,
+                    None => return true,
+                };
+                path_child = current;
+                current = parent;
+                if self.nodes.get(&current).unwrap().split == Some(opposite) {
+                    break;
+                }
+            }
+        }
+
+        false
+    }
+
+    fn child_of_ancestor(&self, node: NodeId, ancestor: NodeId) -> NodeId {
+        let mut current = node;
+        loop {
+            let parent = self.nodes.get(&current).and_then(|n| n.parent);
+            if parent == Some(ancestor) {
+                return current;
+            }
+            current = parent.unwrap();
         }
     }
 
