@@ -34,3 +34,9 @@ pub mod parser {
 
 pub use self::handler::*;
 pub use self::parse::*;
+
+#[cfg(test)]
+mod tests {
+    mod parser;
+    mod utf8;
+}
