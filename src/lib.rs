@@ -221,3 +221,9 @@ mod utils {
 }
 
 pub use self::utils::*;
+
+#[cfg(test)]
+mod tests {
+    mod click;
+    mod color;
+}
