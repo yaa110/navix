@@ -1,0 +1,9 @@
+version: "1.0"
+kind: Config
+spec:
+  appearance: dark
+  scale_factor: 1.2
+  window:
+    decorations: native
+    toolbar: false
+    maximized: true

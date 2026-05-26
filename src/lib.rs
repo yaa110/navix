@@ -226,4 +226,5 @@ pub use self::utils::*;
 mod tests {
     mod click;
     mod color;
+    mod manifest;
 }
