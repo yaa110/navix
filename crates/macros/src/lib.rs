@@ -16,3 +16,8 @@ use proc_macro::TokenStream;
 pub fn std140_derive(input: TokenStream) -> TokenStream {
     std140::derive(input)
 }
+
+#[cfg(test)]
+mod tests {
+    mod std140;
+}

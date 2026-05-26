@@ -1262,6 +1262,7 @@ dependencies = [
 name = "navix-macros"
 version = "1.0.0"
 dependencies = [
+ "navix-macros",
  "quote",
  "syn",
 ]
