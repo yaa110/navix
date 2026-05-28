@@ -26,6 +26,14 @@ to, any individual or entity that falls into the following categories:
 Use of the Software by any party listed in Section 2 is unauthorized and
 constitutes an immediate termination of this license.
 
+3. Third-Party Font Assets
+This software contains open-source font files. While the source code and logic of
+this project are governed by this license, these fonts are provided under  their
+own respective licenses. If you plan to redistribute or modify  this  software,
+you must consider the licenses of these fonts as separate entities. Please refer
+to the individual license files included in the font  directories  for  specific
+terms regarding their use and redistribution.
+
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE

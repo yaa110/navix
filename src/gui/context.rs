@@ -90,7 +90,8 @@ impl Context {
 
     fn create_shell(conf: &Config) -> Arc<Shell> {
         Arc::new(
-            conf.shell
+            conf.terminal
+                .shell
                 .as_ref()
                 .and_then(|conf| {
                     Shell::new(

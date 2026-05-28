@@ -4,10 +4,11 @@ use crate::{
     color::Color,
     manifest::{Keymap, Kind, Spec, Theme},
 };
+use cosmic_text::{Attrs, Family, FontSystem};
 use serde::Deserialize;
 
 /// Root configuration structure.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Debug)]
 #[serde(default)]
 pub struct Config {
     pub theme: ColorTheme,
@@ -17,11 +18,11 @@ pub struct Config {
     pub window: Window,
     pub tab: Tab,
     pub pane: Pane,
-    pub shell: Option<Shell>,
+    pub terminal: Terminal,
 }
 
 /// System-wide appearance mode.
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
     Dark,
@@ -31,14 +32,14 @@ pub enum Appearance {
 }
 
 /// Theme configuration for dark and light modes.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Debug, PartialEq)]
 pub struct ColorTheme {
     pub dark: Theme,
     pub light: Theme,
 }
 
 /// Window-specific configuration.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Debug)]
 pub struct Window {
     pub decorations: Decorations,
     pub toolbar: bool,
@@ -46,7 +47,7 @@ pub struct Window {
 }
 
 /// Window decoration style.
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Decorations {
     #[default]
@@ -56,7 +57,7 @@ pub enum Decorations {
 }
 
 /// Tab-specific configuration.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Debug)]
 pub struct Tab {
     pub new_position: TabPosition,
 }
@@ -73,7 +74,7 @@ pub enum TabPosition {
 }
 
 /// Pane-specific configuration.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Debug)]
 pub struct Pane {
     pub border: PaneBorderStyle,
     pub focused_color: Tint,
@@ -113,8 +114,29 @@ pub struct DecorationsState {
     pub toolbar: bool,
 }
 
+/// Represents terminal related configs.
+#[derive(Deserialize, Debug)]
+pub struct Terminal {
+    /// The shell command to execute for each pane.
+    pub shell: Option<Shell>,
+    /// Size of scrollback buffer in bytes.
+    pub scrollback_size: u64,
+    /// Monospace fonts for the terminal.
+    pub font_family: FontFamily,
+}
+
+/// The font families for different languages.
+#[derive(Deserialize, Debug)]
+pub struct FontFamily {
+    pub perso_arabic: Option<String>,
+    pub latin: Option<String>,
+    pub cjk: Option<String>,
+    #[serde(skip)]
+    font_system: Option<FontSystem>,
+}
+
 /// Shell command and attributes to run on each pane.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Debug)]
 pub struct Shell {
     /// The full path to the executable.
     pub command: String,
@@ -168,7 +190,7 @@ impl PaneBorderStyle {
 }
 
 /// Named colors or direct RGB values for UI elements.
-#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Tint {
     Black,
@@ -210,7 +232,16 @@ impl Default for Config {
                 padding: 16,
                 equalize_mode: PaneEqualizeMode::default(),
             },
-            shell: None,
+            terminal: Terminal {
+                shell: None,
+                scrollback_size: 64 * 1024 * 1024,
+                font_family: FontFamily {
+                    perso_arabic: None,
+                    latin: None,
+                    cjk: None,
+                    font_system: None,
+                },
+            },
         }
     }
 }
@@ -218,6 +249,25 @@ impl Default for Config {
 impl Spec for Config {
     fn kind() -> Kind {
         Kind::Config
+    }
+
+    fn mutate(&mut self) {
+        let mut font_system = FontSystem::new();
+        let db = font_system.db_mut();
+        db.load_system_fonts();
+
+        if self.terminal.font_family.perso_arabic.is_none() {
+            db.load_font_data(include_bytes!("../../fonts/vazir-code/normal.ttf").into());
+        }
+
+        if self.terminal.font_family.latin.is_none() {
+            db.load_font_data(include_bytes!("../../fonts/source-code-pro/bold-italic.ttf").into());
+            db.load_font_data(include_bytes!("../../fonts/source-code-pro/bold.ttf").into());
+            db.load_font_data(include_bytes!("../../fonts/source-code-pro/italic.ttf").into());
+            db.load_font_data(include_bytes!("../../fonts/source-code-pro/normal.ttf").into());
+        }
+
+        self.terminal.font_family.font_system = Some(font_system);
     }
 }
 
@@ -229,6 +279,32 @@ impl Config {
         } else {
             &self.theme.light
         }
+    }
+}
+
+impl FontFamily {
+    pub fn font_system(&self) -> &FontSystem {
+        unsafe { self.font_system.as_ref().unwrap_unchecked() }
+    }
+
+    pub fn attrs(&self) -> Attrs<'_> {
+        let mut attrs = Attrs::new()
+            .family(Family::Name(
+                self.latin
+                    .as_ref()
+                    .map(|s| s.as_str())
+                    .unwrap_or("Source Code Pro"),
+            ))
+            .family(Family::Name(
+                self.perso_arabic
+                    .as_ref()
+                    .map(|s| s.as_str())
+                    .unwrap_or("Vazir Code FD-WOL"),
+            ));
+        if let Some(font) = self.cjk.as_ref() {
+            attrs = attrs.family(Family::Name(font));
+        }
+        attrs.family(Family::Monospace)
     }
 }
 

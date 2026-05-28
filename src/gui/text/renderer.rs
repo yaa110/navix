@@ -19,12 +19,10 @@ impl TextRenderer {
     /// Creates a new text renderer and initializes fonts.
     pub fn new(device: &Device, format: TextureFormat, scale_factor: f32) -> Self {
         let mut font_system = FontSystem::new();
-        font_system
-            .db_mut()
-            .load_font_data(include_bytes!("../../../fonts/lucide/lucide.ttf").into());
-        font_system
-            .db_mut()
-            .load_font_data(include_bytes!("../../../fonts/inter/Inter-Regular.ttf").into());
+
+        let db = font_system.db_mut();
+        db.load_font_data(include_bytes!("../../../fonts/inter/normal.ttf").into());
+        db.load_font_data(include_bytes!("../../../fonts/lucide/lucide.ttf").into());
 
         let atlas = Atlas::new(device, 4096);
 

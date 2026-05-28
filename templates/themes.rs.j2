@@ -1,5 +1,5 @@
 {% for theme in themes %}
-static {{ theme.safe_name }}: ThemeSpec = {{ theme.struct_init }};
+pub static {{ theme.safe_name }}: ThemeSpec = {{ theme.struct_init }};
 {% endfor %}
 
 fn load_theme(name: &str) -> Option<&'static ThemeSpec> {
