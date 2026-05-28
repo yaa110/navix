@@ -242,17 +242,16 @@ impl BspTree {
                     continue;
                 }
                 let cand_opp = candidate_opps[&cand];
-                if cand_opp == current_opp {
-                    visited.insert(cand);
-                    queue.push_back(cand);
-                } else if self.opposite_chain_connected(
-                    current,
-                    current_opp,
-                    cand,
-                    cand_opp,
-                    split_type,
-                    split_coord,
-                ) {
+                if cand_opp == current_opp
+                    || self.opposite_chain_connected(
+                        current,
+                        current_opp,
+                        cand,
+                        cand_opp,
+                        split_type,
+                        split_coord,
+                    )
+                {
                     visited.insert(cand);
                     queue.push_back(cand);
                 }

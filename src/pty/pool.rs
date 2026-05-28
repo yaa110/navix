@@ -4,10 +4,10 @@ use navix_pty::{Error, EventLoop, EventLoopConfig, PtyId};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::{hint, thread};
+use std::thread;
 
 const BUFFER_SIZE: usize = 1024 * 1024;
-const QUEUE_CAPACITY: usize = 1024;
+const QUEUE_CAPACITY: usize = 256;
 pub const PTY_CREATE_PENDING: u64 = u64::MAX;
 pub const PTY_CREATE_ERROR: u64 = u64::MAX - 1;
 
@@ -81,6 +81,7 @@ impl ThreadPool {
         login: bool,
         cols: u16,
         rows: u16,
+        integration: &str,
     ) -> anyhow::Result<PtyHandle> {
         let thread_index = self.next.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let worker = &self.workers[thread_index];
@@ -101,6 +102,7 @@ impl ThreadPool {
             login,
             cols,
             rows,
+            integration: integration.into(),
             reader,
             result: result.clone(),
         };
@@ -110,6 +112,10 @@ impl ThreadPool {
         }
 
         Self::wake_thread(worker.wake_tx.as_raw_fd());
+
+        let timeout = std::time::Duration::from_millis(100);
+        let start = std::time::Instant::now();
+        let mut retries = 0;
 
         loop {
             let id = result.load(Ordering::Acquire);
@@ -125,7 +131,17 @@ impl ThreadPool {
                     writer,
                 });
             }
-            hint::spin_loop();
+
+            if start.elapsed() > timeout {
+                return Err(anyhow::anyhow!("pty creation timeout"));
+            }
+
+            if retries < 100 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
+            retries += 1;
         }
     }
 
@@ -135,6 +151,23 @@ impl ThreadPool {
         let worker = &self.workers[handle.thread_index];
         let req = PtyRequest::Close {
             pty_id: handle.pty_id,
+        };
+
+        if !worker.queue.push(req) {
+            return Err(anyhow::anyhow!("queue is full"));
+        }
+
+        Self::wake_thread(worker.wake_tx.as_raw_fd());
+        Ok(())
+    }
+
+    /// Schedules a resize operation on the worker thread.
+    pub fn resize(&self, handle: &PtyHandle, cols: u16, rows: u16) -> anyhow::Result<()> {
+        let worker = &self.workers[handle.thread_index];
+        let req = PtyRequest::Resize {
+            pty_id: handle.pty_id,
+            cols,
+            rows,
         };
 
         if !worker.queue.push(req) {
@@ -195,8 +228,9 @@ impl ThreadPool {
     /// Writes 1 byte to the wake pipe to unblock the worker thread from poll().
     fn wake_thread(fd: RawFd) {
         let buf = [1u8; 1];
-        unsafe {
-            libc::write(fd, buf.as_ptr() as *const libc::c_void, 1);
+        let result = unsafe { libc::write(fd, buf.as_ptr() as *const libc::c_void, 1) };
+        if result < 0 {
+            tracing::error!(fd, "wake thread write failed");
         }
     }
 }

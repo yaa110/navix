@@ -18,6 +18,11 @@ pub(crate) type Pid = u32;
 pub(crate) struct PtyState {
     pub primary_fd: RawFd,
     pub pid: Pid,
+    /// Path to the secondary PTY device (macOS only).
+    /// Stored as CString to avoid re-querying via ptsname on each resize.
+    /// On macOS, TIOCSWINSZ must be called on the secondary PTY, not the primary.
+    #[cfg(target_os = "macos")]
+    pub secondary_path: std::ffi::CString,
 }
 
 impl PartialEq for PtyState {
@@ -39,6 +44,8 @@ impl From<libc::pid_t> for PtyState {
         Self {
             primary_fd: 0,
             pid: pid as _,
+            #[cfg(target_os = "macos")]
+            secondary_path: std::ffi::CString::new("").unwrap(),
         }
     }
 }
@@ -55,9 +62,13 @@ pub(crate) fn forkpty(
     let buf = ptsname(primary_fd).inspect_err(|_err| {
         unsafe { libc::close(primary_fd) };
     })?;
-    let secondary_path = unsafe { CStr::from_ptr(buf.as_ptr()) };
-
-    set_winsize(primary_fd, cols, rows)?;
+    // Find the null terminator in the buffer
+    let path_len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let path_bytes: Vec<u8> = buf[..path_len].iter().map(|&c| c as u8).collect();
+    let secondary_path_cstr = std::ffi::CString::new(path_bytes).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid secondary path")
+    })?;
+    let secondary_path = unsafe { CStr::from_ptr(secondary_path_cstr.as_ptr()) };
 
     match unsafe { libc::fork() } {
         -1 => {
@@ -66,6 +77,11 @@ pub(crate) fn forkpty(
             Err(err)
         }
         0 => unsafe {
+            // Detach from the parent's controlling terminal and become
+            // session leader so the secondary can be assigned as the new
+            // controlling terminal below.
+            libc::setsid();
+
             let secondary;
             loop {
                 let res = libc::open(secondary_path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
@@ -78,6 +94,14 @@ pub(crate) fn forkpty(
                     libc::_exit(libc::EXIT_FAILURE);
                 }
             }
+
+            let winsize = libc::winsize {
+                ws_row: rows,
+                ws_col: cols,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            libc::ioctl(secondary, libc::TIOCSWINSZ, &winsize);
 
             #[cfg(target_os = "macos")]
             {
@@ -126,6 +150,8 @@ pub(crate) fn forkpty(
         pid => Ok(PtyState {
             primary_fd,
             pid: pid as _,
+            #[cfg(target_os = "macos")]
+            secondary_path: secondary_path_cstr,
         }),
     }
 }
@@ -171,7 +197,7 @@ fn openpty() -> Result<RawFd> {
 }
 
 #[cfg(target_os = "linux")]
-fn ptsname(fd: RawFd) -> Result<[libc::c_char; 256]> {
+pub(crate) fn ptsname(fd: RawFd) -> Result<[libc::c_char; 256]> {
     let mut buf = [0; 256];
     if unsafe { libc::ptsname_r(fd, buf.as_mut_ptr(), buf.len()) } != libc::EXIT_SUCCESS {
         return Err(Error::os_error());
@@ -180,7 +206,7 @@ fn ptsname(fd: RawFd) -> Result<[libc::c_char; 256]> {
 }
 
 #[cfg(target_os = "macos")]
-fn ptsname(fd: RawFd) -> Result<[libc::c_char; 256]> {
+pub(crate) fn ptsname(fd: RawFd) -> Result<[libc::c_char; 256]> {
     let mut buf = [0; 256];
     if unsafe { libc::ioctl(fd, libc::TIOCPTYGNAME as _, buf.as_mut_ptr()) } != libc::EXIT_SUCCESS {
         return Err(Error::os_error());

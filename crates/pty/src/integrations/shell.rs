@@ -1,5 +1,6 @@
 use crate::integrations::bash;
 use crate::integrations::fish;
+use crate::integrations::nushell;
 use crate::integrations::posix;
 use crate::integrations::zsh;
 use crate::{EventLoop, PtyId, Result};
@@ -22,33 +23,32 @@ impl ShellIntegration {
         ]
     }
 
-    /// Returns the Nushell integration script.
+    /// Returns Nushell integration script.
     pub fn nushell_integration_script() -> &'static str {
-        // TODO
-        todo!()
+        nushell::SCRIPT
     }
 
-    /// Returns the Bash integration script.
+    /// Returns Bash integration script.
     pub fn bash_integration_script() -> &'static str {
         bash::SCRIPT
     }
 
-    /// Returns the Zsh integration script.
+    /// Returns Zsh integration script.
     pub fn zsh_integration_script() -> &'static str {
         zsh::SCRIPT
     }
 
-    /// Returns the Fish integration script.
+    /// Returns Fish integration script.
     pub fn fish_integration_script() -> &'static str {
         fish::SCRIPT
     }
 
-    /// Returns the POSIX shell integration script.
+    /// Returns POSIX shell integration script.
     pub fn posix_integration_script() -> &'static str {
         posix::SCRIPT
     }
 
-    /// Injects an initial payload into the PTY after creation to clear the screen.
+    /// Injects an initial payload into PTY after creation to clear the screen.
     pub fn inject_post_creation_payload(event_loop: &mut EventLoop, pty_id: PtyId) -> Result<()> {
         let payload = b"\x1b[2J\x1b[H";
         event_loop.write(pty_id, payload)?;

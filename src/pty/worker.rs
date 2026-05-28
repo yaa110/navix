@@ -73,6 +73,7 @@ pub fn pty_worker_main(
                     login,
                     cols,
                     rows,
+                    integration,
                     reader,
                     result,
                 } => {
@@ -94,6 +95,13 @@ pub fn pty_worker_main(
                             ) {
                                 tracing::error!(error = %err, "failed to inject pty post creation payload");
                             }
+
+                            if !integration.is_empty()
+                                && let Err(err) = event_loop.write(pty_id, integration.as_bytes())
+                            {
+                                tracing::error!(error = %err, "failed to inject shell integration script");
+                            }
+
                             result.store(pty_id.0, Ordering::Release);
                             devices.insert(
                                 pty_id,
@@ -111,7 +119,7 @@ pub fn pty_worker_main(
                 }
                 PtyRequest::Close { pty_id } => {
                     if let Some(ctx) = devices.get_mut(&pty_id) {
-                        let mut buf = [0u8; 256];
+                        let mut buf = [0u8; 4096];
                         while let n = ctx.reader.read(&mut buf)
                             && n > 0
                         {
@@ -125,10 +133,15 @@ pub fn pty_worker_main(
                     }
                     devices.remove(&pty_id);
                 }
+                PtyRequest::Resize { pty_id, cols, rows } => {
+                    if let Err(err) = event_loop.resize(pty_id, cols, rows) {
+                        tracing::error!(id = pty_id.0, error = %err, cols, rows, "failed to resize pty");
+                    }
+                }
             }
         }
 
-        let mut buf = [0u8; 256];
+        let mut buf = [0u8; 4096];
         for (&pty_id, ctx) in devices.iter_mut() {
             while let n = ctx.reader.read(&mut buf)
                 && n > 0

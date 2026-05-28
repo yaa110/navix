@@ -251,6 +251,7 @@ mod tests {
     mod click;
     mod color;
     mod manifest;
+    mod pty;
     mod queue;
     mod ring;
 }

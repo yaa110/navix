@@ -31,6 +31,7 @@ pub mod collections {
 pub mod integrations {
     pub mod bash;
     pub mod fish;
+    pub mod nushell;
     pub mod posix;
     pub mod shell;
     pub mod zsh;

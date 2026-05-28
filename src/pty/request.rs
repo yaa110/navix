@@ -12,10 +12,16 @@ pub enum PtyRequest {
         login: bool,
         cols: u16,
         rows: u16,
+        integration: Box<str>,
         reader: RingReadHalf,
         result: Arc<AtomicU64>,
     },
     Close {
         pty_id: PtyId,
+    },
+    Resize {
+        pty_id: PtyId,
+        cols: u16,
+        rows: u16,
     },
 }

@@ -86,10 +86,6 @@ macro_rules! assert_approx {
     };
 }
 
-// ---------------------------------------------------------------------------
-// 2x3 grid: linked-border resize preserves nested split positions
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_2x3_grid_resize_right_from_pane1_preserves_nested_borders() {
     let mut tree = build_2x3_grid();
@@ -162,10 +158,6 @@ fn test_2x3_grid_resize_left_from_pane3_preserves_nested_borders() {
     assert_approx!(leaf_split_x(&tree, p4), old_4_5, "4|5 border preserved");
 }
 
-// ---------------------------------------------------------------------------
-// Resize up / down with linked borders
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_3x2_grid_resize_down_from_pane1_preserves_nested_borders() {
     let mut tree = build_3x2_grid();
@@ -219,10 +211,6 @@ fn test_3x2_grid_resize_up_from_pane3_preserves_nested_borders() {
     assert_approx!(leaf_split_y(&tree, p4), old_4_5, "4|5 border preserved");
 }
 
-// ---------------------------------------------------------------------------
-// Keyboard-style resize: ancestor selected by leaf position
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_2x3_keyboard_resize_right_from_pane2_resizes_inner_split() {
     let mut tree = build_2x3_grid();
@@ -267,10 +255,6 @@ fn test_2x3_keyboard_resize_left_from_pane2_resizes_outer_split() {
     assert_approx!(leaf_split_x(&tree, p5), old_5_6, "5|6 border preserved");
 }
 
-// ---------------------------------------------------------------------------
-// Clamping: split ratios stay in [0.05, 0.95]
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_resize_clamping_does_not_panic_or_corrupt() {
     let mut tree = BspTree::new(0.0, 0.0, 100.0, 100.0);
@@ -312,10 +296,6 @@ fn test_resize_clamping_preserves_linked_borders() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Simple linked-border: two vertical splits in separate containers
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_linked_border_simple_vertical() {
     let mut tree = BspTree::new(0.0, 0.0, 200.0, 200.0);
@@ -338,10 +318,6 @@ fn test_linked_border_simple_vertical() {
     assert_approx!(leaf_start_x(&tree, br), 120.0, "bottom-right start");
 }
 
-// ---------------------------------------------------------------------------
-// Two rows: linked borders
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_2x2_linked_borders() {
     let mut tree = build_2x2_grid();
@@ -361,10 +337,6 @@ fn test_2x2_linked_borders() {
         "bottom left width linked to top left"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Nested linked borders: the core bug scenario
-// ---------------------------------------------------------------------------
 
 #[test]
 fn test_nested_within_linker_bug() {
@@ -393,10 +365,6 @@ fn test_nested_within_linker_bug() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Resize with leaf that has no valid ancestor (edge case)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_resize_single_pane_noop() {
     let mut tree = BspTree::new(0.0, 0.0, 100.0, 100.0);
@@ -404,10 +372,6 @@ fn test_resize_single_pane_noop() {
     assert!(!tree.resize(root, Direction::Right, 10.0));
     assert!(!tree.resize(root, Direction::Left, 10.0));
 }
-
-// ---------------------------------------------------------------------------
-// Keyboard resize on non-leading leaf picks correct ancestor
-// ---------------------------------------------------------------------------
 
 #[test]
 fn test_resize_from_middle_leaf_right_picks_inner_ancestor() {
@@ -457,10 +421,6 @@ fn test_resize_from_middle_leaf_left_picks_outer_ancestor() {
         "b|c inner border preserved"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Multiple resize operations back and forth on complex grid
-// ---------------------------------------------------------------------------
 
 #[test]
 fn test_2x3_multiple_resizes_preserve_nested_positions() {

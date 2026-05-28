@@ -18,6 +18,14 @@ pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 
+/// Calculates PTY columns and rows from pane dimensions.
+/// TODO: Replace with monospace glyph width calculation in future.
+fn calculate_pty_size(rect: &Rect) -> (u16, u16) {
+    let cols = ((rect.w - 2.0 * PANE_INNER_PADDING) / 8.0).max(2.0) as u16;
+    let rows = ((rect.h - 2.0 * PANE_INNER_PADDING) / 16.0).max(1.0) as u16;
+    (cols, rows)
+}
+
 /// Represents a single terminal emulator instance.
 #[derive(Debug, Clone)]
 pub struct Pane {
@@ -92,9 +100,7 @@ impl PaneState {
     }
 
     fn create_pty(pool: &ThreadPool, shell: &Shell, rect: &Rect) -> anyhow::Result<PtyHandle> {
-        // TODO recompute cols and rows by monopace font width.
-        let cols = ((rect.w - 2.0 * PANE_INNER_PADDING) / 8.0).max(2.0) as u16;
-        let rows = ((rect.h - 2.0 * PANE_INNER_PADDING) / 16.0).max(1.0) as u16;
+        let (cols, rows) = calculate_pty_size(rect);
         pool.create_pty(
             &shell.command,
             &shell.args,
@@ -102,6 +108,7 @@ impl PaneState {
             shell.login,
             cols,
             rows,
+            shell.integration,
         )
     }
 
@@ -245,6 +252,16 @@ impl PaneState {
         self.stacks.retain(|id, _| valid_ids.contains(id));
         self.bsp.iter().for_each(|(id, rect)| {
             if let Some(stack) = self.stacks.get_mut(&id) {
+                if stack.bounds.w != rect.w || stack.bounds.h != rect.h {
+                    let (cols, rows) = calculate_pty_size(&rect);
+                    for pane in &mut stack.panes {
+                        if let Some(pty) = &mut pane.pty
+                            && let Err(err) = self.pool.resize(pty, cols, rows)
+                        {
+                            tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                        }
+                    }
+                }
                 stack.bounds = rect;
             } else {
                 self.stacks.insert(id, PaneStack::empty(rect));
@@ -338,10 +355,10 @@ impl PaneState {
             return self.close_stack(id);
         }
 
-        if let Some(pty) = stack.panes.remove(stack.active).pty {
-            if let Err(err) = self.pool.close(&pty) {
-                tracing::error!(error = %err, "failed to close pty");
-            }
+        if let Some(pty) = stack.panes.remove(stack.active).pty
+            && let Err(err) = self.pool.close(&pty)
+        {
+            tracing::error!(error = %err, "failed to close pty");
         }
 
         stack.active %= stack.panes.len();

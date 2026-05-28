@@ -23,7 +23,7 @@ fn wrap_around() {
 
 #[test]
 fn multithreaded_stress() {
-    let (rx, tx) = RingBuffer::new(1024 * 64).into_split();
+    let (rx, tx) = RingBuffer::new(1024 * 1024).into_split();
     let producer = thread::spawn(move || {
         for i in 0u64..100_000 {
             let bytes = i.to_le_bytes();

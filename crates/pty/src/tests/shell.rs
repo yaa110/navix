@@ -19,5 +19,6 @@ fn test_scripts_not_empty() {
     assert!(!ShellIntegration::bash_integration_script().is_empty());
     assert!(!ShellIntegration::zsh_integration_script().is_empty());
     assert!(!ShellIntegration::fish_integration_script().is_empty());
+    assert!(!ShellIntegration::nushell_integration_script().is_empty());
     assert!(!ShellIntegration::posix_integration_script().is_empty());
 }

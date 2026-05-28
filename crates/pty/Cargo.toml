@@ -10,6 +10,7 @@ version = "1.0.0"
 [dependencies]
 libc = "0.2"
 mio = {version = "1", default-features = false, features = ["os-poll", "os-ext"]}
+rustc-hash = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 io-uring = "0.7"

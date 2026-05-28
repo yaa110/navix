@@ -1276,6 +1276,7 @@ dependencies = [
  "io-uring",
  "libc",
  "mio",
+ "rustc-hash 2.1.2",
 ]
 
 [[package]]

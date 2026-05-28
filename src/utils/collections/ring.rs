@@ -95,7 +95,8 @@ impl RingWriteHalf {
         let n = data.len();
         let head = self.0.head.load(Ordering::Relaxed);
         let tail = self.0.tail.load(Ordering::Acquire);
-        let free = self.0.capacity.wrapping_sub(head.wrapping_sub(tail));
+        let used = head.wrapping_sub(tail);
+        let free = self.0.capacity - used - 1;
         if n > free {
             return Err(anyhow::anyhow!("buffer overflow, free size: {free}"));
         }

@@ -1,5 +1,5 @@
 use crate::collections::RingWriteHalf;
-use navix_pty::PtyId;
+use navix_pty::{Error, PtyId};
 use std::os::fd::RawFd;
 
 /// External thread's reference to a single pty.
@@ -20,12 +20,13 @@ impl PtyHandle {
     ///
     /// This pushes data to a lock-free SPSC ring buffer and wakes the owning
     /// worker thread. The worker thread's event loop will drain the buffer and
-    /// write to the PTY master FD.
+    /// write to the PTY primary FD.
     pub fn write(&self, data: &[u8]) -> anyhow::Result<()> {
         self.writer.write(data)?;
         let buf = [1u8; 1];
-        unsafe {
-            libc::write(self.wake_fd, buf.as_ptr() as *const libc::c_void, 1);
+        let result = unsafe { libc::write(self.wake_fd, buf.as_ptr() as *const libc::c_void, 1) };
+        if result < 0 {
+            return Err(Error::os_error().into());
         }
         Ok(())
     }

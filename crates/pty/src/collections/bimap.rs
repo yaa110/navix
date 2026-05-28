@@ -1,13 +1,15 @@
-use std::{collections::HashMap, hash::Hash};
+use rustc_hash::FxHashMap;
+use std::hash::Hash;
 
 /// Maintains two hash map from K to V and vice versa.
+#[derive(Debug, Default)]
 pub struct BiHashMap<K, V>
 where
     K: Hash + Eq + PartialEq + Clone,
     V: Hash + Eq + PartialEq + Clone,
 {
-    direct: HashMap<K, V>,
-    reverse: HashMap<V, K>,
+    direct: FxHashMap<K, V>,
+    reverse: FxHashMap<V, K>,
 }
 
 impl<K, V> BiHashMap<K, V>
@@ -18,8 +20,8 @@ where
     /// Creates a new device of [`BiHashMap`].
     pub fn new() -> Self {
         Self {
-            direct: HashMap::new(),
-            reverse: HashMap::new(),
+            direct: FxHashMap::default(),
+            reverse: FxHashMap::default(),
         }
     }
 
@@ -33,9 +35,14 @@ where
         self.reverse.get(v)
     }
 
-    /// returns the length of the map
+    /// returns the length of the map.
     pub fn len(&self) -> usize {
         self.direct.len()
+    }
+
+    /// returns true if the map is empty.
+    pub fn is_empty(&self) -> bool {
+        self.direct.is_empty()
     }
 
     /// Inserts a new pair of (k, v) into the maps.

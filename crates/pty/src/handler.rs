@@ -2,7 +2,7 @@ use crate::PtyId;
 
 /// Callback interface for PTY event notification.
 pub trait PtyHandler {
-    /// Invoked when data is read from the PTY master.
+    /// Invoked when data is read from the PTY primary.
     fn output(&mut self, id: PtyId, data: &[u8]);
 
     /// Invoked when the child process associated with the PTY exits.

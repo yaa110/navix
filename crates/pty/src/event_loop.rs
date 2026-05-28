@@ -94,6 +94,11 @@ impl EventLoop {
         self.ids.insert(state.primary_fd, id);
         self.devices.insert(state.primary_fd, state.clone());
 
+        // Edge-triggered poll mechanisms (kqueue on macOS, epoll on Linux) may
+        // miss data written by the child process before the fd is registered.
+        // Mark for immediate reading on the next poll to avoid losing it.
+        self.preempted_reads.insert(state.primary_fd);
+
         #[cfg(target_os = "linux")]
         {
             let pidfd = unsafe {
@@ -371,7 +376,31 @@ impl EventLoop {
             .lookup(&id)
             .ok_or(Error::PtyNotFound(id))
             .copied()?;
-        device::set_winsize(fd, cols, rows)?;
+
+        // On macOS, TIOCSWINSZ must be called on the secondary PTY, not the primary.
+        // We use the stored secondary path to open it temporarily for resizing.
+        #[cfg(target_os = "macos")]
+        {
+            let state = self.devices.get(&fd).ok_or(Error::PtyNotFound(id))?;
+            let secondary_fd = unsafe {
+                libc::open(
+                    state.secondary_path.as_ptr(),
+                    libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+                )
+            };
+            if secondary_fd < 0 {
+                return Err(Error::os_error());
+            }
+            let result = device::set_winsize(secondary_fd, cols, rows);
+            unsafe { libc::close(secondary_fd) };
+            result?;
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            device::set_winsize(fd, cols, rows)?;
+        }
+
         Ok(())
     }
 
@@ -413,6 +442,11 @@ impl EventLoop {
             let Some(id) = self.ids.get(&fd).copied() else {
                 continue;
             };
+
+            // Drain any remaining data from the PTY before reporting exit.
+            // On macOS, if the secondary closes before data is read, the data
+            // may be lost, so we must read it first.
+            let _ = self.process_reads_until_eagain(fd, id, handler);
 
             handler.exit(
                 id,
