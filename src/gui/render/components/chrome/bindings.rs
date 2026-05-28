@@ -25,6 +25,7 @@ pub struct ChromeBindings {
     pub tab_bar: TabBar,
     pub tabs_scrollbar: Scrollbar,
     pub toolbar_double_click: DoubleClick,
+    pub toolbar_double_clicked: bool,
     prev_hover_class: u8,
     mouse_seen: bool,
 }
@@ -49,6 +50,7 @@ impl ChromeBindings {
             prev_hover_class: 0,
             mouse_seen: false,
             toolbar_double_click: DoubleClick::new(),
+            toolbar_double_clicked: false,
         };
         bindings.update_tab_bar();
         bindings

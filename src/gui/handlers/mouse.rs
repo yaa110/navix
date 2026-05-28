@@ -265,9 +265,14 @@ impl PointerButtonHandler {
         let bindings = &mut engine.renderer.chrome.pipeline.bindings;
         match bindings.hit_test(logical_mouse_x, logical_mouse_y) {
             HitObject::Toolbar => {
-                let _ = ctx.window.drag_window().map_err(|err| {
-                    tracing::error!(error = %err, "failed to drag window");
-                });
+                bindings.toolbar_double_clicked = bindings
+                    .toolbar_double_click
+                    .check(logical_mouse_x, logical_mouse_y);
+                if !bindings.toolbar_double_clicked {
+                    let _ = ctx.window.drag_window().map_err(|err| {
+                        tracing::error!(error = %err, "failed to drag window");
+                    });
+                }
                 false
             }
             HitObject::TabsScrollbarThumb => {
@@ -378,10 +383,8 @@ impl PointerButtonHandler {
                 true
             }
             HitObject::Toolbar => {
-                if bindings
-                    .toolbar_double_click
-                    .check(logical_mouse_x, logical_mouse_y)
-                {
+                if bindings.toolbar_double_clicked {
+                    bindings.toolbar_double_clicked = false;
                     return ActionHandler::handle(
                         ctx,
                         engine,
