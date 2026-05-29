@@ -1,7 +1,6 @@
-use crate::term::vte::handler::TermHandler;
-use crate::term::vte::types::SavedState;
-use crate::term::vte::{mode, print, response, sgr};
 use navix_vte::CursorShape;
+
+use crate::term::vte::{handler::TermHandler, mode, print, response, sgr, types::SavedState};
 
 pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final_byte: char) {
     match final_byte {
@@ -33,7 +32,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
             } else {
                 sgr::apply(h, params);
             }
-        }
+        },
         'A' => h.grid.move_cursor_up(param_or(params, 0, 1) as usize),
         'B' => h.grid.move_cursor_down(param_or(params, 0, 1) as usize),
         'C' => h.grid.move_cursor_forward(param_or(params, 0, 1) as usize),
@@ -41,15 +40,15 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
         'E' => {
             h.grid.move_cursor_down(param_or(params, 0, 1) as usize);
             h.grid.carriage_return();
-        }
+        },
         'F' => {
             h.grid.move_cursor_up(param_or(params, 0, 1) as usize);
             h.grid.carriage_return();
-        }
+        },
         'G' => {
             let col = param_or(params, 0, 1).saturating_sub(1);
             h.grid.move_cursor_col(col as usize);
-        }
+        },
         'H' | 'f' => {
             let row = param_or(params, 0, 1).saturating_sub(1);
             let col = param_or(params, 1, 1).saturating_sub(1);
@@ -60,7 +59,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 h.grid.move_cursor_row(row as usize);
             }
             h.grid.move_cursor_col(col as usize);
-        }
+        },
         'J' => {
             if !intermediates.is_empty() && intermediates[0] == b'?' {
                 h.protect_mode = true;
@@ -69,7 +68,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
             if h.protect_mode {
                 h.protect_mode = false;
             }
-        }
+        },
         'K' => {
             if !intermediates.is_empty() && intermediates[0] == b'?' {
                 h.protect_mode = true;
@@ -78,7 +77,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
             if h.protect_mode {
                 h.protect_mode = false;
             }
-        }
+        },
         'L' => h.grid.insert_lines(param_or(params, 0, 1) as usize),
         'M' => h.grid.delete_lines(param_or(params, 0, 1) as usize),
         'P' => h.grid.delete_chars(param_or(params, 0, 1) as usize),
@@ -90,9 +89,9 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 0 => h.grid.tab_set(),
                 2 => h.grid.tab_clear(0),
                 5 => h.grid.tab_clear(3),
-                _ => {}
+                _ => {},
             }
-        }
+        },
         'S' => h.grid.scroll_up(param_or(params, 0, 1) as usize),
         'T' => {
             if params.is_empty() || params[0] == 0 {
@@ -100,18 +99,18 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
             } else {
                 h.grid.scroll_down(params[0] as usize);
             }
-        }
+        },
         'b' => {
             let n = param_or(params, 0, 1).max(1) as usize;
             let ch = h.last_char;
             for _ in 0..n {
                 print::dispatch_print(h, ch);
             }
-        }
+        },
         'd' => {
             let row = param_or(params, 0, 1).saturating_sub(1);
             h.grid.move_cursor_row(row as usize);
-        }
+        },
         'e' => h.grid.move_cursor_down(param_or(params, 0, 1) as usize),
         'a' => h.grid.move_cursor_forward(param_or(params, 0, 1) as usize),
         'Z' => {
@@ -119,13 +118,13 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
             for _ in 0..n {
                 h.grid.tab_prev();
             }
-        }
+        },
         'I' => {
             let n = param_or(params, 0, 1).max(1) as usize;
             for _ in 0..n {
                 h.grid.tab_next();
             }
-        }
+        },
         'g' => h.grid.tab_clear(param_or(params, 0, 0)),
         'h' => {
             for &p in params {
@@ -135,7 +134,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                     h.application_cursor = true;
                 }
             }
-        }
+        },
         'l' => {
             for &p in params {
                 if intermediates.is_empty() || intermediates[0] == b'?' {
@@ -144,7 +143,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                     h.application_cursor = false;
                 }
             }
-        }
+        },
         'n' => {
             if !intermediates.is_empty() {
                 if intermediates[0] == b'>' {
@@ -164,9 +163,9 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                                 let col = h.grid.cursor_col + 1;
                                 let r = format!("\x1b[?{};{};1n", row, col);
                                 h.queue_response(r.as_bytes());
-                            }
+                            },
                             996 | 997 => response::respond_color_scheme(h),
-                            _ => {}
+                            _ => {},
                         }
                     }
                     return;
@@ -175,9 +174,9 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
             match param_or(params, 0, 0) {
                 5 => response::respond_dsr(h, 5),
                 6 => response::respond_dsr(h, 6),
-                _ => {}
+                _ => {},
             }
-        }
+        },
         'c' => {
             if !intermediates.is_empty() {
                 if intermediates[0] == b'>' {
@@ -188,7 +187,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
             } else if param_or(params, 0, 0) == 0 {
                 response::respond_da(h, true);
             }
-        }
+        },
         'q' => {
             if !intermediates.is_empty() {
                 match intermediates[0] {
@@ -202,15 +201,15 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                             6 => CursorShape::SteadyBar,
                             _ => CursorShape::Default,
                         };
-                    }
+                    },
                     b'>' => response::respond_xtversion(h),
                     b'"' => {
                         h.protect_mode = param_or(params, 0, 0) > 0;
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
             }
-        }
+        },
         'p' => {
             if !intermediates.is_empty() {
                 match intermediates[0] {
@@ -218,14 +217,14 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                         for &mode in params {
                             response::respond_decrqm(h, mode);
                         }
-                    }
+                    },
                     b'"' => {
                         h.decsace_extent = param_or(params, 0, 0) == 1;
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
             }
-        }
+        },
         'r' => {
             if !intermediates.is_empty() {
                 match intermediates[0] {
@@ -236,7 +235,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                             .saturating_sub(1) as usize;
                         let _right =
                             param_or(params, 3, h.grid.cols as u16).saturating_sub(1) as usize;
-                    }
+                    },
                     _ => {
                         for &mode in params {
                             if let Some(idx) = h.saved_modes.iter().position(|m| m.mode == mode) {
@@ -244,7 +243,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                             }
                             mode::set(h, mode, false);
                         }
-                    }
+                    },
                 }
             } else {
                 let top = param_or(params, 0, 1).saturating_sub(1);
@@ -253,7 +252,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 h.grid.move_cursor_col(0);
                 h.grid.move_cursor_row(0);
             }
-        }
+        },
         's' => {
             if !intermediates.is_empty() {
                 match intermediates[0] {
@@ -265,11 +264,11 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                             });
                             mode::set(h, mode, false);
                         }
-                    }
+                    },
                     b'>' => {
                         h.mouse_encoding = if param_or(params, 0, 0) >= 1 { 1 } else { 0 };
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
             } else {
                 if h.left_right_margin_mode {
@@ -284,22 +283,22 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 });
                 h.grid.save_cursor();
             }
-        }
+        },
         'u' => {
             if !intermediates.is_empty() {
                 match intermediates[0] {
                     b'>' => {
                         h.kitty_keyboard.push_flags();
-                    }
+                    },
                     b'<' => {
                         h.kitty_keyboard.pop_flags();
-                    }
+                    },
                     b'?' => {
                         let bits = h.kitty_keyboard.flags.to_bits();
                         let r = format!("\x1b[?{}u", bits);
                         h.queue_response(r.as_bytes());
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
             } else if !params.is_empty() && params[0] == 1 {
                 let op = param_or(params, 1, 1);
@@ -313,14 +312,14 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 }
                 h.grid.restore_cursor();
             }
-        }
+        },
         't' => {
             let cmd = param_or(params, 0, 0);
             match cmd {
                 14 => {
                     let r = format!("\x1b[4;{};{}t", h.grid.rows, h.grid.cell_height as u16);
                     h.queue_response(r.as_bytes());
-                }
+                },
                 16 => {
                     let r = format!(
                         "\x1b[6;{};{}t",
@@ -328,11 +327,11 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                         h.cell_height() as u16
                     );
                     h.queue_response(r.as_bytes());
-                }
+                },
                 18 => {
                     let r = format!("\x1b[8;{};{}t", h.grid.rows, h.grid.cols);
                     h.queue_response(r.as_bytes());
-                }
+                },
                 22 => {
                     if !params.is_empty() {
                         if params[0] == 0 {
@@ -341,7 +340,7 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                             h.title_stack.push(h.icon_name.clone());
                         }
                     }
-                }
+                },
                 23 => {
                     if !params.is_empty() {
                         if params[0] == 0 {
@@ -354,17 +353,17 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                             }
                         }
                     }
-                }
-                _ => {}
+                },
+                _ => {},
             }
             h.window_manip_pending = Some((cmd, params[1..].to_vec()));
-        }
+        },
         '}' => {
             if !intermediates.is_empty() && intermediates[0] == b'$' {
                 let _ps = param_or(params, 0, 0);
             }
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 
@@ -383,8 +382,8 @@ pub fn modify_other_keys(h: &mut TermHandler, params: &[u16]) {
                 2 => navix_vte::ModifyOtherKeys::OtherKeysNumeric,
                 _ => navix_vte::ModifyOtherKeys::OtherKeysAll,
             };
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 

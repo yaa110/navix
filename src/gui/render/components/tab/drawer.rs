@@ -1,6 +1,8 @@
-use crate::gui::render::components::tab::TabPipeline;
 use std::ops::Range;
+
 use wgpu::RenderPass;
+
+use crate::gui::render::components::tab::TabPipeline;
 
 /// Interface for drawing terminal tabs.
 pub trait TabDrawer<'a> {

@@ -1,9 +1,7 @@
-use crate::integrations::bash;
-use crate::integrations::fish;
-use crate::integrations::nushell;
-use crate::integrations::posix;
-use crate::integrations::zsh;
-use crate::{EventLoop, PtyId, Result};
+use crate::{
+    EventLoop, PtyId, Result,
+    integrations::{bash, fish, nushell, posix, zsh},
+};
 
 /// Provides shell integration scripts and environment configuration.
 pub struct ShellIntegration;

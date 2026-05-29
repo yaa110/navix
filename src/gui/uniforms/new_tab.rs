@@ -1,9 +1,10 @@
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
 use crate::gui::{
     uniforms::{OverflowUniform, TOOLBAR_HEIGHT},
     widgets::{TAB_MAX_WIDTH, TabBar},
 };
-use bytemuck::{Pod, Zeroable};
-use navix_macros::Std140;
 
 pub const NEW_TAB_SIZE_FOLLOW: f32 = 10.0;
 pub const NEW_TAB_SIZE_FIXED: f32 = 14.0;

@@ -1,9 +1,10 @@
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
 use crate::{
     gui::widgets::{PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS, PANE_INNER_PADDING, PANE_OUTER_GAP},
     manifest::{Config, PaneBorderStyle, Theme, Tint},
 };
-use bytemuck::{Pod, Zeroable};
-use navix_macros::Std140;
 
 /// GPU uniform for terminal panes.
 #[repr(C)]

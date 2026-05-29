@@ -80,12 +80,12 @@ impl KittyKeyboard {
             2 => {
                 let f = self.flags.to_bits() | bits;
                 self.flags = KittyFlags::from_bits(f);
-            }
+            },
             3 => {
                 let f = self.flags.to_bits() & !bits;
                 self.flags = KittyFlags::from_bits(f);
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 }

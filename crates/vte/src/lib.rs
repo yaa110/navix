@@ -10,11 +10,10 @@
 //! state between calls. Instead, it uses a `ParserState` struct to track the
 //! current state of the machine.
 //!
-//! - **Fast Path**: Printable ASCII sequences (0x20-0x7e) are scanned in bulk
-//!   to minimize state machine transitions.
+//! - **Fast Path**: Printable ASCII sequences (0x20-0x7e) are scanned in bulk to minimize state
+//!   machine transitions.
 //! - **UTF-8 Support**: Multi-byte sequences are validated and handled in-place.
-//! - **Transition Table**: A packed `u16` table provides O(1) transitions
-//!   without branching.
+//! - **Transition Table**: A packed `u16` table provides O(1) transitions without branching.
 
 #![no_std]
 
@@ -29,23 +28,21 @@ mod encode {
     pub mod kitty;
     pub mod mouse;
     pub mod types;
-    pub use self::key::encode as encode_key;
-    pub use self::mouse::Mode as MouseMode;
-    pub use self::mouse::encode as encode_mouse;
-    pub use self::types::*;
+    pub use self::{
+        key::encode as encode_key,
+        mouse::{Mode as MouseMode, encode as encode_mouse},
+        types::*,
+    };
 }
 
 pub mod parser {
     mod context;
     mod state;
 
-    pub use self::context::*;
-    pub use self::state::*;
+    pub use self::{context::*, state::*};
 }
 
-pub use self::encode::*;
-pub use self::handler::*;
-pub use self::parse::*;
+pub use self::{encode::*, handler::*, parse::*};
 
 #[cfg(test)]
 mod tests {

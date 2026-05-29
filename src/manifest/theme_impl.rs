@@ -1,7 +1,11 @@
-use crate::color::Color;
-use crate::manifest::{Kind, Palette, Palettes, Spec, Surface, TextColor, Theme, ThemeSpec};
-use serde::Deserialize;
 use std::ops::Deref;
+
+use serde::Deserialize;
+
+use crate::{
+    color::Color,
+    manifest::{Kind, Palette, Palettes, Spec, Surface, TextColor, Theme, ThemeSpec},
+};
 
 include!(concat!(env!("OUT_DIR"), "/themes_generated.rs"));
 

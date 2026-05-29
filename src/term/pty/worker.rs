@@ -1,11 +1,3 @@
-use crate::{
-    collections::Queue,
-    term::pty::{PTY_CREATE_ERROR, PtyContext, PtyRequest},
-    term::{TerminalGrid, vte::handler::TermHandler},
-};
-use navix_pty::{EventLoop, PtyHandler, PtyId, ShellIntegration, Termination};
-use navix_vte::parser::ParserState;
-use rustc_hash::FxHashMap;
 use std::{
     os::fd::{AsRawFd, OwnedFd, RawFd},
     sync::{
@@ -13,6 +5,19 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
+};
+
+use navix_pty::{EventLoop, PtyHandler, PtyId, ShellIntegration, Termination};
+use navix_vte::parser::ParserState;
+use rustc_hash::FxHashMap;
+
+use crate::{
+    collections::Queue,
+    term::{
+        TerminalGrid,
+        pty::{PTY_CREATE_ERROR, PtyContext, PtyRequest},
+        vte::handler::TermHandler,
+    },
 };
 
 /// Bridges [`navix_pty::Handler`] callbacks to per-device VT parser state.
@@ -120,13 +125,13 @@ pub fn pty_worker_main(
                                     pending_sync_data: Vec::new(),
                                 },
                             );
-                        }
+                        },
                         Err(err) => {
                             tracing::error!(error = %err, "failed to create pty");
                             result.store(PTY_CREATE_ERROR, Ordering::Release);
-                        }
+                        },
                     }
-                }
+                },
                 PtyRequest::Close { pty_id } => {
                     if let Some(ctx) = devices.get_mut(&pty_id) {
                         let mut buf = [0u8; 4096];
@@ -142,7 +147,7 @@ pub fn pty_worker_main(
                         tracing::error!(id = pty_id.0, error = %err, "failed to close pty");
                     }
                     devices.remove(&pty_id);
-                }
+                },
                 PtyRequest::Resize { pty_id, cols, rows } => {
                     if let Some(ctx) = devices.get_mut(&pty_id) {
                         ctx.handler.grid.resize(cols as usize, rows as usize);
@@ -150,7 +155,7 @@ pub fn pty_worker_main(
                     if let Err(err) = event_loop.resize(pty_id, cols, rows) {
                         tracing::error!(id = pty_id.0, error = %err, cols, rows, "failed to resize pty");
                     }
-                }
+                },
             }
         }
 
@@ -190,7 +195,7 @@ fn discard(fd: RawFd) {
 impl PtyHandler for PtyWorker<'_> {
     fn output(&mut self, id: PtyId, data: &[u8]) {
         if let Some(ctx) = self.devices.get_mut(&id) {
-            if ctx.handler.sync_output && !data.contains(&0x1B) {
+            if ctx.handler.sync_output && !data.contains(&0x1b) {
                 ctx.pending_sync_data.extend_from_slice(data);
                 return;
             }

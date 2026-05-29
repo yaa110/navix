@@ -42,8 +42,8 @@ pub fn get_state(h: &TermHandler, mode: u16) -> bool {
 pub fn set(h: &mut TermHandler, mode: u16, state: bool) {
     match mode {
         1 => h.application_cursor = state,
-        2 => {}
-        3 => {}
+        2 => {},
+        3 => {},
         4 => h.insert_mode = state,
         5 => h.reverse_video = state,
         6 => h.origin_mode = state,
@@ -51,11 +51,11 @@ pub fn set(h: &mut TermHandler, mode: u16, state: bool) {
         8 => h.autorepeat = state,
         9 => {
             h.mouse_tracking_mode = if state { 1 } else { 0 };
-        }
+        },
         12 => h.blinking_cursor = state,
         20 => h.newline_mode = state,
         25 => h.cursor_visible = state,
-        40 => {}
+        40 => {},
         45 | 1045 => h.reverse_wraparound = state,
         47 | 1047 | 1048 | 1049 => {
             if state {
@@ -63,7 +63,7 @@ pub fn set(h: &mut TermHandler, mode: u16, state: bool) {
             } else {
                 h.grid.exit_alt()
             }
-        }
+        },
         66 => h.application_keypad = state,
         67 => h.decbkm = state,
         69 => {
@@ -72,7 +72,7 @@ pub fn set(h: &mut TermHandler, mode: u16, state: bool) {
             if h.grid.is_alt {
                 h.grid.alt.use_margins = state;
             }
-        }
+        },
         1000 => h.mouse_tracking_mode = if state { 1 } else { 0 },
         1002 => h.mouse_tracking_mode = if state { 2 } else { 0 },
         1003 => {
@@ -80,27 +80,27 @@ pub fn set(h: &mut TermHandler, mode: u16, state: bool) {
             if !state {
                 h.sgr_pixels_mode = false;
             }
-        }
+        },
         1004 => h.focus_tracking_mode = state,
         1005 => h.mouse_encoding = if state { 1 } else { 0 },
         1006 => {
             h.mouse_tracking_mode = if state { 3 } else { 0 };
             h.sgr_pixels_mode = false;
-        }
-        1007 => {}
+        },
+        1007 => {},
         1015 => h.mouse_tracking_mode = if state { 4 } else { 0 },
         1016 => h.sgr_pixels_mode = state,
-        1035 => {}
+        1035 => {},
         1036 => h.alt_sends_escape = state,
         1039 => h.alt_sends_escape = state,
         2004 => h.bracketed_paste_mode = state,
         2026 => {
             h.sync_output = state;
             h.grid.sync_output = state;
-        }
-        2027 => {}
+        },
+        2027 => {},
         2031 => h.color_scheme_report = state,
         2048 => h.inband_resize = state,
-        _ => {}
+        _ => {},
     }
 }

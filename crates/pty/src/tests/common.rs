@@ -1,5 +1,6 @@
-use crate::{Error, Interest, PtyId};
 use std::io;
+
+use crate::{Error, Interest, PtyId};
 
 #[test]
 fn test_interest_contains() {

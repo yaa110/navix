@@ -1,5 +1,6 @@
-use crate::utils::color::Color;
 use std::str::FromStr;
+
+use crate::utils::color::Color;
 
 #[test]
 fn test_color_new() {

@@ -1,7 +1,3 @@
-use crate::gui::{
-    Context,
-    render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
-};
 use wgpu::{
     BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
     InstanceDescriptor, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode, Queue,
@@ -9,6 +5,11 @@ use wgpu::{
     wgt::{DeviceDescriptor, SurfaceConfiguration},
 };
 use winit::event_loop::OwnedDisplayHandle;
+
+use crate::gui::{
+    Context,
+    render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
+};
 
 /// Main rendering engine utilizing WGPU.
 pub struct Engine {

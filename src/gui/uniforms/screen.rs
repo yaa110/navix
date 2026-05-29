@@ -1,6 +1,7 @@
-use crate::gui::Screen;
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
+
+use crate::gui::Screen;
 
 /// GPU uniform for screen resolution and scale factor.
 #[repr(C)]

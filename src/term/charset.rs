@@ -5,7 +5,7 @@ const DEC_SPECIAL_GRAPHICS: [char; 256] = {
         table[i] = i as u8 as char;
         i += 1;
     }
-    table[0x5F] = '\u{00A0}';
+    table[0x5f] = '\u{00A0}';
     table[0x60] = '\u{25C6}';
     table[0x61] = '\u{2592}';
     table[0x62] = '\u{2409}';
@@ -16,12 +16,12 @@ const DEC_SPECIAL_GRAPHICS: [char; 256] = {
     table[0x67] = '\u{00B1}';
     table[0x68] = '\u{2424}';
     table[0x69] = '\u{240B}';
-    table[0x6A] = '\u{2518}';
-    table[0x6B] = '\u{2510}';
-    table[0x6C] = '\u{250C}';
-    table[0x6D] = '\u{2514}';
-    table[0x6E] = '\u{253C}';
-    table[0x6F] = '\u{23BA}';
+    table[0x6a] = '\u{2518}';
+    table[0x6b] = '\u{2510}';
+    table[0x6c] = '\u{250C}';
+    table[0x6d] = '\u{2514}';
+    table[0x6e] = '\u{253C}';
+    table[0x6f] = '\u{23BA}';
     table[0x70] = '\u{23BB}';
     table[0x71] = '\u{2500}';
     table[0x72] = '\u{23BC}';
@@ -32,11 +32,11 @@ const DEC_SPECIAL_GRAPHICS: [char; 256] = {
     table[0x77] = '\u{252C}';
     table[0x78] = '\u{2502}';
     table[0x79] = '\u{2264}';
-    table[0x7A] = '\u{2265}';
-    table[0x7B] = '\u{03C0}';
-    table[0x7C] = '\u{2260}';
-    table[0x7D] = '\u{00A3}';
-    table[0x7E] = '\u{00B7}';
+    table[0x7a] = '\u{2265}';
+    table[0x7b] = '\u{03C0}';
+    table[0x7c] = '\u{2260}';
+    table[0x7d] = '\u{00A3}';
+    table[0x7e] = '\u{00B7}';
     table
 };
 
@@ -57,12 +57,12 @@ impl Charset {
     pub fn translate(self, byte: u8) -> char {
         match self {
             Charset::Ascii => {
-                if byte < 0x20 || byte == 0x7F {
+                if byte < 0x20 || byte == 0x7f {
                     ' '
                 } else {
                     byte as char
                 }
-            }
+            },
             Charset::DecSpecialGraphics => DEC_SPECIAL_GRAPHICS[byte as usize],
             Charset::British => {
                 if byte == 0x23 {
@@ -70,7 +70,7 @@ impl Charset {
                 } else {
                     Self::Ascii.translate(byte)
                 }
-            }
+            },
         }
     }
 }
@@ -147,7 +147,7 @@ impl CharsetState {
         if byte < 0x80 {
             self.current_gl().translate(byte)
         } else {
-            self.current_gr().translate(byte & 0x7F)
+            self.current_gr().translate(byte & 0x7f)
         }
     }
 

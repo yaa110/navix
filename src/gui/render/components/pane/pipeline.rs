@@ -1,9 +1,5 @@
 use std::mem;
 
-use crate::gui::{
-    Context,
-    render::components::pane::{PaneBindings, PaneVertex},
-};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
@@ -11,6 +7,11 @@ use wgpu::{
     PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
     ShaderStages, TextureFormat, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
+};
+
+use crate::gui::{
+    Context,
+    render::components::pane::{PaneBindings, PaneVertex},
 };
 
 /// WGPU pipeline for pane rendering.

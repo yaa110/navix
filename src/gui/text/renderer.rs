@@ -1,3 +1,6 @@
+use cosmic_text::FontSystem;
+use wgpu::{Device, Queue, TextureFormat};
+
 use crate::gui::{
     Context, Screen,
     render::{EventListener, components::floating_pane::FloatingPaneRenderer},
@@ -5,8 +8,6 @@ use crate::gui::{
     uniforms::{PaneUniform, TabUniform},
     widgets::{Menu, PaneState, TabBar},
 };
-use cosmic_text::FontSystem;
-use wgpu::{Device, Queue, TextureFormat};
 
 /// High-level text renderer coordinating the atlas and text pipelines.
 pub struct TextRenderer {

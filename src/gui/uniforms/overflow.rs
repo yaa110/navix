@@ -1,6 +1,7 @@
-use crate::color::Color;
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
+
+use crate::color::Color;
 
 /// GPU uniform for the toolbar overflow menu button.
 #[repr(C)]

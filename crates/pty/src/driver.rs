@@ -1,5 +1,6 @@
-use crate::{Interest, Result};
 use std::{os::fd::RawFd, time::Duration};
+
+use crate::{Interest, Result};
 
 /// Abstraction for platform-specific asynchronous I/O drivers.
 pub trait Driver {

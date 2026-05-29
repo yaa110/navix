@@ -1,13 +1,16 @@
+use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
+
 use crate::gui::{
     Context,
     render::{
-        EventListener, components::chrome::ChromeRenderer,
-        components::floating_pane::FloatingPaneRenderer, components::menu::MenuRenderer,
-        components::pane::PaneRenderer, components::tab::TabRenderer,
+        EventListener,
+        components::{
+            chrome::ChromeRenderer, floating_pane::FloatingPaneRenderer, menu::MenuRenderer,
+            pane::PaneRenderer, tab::TabRenderer,
+        },
     },
     text::TextRenderer,
 };
-use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
 
 /// Aggregates all specialized UI component renderers.
 pub struct Renderer {

@@ -1,11 +1,15 @@
-use crate::term::charset::CharsetState;
-use crate::term::grid::{AlternateScreen, TerminalGrid};
-use crate::term::keyboard::KeyboardEncoder;
-
-use crate::term::vte::apc;
-use crate::term::vte::handler::TermHandler;
-use crate::term::vte::types::{ColorEntry, OscState, SgrState};
 use navix_vte::{CursorShape, ModifyOtherKeys};
+
+use crate::term::{
+    charset::CharsetState,
+    grid::{AlternateScreen, TerminalGrid},
+    keyboard::KeyboardEncoder,
+    vte::{
+        apc,
+        handler::TermHandler,
+        types::{ColorEntry, OscState, SgrState},
+    },
+};
 
 pub fn new(grid: TerminalGrid) -> TermHandler {
     TermHandler {

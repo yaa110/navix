@@ -1,5 +1,9 @@
-use crate::gui::{Context, Screen, render::EventListener, render::components::menu::MenuPipeline};
 use wgpu::{Device, Queue, TextureFormat};
+
+use crate::gui::{
+    Context, Screen,
+    render::{EventListener, components::menu::MenuPipeline},
+};
 
 /// Specialized renderer for UI menus.
 pub struct MenuRenderer {

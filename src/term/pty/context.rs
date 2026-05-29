@@ -1,6 +1,6 @@
-use crate::collections::RingReadHalf;
-use crate::term::vte::handler::TermHandler;
 use navix_vte::parser::ParserState;
+
+use crate::{collections::RingReadHalf, term::vte::handler::TermHandler};
 
 /// Per-device state held by the worker thread.
 pub struct PtyContext {

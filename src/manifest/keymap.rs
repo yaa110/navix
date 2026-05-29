@@ -1,14 +1,16 @@
-use crate::{
-    gui::handlers::Action,
-    manifest::{Kind, Spec},
-};
-use serde::{Deserialize, de::Error};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
+
+use serde::{Deserialize, de::Error};
 use strum::IntoEnumIterator;
 use winit::keyboard::{KeyCode, ModifiersState};
+
+use crate::{
+    gui::handlers::Action,
+    manifest::{Kind, Spec},
+};
 
 /// Manages keyboard shortcut mappings and input modes.
 #[derive(Debug, Clone)]
@@ -72,7 +74,7 @@ impl Keymap {
                 }
 
                 None
-            }
+            },
             KeyMapping::Direct => self.bindings.get(&binding).copied().filter(|action| {
                 !matches!(
                     *action,
@@ -200,19 +202,19 @@ impl<'de> Deserialize<'de> for KeyBinding {
             match key {
                 "Meta" | "MetaLeft" | "MetaRight" | "Super" | "Cmd" | "Command" => {
                     binding.modifiers.insert(ModifiersState::META)
-                }
+                },
                 "Alt" | "AltLeft" | "AltRight" | "Option" => {
                     binding.modifiers.insert(ModifiersState::ALT)
-                }
+                },
                 "Ctrl" | "Control" | "ControlLeft" | "ControlRight" => {
                     binding.modifiers.insert(ModifiersState::CONTROL)
-                }
+                },
                 "Shift" | "ShiftLeft" | "ShiftRight" => {
                     binding.modifiers.insert(ModifiersState::SHIFT)
-                }
+                },
                 _ => {
                     binding.key = Self::code(key).map_err(D::Error::custom)?;
-                }
+                },
             }
         }
 

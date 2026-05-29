@@ -1,9 +1,10 @@
+use wgpu::Device;
+
 use crate::gui::{
     Screen,
     render::components::{menu::MenuText, pane::PaneText, tab::TabText},
     uniforms::ScreenUniform,
 };
-use wgpu::Device;
 
 /// CPU-side state for text rendering across components.
 pub struct TextBindings {

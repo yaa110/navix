@@ -1,3 +1,10 @@
+use cursor_icon::CursorIcon;
+use winit::{
+    dpi::PhysicalPosition,
+    event::{ButtonSource, ElementState, MouseButton, MouseScrollDelta},
+    event_loop::ActiveEventLoop,
+};
+
 use crate::gui::{
     Context,
     handlers::{Action, ActionHandler, HitObject},
@@ -10,12 +17,6 @@ use crate::gui::{
         MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA, SCROLLBAR_WHEEL_STEP,
         TABS_LEFT_INSET_SHOW_BUTTONS,
     },
-};
-use cursor_icon::CursorIcon;
-use winit::{
-    dpi::PhysicalPosition,
-    event::{ButtonSource, ElementState, MouseButton, MouseScrollDelta},
-    event_loop::ActiveEventLoop,
 };
 
 fn send_mouse_event(
@@ -285,11 +286,12 @@ impl PointerButtonHandler {
             match button {
                 ButtonSource::Mouse(MouseButton::Left) => {
                     dirty |= Self::on_click(ctx, engine, event_loop, conf_path, position);
-                }
+                },
                 ButtonSource::Mouse(MouseButton::Right) => {
-                    // TODO show context menu when mouse is_pressed (not when released). It should handle movement.
+                    // TODO show context menu when mouse is_pressed (not when released). It should
+                    // handle movement.
                     dirty |= Self::on_right_click(ctx, engine, event_loop, conf_path, position);
-                }
+                },
                 _ => (),
             };
         }
@@ -322,18 +324,18 @@ impl PointerButtonHandler {
                 HitObject::FloatingPaneClose => {
                     engine.floating_pane_close_pressed();
                     return true;
-                }
+                },
                 HitObject::FloatingPaneTopBar => {
                     engine.floating_pane_drag_begin(logical_mouse_x, logical_mouse_y);
                     return true;
-                }
+                },
                 HitObject::FloatingPaneResize => {
                     engine.floating_pane_resize_begin(logical_mouse_x, logical_mouse_y);
                     return true;
-                }
+                },
                 HitObject::FloatingPaneBody => {
                     return true;
-                }
+                },
                 _ => (),
             }
         }
@@ -350,15 +352,15 @@ impl PointerButtonHandler {
                     });
                 }
                 false
-            }
+            },
             HitObject::TabsScrollbarThumb => {
                 engine.tab_scrollbar_drag_begin();
                 true
-            }
+            },
             HitObject::TabsScrollbarTrack => {
                 engine.tab_scrollbar_jump(ctx, logical_mouse_x);
                 true
-            }
+            },
             HitObject::Tab(id, _) => engine.tab_drag_begin(ctx, id, logical_mouse_x),
             HitObject::Pane(id) => engine.pane_focus(ctx, id),
             HitObject::PaneBorder(split_id, direction) => {
@@ -369,7 +371,7 @@ impl PointerButtonHandler {
                     logical_mouse_y,
                 );
                 true
-            }
+            },
             HitObject::CloseButton | HitObject::MaximizeButton | HitObject::MinimizeButton => true,
             _ => false,
         }
@@ -420,7 +422,7 @@ impl PointerButtonHandler {
                 let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
-            }
+            },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => return engine.escape(ctx),
             _ => (),
@@ -430,13 +432,13 @@ impl PointerButtonHandler {
         match bindings.hit_test(logical_mouse_x, logical_mouse_y) {
             HitObject::CloseButton => {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::Quit)
-            }
+            },
             HitObject::MinimizeButton => {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMinimize)
-            }
+            },
             HitObject::MaximizeButton => {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMaximize)
-            }
+            },
             HitObject::Overflow => {
                 menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items())
                     .show(
@@ -446,18 +448,18 @@ impl PointerButtonHandler {
                     );
                 engine.menu_render(ctx);
                 true
-            }
+            },
             HitObject::TabCloseButton(id) => {
                 engine.tab_close(ctx, id);
                 if engine.tab_is_empty() {
                     event_loop.exit();
                 }
                 true
-            }
+            },
             HitObject::TabNewButton => {
                 engine.tab_create_new_button(ctx);
                 true
-            }
+            },
             HitObject::Toolbar => {
                 if bindings.toolbar_double_clicked {
                     bindings.toolbar_double_clicked = false;
@@ -470,7 +472,7 @@ impl PointerButtonHandler {
                     );
                 }
                 false
-            }
+            },
             _ => false,
         }
     }
@@ -514,7 +516,7 @@ impl PointerButtonHandler {
                 let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
-            }
+            },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => (),
             _ => (),
@@ -580,7 +582,7 @@ impl MouseWheelHandler {
                     } else {
                         0.0
                     }
-                }
+                },
             };
             if dy > 0.0 {
                 send_mouse_event(ctx, engine, pane_x, pane_y, 4, true, mods);

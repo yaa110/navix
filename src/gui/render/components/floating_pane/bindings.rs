@@ -1,5 +1,7 @@
-use crate::gui::{Context, Screen, uniforms::ScreenUniform, widgets::FloatingPane};
-use crate::manifest::Theme;
+use crate::{
+    gui::{Context, Screen, uniforms::ScreenUniform, widgets::FloatingPane},
+    manifest::Theme,
+};
 
 /// High-level CPU-side state for the floating pane renderer.
 pub struct FloatingPaneBindings {

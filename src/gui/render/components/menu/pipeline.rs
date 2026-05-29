@@ -1,4 +1,3 @@
-use crate::gui::{Context, render::components::menu::MenuBindings};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
@@ -7,6 +6,8 @@ use wgpu::{
     ShaderStages, TextureFormat, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
+
+use crate::gui::{Context, render::components::menu::MenuBindings};
 
 /// WGPU pipeline for menu rendering.
 pub struct MenuPipeline {

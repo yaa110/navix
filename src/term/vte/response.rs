@@ -1,32 +1,54 @@
-use crate::term::cell::{FLAG_BLINK, FLAG_BOLD, FLAG_INVERSE, FLAG_ITALIC, FLAG_UNDERLINE};
-use crate::term::vte::handler::TermHandler;
-use crate::term::vte::mode;
-use crate::term::vte::types::{ColorEntry, PendingResponse};
 use std::fmt::Write;
+
+use crate::term::{
+    cell::{FLAG_BLINK, FLAG_BOLD, FLAG_INVERSE, FLAG_ITALIC, FLAG_UNDERLINE},
+    vte::{
+        handler::TermHandler,
+        mode,
+        types::{ColorEntry, PendingResponse},
+    },
+};
 
 pub fn queue(h: &mut TermHandler, data: &[u8]) {
     if h.send_receive_mode {
-        h.pending_responses.push(PendingResponse { data: data.to_vec() });
+        h.pending_responses.push(PendingResponse {
+            data: data.to_vec(),
+        });
     }
 }
 
 pub fn queue_always(h: &mut TermHandler, data: &[u8]) {
-    h.pending_responses.push(PendingResponse { data: data.to_vec() });
+    h.pending_responses.push(PendingResponse {
+        data: data.to_vec(),
+    });
 }
 
 pub fn flush(h: &mut TermHandler) -> Vec<Vec<u8>> {
-    std::mem::take(&mut h.pending_responses).into_iter().map(|r| r.data).collect()
+    std::mem::take(&mut h.pending_responses)
+        .into_iter()
+        .map(|r| r.data)
+        .collect()
 }
 
 pub fn respond_da(h: &mut TermHandler, full: bool) {
-    if full { queue(h, b"\x1b[?62;22;4c"); } else { queue(h, b"\x1b[?1;0c"); }
+    if full {
+        queue(h, b"\x1b[?62;22;4c");
+    } else {
+        queue(h, b"\x1b[?1;0c");
+    }
 }
 
-pub fn respond_da2(h: &mut TermHandler) { queue(h, b"\x1b[>65;1;0c"); }
+pub fn respond_da2(h: &mut TermHandler) {
+    queue(h, b"\x1b[>65;1;0c");
+}
 
-pub fn respond_da3(h: &mut TermHandler) { queue_always(h, b"\x1bP!|00000000\x1b\\"); }
+pub fn respond_da3(h: &mut TermHandler) {
+    queue_always(h, b"\x1bP!|00000000\x1b\\");
+}
 
-pub fn respond_xtversion(h: &mut TermHandler) { queue(h, b"\x1bP>|navix\x1b\\"); }
+pub fn respond_xtversion(h: &mut TermHandler) {
+    queue(h, b"\x1bP>|navix\x1b\\");
+}
 
 pub fn respond_dsr(h: &mut TermHandler, mode: u16) {
     match mode {
@@ -37,8 +59,8 @@ pub fn respond_dsr(h: &mut TermHandler, mode: u16) {
             let mut response = String::new();
             let _ = write!(&mut response, "\x1b[{};{}R", row, col);
             queue(h, response.as_bytes());
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 
@@ -96,12 +118,16 @@ pub fn respond_decrqss(h: &mut TermHandler, kind: u16) {
                 "\x1bP1$r{};{};{};{};{}m\x1b\\",
                 if sgr.flags & FLAG_BOLD != 0 { 1 } else { 0 },
                 if sgr.flags & FLAG_ITALIC != 0 { 3 } else { 0 },
-                if sgr.flags & FLAG_UNDERLINE != 0 { 4 } else { 0 },
+                if sgr.flags & FLAG_UNDERLINE != 0 {
+                    4
+                } else {
+                    0
+                },
                 if sgr.flags & FLAG_BLINK != 0 { 5 } else { 0 },
                 if sgr.flags & FLAG_INVERSE != 0 { 7 } else { 0 },
             );
             queue_always(h, response.as_bytes());
-        }
+        },
         1 => {
             let style = match h.cursor_shape {
                 navix_vte::CursorShape::BlinkingBlock => 1,
@@ -114,29 +140,30 @@ pub fn respond_decrqss(h: &mut TermHandler, kind: u16) {
             };
             let response = format!("\x1bP1$r{} q\x1b\\", style);
             queue_always(h, response.as_bytes());
-        }
+        },
         2 => {
             let top = h.grid.scroll_region_top + 1;
             let bottom = (h.grid.scroll_region_bottom + 1).min(h.grid.rows);
             let response = format!("\x1bP1$r{};{}r\x1b\\", top, bottom);
             queue_always(h, response.as_bytes());
-        }
+        },
         3 => {
             let left = h.grid.margin_left + 1;
             let right = h.grid.margin_right + 1;
             let response = format!("\x1bP1$r{};{}s\x1b\\", left, right);
             queue_always(h, response.as_bytes());
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 
 pub fn decode_color(_h: &TermHandler, color: u32) -> String {
-    if color < 256 { format!("RGB:{:03}", color) }
-    else {
-        let r = ((color >> 16) & 0xFF) as u8;
-        let g = ((color >> 8) & 0xFF) as u8;
-        let b = (color & 0xFF) as u8;
+    if color < 256 {
+        format!("RGB:{:03}", color)
+    } else {
+        let r = ((color >> 16) & 0xff) as u8;
+        let g = ((color >> 8) & 0xff) as u8;
+        let b = (color & 0xff) as u8;
         format!("rgb:{}/{}:/{}", r, g, b)
     }
 }
@@ -146,20 +173,32 @@ pub fn parse_rgb(payload: &str) -> Option<(u8, u8, u8)> {
     if parts.len() != 3 {
         let parts: Vec<&str> = payload.split(';').collect();
         if parts.len() == 3 {
-            return Some((parts.get(0)?.parse().ok()?, parts.get(1)?.parse().ok()?, parts.get(2)?.parse().ok()?));
+            return Some((
+                parts.get(0)?.parse().ok()?,
+                parts.get(1)?.parse().ok()?,
+                parts.get(2)?.parse().ok()?,
+            ));
         }
         return None;
     }
-    let r = parts[0].trim_start_matches("rgb:").trim_start_matches("rgbi:").parse().ok()?;
+    let r = parts[0]
+        .trim_start_matches("rgb:")
+        .trim_start_matches("rgbi:")
+        .parse()
+        .ok()?;
     let g = parts[1].trim_start_matches("rgbi:").parse().ok()?;
     let b = parts[2].trim_start_matches("rgbi:").parse().ok()?;
     Some((r, g, b))
 }
 
 pub fn apply_palette_color(h: &mut TermHandler, index: usize, r: u8, g: u8, b: u8) {
-    if index < 16 { h.color_palette[index] = ColorEntry { r, g, b }; }
+    if index < 16 {
+        h.color_palette[index] = ColorEntry { r, g, b };
+    }
 }
 
 pub fn reset_palette_color(h: &mut TermHandler, index: usize) {
-    if index < 16 { h.color_palette[index] = ColorEntry::default(); }
+    if index < 16 {
+        h.color_palette[index] = ColorEntry::default();
+    }
 }

@@ -1,6 +1,8 @@
-use crate::gui::text::TextPipeline;
 use std::ops::Range;
+
 use wgpu::{Buffer, RenderPass};
+
+use crate::gui::text::TextPipeline;
 
 /// Interface for drawing text.
 pub trait TextDrawer<'a> {

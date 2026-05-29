@@ -1,7 +1,9 @@
-use crate::manifest::Kind;
+use std::{fs, path::Path};
+
 use serde::Deserialize;
 use serde_saphyr::DuplicateKeyPolicy;
-use std::{fs, path::Path};
+
+use crate::manifest::Kind;
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]

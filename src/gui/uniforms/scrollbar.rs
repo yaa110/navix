@@ -1,9 +1,10 @@
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
 use crate::{
     color::Color,
     gui::widgets::{SCROLLBAR_HEIGHT, SCROLLBAR_THUMB_RADIUS},
 };
-use bytemuck::{Pod, Zeroable};
-use navix_macros::Std140;
 
 /// GPU uniform for scrollbars.
 #[repr(C)]

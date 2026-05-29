@@ -1,4 +1,3 @@
-use crate::gui::text::{Atlas, TextBindings, TextVertex};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendState, Buffer, BufferBindingType,
@@ -8,6 +7,8 @@ use wgpu::{
     TextureSampleType, TextureViewDimension, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
+
+use crate::gui::text::{Atlas, TextBindings, TextVertex};
 
 /// WGPU pipeline for text rendering.
 pub struct TextPipeline {

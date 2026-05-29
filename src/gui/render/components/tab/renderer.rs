@@ -1,13 +1,16 @@
+use wgpu::{Device, Queue, TextureFormat};
+
 use crate::{
     gui::{
         Context, Screen,
-        render::EventListener,
-        render::components::tab::{TabPipeline, TabVertex},
+        render::{
+            EventListener,
+            components::tab::{TabPipeline, TabVertex},
+        },
         widgets::{TAB_FADE_WIDTH, TAB_HEIGHT, TabBar},
     },
     manifest::Theme,
 };
-use wgpu::{Device, Queue, TextureFormat};
 
 /// Specialized renderer for terminal tabs.
 pub struct TabRenderer {

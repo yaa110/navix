@@ -1,6 +1,7 @@
+use std::process::ExitCode;
+
 use clap::Parser;
 use navix::cmd::{Args, Terminal};
-use std::process::ExitCode;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("This application only supports Linux and macOS.");
@@ -13,7 +14,7 @@ fn main() -> ExitCode {
         Some(_) => {
             // TODO
             Ok(())
-        }
+        },
         #[cfg(debug_assertions)]
         None => Terminal::run(args.config),
         #[cfg(not(debug_assertions))]

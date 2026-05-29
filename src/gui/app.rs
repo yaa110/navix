@@ -1,3 +1,10 @@
+use std::process;
+
+use winit::{
+    application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop,
+    window::WindowId,
+};
+
 use crate::{
     gui::{
         Context,
@@ -10,11 +17,6 @@ use crate::{
         render::{Engine, operators::TabOperator},
     },
     manifest::{Config, Spec, TabPosition},
-};
-use std::process;
-use winit::{
-    application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop,
-    window::WindowId,
 };
 
 /// Main application handler for the GUI event loop.
@@ -85,12 +87,12 @@ impl ApplicationHandler for App {
                     delta,
                     winit::dpi::PhysicalPosition::new(pos[0] as f64, pos[1] as f64),
                 );
-            }
+            },
             WindowEvent::PointerMoved { position, .. } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
                 PointerMovedHandler::handle(ctx, engine, position);
-            }
+            },
             WindowEvent::PointerButton {
                 state,
                 button,
@@ -108,10 +110,10 @@ impl ApplicationHandler for App {
                     button,
                     position,
                 );
-            }
+            },
             WindowEvent::ModifiersChanged(modifiers) => {
                 ModifiersChangedHandler::handle(self.as_mut(), modifiers)
-            }
+            },
             WindowEvent::KeyboardInput { event, .. } => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
@@ -122,16 +124,16 @@ impl ApplicationHandler for App {
                     self.conf_path.as_str(),
                     event,
                 )
-            }
+            },
             WindowEvent::CloseRequested => CloseRequestedHandler::handle(event_loop),
             WindowEvent::RedrawRequested => {
                 RedrawRequestedHandler::handle(self.as_ref(), self.as_ref())
-            }
+            },
             WindowEvent::SurfaceResized(size) => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
                 SurfaceResizedHandler::handle(ctx, engine, size.width, size.height);
-            }
+            },
             WindowEvent::ScaleFactorChanged {
                 scale_factor,
                 surface_size_writer,
@@ -139,19 +141,19 @@ impl ApplicationHandler for App {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
                 ScaleFactorChangedHandler::handle(ctx, engine, scale_factor, surface_size_writer)
-            }
+            },
             WindowEvent::Occluded(occluded) => OccludedHandler::handle(self.as_ref(), occluded),
             WindowEvent::Focused(focused) => {
                 let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
                 FocusedHandler::handle(ctx, engine, focused)
-            }
+            },
             WindowEvent::ThemeChanged(theme) => {
                 tracing::debug!(?theme, "system theme changed");
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
                 let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
                 ThemeChangedHandler::handle(ctx, engine, theme)
-            }
+            },
             _ => (),
         }
     }

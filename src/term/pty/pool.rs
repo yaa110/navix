@@ -1,11 +1,21 @@
-use crate::collections::{Queue, RingBuffer};
-use crate::term::ScrollbackBuffer;
-use crate::term::pty::{PtyHandle, PtyRequest, PtyWorkerHandle, worker};
+use std::{
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
+    thread,
+};
+
 use navix_pty::{Error, EventLoop, EventLoopConfig, PtyId};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::thread;
+
+use crate::{
+    collections::{Queue, RingBuffer},
+    term::{
+        ScrollbackBuffer,
+        pty::{PtyHandle, PtyRequest, PtyWorkerHandle, worker},
+    },
+};
 
 const BUFFER_SIZE: usize = 1024 * 1024;
 const QUEUE_CAPACITY: usize = 256;

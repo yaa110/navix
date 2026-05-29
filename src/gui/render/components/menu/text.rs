@@ -1,3 +1,8 @@
+use std::collections::HashMap;
+
+use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
+
 use crate::gui::{
     FONT_ICON, FONT_UI,
     text::{Atlas, TextVertex},
@@ -7,9 +12,6 @@ use crate::gui::{
         MENU_WIDTH, Menu, MenuCacheKey, MenuItem,
     },
 };
-use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
-use std::collections::HashMap;
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
 /// Manages text rendering for menus, including glyph caching.
 pub struct MenuText {
@@ -107,7 +109,7 @@ impl MenuText {
                             (label_x, label_baseline),
                             menu.uniform.text_rgba,
                         ));
-                    }
+                    },
                     (MenuItem::Splitter, CachedShape::Splitter) => {
                         let line_offset =
                             (MENU_SPLITTER_HEIGHT - MENU_SPLITTER_LINE_THICKNESS) * 0.5;
@@ -123,8 +125,8 @@ impl MenuText {
                             line_h,
                             menu.uniform.border_rgba,
                         );
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
             }
 
@@ -163,7 +165,7 @@ impl MenuText {
                             MENU_FONT_SIZE * scale_factor,
                         ),
                     }))
-                }
+                },
                 MenuItem::Splitter => CachedShape::Splitter,
             })
             .collect()

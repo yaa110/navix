@@ -6,7 +6,7 @@ use std::{
 
 use crate::term::cell::Cell;
 
-const SEQ_MASK: u16 = 0x1FFF;
+const SEQ_MASK: u16 = 0x1fff;
 const WRAPPED_BIT: u16 = 0x8000;
 
 /// Lock-free SPSC flat ring buffer storing terminal line history.

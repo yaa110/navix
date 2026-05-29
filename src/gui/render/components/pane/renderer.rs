@@ -1,14 +1,19 @@
-use crate::gui::render::EventListener;
-use crate::gui::render::components::pane::PaneVertex;
-use crate::gui::widgets::{
-    BROADCAST_ICON_PADDING, BROADCAST_ICON_SIZE, PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS,
-    PANE_OUTER_GAP, PANE_STACK_OFFSET, PANE_TITLE_GAP_PADDING,
-};
+use wgpu::{Device, Queue, TextureFormat};
+
 use crate::{
-    gui::{Context, Screen, render::components::pane::PanePipeline, widgets::PaneState},
+    gui::{
+        Context, Screen,
+        render::{
+            EventListener,
+            components::pane::{PanePipeline, PaneVertex},
+        },
+        widgets::{
+            BROADCAST_ICON_PADDING, BROADCAST_ICON_SIZE, PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS,
+            PANE_OUTER_GAP, PANE_STACK_OFFSET, PANE_TITLE_GAP_PADDING, PaneState,
+        },
+    },
     manifest::{PaneBorderStyle, Theme, Tint},
 };
-use wgpu::{Device, Queue, TextureFormat};
 
 /// Specialized renderer for terminal panes.
 pub struct PaneRenderer {
@@ -270,7 +275,7 @@ impl PaneRenderer {
                             _padding: [0.0; 2],
                         });
                     }
-                }
+                },
                 PaneBorderStyle::Compact => {
                     let exp_left = if is_left_edge { 0.0 } else { half_th_logical };
                     let exp_top = if is_top_edge { 0.0 } else { half_th_logical };
@@ -353,7 +358,7 @@ impl PaneRenderer {
                             _padding: [0.0; 2],
                         });
                     }
-                }
+                },
                 PaneBorderStyle::Borderless => {
                     if !broadcast_active {
                         continue;
@@ -381,7 +386,7 @@ impl PaneRenderer {
                         broadcast_icon: [bcast_main_x, bcast_icon_w],
                         _padding: [0.0; 2],
                     });
-                }
+                },
             }
         }
 

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
+use serde::Deserialize;
+
 use crate::{
     color::Color,
     manifest::{Keymap, Kind, Spec, Theme},
 };
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
-use serde::Deserialize;
 
 /// Root configuration structure.
 #[derive(Deserialize, Debug)]

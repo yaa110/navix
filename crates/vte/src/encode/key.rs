@@ -1,8 +1,9 @@
+use core::fmt::Write;
+
 use crate::{
     kitty,
     types::{KeyAction, KeyEncoderConfig, ModifierMask, ModifyOtherKeys},
 };
-use core::fmt::Write;
 
 pub fn encode(
     kitty_key_number: u32,
@@ -38,7 +39,7 @@ pub fn encode(
             }
             if t.is_ascii() {
                 let c = t as u8;
-                if (0x40..=0x5F).contains(&c) {
+                if (0x40..=0x5f).contains(&c) {
                     return w.write_char((c - 0x40) as char);
                 }
             }
@@ -111,14 +112,14 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
             } else {
                 "\x1b[H"
             }
-        }
+        },
         301 => {
             if cursor_app {
                 "\x1bOF"
             } else {
                 "\x1b[F"
             }
-        }
+        },
         302 => "\x1b[2~",
         303 => "\x1b[3~",
         304 => "\x1b[5~",
@@ -143,70 +144,70 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
             } else {
                 "1"
             }
-        }
+        },
         80 => {
             if kp_app {
                 "\x1bOr"
             } else {
                 "2"
             }
-        }
+        },
         81 => {
             if kp_app {
                 "\x1bOs"
             } else {
                 "3"
             }
-        }
+        },
         75 => {
             if kp_app {
                 "\x1bOt"
             } else {
                 "4"
             }
-        }
+        },
         76 => {
             if kp_app {
                 "\x1bOu"
             } else {
                 "5"
             }
-        }
+        },
         77 => {
             if kp_app {
                 "\x1bOv"
             } else {
                 "6"
             }
-        }
+        },
         71 => {
             if kp_app {
                 "\x1bOw"
             } else {
                 "7"
             }
-        }
+        },
         72 => {
             if kp_app {
                 "\x1bOx"
             } else {
                 "8"
             }
-        }
+        },
         73 => {
             if kp_app {
                 "\x1bOy"
             } else {
                 "9"
             }
-        }
+        },
         83 => {
             if kp_app {
                 "\x1bOn"
             } else {
                 "."
             }
-        }
+        },
         78 => "\x1bOl",
         74 => "\x1bOm",
         55 => "\x1bOj",
@@ -219,7 +220,7 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
             } else {
                 "\x08"
             }
-        }
+        },
         28 => "\r",
         1 => "\x1b",
         _ => "",

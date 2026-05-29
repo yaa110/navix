@@ -1,9 +1,13 @@
-use crate::gui::render::EventListener;
-use crate::gui::render::components::floating_pane::FloatingPanePipeline;
-use crate::gui::widgets::PaneState;
-use crate::gui::{Context, Screen};
-use crate::manifest::Theme;
 use wgpu::{Device, Queue, TextureFormat};
+
+use crate::{
+    gui::{
+        Context, Screen,
+        render::{EventListener, components::floating_pane::FloatingPanePipeline},
+        widgets::PaneState,
+    },
+    manifest::Theme,
+};
 
 /// Specialized renderer for the floating pane component.
 pub struct FloatingPaneRenderer {

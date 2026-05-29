@@ -47,7 +47,7 @@ pub fn encode(
                 (col.wrapping_add(33)) as u8 as char,
                 (row.wrapping_add(33)) as u8 as char
             )
-        }
+        },
         Mode::Normal | Mode::ButtonEvent | Mode::AnyEvent => {
             let cb = if press {
                 32u8.wrapping_add(button).wrapping_add(modifiers)
@@ -61,7 +61,7 @@ pub fn encode(
                 (col.wrapping_add(33)) as u8 as char,
                 (row.wrapping_add(33)) as u8 as char
             )
-        }
+        },
         Mode::Sgr => {
             let action = encode_sgr_action(button, press);
             let mods = modifiers as u32;
@@ -75,7 +75,7 @@ pub fn encode(
                 cell_height,
                 w,
             )
-        }
+        },
         Mode::Urxvt => {
             let cb = if press {
                 32u32
@@ -85,7 +85,7 @@ pub fn encode(
                 35u32.wrapping_add(modifiers as u32)
             };
             write!(w, "\x1b[{};{};{}M", cb, col + 1, row + 1)
-        }
+        },
         Mode::Utf8 => {
             let cb = if press {
                 32u8.wrapping_add(button).wrapping_add(modifiers)
@@ -104,7 +104,7 @@ pub fn encode(
                 w.write_char(b as char)?;
             }
             Ok(())
-        }
+        },
     }
 }
 
@@ -112,7 +112,7 @@ fn utf8_encode(v: u32) -> [u8; 2] {
     if v < 0x80 {
         [v as u8, 0]
     } else {
-        [0xC0 | (v >> 6) as u8, 0x80 | (v & 0x3F) as u8]
+        [0xc0 | (v >> 6) as u8, 0x80 | (v & 0x3f) as u8]
     }
 }
 

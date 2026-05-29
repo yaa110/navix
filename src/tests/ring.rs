@@ -1,5 +1,6 @@
-use crate::collections::RingBuffer;
 use std::thread;
+
+use crate::collections::RingBuffer;
 
 #[test]
 fn basic_push_pop() {

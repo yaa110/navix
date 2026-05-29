@@ -1,7 +1,3 @@
-use crate::gui::{
-    Context,
-    render::components::tab::{TabBindings, TabVertex},
-};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
@@ -9,6 +5,11 @@ use wgpu::{
     PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
     ShaderStages, TextureFormat, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
+};
+
+use crate::gui::{
+    Context,
+    render::components::tab::{TabBindings, TabVertex},
 };
 
 /// WGPU pipeline for tab rendering, including specialized fade effects.

@@ -4,11 +4,11 @@ mod theme;
 #[path = "src/utils/color.rs"]
 mod color;
 
-use crate::theme::ThemeSpec;
+use std::{env, fs, path::Path};
+
 use askama::Template;
-use std::env;
-use std::fs;
-use std::path::Path;
+
+use crate::theme::ThemeSpec;
 
 #[derive(serde::Deserialize)]
 struct ThemeFile {

@@ -1,8 +1,11 @@
-use crate::handler::Handler;
-use crate::parser::state::ParserState;
-use crate::state::State;
-use crate::utils::{find_non_printable, find_non_utf8};
 use core::str;
+
+use crate::{
+    handler::Handler,
+    parser::state::ParserState,
+    state::State,
+    utils::{find_non_printable, find_non_utf8},
+};
 
 const MAX_PARAMS: usize = 32;
 const MAX_INTERMEDIATES: usize = 2;
@@ -64,7 +67,7 @@ impl ParserContext {
 
             if self.state == State::Ground {
                 if self.utf8_len > 0 {
-                    if (byte & 0xC0) == 0x80 {
+                    if (byte & 0xc0) == 0x80 {
                         self.utf8_buffer[self.utf8_len] = byte;
                         self.utf8_len += 1;
                         if self.utf8_len == self.utf8_needed {
@@ -82,7 +85,7 @@ impl ParserContext {
                     }
                 }
 
-                if byte >= 0x20 && byte <= 0x7E {
+                if byte >= 0x20 && byte <= 0x7e {
                     let end = find_non_printable(data, i);
                     let text = unsafe { str::from_utf8_unchecked(&data[i..end]) };
                     handler.print_bulk(text);
@@ -90,7 +93,7 @@ impl ParserContext {
                     continue;
                 }
 
-                if byte >= 0xC2 && byte < 0xF5 {
+                if byte >= 0xc2 && byte < 0xf5 {
                     let end = find_non_utf8(data, i);
                     if end > i {
                         match str::from_utf8(&data[i..end]) {
@@ -98,7 +101,7 @@ impl ParserContext {
                                 handler.print_bulk(s);
                                 i = end;
                                 continue;
-                            }
+                            },
                             Err(e) => {
                                 let valid = e.valid_up_to();
                                 if valid > 0 {
@@ -108,19 +111,19 @@ impl ParserContext {
                                     i += valid;
                                     continue;
                                 }
-                            }
+                            },
                         }
                     }
-                    let seq_len = if byte < 0xE0 {
+                    let seq_len = if byte < 0xe0 {
                         2
-                    } else if byte < 0xF0 {
+                    } else if byte < 0xf0 {
                         3
                     } else {
                         4
                     };
 
                     if i + seq_len <= data.len() {
-                        let all_cont = data[i + 1..i + seq_len].iter().all(|&b| b & 0xC0 == 0x80);
+                        let all_cont = data[i + 1..i + seq_len].iter().all(|&b| b & 0xc0 == 0x80);
                         if all_cont
                             && let Ok(s) = str::from_utf8(&data[i..i + seq_len])
                             && let Some(c) = s.chars().next()
@@ -144,7 +147,7 @@ impl ParserContext {
                 State::OscString => handler.osc_end(),
                 State::DcsPassthrough => handler.dcs_unhook(),
                 State::SosPmApcString => handler.apc_end(),
-                _ => {}
+                _ => {},
             }
             self.clear();
             self.utf8_len = 0;
@@ -156,7 +159,7 @@ impl ParserContext {
                 State::OscString => handler.osc_end(),
                 State::DcsPassthrough => handler.dcs_unhook(),
                 State::SosPmApcString => handler.apc_end(),
-                _ => {}
+                _ => {},
             }
             self.clear();
             self.utf8_len = 0;
@@ -171,7 +174,7 @@ impl ParserContext {
                 .get_unchecked(byte as usize)
         };
         let action = (packed >> 8) as u8;
-        let next_state = (packed & 0xFF) as u8;
+        let next_state = (packed & 0xff) as u8;
         self.perform_action(action, byte, handler);
         self.state = crate::transitions::u8_to_state(next_state);
     }
@@ -182,14 +185,14 @@ impl ParserContext {
             2 => {
                 self.utf8_len = 0;
                 handler.execute(byte);
-            }
+            },
             3 => self.clear(),
             4 => {
                 if self.intermediates_len < MAX_INTERMEDIATES {
                     self.intermediates[self.intermediates_len] = byte;
                     self.intermediates_len += 1;
                 }
-            }
+            },
             5 => {
                 if self.params_len == 0 {
                     self.params_len = 1;
@@ -203,24 +206,24 @@ impl ParserContext {
                     let val = &mut self.params[idx];
                     *val = val.wrapping_mul(10).wrapping_add((byte - b'0') as u16);
                 }
-            }
+            },
             6 => {
                 handler.esc_dispatch(&self.intermediates[..self.intermediates_len], byte as char);
-            }
+            },
             7 => {
                 handler.csi_dispatch(
                     &self.params[..self.params_len],
                     &self.intermediates[..self.intermediates_len],
                     byte as char,
                 );
-            }
+            },
             8 => {
                 handler.dcs_hook(
                     &self.params[..self.params_len],
                     &self.intermediates[..self.intermediates_len],
                     byte as char,
                 );
-            }
+            },
             9 => handler.dcs_put(byte),
             10 => handler.osc_start(),
             11 => handler.osc_put(byte),
@@ -229,24 +232,24 @@ impl ParserContext {
             14 => handler.apc_put(byte),
             _ => {
                 self.utf8_len = 0;
-            }
+            },
         }
     }
 
     #[inline(never)]
     fn handle_print<H: Handler>(&mut self, byte: u8, handler: &mut H) {
         if self.utf8_len == 0 {
-            if byte <= 0x7F {
+            if byte <= 0x7f {
                 handler.print(byte as char);
-            } else if (0xC2..=0xDF).contains(&byte) {
+            } else if (0xc2..=0xdf).contains(&byte) {
                 self.utf8_needed = 2;
                 self.utf8_buffer[0] = byte;
                 self.utf8_len = 1;
-            } else if (0xE0..=0xEF).contains(&byte) {
+            } else if (0xe0..=0xef).contains(&byte) {
                 self.utf8_needed = 3;
                 self.utf8_buffer[0] = byte;
                 self.utf8_len = 1;
-            } else if (0xF0..=0xF4).contains(&byte) {
+            } else if (0xf0..=0xf4).contains(&byte) {
                 self.utf8_needed = 4;
                 self.utf8_buffer[0] = byte;
                 self.utf8_len = 1;

@@ -1,6 +1,8 @@
-use crate::{Driver, Event, Interest, Result, collections::BiHashMap};
-use mio::{Events, Poll, Token, unix::SourceFd};
 use std::{os::fd::RawFd, time::Duration};
+
+use mio::{Events, Poll, Token, unix::SourceFd};
+
+use crate::{Driver, Event, Interest, Result, collections::BiHashMap};
 
 pub struct MioDriver {
     poller: Poll,

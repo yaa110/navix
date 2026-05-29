@@ -1,4 +1,3 @@
-use crate::gui::{Context, render::components::chrome::ChromeBindings};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
@@ -8,6 +7,8 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
     wgt::SurfaceConfiguration,
 };
+
+use crate::gui::{Context, render::components::chrome::ChromeBindings};
 
 /// WGPU pipeline for chrome rendering.
 pub struct ChromePipeline {

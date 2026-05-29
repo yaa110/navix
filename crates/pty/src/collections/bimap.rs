@@ -1,5 +1,6 @@
-use rustc_hash::FxHashMap;
 use std::hash::Hash;
+
+use rustc_hash::FxHashMap;
 
 /// Maintains two hash map from K to V and vice versa.
 #[derive(Debug, Default)]

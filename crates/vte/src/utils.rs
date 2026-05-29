@@ -5,7 +5,7 @@ pub fn find_non_printable(data: &[u8], start: usize) -> usize {
 
     while i + 16 <= len {
         let chunk = &slice[i..i + 16];
-        let j = chunk.iter().position(|&b| !(0x20..=0x7E).contains(&b));
+        let j = chunk.iter().position(|&b| !(0x20..=0x7e).contains(&b));
         if let Some(j) = j {
             return start + i + j;
         }
@@ -14,7 +14,7 @@ pub fn find_non_printable(data: &[u8], start: usize) -> usize {
 
     while i < len {
         let b = slice[i];
-        if !(0x20..=0x7E).contains(&b) {
+        if !(0x20..=0x7e).contains(&b) {
             return start + i;
         }
         i += 1;
@@ -28,14 +28,14 @@ pub fn find_non_utf8(data: &[u8], start: usize) -> usize {
     let mut i = start;
     while i < len {
         let b = data[i];
-        if (0x20..=0x7E).contains(&b) {
+        if (0x20..=0x7e).contains(&b) {
             i += 1;
             continue;
         }
-        if (0xC2..=0xF4).contains(&b) {
-            let seq_len = if b < 0xE0 {
+        if (0xc2..=0xf4).contains(&b) {
+            let seq_len = if b < 0xe0 {
                 2
-            } else if b < 0xF0 {
+            } else if b < 0xf0 {
                 3
             } else {
                 4
@@ -47,7 +47,7 @@ pub fn find_non_utf8(data: &[u8], start: usize) -> usize {
             let j_end = i + seq_len;
             let mut j = i + 1;
             while j < j_end {
-                if (data[j] & 0xC0) != 0x80 {
+                if (data[j] & 0xc0) != 0x80 {
                     valid = false;
                     break;
                 }

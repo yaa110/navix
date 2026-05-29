@@ -1,4 +1,3 @@
-use crate::collections::Queue;
 use std::{
     sync::{
         Arc,
@@ -6,6 +5,8 @@ use std::{
     },
     thread,
 };
+
+use crate::collections::Queue;
 
 #[test]
 fn test_basic_push_pop() {

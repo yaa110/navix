@@ -1,6 +1,7 @@
-use crate::{color::Color, gui::handlers::HitObject};
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
+
+use crate::{color::Color, gui::handlers::HitObject};
 
 pub const BUTTON_RADIUS: f32 = 7.0;
 pub const BUTTON_MARGIN: f32 = 14.0;

@@ -1,13 +1,13 @@
-use crate::gui::render::components::floating_pane::FloatingPaneBindings;
-use crate::gui::{Context, Screen};
-use wgpu::MultisampleState;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
-    ColorTargetState, ColorWrites, Device, FragmentState, PipelineLayoutDescriptor, PrimitiveState,
-    Queue, RenderPipeline, RenderPipelineDescriptor, ShaderStages, TextureFormat, VertexState,
+    ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
+    PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPipeline, RenderPipelineDescriptor,
+    ShaderStages, TextureFormat, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
+
+use crate::gui::{Context, Screen, render::components::floating_pane::FloatingPaneBindings};
 
 /// WGPU pipeline for floating pane rendering.
 pub struct FloatingPanePipeline {

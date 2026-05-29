@@ -7,8 +7,7 @@ pub mod cmd {
     mod args;
     mod terminal;
 
-    pub use self::args::*;
-    pub use self::terminal::*;
+    pub use self::{args::*, terminal::*};
 }
 
 pub mod manifest {
@@ -19,11 +18,7 @@ pub mod manifest {
     mod theme;
     mod theme_impl;
 
-    pub use self::config::*;
-    pub use self::keymap::*;
-    pub use self::kind::*;
-    pub use self::spec::*;
-    pub use self::theme::*;
+    pub use self::{config::*, keymap::*, kind::*, spec::*, theme::*};
 }
 
 pub mod gui {
@@ -38,11 +33,7 @@ pub mod gui {
         mod scrollbar;
         mod tab;
 
-        pub use self::floating_pane::*;
-        pub use self::menu::*;
-        pub use self::pane::*;
-        pub use self::scrollbar::*;
-        pub use self::tab::*;
+        pub use self::{floating_pane::*, menu::*, pane::*, scrollbar::*, tab::*};
     }
 
     pub mod handlers {
@@ -58,17 +49,10 @@ pub mod gui {
         mod resize;
         mod scale_factor;
 
-        pub use self::action::*;
-        pub use self::appearance::*;
-        pub use self::close::*;
-        pub use self::focused::*;
-        pub use self::hit::*;
-        pub use self::keyboard::*;
-        pub use self::mouse::*;
-        pub use self::occluded::*;
-        pub use self::redraw::*;
-        pub use self::resize::*;
-        pub use self::scale_factor::*;
+        pub use self::{
+            action::*, appearance::*, close::*, focused::*, hit::*, keyboard::*, mouse::*,
+            occluded::*, redraw::*, resize::*, scale_factor::*,
+        };
     }
 
     pub mod text {
@@ -79,12 +63,7 @@ pub mod gui {
         mod renderer;
         mod vertex;
 
-        pub use self::atlas::*;
-        pub use self::bindings::*;
-        pub use self::drawer::*;
-        pub use self::pipeline::*;
-        pub use self::renderer::*;
-        pub use self::vertex::*;
+        pub use self::{atlas::*, bindings::*, drawer::*, pipeline::*, renderer::*, vertex::*};
     }
 
     pub mod uniforms {
@@ -100,17 +79,10 @@ pub mod gui {
         mod tab;
         mod toolbar;
 
-        pub use self::button::*;
-        pub use self::floating_pane::*;
-        pub use self::menu::*;
-        pub use self::new_tab::*;
-        pub use self::overflow::*;
-        pub use self::pane::*;
-        pub use self::screen::*;
-        pub use self::scrollbar::*;
-        pub use self::state::*;
-        pub use self::tab::*;
-        pub use self::toolbar::*;
+        pub use self::{
+            button::*, floating_pane::*, menu::*, new_tab::*, overflow::*, pane::*, screen::*,
+            scrollbar::*, state::*, tab::*, toolbar::*,
+        };
     }
 
     pub mod render {
@@ -125,10 +97,7 @@ pub mod gui {
             mod pane;
             mod tab;
 
-            pub use self::floating_pane::*;
-            pub use self::menu::*;
-            pub use self::pane::*;
-            pub use self::tab::*;
+            pub use self::{floating_pane::*, menu::*, pane::*, tab::*};
         }
 
         pub mod components {
@@ -138,10 +107,7 @@ pub mod gui {
                 mod pipeline;
                 mod renderer;
 
-                pub use self::bindings::*;
-                pub use self::drawer::*;
-                pub use self::pipeline::*;
-                pub use self::renderer::*;
+                pub use self::{bindings::*, drawer::*, pipeline::*, renderer::*};
             }
 
             pub mod pane {
@@ -152,12 +118,9 @@ pub mod gui {
                 mod text;
                 mod vertex;
 
-                pub use self::bindings::*;
-                pub use self::drawer::*;
-                pub use self::pipeline::*;
-                pub use self::renderer::*;
-                pub use self::text::*;
-                pub use self::vertex::*;
+                pub use self::{
+                    bindings::*, drawer::*, pipeline::*, renderer::*, text::*, vertex::*,
+                };
             }
 
             pub mod menu {
@@ -167,11 +130,7 @@ pub mod gui {
                 mod renderer;
                 mod text;
 
-                pub use self::bindings::*;
-                pub use self::drawer::*;
-                pub use self::pipeline::*;
-                pub use self::renderer::*;
-                pub use self::text::*;
+                pub use self::{bindings::*, drawer::*, pipeline::*, renderer::*, text::*};
             }
 
             pub mod chrome {
@@ -180,10 +139,7 @@ pub mod gui {
                 mod pipeline;
                 mod renderer;
 
-                pub use self::bindings::*;
-                pub use self::drawer::*;
-                pub use self::pipeline::*;
-                pub use self::renderer::*;
+                pub use self::{bindings::*, drawer::*, pipeline::*, renderer::*};
             }
 
             pub mod tab {
@@ -194,24 +150,16 @@ pub mod gui {
                 mod text;
                 mod vertex;
 
-                pub use self::bindings::*;
-                pub use self::drawer::*;
-                pub use self::pipeline::*;
-                pub use self::renderer::*;
-                pub use self::text::*;
-                pub use self::vertex::*;
+                pub use self::{
+                    bindings::*, drawer::*, pipeline::*, renderer::*, text::*, vertex::*,
+                };
             }
         }
 
-        pub use self::display::*;
-        pub use self::engine::*;
-        pub use self::listener::*;
-        pub use self::renderer::*;
+        pub use self::{display::*, engine::*, listener::*, renderer::*};
     }
 
-    pub use self::app::*;
-    pub use self::context::*;
-    pub use self::fonts::*;
+    pub use self::{app::*, context::*, fonts::*};
 }
 
 mod utils {
@@ -223,8 +171,7 @@ mod utils {
         mod queue;
         mod ring;
 
-        pub use self::queue::*;
-        pub use self::ring::*;
+        pub use self::{queue::*, ring::*};
     }
 }
 
@@ -244,12 +191,7 @@ pub mod term {
         mod shell;
         mod worker;
 
-        pub use self::context::*;
-        pub use self::handle::*;
-        pub use self::pool::*;
-        pub use self::request::*;
-        pub use self::shell::*;
-        pub use self::worker::*;
+        pub use self::{context::*, handle::*, pool::*, request::*, shell::*, worker::*};
     }
 
     pub mod vte {
@@ -267,12 +209,7 @@ pub mod term {
         pub mod types;
     }
 
-    pub use self::cell::*;
-    pub use self::charset::*;
-    pub use self::grid::*;
-    pub use self::keyboard::*;
-    pub use self::modes::*;
-    pub use self::scrollback::*;
+    pub use self::{cell::*, charset::*, grid::*, keyboard::*, modes::*, scrollback::*};
 }
 
 pub use self::utils::*;

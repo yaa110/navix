@@ -1,10 +1,14 @@
-use crate::gui::handlers::Action;
-use crate::manifest::{
-    Appearance, Config, Decorations, KeyBinding, Keymap, PaneBorderStyle, Spec, Theme, ThemeSpec,
-    Tint,
-};
 use std::path::PathBuf;
+
 use winit::keyboard::{KeyCode, ModifiersState};
+
+use crate::{
+    gui::handlers::Action,
+    manifest::{
+        Appearance, Config, Decorations, KeyBinding, Keymap, PaneBorderStyle, Spec, Theme,
+        ThemeSpec, Tint,
+    },
+};
 
 fn get_test_data_path(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

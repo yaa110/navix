@@ -1,9 +1,11 @@
-use crate::term::charset::CharsetState;
-use crate::term::grid::TerminalGrid;
-use crate::term::keyboard::KeyboardEncoder;
-use crate::term::vte::types::*;
-use crate::term::vte::{apc, csi, dcs, esc, mode, osc, print, reset, response, sgr};
 use navix_vte::{CursorShape, Handler, KittyKeyboard, ModifyOtherKeys};
+
+use crate::term::{
+    charset::CharsetState,
+    grid::TerminalGrid,
+    keyboard::KeyboardEncoder,
+    vte::{apc, csi, dcs, esc, mode, osc, print, reset, response, sgr, types::*},
+};
 
 pub struct TermHandler {
     pub grid: TerminalGrid,

@@ -1,10 +1,12 @@
-use crate::{Driver, Event, Interest, Result, collections::BiHashMap};
+use std::{collections::HashMap, os::fd::RawFd, time::Duration};
+
 use io_uring::{
     IoUring, cqueue,
     opcode::{AsyncCancel, PollAdd, Timeout},
     types::{Fd, Timespec},
 };
-use std::{collections::HashMap, os::fd::RawFd, time::Duration};
+
+use crate::{Driver, Event, Interest, Result, collections::BiHashMap};
 
 const TIMEOUT_TOKEN: u64 = u64::MAX;
 const RING_DEPTH: u32 = 1024;

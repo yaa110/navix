@@ -1,7 +1,7 @@
-use crate::term::vte::handler::TermHandler;
-use crate::term::vte::{response, reset};
-use crate::term::charset::GlMap;
-use crate::term::vte::types::SavedState;
+use crate::term::{
+    charset::GlMap,
+    vte::{handler::TermHandler, reset, response, types::SavedState},
+};
 
 pub fn dispatch(h: &mut TermHandler, intermediates: &[u8], final_byte: char) {
     if !intermediates.is_empty() {
@@ -16,18 +16,18 @@ pub fn dispatch(h: &mut TermHandler, intermediates: &[u8], final_byte: char) {
                 };
                 h.charset.designator(g, final_byte);
                 return;
-            }
+            },
             b'#' => {
                 match final_byte {
-                    '3' | '4' | '5' | '6' => {}
+                    '3' | '4' | '5' | '6' => {},
                     '8' => {
                         h.grid.alignment_test();
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
                 return;
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
     match final_byte {
@@ -38,7 +38,7 @@ pub fn dispatch(h: &mut TermHandler, intermediates: &[u8], final_byte: char) {
                 sgr: h.sgr.clone(),
             });
             h.grid.save_cursor();
-        }
+        },
         '8' => {
             if let Some(s) = h.saved.pop() {
                 h.sgr = s.sgr;
@@ -46,7 +46,7 @@ pub fn dispatch(h: &mut TermHandler, intermediates: &[u8], final_byte: char) {
                 h.grid.cursor_row = s.row;
             }
             h.grid.restore_cursor();
-        }
+        },
         '=' => h.application_keypad = true,
         '>' => h.application_keypad = false,
         'D' => {
@@ -66,11 +66,11 @@ pub fn dispatch(h: &mut TermHandler, intermediates: &[u8], final_byte: char) {
             } else {
                 h.grid.cursor_row += 1;
             }
-        }
+        },
         'E' => {
             h.grid.newline();
             h.grid.carriage_return();
-        }
+        },
         'H' => h.grid.tab_set(),
         'M' => {
             if h.grid.cursor_row > h.grid.scroll_region_top {
@@ -78,7 +78,7 @@ pub fn dispatch(h: &mut TermHandler, intermediates: &[u8], final_byte: char) {
             } else {
                 h.grid.scroll_down(1);
             }
-        }
+        },
         'N' => h.charset.single_shift(GlMap::G2),
         'O' => h.charset.single_shift(GlMap::G3),
         'V' => h.protect_mode = true,
@@ -90,6 +90,6 @@ pub fn dispatch(h: &mut TermHandler, intermediates: &[u8], final_byte: char) {
         '~' => h.charset.lock_shift_gr(GlMap::G1),
         '}' => h.charset.lock_shift_gr(GlMap::G2),
         '|' => h.charset.lock_shift_gr(GlMap::G3),
-        _ => {}
+        _ => {},
     }
 }

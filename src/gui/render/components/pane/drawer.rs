@@ -1,6 +1,8 @@
-use crate::gui::render::components::pane::PanePipeline;
 use std::ops::Range;
+
 use wgpu::RenderPass;
+
+use crate::gui::render::components::pane::PanePipeline;
 
 /// Interface for drawing terminal panes.
 pub trait PaneDrawer<'a> {

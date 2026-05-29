@@ -1,6 +1,7 @@
 extern crate alloc;
-use crate::{Handler, parse, parser::ParserState};
 use alloc::{vec, vec::Vec};
+
+use crate::{Handler, parse, parser::ParserState};
 
 #[derive(Default)]
 struct Utf8Handler {

@@ -1,4 +1,3 @@
-use crate::{Error, Result};
 use std::{
     ffi::{CStr, CString},
     hash::{Hash, Hasher},
@@ -7,6 +6,8 @@ use std::{
     path::Path,
     ptr,
 };
+
+use crate::{Error, Result};
 
 /// Unique identifier for a managed PTY device.
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
@@ -75,7 +76,7 @@ pub(crate) fn forkpty(
             let err = Error::os_error();
             unsafe { libc::close(primary_fd) };
             Err(err)
-        }
+        },
         0 => unsafe {
             // Detach from the parent's controlling terminal and become
             // session leader so the secondary can be assigned as the new

@@ -1,10 +1,11 @@
-#[cfg(target_os = "linux")]
-use io_uring::squeue::PushError;
 use std::{
     error,
     fmt::{self, Display, Formatter},
     io, result,
 };
+
+#[cfg(target_os = "linux")]
+use io_uring::squeue::PushError;
 
 use crate::PtyId;
 

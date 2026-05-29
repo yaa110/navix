@@ -1,5 +1,6 @@
-use crate::gui::render::components::floating_pane::FloatingPanePipeline;
 use wgpu::RenderPass;
+
+use crate::gui::render::components::floating_pane::FloatingPanePipeline;
 
 /// Interface for drawing the floating pane component.
 pub trait FloatingPaneDrawer<'a> {

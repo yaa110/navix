@@ -1,7 +1,7 @@
-use crate::term::cell::*;
-
-use crate::term::vte::handler::TermHandler;
-use crate::term::vte::types::SgrState;
+use crate::term::{
+    cell::*,
+    vte::{handler::TermHandler, types::SgrState},
+};
 
 pub fn apply(h: &mut TermHandler, params: &[u16]) {
     if params.is_empty() {
@@ -24,7 +24,7 @@ pub fn apply(h: &mut TermHandler, params: &[u16]) {
                                 | FLAG_CURLY_UNDERLINE
                                 | FLAG_DOTTED_UNDERLINE
                                 | FLAG_DASHED_UNDERLINE);
-                        }
+                        },
                         2 => h.sgr.flags |= FLAG_DOUBLE_UNDERLINE,
                         3 => h.sgr.flags |= FLAG_CURLY_UNDERLINE,
                         4 => h.sgr.flags |= FLAG_DOTTED_UNDERLINE,
@@ -35,7 +35,7 @@ pub fn apply(h: &mut TermHandler, params: &[u16]) {
                 } else {
                     h.sgr.flags |= FLAG_UNDERLINE;
                 }
-            }
+            },
             5 => h.sgr.flags |= FLAG_BLINK,
             6 => h.sgr.flags |= FLAG_RAPID_BLINK,
             7 => h.sgr.flags |= FLAG_INVERSE,
@@ -50,7 +50,7 @@ pub fn apply(h: &mut TermHandler, params: &[u16]) {
                     | FLAG_CURLY_UNDERLINE
                     | FLAG_DOTTED_UNDERLINE
                     | FLAG_DASHED_UNDERLINE)
-            }
+            },
             25 => h.sgr.flags &= !(FLAG_BLINK | FLAG_RAPID_BLINK),
             27 => h.sgr.flags &= !FLAG_INVERSE,
             28 => h.sgr.flags &= !FLAG_HIDDEN,
@@ -77,7 +77,7 @@ pub fn apply(h: &mut TermHandler, params: &[u16]) {
                     h.sgr.fg = color_from_256(params[i + 2]);
                     i += 2;
                 }
-            }
+            },
             39 => h.sgr.fg = 0,
             40..=47 => h.sgr.bg = encode_palette((params[i] - 40) as u8),
             48 => {
@@ -101,7 +101,7 @@ pub fn apply(h: &mut TermHandler, params: &[u16]) {
                     h.sgr.bg = color_from_256(params[i + 2]);
                     i += 2;
                 }
-            }
+            },
             49 => h.sgr.bg = 0,
             51 => h.sgr.flags |= FLAG_FRAMED,
             52 => h.sgr.flags |= FLAG_ENCIRCLED,
@@ -129,15 +129,15 @@ pub fn apply(h: &mut TermHandler, params: &[u16]) {
                     h.sgr.underline_color = color_from_256(params[i + 2]);
                     i += 2;
                 }
-            }
+            },
             59 => h.sgr.underline_color = 0,
-            60..=65 => {}
-            73 => {}
-            74 => {}
-            75 => {}
+            60..=65 => {},
+            73 => {},
+            74 => {},
+            75 => {},
             90..=97 => h.sgr.fg = encode_palette((params[i] - 90 + 8) as u8),
             100..=107 => h.sgr.bg = encode_palette((params[i] - 100 + 8) as u8),
-            _ => {}
+            _ => {},
         }
         i += 1;
     }

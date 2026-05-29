@@ -1,7 +1,8 @@
 #![allow(unused_variables, dead_code)]
 
-use crate::color::Color;
 use serde::Deserialize;
+
+use crate::color::Color;
 
 /// Represents a UI color scheme.
 #[derive(Debug, Clone, PartialEq)]

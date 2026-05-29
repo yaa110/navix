@@ -1,3 +1,6 @@
+use navix_bsp_tree::{Direction, NodeId, Split};
+use rustc_hash::FxHashMap;
+
 use crate::{
     gui::{
         Screen,
@@ -8,8 +11,6 @@ use crate::{
     manifest::{PaneEqualizeMode, TabPosition},
     term::pty::PtyHandle,
 };
-use navix_bsp_tree::{Direction, NodeId, Split};
-use rustc_hash::FxHashMap;
 
 pub const TAB_CLOSE_BG_SIZE: f32 = 20.0;
 pub const TAB_CLOSE_ICON_SIZE: f32 = 6.0;
@@ -451,7 +452,7 @@ impl TabBar {
                     .position(source_id.unwrap_or(self.state.selected))
                     .unwrap_or(self.tabs.len());
                 (selected_index + 1).max(pc)
-            }
+            },
             TabPosition::Previous => self
                 .position(source_id.unwrap_or(self.state.selected))
                 .map(|i| i.max(pc))
@@ -745,15 +746,15 @@ impl TabBar {
             HitObject::TabCloseButton(id) => {
                 self.state.hover_id = Some(id);
                 self.state.close_hover_id = Some(id);
-            }
+            },
             HitObject::Tab(id, _) => {
                 self.state.hover_id = Some(id);
                 self.state.close_hover_id = None;
-            }
+            },
             _ => {
                 self.state.hover_id = None;
                 self.state.close_hover_id = None;
-            }
+            },
         };
 
         let changed = self.state.hover_id != prev_hover || self.state.close_hover_id != prev_close;

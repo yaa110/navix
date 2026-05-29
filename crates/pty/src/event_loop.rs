@@ -1,17 +1,17 @@
-#[cfg(target_os = "linux")]
-use crate::drivers::IoUringDriver;
-use crate::drivers::MioDriver;
-use crate::{
-    Driver, Error, Interest, PtyHandler, PtyId, PtyState, Result, Termination,
-    collections::BiHashMap, device,
-};
-use std::sync::Arc;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Error as IoError,
     mem::zeroed,
     os::fd::RawFd,
+    sync::Arc,
     time::Duration,
+};
+
+#[cfg(target_os = "linux")]
+use crate::drivers::IoUringDriver;
+use crate::{
+    Driver, Error, Interest, PtyHandler, PtyId, PtyState, Result, Termination,
+    collections::BiHashMap, device, drivers::MioDriver,
 };
 
 /// Core event loop managing PTY devices and asynchronous I/O operations.

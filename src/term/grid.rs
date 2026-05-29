@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
-use crate::term::cell::{Cell, WIDE_CONT, char_col_width};
-use crate::term::scrollback::ScrollbackBuffer;
+use crate::term::{
+    cell::{Cell, WIDE_CONT, char_col_width},
+    scrollback::ScrollbackBuffer,
+};
 
 /// A fixed-size grid used for the alternate screen (smcup / rmcup).
 ///
@@ -132,13 +134,13 @@ impl AlternateScreen {
                 if col < self.tab_stops_len {
                     self.tab_stops[col >> 6] &= !(1 << (col & 63));
                 }
-            }
+            },
             3 => {
                 for w in self.tab_stops.iter_mut() {
                     *w = 0;
                 }
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 
@@ -204,12 +206,12 @@ impl AlternateScreen {
                 for c in col..self.cols {
                     self.set(c, row, Cell::BLANK);
                 }
-            }
+            },
             1 => {
                 for c in 0..=col {
                     self.set(c, row, Cell::BLANK);
                 }
-            }
+            },
             _ => self.row_mut(row).fill(Cell::BLANK),
         }
     }
@@ -222,22 +224,22 @@ impl AlternateScreen {
                 for r in (row + 1)..self.rows {
                     self.row_mut(r).fill(Cell::BLANK);
                 }
-            }
+            },
             1 => {
                 self.erase_line(1);
                 for r in 0..row {
                     self.row_mut(r).fill(Cell::BLANK);
                 }
-            }
+            },
             2 => {
                 for r in 0..self.rows {
                     self.row_mut(r).fill(Cell::BLANK);
                 }
-            }
+            },
             3 => {
                 self.cells.fill(Cell::BLANK);
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 
@@ -585,7 +587,7 @@ impl TerminalGrid {
     /// function-call overhead per char.
     #[inline]
     pub fn write_ascii(&mut self, ch: char, fg: u32, bg: u32, flags: u16, ul: u32) {
-        debug_assert!(ch as u32 <= 0x7F);
+        debug_assert!(ch as u32 <= 0x7f);
         self.ensure_row();
         if self.is_alt {
             let c = self.alt.cursor_col;
@@ -773,21 +775,21 @@ impl TerminalGrid {
                         self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
                     }
                 }
-            }
+            },
             1 => {
                 for r in 0..cur_row {
                     unsafe {
                         self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
                     }
                 }
-            }
+            },
             2 => {
                 for r in 0..len {
                     unsafe {
                         self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
                     }
                 }
-            }
+            },
             3 => {
                 for r in 0..len {
                     unsafe {
@@ -795,8 +797,8 @@ impl TerminalGrid {
                     }
                 }
                 self.scrollback.clear_history();
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 

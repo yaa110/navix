@@ -1,8 +1,9 @@
+use winit::window::Theme;
+
 use crate::{
     gui::{Context, render::Engine},
     manifest::Appearance,
 };
-use winit::window::Theme;
 
 /// Responds to system-wide theme changes.
 pub struct ThemeChangedHandler;

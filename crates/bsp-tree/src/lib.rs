@@ -9,22 +9,19 @@
 //! The tree consists of nodes that are either leaves (containing a layout region)
 //! or internal nodes (defining a split).
 //!
-//! - **Recursive Splitting**: Any leaf node can be split horizontally or vertically,
-//!   automatically calculating the dimensions of the resulting children.
-//! - **Neighbor Navigation**: The tree maintains adjacency information, allowing
-//!   for efficient focus movement (Up, Down, Left, Right) between panes.
-//! - **Batched Updates**: Multiple operations can be grouped to defer expensive
-//!   coordinate recomputations until the batch is finalized.
+//! - **Recursive Splitting**: Any leaf node can be split horizontally or vertically, automatically
+//!   calculating the dimensions of the resulting children.
+//! - **Neighbor Navigation**: The tree maintains adjacency information, allowing for efficient
+//!   focus movement (Up, Down, Left, Right) between panes.
+//! - **Batched Updates**: Multiple operations can be grouped to defer expensive coordinate
+//!   recomputations until the batch is finalized.
 
 mod node;
 mod rect;
 mod tree;
 mod types;
 
-pub use self::node::*;
-pub use self::rect::*;
-pub use self::tree::*;
-pub use self::types::*;
+pub use self::{node::*, rect::*, tree::*, types::*};
 
 #[cfg(test)]
 mod tests {

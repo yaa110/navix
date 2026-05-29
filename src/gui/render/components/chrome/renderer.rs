@@ -1,8 +1,12 @@
+use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
+
 use crate::{
-    gui::{Context, Screen, render::EventListener, render::components::chrome::ChromePipeline},
+    gui::{
+        Context, Screen,
+        render::{EventListener, components::chrome::ChromePipeline},
+    },
     manifest::Theme,
 };
-use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
 
 /// Specialized renderer for chrome elements (toolbar, buttons, etc.).
 pub struct ChromeRenderer {

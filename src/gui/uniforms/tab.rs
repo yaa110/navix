@@ -1,3 +1,6 @@
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
 use crate::{
     color::Color,
     gui::{
@@ -6,8 +9,6 @@ use crate::{
     },
     manifest::Theme,
 };
-use bytemuck::{Pod, Zeroable};
-use navix_macros::Std140;
 
 /// GPU uniform for terminal tabs.
 #[repr(C)]

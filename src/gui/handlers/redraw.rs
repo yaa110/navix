@@ -1,3 +1,5 @@
+use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
+
 use crate::gui::{
     Context,
     render::{
@@ -10,7 +12,6 @@ use crate::gui::{
     },
     text::TextDrawer,
 };
-use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
 
 /// Orchestrates the entire redraw process.
 pub struct RedrawRequestedHandler;
@@ -21,11 +22,11 @@ impl RedrawRequestedHandler {
         let frame = match engine.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
-            }
+            },
             st => {
                 tracing::debug!(texture = ?st, "failed to get current texture from surface");
                 return;
-            }
+            },
         };
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
         let mut encoder = engine

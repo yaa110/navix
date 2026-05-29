@@ -1,9 +1,10 @@
+use navix_bsp_tree::{Direction, NodeId, Split};
+
 use crate::gui::{
     Context,
     render::{Engine, EventListener},
     widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult},
 };
-use navix_bsp_tree::{Direction, NodeId, Split};
 
 /// State for an ongoing pane border drag interaction.
 #[derive(Debug, Clone)]

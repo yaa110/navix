@@ -1,12 +1,13 @@
-use crate::gui::{
-    Context,
-    handlers::ActionHandler,
-    render::{Engine, operators::TabOperator},
-};
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
     event_loop::ActiveEventLoop,
     keyboard::{KeyCode, PhysicalKey},
+};
+
+use crate::gui::{
+    Context,
+    handlers::ActionHandler,
+    render::{Engine, operators::TabOperator},
 };
 
 /// Responds to physical keyboard input.

@@ -1,5 +1,7 @@
-use crate::term::vte::handler::TermHandler;
-use crate::term::cell::{Cell, char_col_width};
+use crate::term::{
+    cell::{Cell, char_col_width},
+    vte::handler::TermHandler,
+};
 
 pub fn dispatch_print(h: &mut TermHandler, c: char) {
     h.last_char = c;
@@ -55,7 +57,7 @@ pub fn dispatch_print_bulk(h: &mut TermHandler, s: &str) {
             }
             continue;
         }
-        if (c as u32) <= 0x7F {
+        if (c as u32) <= 0x7f {
             h.grid
                 .write_ascii(c, h.sgr.fg, h.sgr.bg, h.sgr.flags, h.sgr.underline_color);
         } else {
@@ -78,18 +80,18 @@ pub fn dispatch_print_bulk(h: &mut TermHandler, s: &str) {
 pub fn dispatch_execute(h: &mut TermHandler, byte: u8) {
     match byte {
         0x05 => h.queue_response_always(b"navix\r"),
-        0x07 => {}
+        0x07 => {},
         0x08 => h.grid.backspace(),
         0x09 => h.grid.tab_next(),
-        0x0A..=0x0C => {
+        0x0a..=0x0c => {
             h.grid.newline();
             if h.newline_mode {
                 h.grid.carriage_return();
             }
-        }
-        0x0D => h.grid.carriage_return(),
-        0x0E => h.charset.shift_out(),
-        0x0F => h.charset.shift_in(),
-        _ => {}
+        },
+        0x0d => h.grid.carriage_return(),
+        0x0e => h.charset.shift_out(),
+        0x0f => h.charset.shift_in(),
+        _ => {},
     }
 }

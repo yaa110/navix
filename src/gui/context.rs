@@ -1,16 +1,20 @@
-use crate::{
-    gui::render::Engine,
-    manifest::{Appearance, Config, Decorations, Spec},
-    term::KeyboardEncoder,
-    term::pty::{Shell, ThreadPool},
-};
+use std::sync::Arc;
+
 use cosmic_text::FontSystem;
 use navix_pty::EventLoopConfig;
-use std::sync::Arc;
 use winit::{
     event_loop::ActiveEventLoop,
     keyboard::ModifiersState,
     window::{Theme, Window, WindowAttributes, WindowButtons},
+};
+
+use crate::{
+    gui::render::Engine,
+    manifest::{Appearance, Config, Decorations, Spec},
+    term::{
+        KeyboardEncoder,
+        pty::{Shell, ThreadPool},
+    },
 };
 
 /// Shared state for the GUI and renderer.

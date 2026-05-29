@@ -1,6 +1,8 @@
-use crate::collections::RingReadHalf;
-use navix_pty::PtyId;
 use std::sync::{Arc, atomic::AtomicU64};
+
+use navix_pty::PtyId;
+
+use crate::collections::RingReadHalf;
 
 /// Command sent from the GUI thread to a worker thread.
 #[derive(Debug)]

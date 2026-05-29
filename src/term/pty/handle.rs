@@ -1,6 +1,8 @@
-use crate::collections::RingWriteHalf;
-use navix_pty::{Error, PtyId};
 use std::os::fd::RawFd;
+
+use navix_pty::{Error, PtyId};
+
+use crate::collections::RingWriteHalf;
 
 /// External thread's reference to a single pty.
 ///

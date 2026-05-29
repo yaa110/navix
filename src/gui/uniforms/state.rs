@@ -1,6 +1,7 @@
-use crate::{color::Color, gui::Screen};
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
+
+use crate::{color::Color, gui::Screen};
 
 pub const WINDOW_RADIUS: f32 = 20.0;
 

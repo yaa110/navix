@@ -1,7 +1,8 @@
 #![allow(unused_variables, dead_code)]
 
-use serde::{Deserialize, Deserializer, de::Error};
 use std::str::FromStr;
+
+use serde::{Deserialize, Deserializer, de::Error};
 
 /// Represents a RGBA color with linear components.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,9 +46,9 @@ impl FromStr for Color {
         let raw =
             u32::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("invalid hex string"))?;
         Ok(Color::new(
-            ((raw >> 16) & 0xFF) as u8,
-            ((raw >> 8) & 0xFF) as u8,
-            (raw & 0xFF) as u8,
+            ((raw >> 16) & 0xff) as u8,
+            ((raw >> 8) & 0xff) as u8,
+            (raw & 0xff) as u8,
             1.0,
         ))
     }

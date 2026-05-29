@@ -1,6 +1,9 @@
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
 use crate::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Termination};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 struct TestHandler {
     output: Arc<Mutex<Vec<u8>>>,
@@ -27,7 +30,7 @@ fn is_pty_available() -> bool {
         Ok(id) => {
             let _ = event_loop.close(id);
             true
-        }
+        },
         Err(Error::Io(e)) if e.raw_os_error() == Some(25) => false,
         Err(_) => false,
     }

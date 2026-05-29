@@ -1,5 +1,6 @@
-use crate::types::{KeyAction, KeyEncoderConfig, ModifierMask};
 use core::fmt::Write;
+
+use crate::types::{KeyAction, KeyEncoderConfig, ModifierMask};
 
 pub fn encode(
     key_num: u32,

@@ -1,8 +1,11 @@
 use core::f32;
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::{BinaryHeap, HashMap},
+};
+
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, SwashContent};
 use etagere::{AllocId, AtlasAllocator, Size};
-use std::cmp::{Ordering, Reverse};
-use std::collections::{BinaryHeap, HashMap};
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
     zeno::{Format, Vector},
@@ -140,7 +143,7 @@ impl Atlas {
                     rgba.extend_from_slice(&[255, 255, 255, alpha]);
                 }
                 rgba
-            }
+            },
             SwashContent::SubpixelMask => {
                 let mut rgba = Vec::with_capacity((rasterized.data.len() / 3) * 4);
                 for chunk in rasterized.data.chunks_exact(3) {
@@ -148,7 +151,7 @@ impl Atlas {
                     rgba.extend_from_slice(&[255, 255, 255, alpha]);
                 }
                 rgba
-            }
+            },
             SwashContent::Color => rasterized.data,
         };
 

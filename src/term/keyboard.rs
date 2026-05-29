@@ -1,10 +1,9 @@
+pub use navix_vte::{CursorShape, KITTY_KEY_MAP, KittyFlags};
 use navix_vte::{
     KeyAction, KeyEncoderConfig, KittyKeyboard, ModifyOtherKeys, MouseMode,
     encode_key as vte_encode_key, encode_mouse as vte_encode_mouse,
 };
 use winit::keyboard::{KeyCode, ModifiersState};
-
-pub use navix_vte::{CursorShape, KITTY_KEY_MAP, KittyFlags};
 
 fn winit_mods_to_mask(mods: ModifiersState) -> u8 {
     let mut m = 0u8;

@@ -1,11 +1,13 @@
+use std::{mem, sync::Arc};
+
+use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
+use rustc_hash::FxHashMap;
+
 use crate::{
     gui::{Screen, uniforms::TOOLBAR_HEIGHT},
     manifest::PaneEqualizeMode,
     term::pty::{PtyHandle, Shell, ThreadPool},
 };
-use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
-use rustc_hash::FxHashMap;
-use std::{mem, sync::Arc};
 
 pub const PANE_BORDER_HIT_AREA: f32 = 5.0;
 pub const PANE_BORDER_THICKNESS: f32 = 1.0;
@@ -186,7 +188,7 @@ impl PaneState {
                     {
                         best_v = Some((parent, dist));
                     }
-                }
+                },
                 Split::Horizontal => {
                     let cy = rect.y + rect.h * ratio;
                     let dist = (y - cy).abs();
@@ -197,7 +199,7 @@ impl PaneState {
                     {
                         best_h = Some((parent, dist));
                     }
-                }
+                },
             }
             current = parent;
         }
@@ -550,11 +552,11 @@ impl PaneState {
             Direction::Down if stack.active < stack.panes.len() - 1 => {
                 stack.active += 1;
                 true
-            }
+            },
             Direction::Up if stack.active > 0 => {
                 stack.active -= 1;
                 true
-            }
+            },
             _ => false,
         }
     }

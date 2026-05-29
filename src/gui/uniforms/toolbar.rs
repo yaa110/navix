@@ -1,9 +1,10 @@
+use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
+
 use crate::{
     color::Color,
     gui::uniforms::{BUTTON_MARGIN, BUTTON_RADIUS},
 };
-use bytemuck::{Pod, Zeroable};
-use navix_macros::Std140;
 
 pub const TOOLBAR_HEIGHT: f32 = (BUTTON_MARGIN + BUTTON_RADIUS) * 2.0;
 pub const TOOLBAR_BORDER_THICKNESS: f32 = 1.0;

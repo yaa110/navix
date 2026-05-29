@@ -1,4 +1,6 @@
-use crate::term::{Cell, color_is_default, color_is_palette, color_palette_index, encode_palette, encode_rgb};
+use crate::term::{
+    Cell, color_is_default, color_is_palette, color_palette_index, encode_palette, encode_rgb,
+};
 
 #[test]
 fn cell_size_is_reasonable() {

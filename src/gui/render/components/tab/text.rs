@@ -1,3 +1,9 @@
+use std::num::NonZeroUsize;
+
+use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
+use lru::LruCache;
+use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
+
 use crate::gui::{
     FONT_ICON, FONT_UI,
     text::{Atlas, TextVertex},
@@ -8,10 +14,6 @@ use crate::gui::{
         TAB_TITLE_CAP_HEIGHT, TabBar,
     },
 };
-use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
-use lru::LruCache;
-use std::num::NonZeroUsize;
-use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
 /// Manages text rendering for tabs, including title and index caching.
 pub struct TabText {

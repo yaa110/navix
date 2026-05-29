@@ -1,6 +1,6 @@
+use std::{thread, time::Duration};
+
 use crate::utils::click::DoubleClick;
-use std::thread;
-use std::time::Duration;
 
 #[test]
 fn test_double_click_basic() {

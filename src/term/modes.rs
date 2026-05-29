@@ -1,5 +1,6 @@
-use crate::term::KeyboardEncoder;
 use std::sync::{Arc, Mutex};
+
+use crate::term::KeyboardEncoder;
 
 /// Terminal mode state shared between the PTY worker and GUI thread
 /// for keyboard and mouse encoding.

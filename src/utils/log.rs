@@ -1,6 +1,7 @@
+use std::{env, fs, io, path::Path};
+
 use directories::ProjectDirs;
 use rolling_file::{BasicRollingFileAppender, RollingConditionBasic};
-use std::{env, fs, io, path::Path};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt::Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -35,7 +36,7 @@ impl Log {
                     1,
                 )
                 .map(tracing_appender::non_blocking)?
-            }
+            },
             LogOutput::Stdout => tracing_appender::non_blocking(io::stdout()),
             LogOutput::Stderr => tracing_appender::non_blocking(io::stderr()),
         };

@@ -1,7 +1,10 @@
-use crate::collections::{Queue, RingBuffer};
-use crate::manifest::ShellIntegrationName;
-use crate::term::pty::Shell;
 use std::collections::HashMap;
+
+use crate::{
+    collections::{Queue, RingBuffer},
+    manifest::ShellIntegrationName,
+    term::pty::Shell,
+};
 
 #[test]
 fn test_shell_default_creation() {

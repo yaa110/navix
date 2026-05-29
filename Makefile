@@ -8,7 +8,8 @@ run:
 
 .PHONY: fmt
 fmt:
-	@cargo fmt --all
+	@rustup component add rustfmt --toolchain nightly > /dev/null 2>&1 || rustup toolchain install nightly --component rustfmt
+	@cargo +nightly fmt --all
 
 .PHONY: lint
 lint:

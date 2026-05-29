@@ -1,5 +1,6 @@
-use crate::gui::render::components::menu::MenuPipeline;
 use wgpu::RenderPass;
+
+use crate::gui::render::components::menu::MenuPipeline;
 
 /// Interface for drawing the menu component.
 pub trait MenuDrawer<'a> {

@@ -1,8 +1,9 @@
+use winit::event_loop::{ControlFlow, EventLoop};
+
 use crate::{
     gui::App,
     log::{Log, LogOutput},
 };
-use winit::event_loop::{ControlFlow, EventLoop};
 
 /// Main terminal process manager.
 pub struct Terminal;

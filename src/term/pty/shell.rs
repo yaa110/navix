@@ -1,7 +1,9 @@
-use crate::manifest::ShellIntegrationName;
+use std::{collections::HashMap, ffi::CStr, path::Path};
+
 use navix_pty::ShellIntegration;
 use rustc_hash::FxHashSet;
-use std::{collections::HashMap, ffi::CStr, path::Path};
+
+use crate::manifest::ShellIntegrationName;
 
 #[derive(Debug)]
 pub struct Shell {

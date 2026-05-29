@@ -9,11 +9,11 @@
 //! The core of the crate is the `EventLoop`, which manages PTY devices and handles
 //! asynchronous I/O operations. It leverages different drivers depending on the platform:
 //!
-//! - **Linux**: Uses a completion-based model backed by `io_uring` for high-throughput I/O,
-//!   falling back to a readiness-based `mio` driver if `io_uring` is unavailable.
-//!   Child process termination is efficiently monitored using `pidfd`.
-//! - **macOS**: Uses a readiness-based model backed by `mio` (kqueue). Child process
-//!   monitoring relies on the standard `waitpid` mechanism.
+//! - **Linux**: Uses a completion-based model backed by `io_uring` for high-throughput I/O, falling
+//!   back to a readiness-based `mio` driver if `io_uring` is unavailable. Child process termination
+//!   is efficiently monitored using `pidfd`.
+//! - **macOS**: Uses a readiness-based model backed by `mio` (kqueue). Child process monitoring
+//!   relies on the standard `waitpid` mechanism.
 
 mod device;
 mod driver;
@@ -47,13 +47,9 @@ pub mod drivers {
     pub use self::readiness::*;
 }
 
-pub use self::device::*;
-pub use self::driver::*;
-pub use self::event_loop::*;
-pub use self::handler::*;
-pub use self::integrations::shell::*;
-pub use self::interest::*;
-pub use self::result::*;
+pub use self::{
+    device::*, driver::*, event_loop::*, handler::*, integrations::shell::*, interest::*, result::*,
+};
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,8 @@
-use crate::{Direction, Node, NodeId, Rect, Split};
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::{Direction, Node, NodeId, Rect, Split};
 
 /// A Binary Space Partitioning (BSP) tree for rectangular layout management.
 #[derive(Debug, Clone)]
@@ -112,7 +114,7 @@ impl BspTree {
                     } else {
                         return None;
                     }
-                }
+                },
                 _ => return None,
             }
         };
@@ -717,7 +719,7 @@ impl BspTree {
                         Split::Vertical => coord >= sib.rect.x && coord <= sib.rect.x + sib.rect.w,
                         Split::Horizontal => {
                             coord >= sib.rect.y && coord <= sib.rect.y + sib.rect.h
-                        }
+                        },
                     };
                     if covers {
                         return true;
@@ -790,7 +792,7 @@ impl BspTree {
                         h: rect.h,
                     },
                 )
-            }
+            },
             Split::Horizontal => {
                 let split_y = rect.y + rect.h * ratio;
                 (
@@ -807,7 +809,7 @@ impl BspTree {
                         h: rect.h * (1.0 - ratio),
                     },
                 )
-            }
+            },
         };
         self.nodes.get_mut(&first).unwrap().rect = r1;
         self.nodes.get_mut(&second).unwrap().rect = r2;
@@ -844,7 +846,7 @@ impl BspTree {
                     } else {
                         subtree_root
                     }
-                }
+                },
                 None => subtree_root,
             });
         }
@@ -952,22 +954,22 @@ impl BspTree {
                         (r.y + r.h - from_rect.y).abs() < f32::EPSILON
                             && r.x < from_rect.x + from_rect.w
                             && r.x + r.w > from_rect.x
-                    }
+                    },
                     Direction::Down => {
                         (r.y - (from_rect.y + from_rect.h)).abs() < f32::EPSILON
                             && r.x < from_rect.x + from_rect.w
                             && r.x + r.w > from_rect.x
-                    }
+                    },
                     Direction::Left => {
                         (r.x + r.w - from_rect.x).abs() < f32::EPSILON
                             && r.y < from_rect.y + from_rect.h
                             && r.y + r.h > from_rect.y
-                    }
+                    },
                     Direction::Right => {
                         (r.x - (from_rect.x + from_rect.w)).abs() < f32::EPSILON
                             && r.y < from_rect.y + from_rect.h
                             && r.y + r.h > from_rect.y
-                    }
+                    },
                 };
                 if adjacent {
                     let overlap = Self::overlap_amount(from_rect, r, direction);
@@ -981,11 +983,11 @@ impl BspTree {
                     Direction::Up => from_rect.y <= r.y + r.h && from_rect.y >= r.y,
                     Direction::Down => {
                         from_rect.y + from_rect.h >= r.y && from_rect.y + from_rect.h <= r.y + r.h
-                    }
+                    },
                     Direction::Left => from_rect.x <= r.x + r.w && from_rect.x >= r.x,
                     Direction::Right => {
                         from_rect.x + from_rect.w >= r.x && from_rect.x + from_rect.w <= r.x + r.w
-                    }
+                    },
                 };
                 if can_contain {
                     if let Some(s) = node.second {
@@ -1007,12 +1009,12 @@ impl BspTree {
                 let lo = b.x.max(a.x);
                 let hi = (b.x + b.w).min(a.x + a.w);
                 if hi > lo { hi - lo } else { 0.0 }
-            }
+            },
             Direction::Left | Direction::Right => {
                 let lo = b.y.max(a.y);
                 let hi = (b.y + b.h).min(a.y + a.h);
                 if hi > lo { hi - lo } else { 0.0 }
-            }
+            },
         }
     }
 

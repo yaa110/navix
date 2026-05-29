@@ -1,3 +1,9 @@
+use std::num::NonZeroUsize;
+
+use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
+use lru::LruCache;
+use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
+
 use crate::gui::{
     Context, FONT_UI,
     text::{Atlas, TextVertex},
@@ -8,10 +14,6 @@ use crate::gui::{
         PANE_STACK_OFFSET, PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, PaneState,
     },
 };
-use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
-use lru::LruCache;
-use std::num::NonZeroUsize;
-use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
 const PANE_TITLE: &str = env!("CARGO_PKG_NAME");
 const FLOATING_TITLE_FONT_SIZE: f32 = 12.0;
@@ -144,7 +146,7 @@ impl PaneText {
                         rect.y + top_inset,
                         rect.h - top_inset - bottom,
                     )
-                }
+                },
                 PaneBorderStyle::Compact => {
                     let top_inset = if is_top_edge {
                         0.0
@@ -152,7 +154,7 @@ impl PaneText {
                         PANE_BORDER_THICKNESS
                     };
                     (rect.x, rect.y + top_inset, rect.h - top_inset)
-                }
+                },
                 PaneBorderStyle::Borderless => continue,
             };
 

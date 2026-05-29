@@ -1,3 +1,8 @@
+use navix_bsp_tree::{Direction, Split};
+use serde::Deserialize;
+use strum_macros::EnumIter;
+use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
+
 use crate::{
     gui::{
         Context,
@@ -10,10 +15,6 @@ use crate::{
     },
     manifest::TabPosition,
 };
-use navix_bsp_tree::{Direction, Split};
-use serde::Deserialize;
-use strum_macros::EnumIter;
-use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 
 /// Dispatches high-level application actions.
 pub struct ActionHandler;
@@ -149,14 +150,14 @@ impl ActionHandler {
             Action::PaneBroadcast => {
                 engine.pane_broadcast(ctx);
                 true
-            }
+            },
             Action::PaneClose(mouse_pos) => {
                 if matches!(engine.pane_close(ctx, mouse_pos), PaneCloseResult::CloseTab) {
                     Self::handle(ctx, engine, event_loop, conf_path, Action::TabClose(None))
                 } else {
                     true
                 }
-            }
+            },
             Action::PaneCloseOthers(mouse_pos) => engine.pane_close_others(ctx, mouse_pos),
             Action::PaneCloseStack(mouse_pos) => {
                 if matches!(
@@ -167,7 +168,7 @@ impl ActionHandler {
                 } else {
                     true
                 }
-            }
+            },
             Action::PaneStackGotoNext => engine.pane_stack_activate(ctx, Direction::Down),
             Action::PaneStackGotoPrevious => engine.pane_stack_activate(ctx, Direction::Up),
             Action::PaneGotoDown => {
@@ -178,7 +179,7 @@ impl ActionHandler {
                 } else {
                     engine.pane_goto(ctx, Direction::Down)
                 }
-            }
+            },
             Action::PaneGotoLeft => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
@@ -187,7 +188,7 @@ impl ActionHandler {
                 } else {
                     engine.pane_goto(ctx, Direction::Left)
                 }
-            }
+            },
             Action::PaneGotoRight => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
@@ -196,7 +197,7 @@ impl ActionHandler {
                 } else {
                     engine.pane_goto(ctx, Direction::Right)
                 }
-            }
+            },
             Action::PaneGotoUp => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_MOVE_STEP;
@@ -205,17 +206,17 @@ impl ActionHandler {
                 } else {
                     engine.pane_goto(ctx, Direction::Up)
                 }
-            }
+            },
             Action::PaneSplitHorizontal(mouse_pos) => {
                 engine.pane_split(ctx, Split::Horizontal, mouse_pos)
-            }
+            },
             Action::PaneOpenFloating => {
                 engine.floating_pane_open(ctx);
                 true
-            }
+            },
             Action::PaneSplitVertical(mouse_pos) => {
                 engine.pane_split(ctx, Split::Vertical, mouse_pos)
-            }
+            },
             Action::PaneStackAdd(mouse_pos) => engine.pane_stack_add(ctx, mouse_pos),
             Action::PaneResizeDown => {
                 if engine.floating_pane_is_visible() {
@@ -225,7 +226,7 @@ impl ActionHandler {
                 } else {
                     engine.pane_resize(ctx, Direction::Down)
                 }
-            }
+            },
             Action::PaneResizeLeft => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
@@ -234,7 +235,7 @@ impl ActionHandler {
                 } else {
                     engine.pane_resize(ctx, Direction::Left)
                 }
-            }
+            },
             Action::PaneResizeRight => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
@@ -243,7 +244,7 @@ impl ActionHandler {
                 } else {
                     engine.pane_resize(ctx, Direction::Right)
                 }
-            }
+            },
             Action::PaneResizeUp => {
                 if engine.floating_pane_is_visible() {
                     use crate::gui::widgets::FLOATING_PANE_RESIZE_STEP;
@@ -252,7 +253,7 @@ impl ActionHandler {
                 } else {
                     engine.pane_resize(ctx, Direction::Up)
                 }
-            }
+            },
             Action::PaneResizeEqualize => engine.pane_equalize(ctx),
             Action::PaneSwapDown => engine.pane_swap(ctx, Direction::Down),
             Action::PaneSwapLeft => engine.pane_swap(ctx, Direction::Left),
@@ -278,13 +279,13 @@ impl ActionHandler {
                     }
                 }
                 false
-            }
+            },
             Action::PrefixInvalidCombination => false,
             Action::PrefixMode => false,
             Action::Quit => {
                 event_loop.exit();
                 false
-            }
+            },
             Action::Reset => false,           // TODO
             Action::Save => false,            // TODO
             Action::ScrollBottom => false,    // TODO
@@ -322,7 +323,7 @@ impl ActionHandler {
                     event_loop.exit();
                 }
                 true
-            }
+            },
             Action::TabCloseOthers(id) => engine.tab_close_others(ctx, id),
             Action::TabGoto1 => engine.tab_select_index(ctx, 0),
             Action::TabGoto2 => engine.tab_select_index(ctx, 1),
@@ -340,11 +341,11 @@ impl ActionHandler {
             Action::TabPin(id) => {
                 let target = id.unwrap_or_else(|| engine.tab_selected_id());
                 engine.tab_toggle_pin(ctx, target)
-            }
+            },
             Action::TabNew(id) => {
                 engine.tab_create(ctx, id, env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
                 true
-            }
+            },
             Action::WindowFullscreen => {
                 if engine.escape(ctx) {
                     RedrawRequestedHandler::handle(ctx, engine);
@@ -356,21 +357,21 @@ impl ActionHandler {
                         Some(Fullscreen::Borderless(None))
                     });
                 false
-            }
+            },
             Action::WindowMaximize => {
                 if engine.escape(ctx) {
                     RedrawRequestedHandler::handle(ctx, engine);
                 }
                 ctx.window.set_maximized(!ctx.window.is_maximized());
                 false
-            }
+            },
             Action::WindowMinimize => {
                 if engine.escape(ctx) {
                     RedrawRequestedHandler::handle(ctx, engine);
                 }
                 ctx.window.set_minimized(true);
                 false
-            }
+            },
         }
     }
 }

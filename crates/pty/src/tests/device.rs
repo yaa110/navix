@@ -1,12 +1,14 @@
-use crate::Error;
-use crate::device::{forkpty, set_winsize};
+use crate::{
+    Error,
+    device::{forkpty, set_winsize},
+};
 
 fn is_pty_available() -> bool {
     match forkpty("true", &[], &[], false, 80, 24) {
         Ok(state) => {
             unsafe { libc::close(state.primary_fd) };
             true
-        }
+        },
         Err(Error::Io(e)) if e.raw_os_error() == Some(25) => false,
         Err(_) => false,
     }
