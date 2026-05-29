@@ -7,9 +7,15 @@ pub trait Handler {
     /// Initiates an APC sequence.
     fn apc_start(&mut self);
     /// Dispatches a Control Sequence Introducer (CSI) command.
-    fn csi_dispatch(&mut self, params: &[u16], intermediates: &[u8], final_byte: char);
+    fn csi_dispatch(
+        &mut self,
+        params: &[u16],
+        subparams: u32,
+        intermediates: &[u8],
+        final_byte: char,
+    );
     /// Initiates a Device Control String (DCS) sequence.
-    fn dcs_hook(&mut self, params: &[u16], intermediates: &[u8], final_byte: char);
+    fn dcs_hook(&mut self, params: &[u16], subparams: u32, intermediates: &[u8], final_byte: char);
     /// Processes a byte within a DCS sequence.
     fn dcs_put(&mut self, byte: u8);
     /// Finalizes a DCS sequence.
@@ -33,6 +39,14 @@ pub trait Handler {
             self.print(c);
         }
     }
+
+    /// Processes a slice of ASCII printable bytes (0x20-0x7E) directly,
+    /// avoiding UTF-8 decode overhead on the hot path.
+    fn print_ascii_bulk(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.print(b as char);
+        }
+    }
 }
 
 pub struct NoopHandler;
@@ -41,8 +55,22 @@ impl Handler for NoopHandler {
     fn apc_end(&mut self) {}
     fn apc_put(&mut self, _byte: u8) {}
     fn apc_start(&mut self) {}
-    fn csi_dispatch(&mut self, _params: &[u16], _intermediates: &[u8], _final_byte: char) {}
-    fn dcs_hook(&mut self, _params: &[u16], _intermediates: &[u8], _final_byte: char) {}
+    fn csi_dispatch(
+        &mut self,
+        _params: &[u16],
+        _subparams: u32,
+        _intermediates: &[u8],
+        _final_byte: char,
+    ) {
+    }
+    fn dcs_hook(
+        &mut self,
+        _params: &[u16],
+        _subparams: u32,
+        _intermediates: &[u8],
+        _final_byte: char,
+    ) {
+    }
     fn dcs_put(&mut self, _byte: u8) {}
     fn dcs_unhook(&mut self) {}
     fn esc_dispatch(&mut self, _intermediates: &[u8], _final_byte: char) {}
@@ -51,4 +79,5 @@ impl Handler for NoopHandler {
     fn osc_put(&mut self, _byte: u8) {}
     fn osc_start(&mut self) {}
     fn print(&mut self, _c: char) {}
+    fn print_ascii_bulk(&mut self, _bytes: &[u8]) {}
 }

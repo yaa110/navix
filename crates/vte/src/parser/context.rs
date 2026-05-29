@@ -1,19 +1,18 @@
 use core::str;
 
 use crate::{
+    constants::{MAX_INTERMEDIATES, MAX_PARAMS},
     handler::Handler,
     parser::state::ParserState,
     state::State,
     utils::{find_non_printable, find_non_utf8},
 };
 
-const MAX_PARAMS: usize = 32;
-const MAX_INTERMEDIATES: usize = 2;
-
 pub struct ParserContext {
     state: State,
     params: [u16; MAX_PARAMS],
     params_len: usize,
+    subparams: u32,
     intermediates: [u8; MAX_INTERMEDIATES],
     intermediates_len: usize,
     utf8_buffer: [u8; 4],
@@ -27,6 +26,7 @@ impl ParserContext {
             state: state.state,
             params: state.params,
             params_len: state.params_len,
+            subparams: state.subparams,
             intermediates: state.intermediates,
             intermediates_len: state.intermediates_len,
             utf8_buffer: state.utf8_buffer,
@@ -40,6 +40,7 @@ impl ParserContext {
             state: self.state,
             params: self.params,
             params_len: self.params_len,
+            subparams: self.subparams,
             intermediates: self.intermediates,
             intermediates_len: self.intermediates_len,
             utf8_buffer: self.utf8_buffer,
@@ -55,6 +56,7 @@ impl ParserContext {
             self.intermediates[..self.intermediates_len].fill(0);
         }
         self.params_len = 0;
+        self.subparams = 0;
         self.intermediates_len = 0;
     }
 
@@ -80,6 +82,7 @@ impl ParserContext {
                         }
                         i += 1;
                         continue;
+                    } else if byte <= 0x1f || byte == 0x7f {
                     } else {
                         self.utf8_len = 0;
                     }
@@ -87,8 +90,7 @@ impl ParserContext {
 
                 if byte >= 0x20 && byte <= 0x7e {
                     let end = find_non_printable(data, i);
-                    let text = unsafe { str::from_utf8_unchecked(&data[i..end]) };
-                    handler.print_bulk(text);
+                    handler.print_ascii_bulk(&data[i..end]);
                     i = end;
                     continue;
                 }
@@ -142,7 +144,7 @@ impl ParserContext {
     }
 
     fn advance<H: Handler>(&mut self, byte: u8, handler: &mut H) {
-        if byte == 0x1b {
+        if byte == 0x1b || byte == 0x9c {
             match self.state {
                 State::OscString => handler.osc_end(),
                 State::DcsPassthrough => handler.dcs_unhook(),
@@ -151,7 +153,11 @@ impl ParserContext {
             }
             self.clear();
             self.utf8_len = 0;
-            self.state = State::Escape;
+            self.state = if byte == 0x1b {
+                State::Escape
+            } else {
+                State::Ground
+            };
             return;
         }
         if byte == 0x18 || byte == 0x1a {
@@ -178,12 +184,10 @@ impl ParserContext {
         self.perform_action(action, byte, handler);
         self.state = crate::transitions::u8_to_state(next_state);
     }
-
     fn perform_action<H: Handler>(&mut self, action: u8, byte: u8, handler: &mut H) {
         match action {
             1 => self.handle_print(byte, handler),
             2 => {
-                self.utf8_len = 0;
                 handler.execute(byte);
             },
             3 => self.clear(),
@@ -197,14 +201,17 @@ impl ParserContext {
                 if self.params_len == 0 {
                     self.params_len = 1;
                 }
-                if byte == b';' {
+                if byte == b';' || byte == b':' {
                     if self.params_len < MAX_PARAMS {
+                        if byte == b':' {
+                            self.subparams |= 1 << self.params_len;
+                        }
                         self.params_len += 1;
                     }
                 } else {
                     let idx = self.params_len - 1;
                     let val = &mut self.params[idx];
-                    *val = val.wrapping_mul(10).wrapping_add((byte - b'0') as u16);
+                    *val = val.saturating_mul(10).saturating_add((byte - b'0') as u16);
                 }
             },
             6 => {
@@ -213,6 +220,7 @@ impl ParserContext {
             7 => {
                 handler.csi_dispatch(
                     &self.params[..self.params_len],
+                    self.subparams,
                     &self.intermediates[..self.intermediates_len],
                     byte as char,
                 );
@@ -220,6 +228,7 @@ impl ParserContext {
             8 => {
                 handler.dcs_hook(
                     &self.params[..self.params_len],
+                    self.subparams,
                     &self.intermediates[..self.intermediates_len],
                     byte as char,
                 );
@@ -236,7 +245,6 @@ impl ParserContext {
         }
     }
 
-    #[inline(never)]
     fn handle_print<H: Handler>(&mut self, byte: u8, handler: &mut H) {
         if self.utf8_len == 0 {
             if byte <= 0x7f {

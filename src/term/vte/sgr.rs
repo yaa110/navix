@@ -3,21 +3,25 @@ use crate::term::{
     vte::{handler::TermHandler, types::SgrState},
 };
 
-pub fn apply(h: &mut TermHandler, params: &[u16]) {
+pub fn apply(h: &mut TermHandler, params: &[u16], subparams: u32) {
     if params.is_empty() {
         h.sgr = SgrState::default();
         return;
     }
     let mut i = 0;
     while i < params.len() {
-        match params[i] {
+        let p = params[i];
+        let has_sub = i + 1 < params.len() && (subparams & (1 << (i + 1))) != 0;
+
+        match p {
             0 => h.sgr = SgrState::default(),
             1 => h.sgr.flags |= FLAG_BOLD,
             2 => h.sgr.flags |= FLAG_DIM,
             3 => h.sgr.flags |= FLAG_ITALIC,
             4 => {
-                if i + 1 < params.len() {
-                    match params[i + 1] {
+                if has_sub {
+                    let sub = params[i + 1];
+                    match sub {
                         0 => {
                             h.sgr.flags &= !(FLAG_UNDERLINE
                                 | FLAG_DOUBLE_UNDERLINE
@@ -55,100 +59,92 @@ pub fn apply(h: &mut TermHandler, params: &[u16]) {
             27 => h.sgr.flags &= !FLAG_INVERSE,
             28 => h.sgr.flags &= !FLAG_HIDDEN,
             29 => h.sgr.flags &= !FLAG_STRIKETHROUGH,
-            30..=37 => h.sgr.fg = encode_palette((params[i] - 30) as u8),
-            38 => {
-                if i + 2 < params.len() && params[i + 1] == 2 {
-                    if i + 5 < params.len() && (2..=8).contains(&params[i + 2]) {
-                        h.sgr.fg = encode_rgb(
-                            params[i + 3] as u8,
-                            params[i + 4] as u8,
-                            params[i + 5] as u8,
-                        );
-                        i += 5;
+            30..=37 => h.sgr.fg = encode_palette((p - 30) as u8),
+            38 | 48 | 58 => {
+                if let Some(color) = parse_color(params, subparams, &mut i) {
+                    if p == 38 {
+                        h.sgr.fg = color;
+                    } else if p == 48 {
+                        h.sgr.bg = color;
                     } else {
-                        h.sgr.fg = encode_rgb(
-                            params[i + 2] as u8,
-                            params[i + 3] as u8,
-                            params[i + 4] as u8,
-                        );
-                        i += 4;
+                        h.sgr.underline_color = color;
                     }
-                } else if i + 2 < params.len() && params[i + 1] == 5 {
-                    h.sgr.fg = color_from_256(params[i + 2]);
-                    i += 2;
                 }
             },
             39 => h.sgr.fg = 0,
-            40..=47 => h.sgr.bg = encode_palette((params[i] - 40) as u8),
-            48 => {
-                if i + 2 < params.len() && params[i + 1] == 2 {
-                    if i + 5 < params.len() && (2..=8).contains(&params[i + 2]) {
-                        h.sgr.bg = encode_rgb(
-                            params[i + 3] as u8,
-                            params[i + 4] as u8,
-                            params[i + 5] as u8,
-                        );
-                        i += 5;
-                    } else {
-                        h.sgr.bg = encode_rgb(
-                            params[i + 2] as u8,
-                            params[i + 3] as u8,
-                            params[i + 4] as u8,
-                        );
-                        i += 4;
-                    }
-                } else if i + 2 < params.len() && params[i + 1] == 5 {
-                    h.sgr.bg = color_from_256(params[i + 2]);
-                    i += 2;
-                }
-            },
+            40..=47 => h.sgr.bg = encode_palette((p - 40) as u8),
             49 => h.sgr.bg = 0,
             51 => h.sgr.flags |= FLAG_FRAMED,
             52 => h.sgr.flags |= FLAG_ENCIRCLED,
             53 => h.sgr.flags |= FLAG_OVERLINED,
             54 => h.sgr.flags &= !(FLAG_FRAMED | FLAG_ENCIRCLED),
             55 => h.sgr.flags &= !FLAG_OVERLINED,
-            58 => {
-                if i + 2 < params.len() && params[i + 1] == 2 {
-                    if i + 5 < params.len() && (2..=8).contains(&params[i + 2]) {
-                        h.sgr.underline_color = encode_rgb(
-                            params[i + 3] as u8,
-                            params[i + 4] as u8,
-                            params[i + 5] as u8,
-                        );
-                        i += 5;
-                    } else {
-                        h.sgr.underline_color = encode_rgb(
-                            params[i + 2] as u8,
-                            params[i + 3] as u8,
-                            params[i + 4] as u8,
-                        );
-                        i += 4;
-                    }
-                } else if i + 2 < params.len() && params[i + 1] == 5 {
-                    h.sgr.underline_color = color_from_256(params[i + 2]);
-                    i += 2;
-                }
-            },
             59 => h.sgr.underline_color = 0,
-            60..=65 => {},
-            73 => {},
-            74 => {},
-            75 => {},
-            90..=97 => h.sgr.fg = encode_palette((params[i] - 90 + 8) as u8),
-            100..=107 => h.sgr.bg = encode_palette((params[i] - 100 + 8) as u8),
+            60 => h.sgr.ideogram |= 0x01,
+            61 => h.sgr.ideogram |= 0x02,
+            62 => h.sgr.ideogram |= 0x04,
+            63 => h.sgr.ideogram |= 0x08,
+            64 => h.sgr.ideogram |= 0x10,
+            65 => h.sgr.ideogram = 0,
+            73 => h.sgr.super_sub = 1,
+            74 => h.sgr.super_sub = 2,
+            75 => h.sgr.super_sub = 0,
+            90..=97 => h.sgr.fg = encode_palette((p - 90 + 8) as u8),
+            100..=107 => h.sgr.bg = encode_palette((p - 100 + 8) as u8),
             _ => {},
         }
         i += 1;
     }
 }
 
+fn parse_color(params: &[u16], subparams: u32, i: &mut usize) -> Option<u32> {
+    if *i + 1 >= params.len() {
+        return None;
+    }
+    let is_colon = (subparams & (1 << (*i + 1))) != 0;
+    let color_type = params[*i + 1];
+
+    if color_type == 5 {
+        if *i + 2 < params.len() {
+            let color = color_from_256(params[*i + 2]);
+            *i += 2;
+            return Some(color);
+        }
+        return None;
+    }
+
+    if color_type == 2 {
+        if is_colon {
+            let mut j = *i + 2;
+            while j < params.len() && (subparams & (1 << j)) != 0 {
+                j += 1;
+            }
+            let sub_count = j - (*i + 1);
+            if sub_count >= 4 {
+                let offset = if sub_count >= 5 { 3 } else { 2 };
+                let r = params[*i + offset] as u8;
+                let g = params[*i + offset + 1] as u8;
+                let b = params[*i + offset + 2] as u8;
+                *i = j - 1;
+                return Some(encode_rgb(r, g, b));
+            }
+        } else {
+            if *i + 4 < params.len() {
+                let r = params[*i + 2] as u8;
+                let g = params[*i + 3] as u8;
+                let b = params[*i + 4] as u8;
+                *i += 4;
+                return Some(encode_rgb(r, g, b));
+            }
+        }
+    }
+    None
+}
+
 pub fn color_from_256(n: u16) -> u32 {
     let n = n as u32;
-    if n < 8 {
+    if n < 16 {
         encode_palette(n as u8)
-    } else if n < 16 {
-        encode_palette((n - 8 + 8) as u8)
     } else if n < 232 {
         let idx = n - 16;
         encode_rgb(

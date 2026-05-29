@@ -22,33 +22,27 @@ pub const WIDE_CONT: char = '\u{FFFF}';
 
 const COLOR_PALETTE_OFFSET: u32 = 1;
 
-#[inline]
 pub fn encode_palette(index: u8) -> u32 {
     (index as u32).wrapping_add(COLOR_PALETTE_OFFSET)
 }
 
-#[inline]
 pub fn encode_rgb(r: u8, g: u8, b: u8) -> u32 {
     ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xff
 }
 
-#[inline]
 pub fn color_is_default(c: u32) -> bool {
     c == 0
 }
 
-#[inline]
 pub fn color_is_palette(c: u32) -> bool {
     c > 0 && c <= 16
 }
 
-#[inline]
 pub fn color_palette_index(c: u32) -> u8 {
     (c - COLOR_PALETTE_OFFSET) as u8
 }
 
 /// Returns the number of columns a character occupies in a terminal.
-#[inline]
 pub fn char_col_width(ch: char) -> usize {
     match ch.width() {
         Some(2) => 2,
@@ -57,7 +51,6 @@ pub fn char_col_width(ch: char) -> usize {
 }
 
 /// Returns true for Arabic, Persian and related RTL Unicode blocks.
-#[inline]
 pub fn is_rtl_char(ch: char) -> bool {
     matches!(
         ch as u32,
@@ -72,12 +65,13 @@ pub struct Cell {
     pub fg: u32,
     pub bg: u32,
     pub flags: u16,
-    pub suffix: char,
+    pub suffix: [char; 3],
+    pub suffix_len: u8,
     pub underline_color: u32,
+    pub hyperlink_id: u32,
 }
 
 impl Default for Cell {
-    #[inline]
     fn default() -> Self {
         Self::BLANK
     }
@@ -89,18 +83,19 @@ impl Cell {
         fg: 0,
         bg: 0,
         flags: 0,
-        suffix: '\0',
+        suffix: ['\0', '\0', '\0'],
+        suffix_len: 0,
         underline_color: 0,
+        hyperlink_id: 0,
     };
 
-    /// Returns true if this cell is blank (no significant content or styling).
-    #[inline]
     pub fn is_blank(&self) -> bool {
         self.ch == ' '
             && self.flags == 0
-            && self.suffix == '\0'
+            && self.suffix_len == 0
             && self.underline_color == 0
             && self.fg == 0
             && self.bg == 0
+            && self.hyperlink_id == 0
     }
 }

@@ -4,6 +4,8 @@ pub struct SgrState {
     pub bg: u32,
     pub flags: u16,
     pub underline_color: u32,
+    pub ideogram: u16,
+    pub super_sub: u8,
 }
 
 #[derive(Clone)]
@@ -16,6 +18,7 @@ pub struct SavedState {
 #[derive(Default)]
 pub struct OscState {
     pub buf: Vec<u8>,
+    pub kind: u16,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -34,3 +37,57 @@ pub struct SavedMode {
     pub mode: u16,
     pub state: bool,
 }
+
+pub const MODE_APP_CURSOR: u64 = 1 << 0;
+pub const MODE_INSERT: u64 = 1 << 1;
+pub const MODE_REVERSE_VIDEO: u64 = 1 << 2;
+pub const MODE_ORIGIN: u64 = 1 << 3;
+pub const MODE_AUTO_WRAP: u64 = 1 << 4;
+pub const MODE_AUTOREPEAT: u64 = 1 << 5;
+pub const MODE_BLINKING_CURSOR: u64 = 1 << 6;
+pub const MODE_NEWLINE: u64 = 1 << 7;
+pub const MODE_CURSOR_VISIBLE: u64 = 1 << 8;
+pub const MODE_REVERSE_WRAPAROUND: u64 = 1 << 9;
+pub const MODE_APP_KEYPAD: u64 = 1 << 10;
+pub const MODE_DECBKM: u64 = 1 << 11;
+pub const MODE_LR_MARGIN: u64 = 1 << 12;
+pub const MODE_FOCUS_TRACKING: u64 = 1 << 13;
+pub const MODE_SGR_PIXELS: u64 = 1 << 14;
+pub const MODE_ALT_SENDS_ESC: u64 = 1 << 15;
+pub const MODE_BRACKETED_PASTE: u64 = 1 << 16;
+pub const MODE_SYNC_OUTPUT: u64 = 1 << 17;
+pub const MODE_COLOR_SCHEME_REPORT: u64 = 1 << 18;
+pub const MODE_INBAND_RESIZE: u64 = 1 << 19;
+pub const MODE_PROTECT: u64 = 1 << 20;
+pub const MODE_DECSACE_EXTENT: u64 = 1 << 21;
+pub const MODE_INBAND_IME: u64 = 1 << 22;
+pub const MODE_ORIGIN_SCROLL: u64 = 1 << 23;
+pub const MODE_SEND_RECEIVE: u64 = 1 << 24;
+pub const MODE_CURSOR_KEYS: u64 = 1 << 25;
+pub const MODE_KEY_MODIFIER_REPORTING: u64 = 1 << 26;
+
+pub const MODE_BIT_TABLE: &[(u16, u64)] = &[
+    (1, MODE_APP_CURSOR),
+    (4, MODE_INSERT),
+    (5, MODE_REVERSE_VIDEO),
+    (6, MODE_ORIGIN),
+    (7, MODE_AUTO_WRAP),
+    (8, MODE_AUTOREPEAT),
+    (12, MODE_BLINKING_CURSOR),
+    (20, MODE_NEWLINE),
+    (25, MODE_CURSOR_VISIBLE),
+    (45, MODE_REVERSE_WRAPAROUND),
+    (66, MODE_APP_KEYPAD),
+    (67, MODE_DECBKM),
+    (69, MODE_LR_MARGIN),
+    (1004, MODE_FOCUS_TRACKING),
+    (1016, MODE_SGR_PIXELS),
+    (1036, MODE_ALT_SENDS_ESC),
+    (1039, MODE_ALT_SENDS_ESC),
+    (1045, MODE_REVERSE_WRAPAROUND),
+    (2004, MODE_BRACKETED_PASTE),
+    (2026, MODE_SYNC_OUTPUT),
+    (2031, MODE_COLOR_SCHEME_REPORT),
+    (2048, MODE_INBAND_RESIZE),
+    (2027, MODE_INBAND_IME),
+];

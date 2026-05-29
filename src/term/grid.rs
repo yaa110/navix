@@ -5,6 +5,34 @@ use crate::term::{
     scrollback::ScrollbackBuffer,
 };
 
+fn resize_tab_stops(
+    stops: &mut Box<[u64]>,
+    stops_len: &mut usize,
+    old_cols: usize,
+    new_cols: usize,
+) {
+    let new_tabs = new_cols.div_ceil(64).max(1);
+    let mut new_stops = vec![0u64; new_tabs].into_boxed_slice();
+    let keep = old_cols.min(new_cols);
+    let keep_words = keep.div_ceil(64);
+    let keep_bits = keep & 63;
+    for w in 0..keep_words {
+        if w < stops.len() {
+            let val = stops[w];
+            if w == keep_words - 1 && keep_bits != 0 {
+                new_stops[w] = val & ((1 << keep_bits) - 1);
+            } else {
+                new_stops[w] = val;
+            }
+        }
+    }
+    for c in ((keep.max(8) + 7) & !7..new_cols).step_by(8) {
+        new_stops[c >> 6] |= 1 << (c & 63);
+    }
+    *stops = new_stops;
+    *stops_len = new_cols;
+}
+
 /// A fixed-size grid used for the alternate screen (smcup / rmcup).
 ///
 /// No scrollback history — only `rows` visible rows.  This lives on the
@@ -25,9 +53,26 @@ pub struct AlternateScreen {
     pub protect_mode: bool,
     tab_stops: Box<[u64]>,
     tab_stops_len: usize,
+    rect_buf: Vec<Cell>,
+    pub pending_wrap: bool,
+    pub erase_bg: u32,
+    pub insert_mode: bool,
+    pub auto_wrap: bool,
 }
 
 impl AlternateScreen {
+    pub fn erase_cell(&self) -> Cell {
+        Cell {
+            ch: ' ',
+            fg: 0,
+            bg: self.erase_bg,
+            flags: 0,
+            suffix: ['\0'; 3],
+            suffix_len: 0,
+            underline_color: 0,
+            hyperlink_id: 0,
+        }
+    }
     pub fn new(cols: usize, rows: usize) -> Self {
         let tabs = cols.div_ceil(64).max(1);
         let mut tab_stops = vec![0u64; tabs].into_boxed_slice();
@@ -50,32 +95,32 @@ impl AlternateScreen {
             protect_mode: false,
             tab_stops,
             tab_stops_len: cols,
+            rect_buf: Vec::new(),
+            pending_wrap: false,
+            erase_bg: 0,
+            insert_mode: false,
+            auto_wrap: true,
         }
     }
 
-    #[inline]
     fn idx(&self, col: usize, row: usize) -> usize {
         row * self.cols + col
     }
 
-    #[inline]
     pub fn get(&self, col: usize, row: usize) -> &Cell {
         &self.cells[self.idx(col, row)]
     }
 
-    #[inline]
     pub fn set(&mut self, col: usize, row: usize, cell: Cell) {
         let i = self.idx(col, row);
         self.cells[i] = cell;
     }
 
-    #[inline]
     pub fn row(&self, row: usize) -> &[Cell] {
         let s = self.idx(0, row);
         &self.cells[s..s + self.cols]
     }
 
-    #[inline]
     pub fn row_mut(&mut self, row: usize) -> &mut [Cell] {
         let s = self.idx(0, row);
         &mut self.cells[s..s + self.cols]
@@ -84,6 +129,9 @@ impl AlternateScreen {
     pub fn advance_cursor(&mut self, cell: Cell) {
         let col = self.cursor_col;
         if col >= self.cols {
+            if self.auto_wrap {
+                self.pending_wrap = true;
+            }
             return;
         }
         let w = char_col_width(cell.ch);
@@ -99,10 +147,18 @@ impl AlternateScreen {
             );
         }
         self.cursor_col = (col + w).min(self.cols);
+        if self.cursor_col >= self.cols {
+            if self.auto_wrap {
+                self.pending_wrap = true;
+            } else {
+                self.cursor_col = self.cols.saturating_sub(1);
+            }
+        }
     }
 
     pub fn backspace(&mut self) {
         self.cursor_col = self.cursor_col.saturating_sub(1);
+        self.pending_wrap = false;
     }
 
     pub fn tab_next(&mut self) {
@@ -173,6 +229,7 @@ impl AlternateScreen {
     }
 
     pub fn newline(&mut self) {
+        self.pending_wrap = false;
         let bottom = self.scroll_region_bottom.min(self.rows.saturating_sub(1));
         if self.cursor_row >= bottom {
             self.scroll_up(1);
@@ -193,51 +250,54 @@ impl AlternateScreen {
         let col = self.cursor_col;
         let end = (col + n).min(self.cols);
         let row = self.cursor_row;
+        let ec = self.erase_cell();
         for c in col..end {
-            self.set(c, row, Cell::BLANK);
+            self.set(c, row, ec);
         }
     }
 
     pub fn erase_line(&mut self, mode: u16) {
         let col = self.cursor_col;
         let row = self.cursor_row;
+        let ec = self.erase_cell();
         match mode {
             0 => {
                 for c in col..self.cols {
-                    self.set(c, row, Cell::BLANK);
+                    self.set(c, row, ec);
                 }
             },
             1 => {
                 for c in 0..=col {
-                    self.set(c, row, Cell::BLANK);
+                    self.set(c, row, ec);
                 }
             },
-            _ => self.row_mut(row).fill(Cell::BLANK),
+            _ => self.row_mut(row).fill(ec),
         }
     }
 
     pub fn erase_display(&mut self, mode: u16) {
+        let ec = self.erase_cell();
         let row = self.cursor_row;
         match mode {
             0 => {
                 self.erase_line(0);
                 for r in (row + 1)..self.rows {
-                    self.row_mut(r).fill(Cell::BLANK);
+                    self.row_mut(r).fill(ec);
                 }
             },
             1 => {
                 self.erase_line(1);
                 for r in 0..row {
-                    self.row_mut(r).fill(Cell::BLANK);
+                    self.row_mut(r).fill(ec);
                 }
             },
             2 => {
                 for r in 0..self.rows {
-                    self.row_mut(r).fill(Cell::BLANK);
+                    self.row_mut(r).fill(ec);
                 }
             },
             3 => {
-                self.cells.fill(Cell::BLANK);
+                self.cells.fill(ec);
             },
             _ => {},
         }
@@ -260,8 +320,9 @@ impl AlternateScreen {
                 std::ptr::copy(src, dst, bytes);
             }
         }
+        let ec = self.erase_cell();
         for r in (bottom + 1).saturating_sub(count)..=bottom {
-            self.row_mut(r).fill(Cell::BLANK);
+            self.row_mut(r).fill(ec);
         }
     }
 
@@ -282,8 +343,9 @@ impl AlternateScreen {
                 std::ptr::copy(src, dst, bytes);
             }
         }
+        let ec = self.erase_cell();
         for r in top..top + count {
-            self.row_mut(r).fill(Cell::BLANK);
+            self.row_mut(r).fill(ec);
         }
     }
 
@@ -309,8 +371,9 @@ impl AlternateScreen {
                 }
             }
         }
+        let ec = self.erase_cell();
         for r in 0..count {
-            self.row_mut(shift_start + r).fill(Cell::BLANK);
+            self.row_mut(shift_start + r).fill(ec);
         }
     }
 
@@ -334,8 +397,9 @@ impl AlternateScreen {
                 }
             }
         }
+        let ec = self.erase_cell();
         for r in (bottom + 1).saturating_sub(count)..=bottom {
-            self.row_mut(r).fill(Cell::BLANK);
+            self.row_mut(r).fill(ec);
         }
     }
 
@@ -351,8 +415,9 @@ impl AlternateScreen {
             let row = self.cursor_row;
             self.row_mut(row).copy_within(col..col + shift, col + count);
         }
+        let ec = self.erase_cell();
         for c in col..col + count {
-            self.set(c, self.cursor_row, Cell::BLANK);
+            self.set(c, self.cursor_row, ec);
         }
     }
 
@@ -369,8 +434,9 @@ impl AlternateScreen {
             self.row_mut(row)
                 .copy_within(col + count..col + count + shift, col);
         }
+        let ec = self.erase_cell();
         for c in (self.cols - count)..self.cols {
-            self.set(c, self.cursor_row, Cell::BLANK);
+            self.set(c, self.cursor_row, ec);
         }
     }
 
@@ -394,6 +460,7 @@ impl AlternateScreen {
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
+        let old_cols = self.cols;
         self.cols = cols;
         self.rows = rows;
         self.cells = vec![Cell::BLANK; cols * rows].into_boxed_slice();
@@ -407,19 +474,82 @@ impl AlternateScreen {
         self.margin_right = cols.saturating_sub(1);
         self.use_margins = false;
         self.protect_mode = false;
-        let tabs = cols.div_ceil(64).max(1);
-        self.tab_stops = vec![0u64; tabs].into_boxed_slice();
-        self.tab_stops_len = cols;
-        for c in (8..cols).step_by(8) {
-            self.tab_stops[c >> 6] |= 1 << (c & 63);
-        }
+        resize_tab_stops(&mut self.tab_stops, &mut self.tab_stops_len, old_cols, cols);
     }
 
     pub fn alignment_test(&mut self) {
-        self.cells.fill(Cell {
-            ch: 'E',
-            ..Cell::BLANK
-        });
+        let ec = self.erase_cell();
+        self.cells.fill(Cell { ch: 'E', ..ec });
+    }
+
+    pub fn rect_fill(&mut self, ch: char, top: usize, left: usize, bottom: usize, right: usize) {
+        let t = top.min(self.rows.saturating_sub(1));
+        let b = bottom.min(self.rows.saturating_sub(1));
+        let l = left.min(self.cols.saturating_sub(1));
+        let r = right.min(self.cols.saturating_sub(1));
+        if t > b || l > r {
+            return;
+        }
+        let ec = self.erase_cell();
+        for row in t..=b {
+            let row_slice = self.row_mut(row);
+            for cell in &mut row_slice[l..=r] {
+                *cell = Cell { ch, ..ec };
+            }
+        }
+    }
+
+    pub fn rect_copy(
+        &mut self,
+        src_t: usize,
+        src_l: usize,
+        src_b: usize,
+        src_r: usize,
+        dst_t: usize,
+        dst_l: usize,
+    ) {
+        let st = src_t.min(self.rows.saturating_sub(1));
+        let sb = src_b.min(self.rows.saturating_sub(1));
+        let sl = src_l.min(self.cols.saturating_sub(1));
+        let sr = src_r.min(self.cols.saturating_sub(1));
+        if st > sb || sl > sr {
+            return;
+        }
+        let height = sb - st + 1;
+        let width = sr - sl + 1;
+
+        let dt = dst_t;
+        let dl = dst_l;
+        if dt >= self.rows || dl >= self.cols {
+            return;
+        }
+        let max_dt = (dt + height - 1).min(self.rows.saturating_sub(1));
+        let max_dl = (dl + width - 1).min(self.cols.saturating_sub(1));
+
+        let actual_height = max_dt - dt + 1;
+        let actual_width = max_dl - dl + 1;
+
+        let cells_ptr = self.cells.as_ptr();
+        self.rect_buf.clear();
+        self.rect_buf.reserve(actual_width * actual_height);
+        for row in st..st + actual_height {
+            let start = self.idx(sl, row);
+            unsafe {
+                let cell_slice = std::slice::from_raw_parts(cells_ptr.add(start), actual_width);
+                self.rect_buf.extend_from_slice(cell_slice);
+            }
+        }
+
+        let rect_buf_ptr: *const Vec<Cell> = &self.rect_buf;
+        for row in dt..dt + actual_height {
+            let row_slice = self.row_mut(row);
+            let idx = (row - dt) * actual_width;
+            unsafe {
+                let src =
+                    std::slice::from_raw_parts((*rect_buf_ptr).as_ptr().add(idx), actual_width);
+                row_slice[dl..dl + actual_width].copy_from_slice(src);
+            }
+        }
     }
 }
 
@@ -457,9 +587,22 @@ pub struct TerminalGrid {
 
     pub viewport_top: usize,
 
-    /// Synchronized output: buffered updates pending batch flush.
-    pub sync_buffer: Vec<u8>,
+    /// Synchronized output: batch mode active flag.
     pub sync_output: bool,
+
+    /// Cached buffer for rectangular copy operations (DECCRA).
+    /// Reused across calls to avoid per-operation heap allocation.
+    pub rect_buf: Vec<Cell>,
+
+    /// Lazy wrap flag (VT100 "wrap phantom").
+    /// Set when a character is placed at the last column; cleared when
+    /// the cursor moves or a control sequence is processed. The actual
+    /// line wrap happens when the next printable character arrives.
+    pub pending_wrap: bool,
+
+    pub erase_bg: u32,
+    pub insert_mode: bool,
+    pub auto_wrap: bool,
 }
 
 impl TerminalGrid {
@@ -492,13 +635,53 @@ impl TerminalGrid {
             cell_width,
             cell_height,
             viewport_top: 0,
-            sync_buffer: Vec::new(),
             sync_output: false,
+            rect_buf: Vec::new(),
+            pending_wrap: false,
+            erase_bg: 0,
+            insert_mode: false,
+            auto_wrap: true,
+        }
+    }
+
+    /// Returns a blank cell filled with the currently active erase background
+    /// color (BCE — Background Color Erase per VT220+).
+    pub fn erase_cell(&self) -> Cell {
+        if self.is_alt {
+            self.alt.erase_cell()
+        } else {
+            Cell {
+                ch: ' ',
+                fg: 0,
+                bg: self.erase_bg,
+                flags: 0,
+                suffix: ['\0'; 3],
+                suffix_len: 0,
+                underline_color: 0,
+                hyperlink_id: 0,
+            }
+        }
+    }
+
+    /// Sets the erase background color on the active screen.
+    pub fn set_erase_bg(&mut self, bg: u32) {
+        if self.is_alt {
+            self.alt.erase_bg = bg;
+        } else {
+            self.erase_bg = bg;
+        }
+    }
+
+    /// Returns the currently active erase background color.
+    pub fn active_erase_bg(&self) -> u32 {
+        if self.is_alt {
+            self.alt.erase_bg
+        } else {
+            self.erase_bg
         }
     }
 
     /// Returns the number of rows in the currently active screen.
-    #[inline]
     pub fn active_rows(&self) -> usize {
         if self.is_alt {
             self.alt.rows
@@ -514,7 +697,8 @@ impl TerminalGrid {
             return;
         }
         if self.scrollback.len() == 0 {
-            self.scrollback.push_blank();
+            let ec = self.erase_cell();
+            self.scrollback.push_blank(ec);
             self.cursor_row = 0;
             return;
         }
@@ -522,7 +706,8 @@ impl TerminalGrid {
             .cursor_row
             .saturating_sub(self.scrollback.len().saturating_sub(1));
         if needed > 0 {
-            self.scrollback.push_blanks(needed);
+            let ec = self.erase_cell();
+            self.scrollback.push_blanks(needed, ec);
         }
     }
 
@@ -536,30 +721,51 @@ impl TerminalGrid {
     }
 
     /// Places a cell at cursor with known character width.
-    #[inline]
     pub fn place_cell(&mut self, cell: Cell, w: usize) {
         self.ensure_row();
         if self.is_alt {
-            let c = self.alt.cursor_col;
-            if w == 2 && c + 1 >= self.alt.cols {
+            if self.alt.auto_wrap && self.alt.pending_wrap {
                 self.alt.carriage_return();
                 self.alt.newline();
+                self.alt.pending_wrap = false;
+            }
+            if self.alt.insert_mode {
+                self.alt.insert_chars(w);
+            }
+            let c = self.alt.cursor_col;
+            if w == 2 && c + 1 >= self.alt.cols && self.alt.auto_wrap {
+                self.alt.carriage_return();
+                self.alt.newline();
+                self.alt.pending_wrap = false;
             }
             self.alt.advance_cursor(cell);
+            if self.alt.cursor_col >= self.alt.cols {
+                if self.alt.auto_wrap {
+                    self.alt.pending_wrap = true;
+                } else {
+                    self.alt.cursor_col = self.alt.cols.saturating_sub(1);
+                }
+            }
             self.cursor_col = self.alt.cursor_col;
             self.cursor_row = self.alt.cursor_row;
-            if self.alt.cursor_col >= self.alt.cols {
-                self.alt.cursor_col = 0;
-                self.alt.newline();
-                self.cursor_col = self.alt.cursor_col;
-                self.cursor_row = self.alt.cursor_row;
-            }
         } else {
-            let c = self.cursor_col;
-            if c >= self.cols {
+            if self.auto_wrap && self.pending_wrap {
+                let ec = self.erase_cell();
                 self.scrollback.set_wrapped(self.cursor_row, true);
-                self.cursor_row = self.scrollback.push_blank();
+                self.cursor_row = self.scrollback.push_blank(ec);
                 self.cursor_col = 0;
+                self.pending_wrap = false;
+            }
+            if self.insert_mode {
+                self.insert_chars(w);
+            }
+            let c = self.cursor_col;
+            if self.auto_wrap && w == 2 && c + 1 >= self.cols {
+                let ec = self.erase_cell();
+                self.scrollback.set_wrapped(self.cursor_row, true);
+                self.cursor_row = self.scrollback.push_blank(ec);
+                self.cursor_col = 0;
+                self.pending_wrap = false;
             }
             let wc = self.cursor_col;
             let wr = self.cursor_row;
@@ -573,11 +779,13 @@ impl TerminalGrid {
                     };
                 }
             }
-            self.cursor_col = (wc + w).min(self.cols);
+            self.cursor_col = wc + w;
             if self.cursor_col >= self.cols {
-                self.scrollback.set_wrapped(wr, true);
-                self.cursor_row = self.scrollback.push_blank();
-                self.cursor_col = 0;
+                if self.auto_wrap {
+                    self.pending_wrap = true;
+                } else {
+                    self.cursor_col = self.cols.saturating_sub(1);
+                }
             }
         }
     }
@@ -585,15 +793,25 @@ impl TerminalGrid {
     /// Writes a single ASCII character directly at cursor.
     /// The hot path for `print_bulk`. No width check (always 1), no
     /// function-call overhead per char.
-    #[inline]
-    pub fn write_ascii(&mut self, ch: char, fg: u32, bg: u32, flags: u16, ul: u32) {
+    pub fn write_ascii(
+        &mut self,
+        ch: char,
+        fg: u32,
+        bg: u32,
+        flags: u16,
+        ul: u32,
+        hyperlink_id: u32,
+    ) {
         debug_assert!(ch as u32 <= 0x7f);
         self.ensure_row();
         if self.is_alt {
-            let c = self.alt.cursor_col;
-            if c >= self.alt.cols {
+            if self.alt.auto_wrap && self.alt.pending_wrap {
                 self.alt.carriage_return();
                 self.alt.newline();
+                self.alt.pending_wrap = false;
+            }
+            if self.alt.insert_mode {
+                self.alt.insert_chars(1);
             }
             self.alt.set(
                 self.alt.cursor_col,
@@ -603,25 +821,32 @@ impl TerminalGrid {
                     fg,
                     bg,
                     flags,
-                    suffix: '\0',
+                    suffix: ['\0'; 3],
+                    suffix_len: 0,
                     underline_color: ul,
+                    hyperlink_id,
                 },
             );
             self.alt.cursor_col += 1;
+            if self.alt.cursor_col >= self.alt.cols {
+                if self.alt.auto_wrap {
+                    self.alt.pending_wrap = true;
+                } else {
+                    self.alt.cursor_col = self.alt.cols.saturating_sub(1);
+                }
+            }
             self.cursor_col = self.alt.cursor_col;
             self.cursor_row = self.alt.cursor_row;
-            if self.alt.cursor_col >= self.alt.cols {
-                self.alt.cursor_col = 0;
-                self.alt.newline();
-                self.cursor_col = self.alt.cursor_col;
-                self.cursor_row = self.alt.cursor_row;
-            }
         } else {
-            let c = self.cursor_col;
-            if c >= self.cols {
+            if self.auto_wrap && self.pending_wrap {
+                let ec = self.erase_cell();
                 self.scrollback.set_wrapped(self.cursor_row, true);
-                self.cursor_row = self.scrollback.push_blank();
+                self.cursor_row = self.scrollback.push_blank(ec);
                 self.cursor_col = 0;
+                self.pending_wrap = false;
+            }
+            if self.insert_mode {
+                self.insert_chars(1);
             }
             let wc = self.cursor_col;
             let wr = self.cursor_row;
@@ -632,25 +857,31 @@ impl TerminalGrid {
                     fg,
                     bg,
                     flags,
-                    suffix: '\0',
+                    suffix: ['\0'; 3],
+                    suffix_len: 0,
                     underline_color: ul,
+                    hyperlink_id,
                 };
             }
             self.cursor_col = wc + 1;
             if self.cursor_col >= self.cols {
-                self.scrollback.set_wrapped(wr, true);
-                self.cursor_row = self.scrollback.push_blank();
-                self.cursor_col = 0;
+                if self.auto_wrap {
+                    self.pending_wrap = true;
+                } else {
+                    self.cursor_col = self.cols.saturating_sub(1);
+                }
             }
         }
     }
 
     /// Bulk-write `n` blank rows. Single atomic metadata update at the end.
     pub fn push_blanks(&mut self, n: usize) {
-        self.scrollback.push_blanks(n);
+        let ec = self.erase_cell();
+        self.scrollback.push_blanks(n, ec);
     }
 
     pub fn newline(&mut self) {
+        self.pending_wrap = false;
         if self.is_alt {
             self.alt.newline();
             self.cursor_col = self.alt.cursor_col;
@@ -663,7 +894,8 @@ impl TerminalGrid {
                 + self.scroll_region_bottom.min(self.rows.saturating_sub(1)))
             .min(sb_len.saturating_sub(1));
             if self.cursor_row >= region_bottom {
-                self.cursor_row = self.scrollback.push_blank();
+                let ec = self.erase_cell();
+                self.cursor_row = self.scrollback.push_blank(ec);
             } else {
                 self.cursor_row += 1;
             }
@@ -672,15 +904,19 @@ impl TerminalGrid {
 
     pub fn carriage_return(&mut self) {
         self.cursor_col = 0;
+        self.pending_wrap = false;
         if self.is_alt {
             self.alt.cursor_col = 0;
+            self.alt.pending_wrap = false;
         }
     }
 
     pub fn backspace(&mut self) {
         self.cursor_col = self.cursor_col.saturating_sub(1);
+        self.pending_wrap = false;
         if self.is_alt {
             self.alt.cursor_col = self.cursor_col;
+            self.alt.pending_wrap = false;
         }
     }
 
@@ -723,7 +959,7 @@ impl TerminalGrid {
             let mut col = self.cursor_col;
             loop {
                 col -= 1;
-                if col == 0 || col % 8 == 0 {
+                if col == 0 || col.is_multiple_of(8) {
                     self.cursor_col = col;
                     return;
                 }
@@ -740,8 +976,9 @@ impl TerminalGrid {
         let row_idx = self.cursor_row;
         let col = self.cursor_col;
         let end = (col + n).min(self.cols);
+        let ec = self.erase_cell();
         let row = unsafe { self.scrollback.row_raw_mut(row_idx) };
-        row[col..end].fill(Cell::BLANK);
+        row[col..end].fill(ec);
     }
 
     pub fn erase_line(&mut self, mode: u16) {
@@ -752,11 +989,12 @@ impl TerminalGrid {
         self.ensure_row();
         let row_idx = self.cursor_row;
         let col = self.cursor_col;
+        let ec = self.erase_cell();
         let row = unsafe { self.scrollback.row_raw_mut(row_idx) };
         match mode {
-            0 => row[col..].fill(Cell::BLANK),
-            1 => row[..=col.min(self.cols - 1)].fill(Cell::BLANK),
-            _ => row.fill(Cell::BLANK),
+            0 => row[col..].fill(ec),
+            1 => row[..=col.min(self.cols - 1)].fill(ec),
+            _ => row.fill(ec),
         }
     }
 
@@ -768,34 +1006,30 @@ impl TerminalGrid {
         self.erase_line(mode);
         let len = self.scrollback.len();
         let cur_row = self.cursor_row;
+        let ec = self.erase_cell();
         match mode {
             0 => {
                 for r in (cur_row + 1)..len {
                     unsafe {
-                        self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
+                        self.scrollback.row_raw_mut(r).fill(ec);
                     }
                 }
             },
             1 => {
                 for r in 0..cur_row {
                     unsafe {
-                        self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
+                        self.scrollback.row_raw_mut(r).fill(ec);
                     }
                 }
             },
             2 => {
                 for r in 0..len {
                     unsafe {
-                        self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
+                        self.scrollback.row_raw_mut(r).fill(ec);
                     }
                 }
             },
             3 => {
-                for r in 0..len {
-                    unsafe {
-                        self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
-                    }
-                }
                 self.scrollback.clear_history();
             },
             _ => {},
@@ -815,12 +1049,12 @@ impl TerminalGrid {
         let region_bottom = (viewport_start
             + self.scroll_region_bottom.min(self.rows.saturating_sub(1)))
         .min(sb_len.saturating_sub(1));
-        for _ in 0..count {
-            if self.cursor_row >= region_bottom {
-                self.cursor_row = self.scrollback.push_blank();
-            } else {
-                self.cursor_row += 1;
-            }
+        if self.cursor_row >= region_bottom {
+            self.cursor_row = self.scrollback.len();
+            let ec = self.erase_cell();
+            self.scrollback.push_blanks(count, ec);
+        } else {
+            self.cursor_row = (self.cursor_row + count).min(region_bottom);
         }
     }
 
@@ -857,7 +1091,8 @@ impl TerminalGrid {
                 .saturating_sub(self.cursor_row)
                 .wrapping_add(1),
         );
-        self.scrollback.push_blanks(shift_count);
+        let ec = self.erase_cell();
+        self.scrollback.push_blanks(shift_count, ec);
         self.cursor_col = 0;
     }
 
@@ -882,9 +1117,10 @@ impl TerminalGrid {
                 .wrapping_add(1),
         );
         let end = (self.cursor_row + del_count).min(sb_len);
+        let ec = self.erase_cell();
         for r in self.cursor_row..end {
             unsafe {
-                self.scrollback.row_raw_mut(r).fill(Cell::BLANK);
+                self.scrollback.row_raw_mut(r).fill(ec);
             }
         }
         self.cursor_col = 0;
@@ -908,7 +1144,8 @@ impl TerminalGrid {
         if shift > 0 {
             row.copy_within(col..col + shift, col + count);
         }
-        row[col..col + count].fill(Cell::BLANK);
+        let ec = self.erase_cell();
+        row[col..col + count].fill(ec);
     }
 
     pub fn delete_chars(&mut self, n: usize) {
@@ -929,7 +1166,8 @@ impl TerminalGrid {
         if shift > 0 {
             row.copy_within(col + count.., col);
         }
-        row[self.cols - count..].fill(Cell::BLANK);
+        let ec = self.erase_cell();
+        row[self.cols - count..].fill(ec);
     }
 
     pub fn save_cursor(&mut self) {
@@ -994,12 +1232,15 @@ impl TerminalGrid {
 
     pub fn move_cursor_col(&mut self, col: usize) {
         self.cursor_col = col.min(self.cols.saturating_sub(1));
+        self.pending_wrap = false;
         if self.is_alt {
             self.alt.cursor_col = self.cursor_col;
+            self.alt.pending_wrap = false;
         }
     }
 
     pub fn move_cursor_row(&mut self, row: usize) {
+        self.pending_wrap = false;
         if self.is_alt {
             self.alt.cursor_row = row.min(self.alt.rows.saturating_sub(1));
             self.cursor_row = self.alt.cursor_row;
@@ -1012,37 +1253,63 @@ impl TerminalGrid {
 
     pub fn move_cursor_up(&mut self, n: usize) {
         let n = n.max(1);
-        self.cursor_row = self.cursor_row.saturating_sub(n);
         if self.is_alt {
-            self.alt.cursor_row = self.cursor_row;
+            let top = self.alt.scroll_region_top;
+            self.alt.cursor_row = self.alt.cursor_row.saturating_sub(n).max(top);
+            self.cursor_row = self.alt.cursor_row;
+            self.alt.pending_wrap = false;
+        } else {
+            let top = self.scroll_region_top;
+            self.cursor_row = self.cursor_row.saturating_sub(n).max(top);
         }
+        self.pending_wrap = false;
     }
 
     pub fn move_cursor_down(&mut self, n: usize) {
         let n = n.max(1);
+        self.pending_wrap = false;
         if self.is_alt {
-            self.alt.cursor_row = (self.alt.cursor_row + n).min(self.alt.rows.saturating_sub(1));
+            self.alt.pending_wrap = false;
+            let bottom = self.alt.scroll_region_bottom;
+            self.alt.cursor_row = (self.alt.cursor_row + n).min(bottom);
             self.cursor_row = self.alt.cursor_row;
         } else {
-            self.cursor_row += n;
+            let sb_len = self.scrollback.len();
+            let viewport_start = sb_len.saturating_sub(self.rows);
+            let bottom = (viewport_start + self.scroll_region_bottom).min(sb_len.saturating_sub(1));
+            self.cursor_row = (self.cursor_row + n).min(bottom);
             self.ensure_row();
         }
     }
 
     pub fn move_cursor_forward(&mut self, n: usize) {
         let n = n.max(1);
-        let new = (self.cursor_col + n).min(self.cols.saturating_sub(1));
+        self.pending_wrap = false;
+        let right = if self.use_margins {
+            self.margin_right
+        } else {
+            self.cols.saturating_sub(1)
+        };
+        let new = (self.cursor_col + n).min(right);
         self.cursor_col = new;
         if self.is_alt {
             self.alt.cursor_col = new;
+            self.alt.pending_wrap = false;
         }
     }
 
     pub fn move_cursor_backward(&mut self, n: usize) {
         let n = n.max(1);
-        self.cursor_col = self.cursor_col.saturating_sub(n);
+        let left = if self.use_margins {
+            self.margin_left
+        } else {
+            0
+        };
+        self.cursor_col = self.cursor_col.saturating_sub(n).max(left);
+        self.pending_wrap = false;
         if self.is_alt {
             self.alt.cursor_col = self.cursor_col;
+            self.alt.pending_wrap = false;
         }
     }
 
@@ -1065,15 +1332,109 @@ impl TerminalGrid {
         if self.is_alt {
             self.alt.alignment_test();
         } else {
+            let ec = self.erase_cell();
             let len = self.scrollback.len();
             for r in 0..len {
                 unsafe {
-                    self.scrollback.row_raw_mut(r).fill(Cell {
-                        ch: 'E',
-                        ..Cell::BLANK
-                    });
+                    self.scrollback.row_raw_mut(r).fill(Cell { ch: 'E', ..ec });
                 }
             }
+        }
+    }
+
+    pub fn rect_fill(&mut self, ch: char, top: usize, left: usize, bottom: usize, right: usize) {
+        if self.is_alt {
+            self.alt.rect_fill(ch, top, left, bottom, right);
+            return;
+        }
+        let t = top.min(self.rows.saturating_sub(1));
+        let b = bottom.min(self.rows.saturating_sub(1));
+        let l = left.min(self.cols.saturating_sub(1));
+        let r = right.min(self.cols.saturating_sub(1));
+        if t > b || l > r {
+            return;
+        }
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(self.rows);
+
+        let start_row = (viewport_start + t).min(sb_len.saturating_sub(1));
+        let end_row = (viewport_start + b).min(sb_len.saturating_sub(1));
+
+        let ec = self.erase_cell();
+        for row_idx in start_row..=end_row {
+            let row = unsafe { self.scrollback.row_raw_mut(row_idx) };
+            for cell in &mut row[l..=r] {
+                *cell = Cell { ch, ..ec };
+            }
+        }
+    }
+
+    pub fn rect_copy(
+        &mut self,
+        src_t: usize,
+        src_l: usize,
+        src_b: usize,
+        src_r: usize,
+        dst_t: usize,
+        dst_l: usize,
+    ) {
+        if self.is_alt {
+            self.alt.rect_copy(src_t, src_l, src_b, src_r, dst_t, dst_l);
+            return;
+        }
+        let st = src_t.min(self.rows.saturating_sub(1));
+        let sb = src_b.min(self.rows.saturating_sub(1));
+        let sl = src_l.min(self.cols.saturating_sub(1));
+        let sr = src_r.min(self.cols.saturating_sub(1));
+        if st > sb || sl > sr {
+            return;
+        }
+        let height = sb - st + 1;
+        let width = sr - sl + 1;
+
+        let dt = dst_t;
+        let dl = dst_l;
+        if dt >= self.rows || dl >= self.cols {
+            return;
+        }
+        let max_dt = (dt + height - 1).min(self.rows.saturating_sub(1));
+        let max_dl = (dl + width - 1).min(self.cols.saturating_sub(1));
+
+        let actual_height = max_dt - dt + 1;
+        let actual_width = max_dl - dl + 1;
+
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(self.rows);
+
+        self.rect_buf.clear();
+        self.rect_buf.reserve(actual_width * actual_height);
+        let rect_buf_ptr: *mut Vec<Cell> = &mut self.rect_buf;
+
+        for row_offset in 0..actual_height {
+            let row_idx = (viewport_start + st + row_offset).min(sb_len.saturating_sub(1));
+            unsafe {
+                let row_slice = self.scrollback.row_raw(row_idx);
+                (*rect_buf_ptr).extend_from_slice(&row_slice[sl..sl + actual_width]);
+            }
+        }
+
+        let mut i = 0;
+        for row_offset in 0..actual_height {
+            let row_idx = (viewport_start + dt + row_offset).min(sb_len.saturating_sub(1));
+            unsafe {
+                let row_slice = self.scrollback.row_raw_mut(row_idx);
+                let src_ptr = (*rect_buf_ptr).as_ptr();
+                let src = std::slice::from_raw_parts(src_ptr.add(i), actual_width);
+                row_slice[dl..dl + actual_width].copy_from_slice(src);
+            }
+            i += actual_width;
+        }
+    }
+
+    pub fn clear_pending_wrap(&mut self) {
+        self.pending_wrap = false;
+        if self.is_alt {
+            self.alt.pending_wrap = false;
         }
     }
 

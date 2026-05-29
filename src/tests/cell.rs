@@ -5,7 +5,7 @@ use crate::term::{
 #[test]
 fn cell_size_is_reasonable() {
     let s = std::mem::size_of::<Cell>();
-    assert!(s <= 32, "Cell is {s} bytes — too large");
+    assert!(s <= 48, "Cell is {s} bytes — too large");
 }
 
 #[test]

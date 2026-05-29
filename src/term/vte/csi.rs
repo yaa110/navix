@@ -1,146 +1,170 @@
 use navix_vte::CursorShape;
 
-use crate::term::vte::{handler::TermHandler, mode, print, response, sgr, types::SavedState};
+use crate::term::vte::{
+    handler::TermHandler,
+    mode, print, response, sgr,
+    types::{
+        MODE_APP_CURSOR, MODE_DECSACE_EXTENT, MODE_LR_MARGIN, MODE_ORIGIN, MODE_PROTECT, SavedMode,
+        SavedState,
+    },
+};
 
-pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final_byte: char) {
+pub fn dispatch(
+    handler: &mut TermHandler,
+    params: &[u16],
+    subparams: u32,
+    intermediates: &[u8],
+    final_byte: char,
+) {
     match final_byte {
         'm' => {
             if !intermediates.is_empty() {
                 if intermediates[0] == b'>' {
-                    modify_other_keys(h, params);
-                } else if intermediates[0] == b'?' {
-                    if params.first() == Some(&4) {
-                        let level = match h.modify_other_keys {
-                            navix_vte::ModifyOtherKeys::Off => 0u16,
-                            navix_vte::ModifyOtherKeys::CursorKeys => 1,
-                            navix_vte::ModifyOtherKeys::FunctionKeys => 2,
-                            navix_vte::ModifyOtherKeys::OtherKeysAll => 4,
-                            navix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
-                        };
-                        let sub = if matches!(
-                            h.modify_other_keys,
-                            navix_vte::ModifyOtherKeys::OtherKeysNumeric
-                        ) {
-                            2
-                        } else {
-                            0
-                        };
-                        let response = format!("\x1b[?4;{};{}m", level, sub);
-                        h.queue_response(response.as_bytes());
-                    }
+                    modify_other_keys(handler, params);
+                } else if intermediates[0] == b'?' && params.first() == Some(&4) {
+                    let level = match handler.modify_other_keys {
+                        navix_vte::ModifyOtherKeys::Off => 0u16,
+                        navix_vte::ModifyOtherKeys::CursorKeys => 1,
+                        navix_vte::ModifyOtherKeys::FunctionKeys => 2,
+                        navix_vte::ModifyOtherKeys::OtherKeysAll => 4,
+                        navix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
+                    };
+                    let sub = if matches!(
+                        handler.modify_other_keys,
+                        navix_vte::ModifyOtherKeys::OtherKeysNumeric
+                    ) {
+                        2
+                    } else {
+                        0
+                    };
+                    let response = format!("\x1b[?4;{};{}m", level, sub);
+                    handler.queue_response(response.as_bytes());
                 }
             } else {
-                sgr::apply(h, params);
+                sgr::apply(handler, params, subparams);
             }
         },
-        'A' => h.grid.move_cursor_up(param_or(params, 0, 1) as usize),
-        'B' => h.grid.move_cursor_down(param_or(params, 0, 1) as usize),
-        'C' => h.grid.move_cursor_forward(param_or(params, 0, 1) as usize),
-        'D' => h.grid.move_cursor_backward(param_or(params, 0, 1) as usize),
+        'A' => handler.grid.move_cursor_up(param_or(params, 0, 1) as usize),
+        'B' => handler
+            .grid
+            .move_cursor_down(param_or(params, 0, 1) as usize),
+        'C' => handler
+            .grid
+            .move_cursor_forward(param_or(params, 0, 1) as usize),
+        'D' => handler
+            .grid
+            .move_cursor_backward(param_or(params, 0, 1) as usize),
         'E' => {
-            h.grid.move_cursor_down(param_or(params, 0, 1) as usize);
-            h.grid.carriage_return();
+            handler
+                .grid
+                .move_cursor_down(param_or(params, 0, 1) as usize);
+            handler.grid.carriage_return();
         },
         'F' => {
-            h.grid.move_cursor_up(param_or(params, 0, 1) as usize);
-            h.grid.carriage_return();
+            handler.grid.move_cursor_up(param_or(params, 0, 1) as usize);
+            handler.grid.carriage_return();
         },
         'G' => {
             let col = param_or(params, 0, 1).saturating_sub(1);
-            h.grid.move_cursor_col(col as usize);
+            handler.grid.move_cursor_col(col as usize);
         },
         'H' | 'f' => {
             let row = param_or(params, 0, 1).saturating_sub(1);
             let col = param_or(params, 1, 1).saturating_sub(1);
-            if h.origin_mode {
-                h.grid
-                    .move_cursor_row(h.grid.scroll_region_top + row as usize);
+            if handler.modes & MODE_ORIGIN != 0 {
+                handler
+                    .grid
+                    .move_cursor_row(handler.grid.scroll_region_top + row as usize);
             } else {
-                h.grid.move_cursor_row(row as usize);
+                handler.grid.move_cursor_row(row as usize);
             }
-            h.grid.move_cursor_col(col as usize);
+            handler.grid.move_cursor_col(col as usize);
         },
         'J' => {
             if !intermediates.is_empty() && intermediates[0] == b'?' {
-                h.protect_mode = true;
+                handler.modes |= MODE_PROTECT;
             }
-            h.grid.erase_display(param_or(params, 0, 0));
-            if h.protect_mode {
-                h.protect_mode = false;
+            handler.grid.erase_display(param_or(params, 0, 0));
+            if handler.modes & MODE_PROTECT != 0 {
+                handler.modes &= !MODE_PROTECT;
             }
         },
         'K' => {
             if !intermediates.is_empty() && intermediates[0] == b'?' {
-                h.protect_mode = true;
+                handler.modes |= MODE_PROTECT;
             }
-            h.grid.erase_line(param_or(params, 0, 0));
-            if h.protect_mode {
-                h.protect_mode = false;
+            handler.grid.erase_line(param_or(params, 0, 0));
+            if handler.modes & MODE_PROTECT != 0 {
+                handler.modes &= !MODE_PROTECT;
             }
         },
-        'L' => h.grid.insert_lines(param_or(params, 0, 1) as usize),
-        'M' => h.grid.delete_lines(param_or(params, 0, 1) as usize),
-        'P' => h.grid.delete_chars(param_or(params, 0, 1) as usize),
-        '@' => h.grid.insert_chars(param_or(params, 0, 1) as usize),
-        'X' => h.grid.erase_chars(param_or(params, 0, 1) as usize),
+        'L' => handler.grid.insert_lines(param_or(params, 0, 1) as usize),
+        'M' => handler.grid.delete_lines(param_or(params, 0, 1) as usize),
+        'P' => handler.grid.delete_chars(param_or(params, 0, 1) as usize),
+        '@' => handler.grid.insert_chars(param_or(params, 0, 1) as usize),
+        'X' => handler.grid.erase_chars(param_or(params, 0, 1) as usize),
         'W' => {
-            let m = param_or(params, 0, 0);
-            match m {
-                0 => h.grid.tab_set(),
-                2 => h.grid.tab_clear(0),
-                5 => h.grid.tab_clear(3),
+            let mode = param_or(params, 0, 0);
+            match mode {
+                0 => handler.grid.tab_set(),
+                2 => handler.grid.tab_clear(0),
+                5 => handler.grid.tab_clear(3),
                 _ => {},
             }
         },
-        'S' => h.grid.scroll_up(param_or(params, 0, 1) as usize),
+        'S' => handler.grid.scroll_up(param_or(params, 0, 1) as usize),
         'T' => {
             if params.is_empty() || params[0] == 0 {
-                h.grid.scroll_down(1);
+                handler.grid.scroll_down(1);
             } else {
-                h.grid.scroll_down(params[0] as usize);
+                handler.grid.scroll_down(params[0] as usize);
             }
         },
         'b' => {
             let n = param_or(params, 0, 1).max(1) as usize;
-            let ch = h.last_char;
+            let ch = handler.last_char;
             for _ in 0..n {
-                print::dispatch_print(h, ch);
+                print::dispatch_print(handler, ch);
             }
         },
         'd' => {
             let row = param_or(params, 0, 1).saturating_sub(1);
-            h.grid.move_cursor_row(row as usize);
+            handler.grid.move_cursor_row(row as usize);
         },
-        'e' => h.grid.move_cursor_down(param_or(params, 0, 1) as usize),
-        'a' => h.grid.move_cursor_forward(param_or(params, 0, 1) as usize),
+        'e' => handler
+            .grid
+            .move_cursor_down(param_or(params, 0, 1) as usize),
+        'a' => handler
+            .grid
+            .move_cursor_forward(param_or(params, 0, 1) as usize),
         'Z' => {
             let n = param_or(params, 0, 1).max(1) as usize;
             for _ in 0..n {
-                h.grid.tab_prev();
+                handler.grid.tab_prev();
             }
         },
         'I' => {
             let n = param_or(params, 0, 1).max(1) as usize;
             for _ in 0..n {
-                h.grid.tab_next();
+                handler.grid.tab_next();
             }
         },
-        'g' => h.grid.tab_clear(param_or(params, 0, 0)),
+        'g' => handler.grid.tab_clear(param_or(params, 0, 0)),
         'h' => {
             for &p in params {
                 if intermediates.is_empty() || intermediates[0] == b'?' {
-                    mode::set(h, p, true);
+                    mode::set(handler, p, true);
                 } else if p == 1 {
-                    h.application_cursor = true;
+                    handler.modes |= MODE_APP_CURSOR;
                 }
             }
         },
         'l' => {
             for &p in params {
                 if intermediates.is_empty() || intermediates[0] == b'?' {
-                    mode::set(h, p, false);
+                    mode::set(handler, p, false);
                 } else if p == 1 {
-                    h.application_cursor = false;
+                    handler.modes &= !MODE_APP_CURSOR;
                 }
             }
         },
@@ -149,8 +173,8 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 if intermediates[0] == b'>' {
                     for &p in params {
                         if p == 6 {
-                            let r = format!("\x1b[>{};{}n", h.grid.rows, h.grid.cols);
-                            h.queue_response(r.as_bytes());
+                            let r = format!("\x1b[>{};{}n", handler.grid.rows, handler.grid.cols);
+                            handler.queue_response(r.as_bytes());
                         }
                     }
                     return;
@@ -159,12 +183,12 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                     for &p in params {
                         match p {
                             6 => {
-                                let row = h.grid.cursor_row + 1;
-                                let col = h.grid.cursor_col + 1;
+                                let row = handler.grid.cursor_row + 1;
+                                let col = handler.grid.cursor_col + 1;
                                 let r = format!("\x1b[?{};{};1n", row, col);
-                                h.queue_response(r.as_bytes());
+                                handler.queue_response(r.as_bytes());
                             },
-                            996 | 997 => response::respond_color_scheme(h),
+                            996 | 997 => response::respond_color_scheme(handler),
                             _ => {},
                         }
                     }
@@ -172,85 +196,133 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 }
             }
             match param_or(params, 0, 0) {
-                5 => response::respond_dsr(h, 5),
-                6 => response::respond_dsr(h, 6),
+                5 => response::respond_dsr(handler, 5),
+                6 => response::respond_dsr(handler, 6),
                 _ => {},
             }
         },
         'c' => {
             if !intermediates.is_empty() {
                 if intermediates[0] == b'>' {
-                    response::respond_da2(h);
+                    response::respond_da2(handler);
                 } else if intermediates[0] == b'=' {
-                    response::respond_da3(h);
+                    response::respond_da3(handler);
                 }
             } else if param_or(params, 0, 0) == 0 {
-                response::respond_da(h, true);
+                response::respond_da(handler, true);
             }
         },
-        'q' => {
-            if !intermediates.is_empty() {
-                match intermediates[0] {
-                    b' ' => {
-                        h.cursor_shape = match param_or(params, 0, 0) {
-                            0 | 1 => CursorShape::BlinkingBlock,
-                            2 => CursorShape::SteadyBlock,
-                            3 => CursorShape::BlinkingUnderline,
-                            4 => CursorShape::SteadyUnderline,
-                            5 => CursorShape::BlinkingBar,
-                            6 => CursorShape::SteadyBar,
-                            _ => CursorShape::Default,
-                        };
-                    },
-                    b'>' => response::respond_xtversion(h),
-                    b'"' => {
-                        h.protect_mode = param_or(params, 0, 0) > 0;
-                    },
-                    _ => {},
+        'q' if !intermediates.is_empty() => match intermediates[0] {
+            b' ' => {
+                handler.cursor_shape = match param_or(params, 0, 0) {
+                    0 | 1 => CursorShape::BlinkingBlock,
+                    2 => CursorShape::SteadyBlock,
+                    3 => CursorShape::BlinkingUnderline,
+                    4 => CursorShape::SteadyUnderline,
+                    5 => CursorShape::BlinkingBar,
+                    6 => CursorShape::SteadyBar,
+                    _ => CursorShape::Default,
+                };
+            },
+            b'>' => response::respond_xtversion(handler),
+            b'"' => {
+                if param_or(params, 0, 0) > 0 {
+                    handler.modes |= MODE_PROTECT;
+                } else {
+                    handler.modes &= !MODE_PROTECT;
                 }
-            }
+            },
+            _ => {},
         },
-        'p' => {
-            if !intermediates.is_empty() {
-                match intermediates[0] {
-                    b'$' => {
-                        for &mode in params {
-                            response::respond_decrqm(h, mode);
-                        }
-                    },
-                    b'"' => {
-                        h.decsace_extent = param_or(params, 0, 0) == 1;
-                    },
-                    _ => {},
+        'p' if !intermediates.is_empty() => match intermediates[0] {
+            b'$' => {
+                for &mode in params {
+                    response::respond_decrqm(handler, mode);
                 }
-            }
+            },
+            b'"' => {
+                if param_or(params, 0, 0) == 1 {
+                    handler.modes |= MODE_DECSACE_EXTENT;
+                } else {
+                    handler.modes &= !MODE_DECSACE_EXTENT;
+                }
+            },
+            b'!' => {
+                handler.soft_reset();
+            },
+            _ => {},
+        },
+        'x' if !intermediates.is_empty() && intermediates[0] == b'$' => {
+            let ch = params.first().copied().unwrap_or(32) as u8 as char;
+            let top = param_or(params, 1, 1).saturating_sub(1) as usize;
+            let left = param_or(params, 2, 1).saturating_sub(1) as usize;
+            let bottom =
+                param_or(params, 3, handler.grid.active_rows() as u16).saturating_sub(1) as usize;
+            let right = param_or(params, 4, handler.grid.cols as u16).saturating_sub(1) as usize;
+            handler.grid.rect_fill(ch, top, left, bottom, right);
+        },
+        'z' if !intermediates.is_empty() && intermediates[0] == b'$' => {
+            let top = param_or(params, 0, 1).saturating_sub(1) as usize;
+            let left = param_or(params, 1, 1).saturating_sub(1) as usize;
+            let bottom =
+                param_or(params, 2, handler.grid.active_rows() as u16).saturating_sub(1) as usize;
+            let right = param_or(params, 3, handler.grid.cols as u16).saturating_sub(1) as usize;
+            handler.grid.rect_fill(' ', top, left, bottom, right);
+        },
+        '{' if !intermediates.is_empty() && intermediates[0] == b'$' => {
+            let top = param_or(params, 0, 1).saturating_sub(1) as usize;
+            let left = param_or(params, 1, 1).saturating_sub(1) as usize;
+            let bottom =
+                param_or(params, 2, handler.grid.active_rows() as u16).saturating_sub(1) as usize;
+            let right = param_or(params, 3, handler.grid.cols as u16).saturating_sub(1) as usize;
+            handler.grid.rect_fill(' ', top, left, bottom, right);
+        },
+        'v' if !intermediates.is_empty() && intermediates[0] == b'$' => {
+            let src_t = param_or(params, 0, 1).saturating_sub(1) as usize;
+            let src_l = param_or(params, 1, 1).saturating_sub(1) as usize;
+            let src_b =
+                param_or(params, 2, handler.grid.active_rows() as u16).saturating_sub(1) as usize;
+            let src_r = param_or(params, 3, handler.grid.cols as u16).saturating_sub(1) as usize;
+            let dst_t = param_or(params, 4, 1).saturating_sub(1) as usize;
+            let dst_l = param_or(params, 5, 1).saturating_sub(1) as usize;
+            handler
+                .grid
+                .rect_copy(src_t, src_l, src_b, src_r, dst_t, dst_l);
         },
         'r' => {
             if !intermediates.is_empty() {
                 match intermediates[0] {
                     b'$' => {
-                        let _top = param_or(params, 0, 1).saturating_sub(1) as usize;
-                        let _left = param_or(params, 1, 1).saturating_sub(1) as usize;
-                        let _bottom = param_or(params, 2, h.grid.active_rows() as u16)
+                        let top = param_or(params, 0, 1).saturating_sub(1) as usize;
+                        let left = param_or(params, 1, 1).saturating_sub(1) as usize;
+                        let bottom = param_or(params, 2, handler.grid.active_rows() as u16)
                             .saturating_sub(1) as usize;
-                        let _right =
-                            param_or(params, 3, h.grid.cols as u16).saturating_sub(1) as usize;
+                        let right = param_or(params, 3, handler.grid.cols as u16).saturating_sub(1)
+                            as usize;
+                        handler.modes |= MODE_LR_MARGIN;
+                        handler.grid.set_margins(left, right);
+                        handler.grid.set_scroll_region(top, bottom);
                     },
                     _ => {
                         for &mode in params {
-                            if let Some(idx) = h.saved_modes.iter().position(|m| m.mode == mode) {
-                                h.saved_modes.remove(idx);
+                            if let Some(idx) =
+                                handler.saved_modes.iter().position(|m| m.mode == mode)
+                            {
+                                handler.saved_modes.remove(idx);
                             }
-                            mode::set(h, mode, false);
+                            mode::set(handler, mode, false);
                         }
                     },
                 }
             } else {
                 let top = param_or(params, 0, 1).saturating_sub(1);
-                let bottom = param_or(params, 1, h.grid.active_rows() as u16).saturating_sub(1);
-                h.grid.set_scroll_region(top as usize, bottom as usize);
-                h.grid.move_cursor_col(0);
-                h.grid.move_cursor_row(0);
+                let bottom =
+                    param_or(params, 1, handler.grid.active_rows() as u16).saturating_sub(1);
+                handler
+                    .grid
+                    .set_scroll_region(top as usize, bottom as usize);
+                handler.grid.move_cursor_col(0);
+                handler.grid.move_cursor_row(0);
             }
         },
         's' => {
@@ -258,126 +330,127 @@ pub fn dispatch(h: &mut TermHandler, params: &[u16], intermediates: &[u8], final
                 match intermediates[0] {
                     b'?' => {
                         for &mode in params {
-                            h.saved_modes.push(crate::term::vte::types::SavedMode {
+                            handler.saved_modes.push(SavedMode {
                                 mode,
-                                state: mode::get_state(h, mode),
+                                state: mode::get_state(handler, mode),
                             });
-                            mode::set(h, mode, false);
+                            mode::set(handler, mode, false);
                         }
                     },
                     b'>' => {
-                        h.mouse_encoding = if param_or(params, 0, 0) >= 1 { 1 } else { 0 };
+                        handler.mouse_encoding = if param_or(params, 0, 0) >= 1 { 1 } else { 0 };
                     },
                     _ => {},
                 }
             } else {
-                if h.left_right_margin_mode {
+                if handler.modes & MODE_LR_MARGIN != 0 {
                     let left = param_or(params, 0, 1).saturating_sub(1) as usize;
-                    let right = param_or(params, 1, h.grid.cols as u16).saturating_sub(1) as usize;
-                    h.grid.set_margins(left, right);
+                    let right =
+                        param_or(params, 1, handler.grid.cols as u16).saturating_sub(1) as usize;
+                    handler.grid.set_margins(left, right);
                 }
-                h.saved.push(SavedState {
-                    col: h.grid.cursor_col,
-                    row: h.grid.cursor_row,
-                    sgr: h.sgr.clone(),
+                handler.saved.push(SavedState {
+                    col: handler.grid.cursor_col,
+                    row: handler.grid.cursor_row,
+                    sgr: handler.sgr.clone(),
                 });
-                h.grid.save_cursor();
+                handler.grid.save_cursor();
             }
         },
         'u' => {
             if !intermediates.is_empty() {
                 match intermediates[0] {
                     b'>' => {
-                        h.kitty_keyboard.push_flags();
+                        handler.kitty_keyboard.push_flags();
                     },
                     b'<' => {
-                        h.kitty_keyboard.pop_flags();
+                        handler.kitty_keyboard.pop_flags();
                     },
                     b'?' => {
-                        let bits = h.kitty_keyboard.flags.to_bits();
+                        let bits = handler.kitty_keyboard.flags.to_bits();
                         let r = format!("\x1b[?{}u", bits);
-                        h.queue_response(r.as_bytes());
+                        handler.queue_response(r.as_bytes());
                     },
                     _ => {},
                 }
             } else if !params.is_empty() && params[0] == 1 {
                 let op = param_or(params, 1, 1);
-                h.kitty_keyboard
+                handler
+                    .kitty_keyboard
                     .set_flags(op as u8, param_or(params, 2, 0) as u8);
             } else {
-                if let Some(s) = h.saved.pop() {
-                    h.sgr = s.sgr;
-                    h.grid.cursor_col = s.col;
-                    h.grid.cursor_row = s.row;
+                if let Some(s) = handler.saved.pop() {
+                    handler.sgr = s.sgr;
+                    handler.grid.cursor_col = s.col;
+                    handler.grid.cursor_row = s.row;
                 }
-                h.grid.restore_cursor();
+                handler.grid.restore_cursor();
             }
         },
         't' => {
             let cmd = param_or(params, 0, 0);
             match cmd {
                 14 => {
-                    let r = format!("\x1b[4;{};{}t", h.grid.rows, h.grid.cell_height as u16);
-                    h.queue_response(r.as_bytes());
+                    let r = format!(
+                        "\x1b[4;{};{}t",
+                        handler.grid.rows, handler.grid.cell_height as u16
+                    );
+                    handler.queue_response(r.as_bytes());
                 },
                 16 => {
                     let r = format!(
                         "\x1b[6;{};{}t",
-                        h.cell_width() as u16,
-                        h.cell_height() as u16
+                        handler.cell_width() as u16,
+                        handler.cell_height() as u16
                     );
-                    h.queue_response(r.as_bytes());
+                    handler.queue_response(r.as_bytes());
                 },
                 18 => {
-                    let r = format!("\x1b[8;{};{}t", h.grid.rows, h.grid.cols);
-                    h.queue_response(r.as_bytes());
+                    let r = format!("\x1b[8;{};{}t", handler.grid.rows, handler.grid.cols);
+                    handler.queue_response(r.as_bytes());
                 },
-                22 => {
-                    if !params.is_empty() {
-                        if params[0] == 0 {
-                            h.title_stack.push(h.window_title.clone());
-                        } else if params[0] == 1 {
-                            h.title_stack.push(h.icon_name.clone());
-                        }
+                22 if !params.is_empty() => {
+                    if params[0] == 0 {
+                        handler.title_stack.push(handler.window_title.clone());
+                    } else if params[0] == 1 {
+                        handler.title_stack.push(handler.icon_name.clone());
                     }
                 },
-                23 => {
-                    if !params.is_empty() {
-                        if params[0] == 0 {
-                            if let Some(t) = h.title_stack.pop() {
-                                h.window_title = t;
-                            }
-                        } else if params[0] == 1 {
-                            if let Some(t) = h.title_stack.pop() {
-                                h.icon_name = t;
-                            }
+                23 if !params.is_empty() => {
+                    if params[0] == 0 {
+                        if let Some(t) = handler.title_stack.pop() {
+                            handler.window_title = t;
                         }
+                    } else if params[0] == 1
+                        && let Some(t) = handler.title_stack.pop()
+                    {
+                        handler.icon_name = t;
                     }
+                },
+                1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 15 | 19 | 20 | 21 | 24 => {
+                    handler.window_manip_pending = Some((cmd, params[1..].to_vec()));
                 },
                 _ => {},
             }
-            h.window_manip_pending = Some((cmd, params[1..].to_vec()));
         },
-        '}' => {
-            if !intermediates.is_empty() && intermediates[0] == b'$' {
-                let _ps = param_or(params, 0, 0);
-            }
+        '}' if !intermediates.is_empty() && intermediates[0] == b'$' => {
+            let _ps = param_or(params, 0, 0);
         },
         _ => {},
     }
 }
 
-pub fn modify_other_keys(h: &mut TermHandler, params: &[u16]) {
+pub fn modify_other_keys(handler: &mut TermHandler, params: &[u16]) {
     if params.is_empty() {
         return;
     }
     match params[0] {
-        0 => h.modify_other_keys = navix_vte::ModifyOtherKeys::Off,
-        1 => h.modify_other_keys = navix_vte::ModifyOtherKeys::CursorKeys,
-        2 => h.modify_other_keys = navix_vte::ModifyOtherKeys::FunctionKeys,
+        0 => handler.modify_other_keys = navix_vte::ModifyOtherKeys::Off,
+        1 => handler.modify_other_keys = navix_vte::ModifyOtherKeys::CursorKeys,
+        2 => handler.modify_other_keys = navix_vte::ModifyOtherKeys::FunctionKeys,
         4 => {
             let sub = if params.len() > 1 { params[1] } else { 0 };
-            h.modify_other_keys = match sub {
+            handler.modify_other_keys = match sub {
                 0 => navix_vte::ModifyOtherKeys::Off,
                 2 => navix_vte::ModifyOtherKeys::OtherKeysNumeric,
                 _ => navix_vte::ModifyOtherKeys::OtherKeysAll,
@@ -434,7 +507,6 @@ pub fn base64_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-#[inline]
 pub fn param_or(params: &[u16], i: usize, default: u16) -> u16 {
     params.get(i).copied().filter(|&p| p > 0).unwrap_or(default)
 }

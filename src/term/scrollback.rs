@@ -2,12 +2,15 @@ use std::{
     cell::UnsafeCell,
     mem, ptr,
     sync::atomic::{AtomicU16, AtomicUsize, Ordering},
+    thread,
 };
 
 use crate::term::cell::Cell;
 
 const SEQ_MASK: u16 = 0x1fff;
 const WRAPPED_BIT: u16 = 0x8000;
+const READ_SPIN_LIMIT: u32 = 1024;
+const READ_YIELD_LIMIT: u32 = 4;
 
 /// Lock-free SPSC flat ring buffer storing terminal line history.
 ///
@@ -77,13 +80,11 @@ impl ScrollbackBuffer {
 
     /// Returns the per-row memory overhead in bytes (useful for capacity
     /// planning).
-    #[inline]
     pub fn row_bytes(cols: usize) -> usize {
         cols * mem::size_of::<Cell>() + mem::size_of::<AtomicU16>()
     }
 
     /// Number of valid rows currently in the buffer.
-    #[inline]
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.len.load(Ordering::Acquire)
@@ -91,13 +92,11 @@ impl ScrollbackBuffer {
 
     /// Column count (fixed at creation time; a resize requires a new buffer
     /// or a reflow).
-    #[inline]
     pub fn cols(&self) -> usize {
         self.cols
     }
 
     /// Maximum number of rows the buffer can hold before wrapping.
-    #[inline]
     pub fn capacity(&self) -> usize {
         self.capacity
     }
@@ -108,17 +107,14 @@ impl ScrollbackBuffer {
     }
 
     /// Physical index for logical row, given a snapshot of head.
-    #[inline]
     fn phys(head: usize, logical: usize, capacity: usize) -> usize {
         (head + logical) % capacity
     }
 
-    // ── Writer API (single writer, PTY worker thread) ──
-
     /// Appends a blank row and returns its logical index.
-    pub fn push_blank(&self) -> usize {
+    pub fn push_blank(&self, ec: Cell) -> usize {
         let (head, phys, is_new) = self.advance_head();
-        self.write_row_blank(phys);
+        self.write_row_blank(phys, ec);
         std::sync::atomic::fence(Ordering::Release);
         if is_new {
             self.len.fetch_add(1, Ordering::Release)
@@ -144,28 +140,18 @@ impl ScrollbackBuffer {
 
     /// Sets the soft-wrap flag on an existing logical row.
     ///
-    /// Uses atomic CAS to update only the wrapped bit while preserving
-    /// the sequence counter, ensuring lock-free operation.
+    /// SPSC writer-only — no CAS needed since no other thread can touch
+    /// this row's state while the writer holds it.
     pub fn set_wrapped(&self, logical: usize, wrapped: bool) {
         let head = self.head.load(Ordering::Relaxed);
         let phys = Self::phys(head, logical, self.capacity);
-        let new_wrapped = if wrapped { WRAPPED_BIT } else { 0 };
-
-        let mut old = self.state[phys].load(Ordering::Relaxed);
-        loop {
-            let mut new = old & SEQ_MASK;
-            new |= new_wrapped;
-
-            match self.state[phys].compare_exchange_weak(
-                old,
-                new,
-                Ordering::Release,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return,
-                Err(actual) => old = actual,
-            }
-        }
+        let state = self.state[phys].load(Ordering::Relaxed);
+        let new = if wrapped {
+            state | WRAPPED_BIT
+        } else {
+            state & !WRAPPED_BIT
+        };
+        self.state[phys].store(new, Ordering::Release);
     }
 
     /// Appends `n` blank rows in a single batch.
@@ -173,7 +159,11 @@ impl ScrollbackBuffer {
     /// All rows are filled and the metadata (`len` / `head`) is updated
     /// atomically once at the end, so readers observe either 0 or N new
     /// rows — never a partial batch.
-    pub fn push_blanks(&self, n: usize) {
+    ///
+    /// `n` is clamped to `capacity` to prevent wrap overflow from
+    /// pathological inputs.
+    pub fn push_blanks(&self, n: usize, ec: Cell) {
+        let n = n.min(self.capacity);
         if n == 0 {
             return;
         }
@@ -192,7 +182,7 @@ impl ScrollbackBuffer {
             let phys = (add_start + i) % self.capacity;
             let seq = self.state[phys].load(Ordering::Relaxed) & SEQ_MASK;
             self.state[phys].store(seq.wrapping_add(1), Ordering::Relaxed);
-            Self::fill_blank_row(&self.cells, phys, self.cols);
+            Self::fill_blank_row(&self.cells, phys, self.cols, ec);
             let final_seq = seq.wrapping_add(2) & SEQ_MASK;
             self.state[phys].store(final_seq, Ordering::Release);
         }
@@ -201,7 +191,7 @@ impl ScrollbackBuffer {
             let phys = (head + i) % self.capacity;
             let seq = self.state[phys].load(Ordering::Relaxed) & SEQ_MASK;
             self.state[phys].store(seq.wrapping_add(1), Ordering::Relaxed);
-            Self::fill_blank_row(&self.cells, phys, self.cols);
+            Self::fill_blank_row(&self.cells, phys, self.cols, ec);
             let final_seq = seq.wrapping_add(2) & SEQ_MASK;
             self.state[phys].store(final_seq, Ordering::Release);
         }
@@ -216,30 +206,25 @@ impl ScrollbackBuffer {
         }
     }
 
-    #[inline(always)]
-    fn fill_blank_row(cells: &[UnsafeCell<Cell>], phys: usize, cols: usize) {
+    fn fill_blank_row(cells: &[UnsafeCell<Cell>], phys: usize, cols: usize, ec: Cell) {
         let start = phys * cols;
         unsafe {
-            std::slice::from_raw_parts_mut(cells[start].get(), cols).fill(Cell::BLANK);
+            std::slice::from_raw_parts_mut(cells[start].get(), cols).fill(ec);
         }
     }
 
     /// Returns the wrapped flag for a logical row (writer-side, one-shot
     /// snapshot — no seqlock retry in the fast path).
-    #[inline]
     pub fn is_wrapped(&self, logical: usize) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         let phys = Self::phys(head, logical, self.capacity);
         self.state[phys].load(Ordering::Acquire) & WRAPPED_BIT != 0
     }
 
-    // ── Writer internal helpers ──
-
     /// Returns `(current_head, physical_slot_to_write, is_new_row)`.
     /// `is_new_row` is `true` when there is space for a fresh row;
     /// `false` means the buffer is at capacity and the oldest row slot
     /// is reused.
-    #[inline]
     fn advance_head(&self) -> (usize, usize, bool) {
         let len = self.len.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Relaxed);
@@ -272,20 +257,23 @@ impl ScrollbackBuffer {
         self.state[phys].store(final_seq | flag, Ordering::Release);
     }
 
-    fn write_row_blank(&self, phys: usize) {
+    fn write_row_blank(&self, phys: usize, ec: Cell) {
         let seq = self.state[phys].load(Ordering::Relaxed) & SEQ_MASK;
         self.state[phys].store(seq.wrapping_add(1), Ordering::Release);
         let start = phys * self.cols;
         let row = unsafe { std::slice::from_raw_parts_mut(self.cells[start].get(), self.cols) };
-        row.fill(Cell::BLANK);
+        row.fill(ec);
         let final_seq = seq.wrapping_add(2) & SEQ_MASK;
         self.state[phys].store(final_seq, Ordering::Release);
     }
 
-    // ── Reader API (GUI thread) ──
-
     /// Returns a consistent snapshot of logical row with seqlock
     /// protection. Returns [`None`] if the row index is out of range.
+    ///
+    /// Uses bounded spin (1024 iterations) then yields the thread up to 4
+    /// times. If the writer is still mid-commit after yielding, returns
+    /// [`None`] instead of spinning indefinitely — preventing priority
+    /// inversion on preemptive kernels.
     pub fn read_row(&self, logical: usize) -> Option<RowView<'_>> {
         let len = self.len.load(Ordering::Acquire);
         if logical >= len {
@@ -293,22 +281,34 @@ impl ScrollbackBuffer {
         }
         let head = self.head.load(Ordering::Acquire);
         let phys = Self::phys(head, logical, self.capacity);
+        let mut yield_count = 0u32;
         loop {
-            let s1 = self.state[phys].load(Ordering::Acquire);
-            if s1 & 1 != 0 {
+            let mut spins = 0u32;
+            loop {
+                let s1 = self.state[phys].load(Ordering::Acquire);
+                if s1 & 1 == 0 {
+                    let start = phys * self.cols;
+                    let cells =
+                        unsafe { std::slice::from_raw_parts(self.cells[start].get(), self.cols) };
+                    let s2 = self.state[phys].load(Ordering::Acquire);
+                    if s2 == s1 {
+                        return Some(RowView {
+                            cells,
+                            wrapped: s2 & WRAPPED_BIT != 0,
+                        });
+                    }
+                }
+                spins += 1;
+                if spins >= READ_SPIN_LIMIT {
+                    break;
+                }
                 std::hint::spin_loop();
-                continue;
             }
-            let start = phys * self.cols;
-            let cells = unsafe { std::slice::from_raw_parts(self.cells[start].get(), self.cols) };
-            let s2 = self.state[phys].load(Ordering::Acquire);
-            if s2 != s1 {
-                continue;
+            yield_count += 1;
+            if yield_count >= READ_YIELD_LIMIT {
+                return None;
             }
-            return Some(RowView {
-                cells,
-                wrapped: s2 & WRAPPED_BIT != 0,
-            });
+            thread::yield_now();
         }
     }
 
@@ -322,7 +322,6 @@ impl ScrollbackBuffer {
     ///
     /// The caller must ensure no concurrent `push_*` / `set_wrapped` is
     /// targeting this row.
-    #[inline]
     pub unsafe fn row_raw(&self, logical: usize) -> &[Cell] {
         let head = self.head.load(Ordering::Relaxed);
         let phys = Self::phys(head, logical, self.capacity);
@@ -340,7 +339,6 @@ impl ScrollbackBuffer {
     ///
     /// Only call from the single writer thread, on rows that are not
     /// mid-commit.
-    #[inline]
     #[allow(clippy::mut_from_ref)]
     pub unsafe fn row_raw_mut(&self, logical: usize) -> &mut [Cell] {
         let head = self.head.load(Ordering::Relaxed);

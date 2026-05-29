@@ -13,12 +13,26 @@ impl Handler for Utf8Handler {
         self.printed.push(c);
     }
     fn execute(&mut self, _byte: u8) {}
-    fn csi_dispatch(&mut self, _params: &[u16], _intermediates: &[u8], _final_byte: char) {}
+    fn csi_dispatch(
+        &mut self,
+        _params: &[u16],
+        _subparams: u32,
+        _intermediates: &[u8],
+        _final_byte: char,
+    ) {
+    }
     fn esc_dispatch(&mut self, _intermediates: &[u8], _final_byte: char) {}
     fn osc_start(&mut self) {}
     fn osc_put(&mut self, _byte: u8) {}
     fn osc_end(&mut self) {}
-    fn dcs_hook(&mut self, _params: &[u16], _intermediates: &[u8], _final_byte: char) {}
+    fn dcs_hook(
+        &mut self,
+        _params: &[u16],
+        _subparams: u32,
+        _intermediates: &[u8],
+        _final_byte: char,
+    ) {
+    }
     fn dcs_put(&mut self, _byte: u8) {}
     fn dcs_unhook(&mut self) {}
     fn apc_start(&mut self) {}

@@ -69,7 +69,6 @@ pub enum PaneCloseResult {
 
 impl PaneState {
     /// Creates a new pane state, initializing the BSP tree.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         pool: Arc<ThreadPool>,
         shell: Arc<Shell>,

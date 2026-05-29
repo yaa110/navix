@@ -122,7 +122,6 @@ pub fn pty_worker_main(
                                     parser_state: ParserState::default(),
                                     reader,
                                     handler,
-                                    pending_sync_data: Vec::new(),
                                 },
                             );
                         },
@@ -195,15 +194,7 @@ fn discard(fd: RawFd) {
 impl PtyHandler for PtyWorker<'_> {
     fn output(&mut self, id: PtyId, data: &[u8]) {
         if let Some(ctx) = self.devices.get_mut(&id) {
-            if ctx.handler.sync_output && !data.contains(&0x1b) {
-                ctx.pending_sync_data.extend_from_slice(data);
-                return;
-            }
             ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
-            if !ctx.handler.sync_output && !ctx.pending_sync_data.is_empty() {
-                let buf = std::mem::take(&mut ctx.pending_sync_data);
-                ctx.parser_state = navix_vte::parse(&ctx.parser_state, &buf, &mut ctx.handler);
-            }
         }
     }
 

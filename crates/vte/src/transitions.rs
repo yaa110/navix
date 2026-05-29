@@ -128,6 +128,11 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
     }
     csi_param[0x3b] = pack(Action::Param, State::CsiParam);
     csi_param[0x3a] = pack(Action::Param, State::CsiParam);
+    let mut i = 0x3cusize;
+    while i <= 0x3f {
+        csi_param[i] = pack(Action::Ignore, State::CsiIgnore);
+        i += 1;
+    }
     let mut i = 0x40usize;
     while i <= 0x7e {
         csi_param[i] = pack(Action::CsiDispatch, State::Ground);

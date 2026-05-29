@@ -84,7 +84,6 @@ impl ThreadPool {
 
     /// Assigns a new device to a worker thread. Creates the PTY on the worker
     /// and blocks briefly until the PTY ID is available.
-    #[allow(clippy::too_many_arguments)]
     pub fn create_pty(
         &self,
         command: &str,

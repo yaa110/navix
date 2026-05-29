@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 pub use navix_vte::{CursorShape, KITTY_KEY_MAP, KittyFlags};
 use navix_vte::{
     KeyAction, KeyEncoderConfig, KittyKeyboard, ModifyOtherKeys, MouseMode,
@@ -24,103 +26,103 @@ fn winit_mods_to_mask(mods: ModifiersState) -> u8 {
 
 fn winit_key_to_kitty(key: KeyCode) -> u32 {
     match key {
-        KeyCode::Escape => 1,
-        KeyCode::Digit1 => 2,
-        KeyCode::Digit2 => 3,
-        KeyCode::Digit3 => 4,
-        KeyCode::Digit4 => 5,
-        KeyCode::Digit5 => 6,
-        KeyCode::Digit6 => 7,
-        KeyCode::Digit7 => 8,
-        KeyCode::Digit8 => 9,
-        KeyCode::Digit9 => 10,
-        KeyCode::Digit0 => 11,
-        KeyCode::Minus => 12,
-        KeyCode::Equal => 13,
-        KeyCode::Backspace => 14,
-        KeyCode::Tab => 15,
-        KeyCode::KeyQ => 16,
-        KeyCode::KeyW => 17,
-        KeyCode::KeyE => 18,
-        KeyCode::KeyR => 19,
-        KeyCode::KeyT => 20,
-        KeyCode::KeyY => 21,
-        KeyCode::KeyU => 22,
-        KeyCode::KeyI => 23,
-        KeyCode::KeyO => 24,
-        KeyCode::KeyP => 25,
-        KeyCode::BracketLeft => 26,
-        KeyCode::BracketRight => 27,
-        KeyCode::Enter | KeyCode::NumpadEnter => 28,
-        KeyCode::ControlLeft | KeyCode::ControlRight => 29,
-        KeyCode::KeyA => 30,
-        KeyCode::KeyS => 31,
-        KeyCode::KeyD => 32,
-        KeyCode::KeyF => 33,
-        KeyCode::KeyG => 34,
-        KeyCode::KeyH => 35,
-        KeyCode::KeyJ => 36,
-        KeyCode::KeyK => 37,
-        KeyCode::KeyL => 38,
-        KeyCode::Semicolon => 39,
-        KeyCode::Quote => 40,
-        KeyCode::Backquote => 41,
-        KeyCode::ShiftLeft | KeyCode::ShiftRight => 42,
-        KeyCode::Backslash => 43,
-        KeyCode::KeyZ => 44,
-        KeyCode::KeyX => 45,
-        KeyCode::KeyC => 46,
-        KeyCode::KeyV => 47,
-        KeyCode::KeyB => 48,
-        KeyCode::KeyN => 49,
-        KeyCode::KeyM => 50,
-        KeyCode::Comma => 51,
-        KeyCode::Period => 52,
-        KeyCode::Slash => 53,
-        KeyCode::NumpadMultiply => 55,
-        KeyCode::AltLeft | KeyCode::AltRight => 56,
-        KeyCode::Space => 57,
-        KeyCode::CapsLock => 58,
-        KeyCode::F1 => 59,
-        KeyCode::F2 => 60,
-        KeyCode::F3 => 61,
-        KeyCode::F4 => 62,
-        KeyCode::F5 => 63,
-        KeyCode::F6 => 64,
-        KeyCode::F7 => 65,
-        KeyCode::F8 => 66,
-        KeyCode::F9 => 67,
-        KeyCode::F10 => 68,
-        KeyCode::NumLock => 69,
-        KeyCode::ScrollLock => 70,
-        KeyCode::Numpad7 => 71,
-        KeyCode::Numpad8 => 72,
-        KeyCode::Numpad9 => 73,
-        KeyCode::NumpadSubtract => 74,
-        KeyCode::Numpad4 => 75,
-        KeyCode::Numpad5 => 76,
-        KeyCode::Numpad6 => 77,
-        KeyCode::NumpadAdd => 78,
-        KeyCode::Numpad1 => 79,
-        KeyCode::Numpad2 => 80,
-        KeyCode::Numpad3 => 81,
-        KeyCode::Numpad0 => 82,
-        KeyCode::NumpadDecimal => 83,
-        KeyCode::F11 => 87,
-        KeyCode::F12 => 88,
-        KeyCode::NumpadEqual => 89,
-        KeyCode::NumpadDivide => 95,
-        KeyCode::ArrowUp => 294,
-        KeyCode::ArrowDown => 295,
-        KeyCode::ArrowRight => 296,
-        KeyCode::ArrowLeft => 297,
-        KeyCode::Home => 300,
-        KeyCode::End => 301,
-        KeyCode::Insert => 302,
-        KeyCode::Delete => 303,
-        KeyCode::PageUp => 304,
-        KeyCode::PageDown => 305,
-        KeyCode::MetaLeft | KeyCode::MetaRight => 311,
+        KeyCode::Escape => 57344,
+        KeyCode::Digit1 => 49,
+        KeyCode::Digit2 => 50,
+        KeyCode::Digit3 => 51,
+        KeyCode::Digit4 => 52,
+        KeyCode::Digit5 => 53,
+        KeyCode::Digit6 => 54,
+        KeyCode::Digit7 => 55,
+        KeyCode::Digit8 => 56,
+        KeyCode::Digit9 => 57,
+        KeyCode::Digit0 => 48,
+        KeyCode::Minus => 45,
+        KeyCode::Equal => 61,
+        KeyCode::Backspace => 57347,
+        KeyCode::Tab => 57346,
+        KeyCode::KeyQ => 113,
+        KeyCode::KeyW => 119,
+        KeyCode::KeyE => 101,
+        KeyCode::KeyR => 114,
+        KeyCode::KeyT => 116,
+        KeyCode::KeyY => 121,
+        KeyCode::KeyU => 117,
+        KeyCode::KeyI => 105,
+        KeyCode::KeyO => 111,
+        KeyCode::KeyP => 112,
+        KeyCode::BracketLeft => 91,
+        KeyCode::BracketRight => 93,
+        KeyCode::Enter | KeyCode::NumpadEnter => 57345,
+        KeyCode::ControlLeft | KeyCode::ControlRight => 57418,
+        KeyCode::KeyA => 97,
+        KeyCode::KeyS => 115,
+        KeyCode::KeyD => 100,
+        KeyCode::KeyF => 102,
+        KeyCode::KeyG => 103,
+        KeyCode::KeyH => 104,
+        KeyCode::KeyJ => 106,
+        KeyCode::KeyK => 107,
+        KeyCode::KeyL => 108,
+        KeyCode::Semicolon => 59,
+        KeyCode::Quote => 39,
+        KeyCode::Backquote => 96,
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => 57416,
+        KeyCode::Backslash => 92,
+        KeyCode::KeyZ => 122,
+        KeyCode::KeyX => 120,
+        KeyCode::KeyC => 99,
+        KeyCode::KeyV => 118,
+        KeyCode::KeyB => 98,
+        KeyCode::KeyN => 110,
+        KeyCode::KeyM => 109,
+        KeyCode::Comma => 44,
+        KeyCode::Period => 46,
+        KeyCode::Slash => 47,
+        KeyCode::NumpadMultiply => 57411,
+        KeyCode::AltLeft | KeyCode::AltRight => 57420,
+        KeyCode::Space => 32,
+        KeyCode::CapsLock => 57358,
+        KeyCode::F1 => 57361,
+        KeyCode::F2 => 57362,
+        KeyCode::F3 => 57363,
+        KeyCode::F4 => 57364,
+        KeyCode::F5 => 57365,
+        KeyCode::F6 => 57366,
+        KeyCode::F7 => 57367,
+        KeyCode::F8 => 57368,
+        KeyCode::F9 => 57369,
+        KeyCode::F10 => 57370,
+        KeyCode::NumLock => 57360,
+        KeyCode::ScrollLock => 57359,
+        KeyCode::Numpad7 => 57406,
+        KeyCode::Numpad8 => 57407,
+        KeyCode::Numpad9 => 57408,
+        KeyCode::NumpadSubtract => 57412,
+        KeyCode::Numpad4 => 57403,
+        KeyCode::Numpad5 => 57404,
+        KeyCode::Numpad6 => 57405,
+        KeyCode::NumpadAdd => 57413,
+        KeyCode::Numpad1 => 57400,
+        KeyCode::Numpad2 => 57401,
+        KeyCode::Numpad3 => 57402,
+        KeyCode::Numpad0 => 57399,
+        KeyCode::NumpadDecimal => 57409,
+        KeyCode::F11 => 57371,
+        KeyCode::F12 => 57372,
+        KeyCode::NumpadEqual => 57415,
+        KeyCode::NumpadDivide => 57410,
+        KeyCode::ArrowUp => 57352,
+        KeyCode::ArrowDown => 57353,
+        KeyCode::ArrowRight => 57351,
+        KeyCode::ArrowLeft => 57350,
+        KeyCode::Home => 57356,
+        KeyCode::End => 57357,
+        KeyCode::Insert => 57348,
+        KeyCode::Delete => 57349,
+        KeyCode::PageUp => 57354,
+        KeyCode::PageDown => 57355,
+        KeyCode::MetaLeft | KeyCode::MetaRight => 57422,
         _ => 0,
     }
 }
@@ -131,13 +133,13 @@ pub struct KeyboardEncoder {
     pub modify_other_keys: ModifyOtherKeys,
     pub application_cursor: bool,
     pub application_keypad: bool,
-    pub cursor_key_mode: bool,
     pub alt_sends_escape: bool,
     pub decbkm: bool,
     pub mouse_tracking_mode: u8,
     pub sgr_pixels_mode: bool,
     pub focus_tracking_mode: bool,
     pub bracketed_paste_mode: bool,
+    pub(crate) buf: RefCell<String>,
 }
 
 impl Default for KeyboardEncoder {
@@ -147,13 +149,13 @@ impl Default for KeyboardEncoder {
             modify_other_keys: ModifyOtherKeys::Off,
             application_cursor: false,
             application_keypad: false,
-            cursor_key_mode: false,
             alt_sends_escape: true,
             decbkm: false,
             mouse_tracking_mode: 0,
             sgr_pixels_mode: false,
             focus_tracking_mode: false,
             bracketed_paste_mode: false,
+            buf: RefCell::new(String::with_capacity(64)),
         }
     }
 }
@@ -166,7 +168,8 @@ impl KeyboardEncoder {
         mods: ModifiersState,
         repeat: bool,
     ) -> String {
-        let mut buf = String::with_capacity(64);
+        let mut buf = self.buf.borrow_mut();
+        buf.clear();
         let config = self.to_config();
         let action = if repeat {
             KeyAction::Repeat
@@ -180,16 +183,17 @@ impl KeyboardEncoder {
             winit_mods_to_mask(mods),
             action,
             &config,
-            &mut buf,
+            &mut *buf,
         );
-        buf
+        buf.clone()
     }
 
     pub fn encode_release(&self, key: KeyCode, mods: ModifiersState) -> Option<String> {
         if !self.kitty.flags.report_events {
             return None;
         }
-        let mut buf = String::with_capacity(64);
+        let mut buf = self.buf.borrow_mut();
+        buf.clear();
         let config = self.to_config();
         let _ = vte_encode_key(
             winit_key_to_kitty(key),
@@ -198,9 +202,9 @@ impl KeyboardEncoder {
             winit_mods_to_mask(mods),
             KeyAction::Release,
             &config,
-            &mut buf,
+            &mut *buf,
         );
-        Some(buf)
+        Some(buf.clone())
     }
 
     pub fn encode_mouse(
@@ -220,7 +224,8 @@ impl KeyboardEncoder {
             4 => MouseMode::Urxvt,
             _ => return None,
         };
-        let mut buf = String::with_capacity(64);
+        let mut buf = self.buf.borrow_mut();
+        buf.clear();
         let _ = vte_encode_mouse(
             col,
             row,
@@ -231,16 +236,20 @@ impl KeyboardEncoder {
             self.sgr_pixels_mode,
             cell_width,
             cell_height,
-            &mut buf,
+            &mut *buf,
         );
-        if buf.is_empty() { None } else { Some(buf) }
+        if buf.is_empty() {
+            None
+        } else {
+            Some(buf.clone())
+        }
     }
 
     fn to_config(&self) -> KeyEncoderConfig {
         KeyEncoderConfig {
             kitty_flags: self.kitty.flags,
             modify_other_keys: self.modify_other_keys,
-            application_cursor: self.application_cursor || self.cursor_key_mode,
+            application_cursor: self.application_cursor,
             application_keypad: self.application_keypad,
             alt_sends_escape: self.alt_sends_escape,
             decbkm: self.decbkm,

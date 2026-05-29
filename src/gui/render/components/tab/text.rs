@@ -241,7 +241,6 @@ impl TabText {
         self.count > 0
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_pinned_glyph(
         &mut self,
         vertices: &mut Vec<TextVertex>,

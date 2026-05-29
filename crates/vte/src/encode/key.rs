@@ -32,22 +32,23 @@ pub fn encode(
 
     let base = encode_canonical(kitty_key_number, config);
 
-    if base.is_empty() && ctrl {
-        if let Some(t) = text.and_then(|s| s.chars().next()) {
-            if t.is_ascii_alphabetic() {
-                return w.write_char((t.to_ascii_lowercase() as u8 - b'a' + 1) as char);
-            }
-            if t.is_ascii() {
-                let c = t as u8;
-                if (0x40..=0x5f).contains(&c) {
-                    return w.write_char((c - 0x40) as char);
-                }
+    if base.is_empty()
+        && ctrl
+        && let Some(t) = text.and_then(|s| s.chars().next())
+    {
+        if t.is_ascii_alphabetic() {
+            return w.write_char((t.to_ascii_lowercase() as u8 - b'a' + 1) as char);
+        }
+        if t.is_ascii() {
+            let c = t as u8;
+            if (0x40..=0x5f).contains(&c) {
+                return w.write_char((c - 0x40) as char);
             }
         }
     }
 
-    let is_cursor = matches!(kitty_key_number, 294 | 295 | 296 | 297);
-    let is_func = (59..=68).contains(&kitty_key_number) || (87..=88).contains(&kitty_key_number);
+    let is_cursor = matches!(kitty_key_number, 57350..=57353);
+    let is_func = matches!(kitty_key_number, 57361..=57372);
     let use_modify = match config.modify_other_keys {
         ModifyOtherKeys::CursorKeys if is_cursor => true,
         ModifyOtherKeys::FunctionKeys if is_cursor | is_func => true,
@@ -62,14 +63,14 @@ pub fn encode(
     if use_modify {
         let mod_val =
             1u32 + if ctrl { 2 } else { 0 } + if alt { 3 } else { 0 } + if meta { 4 } else { 0 };
-        if kitty_key_number >= 59 && kitty_key_number <= 88 {
+        if is_func {
             write!(w, "\x1b[{}{}u", kitty_key_number, mod_val)
         } else if is_cursor {
             let final_byte = match kitty_key_number {
-                294 => 'A',
-                295 => 'B',
-                296 => 'C',
-                297 => 'D',
+                57352 => 'A',
+                57353 => 'B',
+                57351 => 'C',
+                57350 => 'D',
                 _ => 'A',
             };
             write!(w, "\x1b[1;{}{}", mod_val, final_byte)
@@ -102,127 +103,151 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
     let kp_app = config.application_keypad;
 
     match kitty_num {
-        294 => "\x1b[A",
-        295 => "\x1b[B",
-        296 => "\x1b[C",
-        297 => "\x1b[D",
-        300 => {
+        57352 => {
+            if cursor_app {
+                "\x1bOA"
+            } else {
+                "\x1b[A"
+            }
+        },
+        57353 => {
+            if cursor_app {
+                "\x1bOB"
+            } else {
+                "\x1b[B"
+            }
+        },
+        57351 => {
+            if cursor_app {
+                "\x1bOC"
+            } else {
+                "\x1b[C"
+            }
+        },
+        57350 => {
+            if cursor_app {
+                "\x1bOD"
+            } else {
+                "\x1b[D"
+            }
+        },
+        57356 => {
             if cursor_app {
                 "\x1bOH"
             } else {
                 "\x1b[H"
             }
         },
-        301 => {
+        57357 => {
             if cursor_app {
                 "\x1bOF"
             } else {
                 "\x1b[F"
             }
         },
-        302 => "\x1b[2~",
-        303 => "\x1b[3~",
-        304 => "\x1b[5~",
-        305 => "\x1b[6~",
-        59 => "\x1bOP",
-        60 => "\x1bOQ",
-        61 => "\x1bOR",
-        62 => "\x1bOS",
-        63 => "\x1b[15~",
-        64 => "\x1b[17~",
-        65 => "\x1b[18~",
-        66 => "\x1b[19~",
-        67 => "\x1b[20~",
-        68 => "\x1b[21~",
-        87 => "\x1b[23~",
-        88 => "\x1b[24~",
-        82 if kp_app => "\x1bOp",
-        82 => "0",
-        79 => {
+        57348 => "\x1b[2~",
+        57349 => "\x1b[3~",
+        57354 => "\x1b[5~",
+        57355 => "\x1b[6~",
+        57361 => "\x1bOP",
+        57362 => "\x1bOQ",
+        57363 => "\x1bOR",
+        57364 => "\x1bOS",
+        57365 => "\x1b[15~",
+        57366 => "\x1b[17~",
+        57367 => "\x1b[18~",
+        57368 => "\x1b[19~",
+        57369 => "\x1b[20~",
+        57370 => "\x1b[21~",
+        57371 => "\x1b[23~",
+        57372 => "\x1b[24~",
+        57399 if kp_app => "\x1bOp",
+        57399 => "0",
+        57400 => {
             if kp_app {
                 "\x1bOq"
             } else {
                 "1"
             }
         },
-        80 => {
+        57401 => {
             if kp_app {
                 "\x1bOr"
             } else {
                 "2"
             }
         },
-        81 => {
+        57402 => {
             if kp_app {
                 "\x1bOs"
             } else {
                 "3"
             }
         },
-        75 => {
+        57403 => {
             if kp_app {
                 "\x1bOt"
             } else {
                 "4"
             }
         },
-        76 => {
+        57404 => {
             if kp_app {
                 "\x1bOu"
             } else {
                 "5"
             }
         },
-        77 => {
+        57405 => {
             if kp_app {
                 "\x1bOv"
             } else {
                 "6"
             }
         },
-        71 => {
+        57406 => {
             if kp_app {
                 "\x1bOw"
             } else {
                 "7"
             }
         },
-        72 => {
+        57407 => {
             if kp_app {
                 "\x1bOx"
             } else {
                 "8"
             }
         },
-        73 => {
+        57408 => {
             if kp_app {
                 "\x1bOy"
             } else {
                 "9"
             }
         },
-        83 => {
+        57409 => {
             if kp_app {
                 "\x1bOn"
             } else {
                 "."
             }
         },
-        78 => "\x1bOl",
-        74 => "\x1bOm",
-        55 => "\x1bOj",
-        95 => "\x1bOo",
-        89 => "\x1bOX",
-        15 => "\t",
-        14 => {
+        57413 => "\x1bOl",
+        57412 => "\x1bOm",
+        57411 => "\x1bOj",
+        57410 => "\x1bOo",
+        57415 => "\x1bOX",
+        57346 => "\t",
+        57347 => {
             if config.decbkm {
                 "\x7f"
             } else {
                 "\x08"
             }
         },
-        28 => "\r",
-        1 => "\x1b",
+        57345 => "\r",
+        57344 => "\x1b",
         _ => "",
     }
 }

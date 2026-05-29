@@ -40,17 +40,12 @@ const DEC_SPECIAL_GRAPHICS: [char; 256] = {
     table
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Charset {
+    #[default]
     Ascii,
     DecSpecialGraphics,
     British,
-}
-
-impl Default for Charset {
-    fn default() -> Self {
-        Self::Ascii
-    }
 }
 
 impl Charset {

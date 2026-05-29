@@ -24,7 +24,13 @@ impl Handler for TestHandler {
     fn execute(&mut self, byte: u8) {
         self.executed.push(byte);
     }
-    fn csi_dispatch(&mut self, params: &[u16], intermediates: &[u8], final_byte: char) {
+    fn csi_dispatch(
+        &mut self,
+        params: &[u16],
+        _subparams: u32,
+        intermediates: &[u8],
+        final_byte: char,
+    ) {
         self.csi
             .push((params.to_vec(), intermediates.to_vec(), final_byte));
     }
@@ -55,7 +61,13 @@ impl Handler for TestHandler {
     fn apc_end(&mut self) {
         self.apc_active = false;
     }
-    fn dcs_hook(&mut self, _params: &[u16], _intermediates: &[u8], _final_byte: char) {
+    fn dcs_hook(
+        &mut self,
+        _params: &[u16],
+        _subparams: u32,
+        _intermediates: &[u8],
+        _final_byte: char,
+    ) {
         self.dcs_active = true;
         self.dcs.push(Vec::new());
     }

@@ -1,7 +1,7 @@
-use crate::state::State;
-
-const MAX_PARAMS: usize = 32;
-const MAX_INTERMEDIATES: usize = 2;
+use crate::{
+    constants::{MAX_INTERMEDIATES, MAX_PARAMS},
+    state::State,
+};
 
 /// Opaque state of the VT parser.
 ///
@@ -12,6 +12,7 @@ pub struct ParserState {
     pub(crate) state: State,
     pub(crate) params: [u16; MAX_PARAMS],
     pub(crate) params_len: usize,
+    pub(crate) subparams: u32,
     pub(crate) intermediates: [u8; MAX_INTERMEDIATES],
     pub(crate) intermediates_len: usize,
     pub(crate) utf8_buffer: [u8; 4],
@@ -26,6 +27,7 @@ impl ParserState {
             state: State::Ground,
             params: [0; MAX_PARAMS],
             params_len: 0,
+            subparams: 0,
             intermediates: [0; MAX_INTERMEDIATES],
             intermediates_len: 0,
             utf8_buffer: [0; 4],
