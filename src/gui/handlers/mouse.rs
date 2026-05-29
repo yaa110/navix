@@ -18,6 +18,55 @@ use winit::{
     event_loop::ActiveEventLoop,
 };
 
+fn send_mouse_event(
+    ctx: &Context,
+    engine: &Engine,
+    col: f32,
+    row: f32,
+    button: u8,
+    press: bool,
+    mods: u8,
+) {
+    if ctx.keyboard_encoder.mouse_tracking_mode == 0 {
+        return;
+    }
+    let cell_w = ctx.glyph_size.0.max(1.0);
+    let cell_h = ctx.glyph_size.1.max(1.0);
+    let cell_col = ((col).max(0.0) / cell_w) as u16;
+    let cell_row = ((row).max(0.0) / cell_h) as u16;
+    if let Some(seq) = ctx.keyboard_encoder.encode_mouse(
+        cell_col,
+        cell_row,
+        button,
+        press,
+        mods,
+        cell_w as u16,
+        cell_h as u16,
+    ) {
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        for pty in tab_bar.active_ptys() {
+            if let Err(err) = pty.write(seq.as_bytes()) {
+                tracing::error!(error = %err, "failed to write mouse event");
+            }
+        }
+    }
+}
+
+fn mouse_mods(ctx: &Context) -> u8 {
+    let mods = ctx.key_modifiers;
+    let mut m = 0u8;
+    if mods.shift_key() {
+        m |= 4;
+    }
+    if mods.alt_key() {
+        m |= 8;
+    }
+    if mods.control_key() {
+        m |= 16;
+    }
+    m
+}
+
 /// Responds to mouse movement.
 pub struct PointerMovedHandler;
 
@@ -33,6 +82,16 @@ impl PointerMovedHandler {
         let x = position.x as f32;
         let y = position.y as f32;
         let scale_factor = ctx.screen.scale_factor;
+
+        if ctx.keyboard_encoder.mouse_tracking_mode >= 3 {
+            let pane_x = x / scale_factor;
+            let pane_y = y / scale_factor - TOOLBAR_HEIGHT;
+            if pane_y >= 0.0 {
+                let mods = mouse_mods(ctx);
+                let btn = 0u8;
+                send_mouse_event(ctx, engine, pane_x, pane_y, btn, true, mods);
+            }
+        }
 
         if engine.floating_pane_is_dragging() {
             engine.floating_pane_drag_to(ctx, x / scale_factor, y / scale_factor);
@@ -200,6 +259,23 @@ impl PointerButtonHandler {
     ) {
         let is_pressed = matches!(state, ElementState::Pressed);
         let mut dirty = false;
+
+        let scale_factor = ctx.screen.scale_factor;
+        let x = position.x as f32;
+        let y = position.y as f32;
+        let pane_x = x / scale_factor;
+        let pane_y = y / scale_factor - TOOLBAR_HEIGHT;
+
+        if pane_y >= 0.0 && ctx.keyboard_encoder.mouse_tracking_mode > 0 {
+            let mods = mouse_mods(ctx);
+            let (btn, scroll) = mouse_button_kind(&button);
+            if scroll {
+                let scr_btn = if btn == 5 { 5u8 } else { 4u8 };
+                send_mouse_event(ctx, engine, pane_x, pane_y, scr_btn, true, mods);
+            } else {
+                send_mouse_event(ctx, engine, pane_x, pane_y, btn, is_pressed, mods);
+            }
+        }
 
         if is_pressed {
             if matches!(button, ButtonSource::Mouse(MouseButton::Left)) {
@@ -489,6 +565,29 @@ impl MouseWheelHandler {
         let scale_factor = ctx.screen.scale_factor;
         let x = position.x as f32 / scale_factor;
         let y = position.y as f32 / scale_factor;
+
+        if y > TOOLBAR_HEIGHT && ctx.keyboard_encoder.mouse_tracking_mode > 0 {
+            let pane_x = x;
+            let pane_y = y - TOOLBAR_HEIGHT;
+            let mods = mouse_mods(ctx);
+            let dy = match delta {
+                MouseScrollDelta::LineDelta(_, dy) => dy,
+                MouseScrollDelta::PixelDelta(p) => {
+                    if p.y > 0.0 {
+                        1.0
+                    } else if p.y < 0.0 {
+                        -1.0
+                    } else {
+                        0.0
+                    }
+                }
+            };
+            if dy > 0.0 {
+                send_mouse_event(ctx, engine, pane_x, pane_y, 4, true, mods);
+            } else if dy < 0.0 {
+                send_mouse_event(ctx, engine, pane_x, pane_y, 5, true, mods);
+            }
+        }
         if engine.renderer.menu.pipeline.bindings.menu.is_visible || !engine.tab_bar_in_zone(x, y) {
             return;
         }
@@ -504,5 +603,16 @@ impl MouseWheelHandler {
         if engine.tab_scroll(ctx, -dx) {
             ctx.window.request_redraw();
         }
+    }
+}
+
+fn mouse_button_kind(button: &ButtonSource) -> (u8, bool) {
+    match button {
+        ButtonSource::Mouse(MouseButton::Left) => (0, false),
+        ButtonSource::Mouse(MouseButton::Middle) => (1, false),
+        ButtonSource::Mouse(MouseButton::Right) => (2, false),
+        ButtonSource::Mouse(MouseButton::Back) => (3, false),
+        ButtonSource::Mouse(MouseButton::Forward) => (4, false),
+        _ => (0, false),
     }
 }

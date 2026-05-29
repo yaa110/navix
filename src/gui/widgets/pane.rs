@@ -1,7 +1,7 @@
 use crate::{
     gui::{Screen, uniforms::TOOLBAR_HEIGHT},
     manifest::PaneEqualizeMode,
-    pty::{PtyHandle, Shell, ThreadPool},
+    term::pty::{PtyHandle, Shell, ThreadPool},
 };
 use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
@@ -18,11 +18,13 @@ pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 
-/// Calculates PTY columns and rows from pane dimensions.
-/// TODO: Replace with monospace glyph width calculation in future.
-fn calculate_pty_size(rect: &Rect) -> (u16, u16) {
-    let cols = ((rect.w - 2.0 * PANE_INNER_PADDING) / 8.0).max(2.0) as u16;
-    let rows = ((rect.h - 2.0 * PANE_INNER_PADDING) / 16.0).max(1.0) as u16;
+/// Calculates PTY columns and rows from pane dimensions using the
+/// monospace glyph metrics from the terminal font.
+fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32) -> (u16, u16) {
+    let inner_w = rect.w - 2.0 * PANE_INNER_PADDING;
+    let inner_h = rect.h - 2.0 * PANE_INNER_PADDING;
+    let cols = (inner_w / glyph_w).max(2.0) as u16;
+    let rows = (inner_h / glyph_h).max(1.0) as u16;
     (cols, rows)
 }
 
@@ -50,6 +52,9 @@ pub struct PaneState {
     bsp: BspTree,
     pool: Arc<ThreadPool>,
     shell: Arc<Shell>,
+    scrollback_size: u64,
+    glyph_w: f32,
+    glyph_h: f32,
 }
 
 /// Outcome of a pane close operation.
@@ -62,12 +67,16 @@ pub enum PaneCloseResult {
 
 impl PaneState {
     /// Creates a new pane state, initializing the BSP tree.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         pool: Arc<ThreadPool>,
         shell: Arc<Shell>,
         screen: &Screen,
         show_toolbar: bool,
         custom_buttons: bool,
+        scrollback_size: u64,
+        glyph_w: f32,
+        glyph_h: f32,
     ) -> Self {
         let top = Self::top(show_toolbar, custom_buttons);
         let bsp = BspTree::new(
@@ -79,7 +88,15 @@ impl PaneState {
 
         let mut stacks = FxHashMap::default();
         for (id, rect) in bsp.iter() {
-            let Ok(pty) = Self::create_pty(pool.as_ref(), shell.as_ref(), &rect).map_err(|err| {
+            let Ok(pty) = Self::create_pty(
+                pool.as_ref(),
+                shell.as_ref(),
+                &rect,
+                scrollback_size,
+                glyph_w,
+                glyph_h,
+            )
+            .map_err(|err| {
                 tracing::error!(error = %err, "failed to create pty for the pane");
                 err
             }) else {
@@ -96,11 +113,21 @@ impl PaneState {
             bsp,
             pool,
             shell,
+            scrollback_size,
+            glyph_w,
+            glyph_h,
         }
     }
 
-    fn create_pty(pool: &ThreadPool, shell: &Shell, rect: &Rect) -> anyhow::Result<PtyHandle> {
-        let (cols, rows) = calculate_pty_size(rect);
+    fn create_pty(
+        pool: &ThreadPool,
+        shell: &Shell,
+        rect: &Rect,
+        scrollback_size: u64,
+        glyph_w: f32,
+        glyph_h: f32,
+    ) -> anyhow::Result<PtyHandle> {
+        let (cols, rows) = calculate_pty_size(rect, glyph_w, glyph_h);
         pool.create_pty(
             &shell.command,
             &shell.args,
@@ -109,6 +136,9 @@ impl PaneState {
             cols,
             rows,
             shell.integration,
+            scrollback_size,
+            glyph_w,
+            glyph_h,
         )
     }
 
@@ -253,7 +283,7 @@ impl PaneState {
         self.bsp.iter().for_each(|(id, rect)| {
             if let Some(stack) = self.stacks.get_mut(&id) {
                 if stack.bounds.w != rect.w || stack.bounds.h != rect.h {
-                    let (cols, rows) = calculate_pty_size(&rect);
+                    let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h);
                     for pane in &mut stack.panes {
                         if let Some(pty) = &mut pane.pty
                             && let Err(err) = self.pool.resize(pty, cols, rows)
@@ -311,12 +341,18 @@ impl PaneState {
         }
 
         let rect = self.bsp.get_rect(new_id).unwrap_or_default();
-        let Ok(pty) =
-            Self::create_pty(self.pool.as_ref(), self.shell.as_ref(), &rect).map_err(|err| {
-                tracing::error!(error = %err, "failed to create pty on split");
-                err
-            })
-        else {
+        let Ok(pty) = Self::create_pty(
+            self.pool.as_ref(),
+            self.shell.as_ref(),
+            &rect,
+            self.scrollback_size,
+            self.glyph_w,
+            self.glyph_h,
+        )
+        .map_err(|err| {
+            tracing::error!(error = %err, "failed to create pty on split");
+            err
+        }) else {
             return;
         };
         self.stacks.insert(new_id, PaneStack::new(rect, pty));
@@ -482,12 +518,19 @@ impl PaneState {
         };
         self.focused = target;
         stack.panes.push(Pane::new(
-            Self::create_pty(self.pool.as_ref(), self.shell.as_ref(), &stack.bounds)
-                .map_err(|err| {
-                    tracing::error!(error = %err, "failed to create pty for the first pane");
-                    err
-                })
-                .ok(),
+            Self::create_pty(
+                self.pool.as_ref(),
+                self.shell.as_ref(),
+                &stack.bounds,
+                self.scrollback_size,
+                self.glyph_w,
+                self.glyph_h,
+            )
+            .map_err(|err| {
+                tracing::error!(error = %err, "failed to create pty for the first pane");
+                err
+            })
+            .ok(),
         ));
         stack.active = stack.panes.len() - 1;
         true

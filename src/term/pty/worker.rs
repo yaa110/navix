@@ -1,9 +1,10 @@
 use crate::{
     collections::Queue,
-    pty::{PTY_CREATE_ERROR, PtyContext, PtyRequest},
+    term::pty::{PTY_CREATE_ERROR, PtyContext, PtyRequest},
+    term::{TerminalGrid, vte::handler::TermHandler},
 };
 use navix_pty::{EventLoop, PtyHandler, PtyId, ShellIntegration, Termination};
-use navix_vte::{Handler, NoopHandler, parser::ParserState};
+use navix_vte::parser::ParserState;
 use rustc_hash::FxHashMap;
 use std::{
     os::fd::{AsRawFd, OwnedFd, RawFd},
@@ -15,12 +16,8 @@ use std::{
 };
 
 /// Bridges [`navix_pty::Handler`] callbacks to per-device VT parser state.
-struct PtyWorker<'a, H>
-where
-    H: Handler,
-{
+struct PtyWorker<'a> {
     devices: &'a mut FxHashMap<PtyId, PtyContext>,
-    vt: &'a mut H,
 }
 
 #[derive(Debug)]
@@ -49,13 +46,11 @@ pub fn pty_worker_main(
     event_loop.register(wake_fd)?;
 
     let mut devices = FxHashMap::default();
-    let mut vt = NoopHandler;
 
     loop {
         {
             let mut worker = PtyWorker {
                 devices: &mut devices,
-                vt: &mut vt,
             };
             if let Err(err) = event_loop.poll(&mut worker) {
                 tracing::error!(error = %err, "failed to poll event loop");
@@ -76,6 +71,9 @@ pub fn pty_worker_main(
                     integration,
                     reader,
                     result,
+                    scrollback_capacity,
+                    cell_width,
+                    cell_height,
                 } => {
                     let args_slice: Vec<&str> = args.iter().map(|s| s.as_ref()).collect();
                     let envs_slice: Vec<(&str, &str)> =
@@ -103,11 +101,23 @@ pub fn pty_worker_main(
                             }
 
                             result.store(pty_id.0, Ordering::Release);
+
+                            let grid = TerminalGrid::new(
+                                cols as usize,
+                                rows as usize,
+                                cell_width,
+                                cell_height,
+                                scrollback_capacity,
+                            );
+                            let handler = TermHandler::new(grid);
+
                             devices.insert(
                                 pty_id,
                                 PtyContext {
                                     parser_state: ParserState::default(),
                                     reader,
+                                    handler,
+                                    pending_sync_data: Vec::new(),
                                 },
                             );
                         }
@@ -134,6 +144,9 @@ pub fn pty_worker_main(
                     devices.remove(&pty_id);
                 }
                 PtyRequest::Resize { pty_id, cols, rows } => {
+                    if let Some(ctx) = devices.get_mut(&pty_id) {
+                        ctx.handler.grid.resize(cols as usize, rows as usize);
+                    }
                     if let Err(err) = event_loop.resize(pty_id, cols, rows) {
                         tracing::error!(id = pty_id.0, error = %err, cols, rows, "failed to resize pty");
                     }
@@ -174,13 +187,18 @@ fn discard(fd: RawFd) {
     {}
 }
 
-impl<H> PtyHandler for PtyWorker<'_, H>
-where
-    H: Handler,
-{
+impl PtyHandler for PtyWorker<'_> {
     fn output(&mut self, id: PtyId, data: &[u8]) {
         if let Some(ctx) = self.devices.get_mut(&id) {
-            ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, self.vt);
+            if ctx.handler.sync_output && !data.contains(&0x1B) {
+                ctx.pending_sync_data.extend_from_slice(data);
+                return;
+            }
+            ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
+            if !ctx.handler.sync_output && !ctx.pending_sync_data.is_empty() {
+                let buf = std::mem::take(&mut ctx.pending_sync_data);
+                ctx.parser_state = navix_vte::parse(&ctx.parser_state, &buf, &mut ctx.handler);
+            }
         }
     }
 

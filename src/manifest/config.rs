@@ -4,7 +4,7 @@ use crate::{
     color::Color,
     manifest::{Keymap, Kind, Spec, Theme},
 };
-use cosmic_text::{Attrs, Family, FontSystem};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 use serde::Deserialize;
 
 /// Root configuration structure.
@@ -123,6 +123,9 @@ pub struct Terminal {
     pub scrollback_size: u64,
     /// Monospace fonts for the terminal.
     pub font_family: FontFamily,
+    /// Base font size in logical pixels. Can be temporarily adjusted by
+    /// keyboard shortcuts and resets to this value on config reload.
+    pub font_size: f32,
 }
 
 /// The font families for different languages.
@@ -241,6 +244,7 @@ impl Default for Config {
                     cjk: None,
                     font_system: None,
                 },
+                font_size: 14.0,
             },
         }
     }
@@ -280,6 +284,29 @@ impl Config {
             &self.theme.light
         }
     }
+
+    /// Measures a single monospace character cell in logical pixels.
+    ///
+    /// Uses the configured terminal font family at the given font size.
+    /// Returns `(advance_width, line_height)`.
+    pub fn glyph_size(
+        font_system: &mut FontSystem,
+        font_family: &FontFamily,
+        font_size: f32,
+    ) -> (f32, f32) {
+        let attrs = font_family.attrs().weight(Weight::NORMAL);
+        let metrics = Metrics::new(font_size, font_size * 1.2);
+        let mut buf = Buffer::new(font_system, metrics);
+        buf.set_text("M", &attrs, Shaping::Advanced, None);
+        buf.shape_until_scroll(font_system, false);
+        let w = buf
+            .layout_runs()
+            .flat_map(|r| r.glyphs.iter())
+            .map(|g| g.w)
+            .next()
+            .unwrap_or(font_size);
+        (w, buf.metrics().line_height)
+    }
 }
 
 impl FontFamily {
@@ -290,16 +317,10 @@ impl FontFamily {
     pub fn attrs(&self) -> Attrs<'_> {
         let mut attrs = Attrs::new()
             .family(Family::Name(
-                self.latin
-                    .as_ref()
-                    .map(|s| s.as_str())
-                    .unwrap_or("Source Code Pro"),
+                self.latin.as_deref().unwrap_or("Source Code Pro"),
             ))
             .family(Family::Name(
-                self.perso_arabic
-                    .as_ref()
-                    .map(|s| s.as_str())
-                    .unwrap_or("Vazir Code FD-WOL"),
+                self.perso_arabic.as_deref().unwrap_or("Vazir Code FD-WOL"),
             ));
         if let Some(font) = self.cjk.as_ref() {
             attrs = attrs.family(Family::Name(font));

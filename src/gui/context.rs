@@ -1,8 +1,10 @@
 use crate::{
     gui::render::Engine,
     manifest::{Appearance, Config, Decorations, Spec},
-    pty::{Shell, ThreadPool},
+    term::KeyboardEncoder,
+    term::pty::{Shell, ThreadPool},
 };
+use cosmic_text::FontSystem;
 use navix_pty::EventLoopConfig;
 use std::sync::Arc;
 use winit::{
@@ -20,6 +22,11 @@ pub struct Context {
     pub key_modifiers: ModifiersState,
     pub pty_pool: Arc<ThreadPool>,
     pub shell: Arc<Shell>,
+    pub keyboard_encoder: KeyboardEncoder,
+    /// Current font size in logical pixels (may differ from config on zoom).
+    pub font_size: f32,
+    /// Monospace glyph dimensions `(width, height)` in logical pixels.
+    pub glyph_size: (f32, f32),
 }
 
 /// Physical screen dimensions and scale factor.
@@ -51,6 +58,8 @@ impl Context {
             height: window.surface_size().height.max(1),
         };
 
+        let font_size = conf.terminal.font_size;
+
         Ok(Self {
             is_dark: match conf.appearance {
                 Appearance::System => matches!(window.theme(), Some(Theme::Dark)),
@@ -58,12 +67,23 @@ impl Context {
                 Appearance::Dark => true,
             },
             shell: Self::create_shell(&conf),
+            glyph_size: Self::measure_glyph(&conf, font_size),
+            font_size,
             config: conf,
             key_modifiers: ModifiersState::empty(),
+            keyboard_encoder: KeyboardEncoder::default(),
             screen,
             window,
             pty_pool: Arc::new(ThreadPool::new(0, EventLoopConfig::default())?),
         })
+    }
+
+    /// Measures monospace glyph size using the config's font system.
+    fn measure_glyph(conf: &Config, font_size: f32) -> (f32, f32) {
+        let mut font_system = FontSystem::new();
+        let db = font_system.db_mut();
+        db.load_system_fonts();
+        Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
     }
 
     /// Reloads the configuration and updates the engine.

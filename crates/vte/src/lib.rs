@@ -24,6 +24,17 @@ mod state;
 mod transitions;
 mod utils;
 
+mod encode {
+    pub mod key;
+    pub mod kitty;
+    pub mod mouse;
+    pub mod types;
+    pub use self::key::encode as encode_key;
+    pub use self::mouse::Mode as MouseMode;
+    pub use self::mouse::encode as encode_mouse;
+    pub use self::types::*;
+}
+
 pub mod parser {
     mod context;
     mod state;
@@ -32,6 +43,7 @@ pub mod parser {
     pub use self::state::*;
 }
 
+pub use self::encode::*;
 pub use self::handler::*;
 pub use self::parse::*;
 

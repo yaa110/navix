@@ -259,7 +259,26 @@ impl ActionHandler {
             Action::PaneSwapRight => engine.pane_swap(ctx, Direction::Right),
             Action::PaneSwapUp => engine.pane_swap(ctx, Direction::Up),
             Action::PaneZoom(mouse_pos) => engine.pane_zoom(ctx, mouse_pos),
-            Action::Paste => false, // TODO
+            Action::Paste => {
+                let clipboard_text = arboard::Clipboard::new()
+                    .ok()
+                    .and_then(|mut c| c.get_text().ok())
+                    .unwrap_or_default();
+                if !clipboard_text.is_empty() {
+                    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                    let data = if ctx.keyboard_encoder.bracketed_paste_mode {
+                        format!("\x1b[200~{}~\x1b[201~", clipboard_text)
+                    } else {
+                        clipboard_text
+                    };
+                    for pty in tab_bar.active_ptys() {
+                        if let Err(err) = pty.write(data.as_bytes()) {
+                            tracing::error!(error = %err, "failed to write paste to pty");
+                        }
+                    }
+                }
+                false
+            }
             Action::PrefixInvalidCombination => false,
             Action::PrefixMode => false,
             Action::Quit => {

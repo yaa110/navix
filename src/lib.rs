@@ -11,22 +11,6 @@ pub mod cmd {
     pub use self::terminal::*;
 }
 
-pub mod pty {
-    mod context;
-    mod handle;
-    mod pool;
-    mod request;
-    mod shell;
-    mod worker;
-
-    pub use self::context::*;
-    pub use self::handle::*;
-    pub use self::pool::*;
-    pub use self::request::*;
-    pub use self::shell::*;
-    pub use self::worker::*;
-}
-
 pub mod manifest {
     mod config;
     mod keymap;
@@ -244,10 +228,58 @@ mod utils {
     }
 }
 
+pub mod term {
+    mod cell;
+    mod charset;
+    mod grid;
+    mod keyboard;
+    mod modes;
+    mod scrollback;
+
+    pub mod pty {
+        mod context;
+        mod handle;
+        mod pool;
+        mod request;
+        mod shell;
+        mod worker;
+
+        pub use self::context::*;
+        pub use self::handle::*;
+        pub use self::pool::*;
+        pub use self::request::*;
+        pub use self::shell::*;
+        pub use self::worker::*;
+    }
+
+    pub mod vte {
+        pub mod apc;
+        pub mod csi;
+        pub mod dcs;
+        pub mod esc;
+        pub mod handler;
+        pub mod mode;
+        pub mod osc;
+        pub mod print;
+        pub mod reset;
+        pub mod response;
+        pub mod sgr;
+        pub mod types;
+    }
+
+    pub use self::cell::*;
+    pub use self::charset::*;
+    pub use self::grid::*;
+    pub use self::keyboard::*;
+    pub use self::modes::*;
+    pub use self::scrollback::*;
+}
+
 pub use self::utils::*;
 
 #[cfg(test)]
 mod tests {
+    mod cell;
     mod click;
     mod color;
     mod manifest;

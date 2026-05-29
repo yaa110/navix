@@ -1,5 +1,6 @@
 use crate::collections::{Queue, RingBuffer};
-use crate::pty::{PtyHandle, PtyRequest, PtyWorkerHandle, worker};
+use crate::term::ScrollbackBuffer;
+use crate::term::pty::{PtyHandle, PtyRequest, PtyWorkerHandle, worker};
 use navix_pty::{Error, EventLoop, EventLoopConfig, PtyId};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
@@ -73,6 +74,7 @@ impl ThreadPool {
 
     /// Assigns a new device to a worker thread. Creates the PTY on the worker
     /// and blocks briefly until the PTY ID is available.
+    #[allow(clippy::too_many_arguments)]
     pub fn create_pty(
         &self,
         command: &str,
@@ -82,11 +84,17 @@ impl ThreadPool {
         cols: u16,
         rows: u16,
         integration: &str,
+        scrollback_size: u64,
+        cell_width: f32,
+        cell_height: f32,
     ) -> anyhow::Result<PtyHandle> {
         let thread_index = self.next.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let worker = &self.workers[thread_index];
         let (reader, writer) = RingBuffer::new(BUFFER_SIZE).into_split();
         let result = Arc::new(AtomicU64::new(u64::MAX));
+
+        let capacity = Self::scrollback_capacity(scrollback_size, cols as usize, rows as usize);
+
         let req = PtyRequest::Create {
             command: command.into(),
             args: args
@@ -105,6 +113,9 @@ impl ThreadPool {
             integration: integration.into(),
             reader,
             result: result.clone(),
+            scrollback_capacity: capacity,
+            cell_width,
+            cell_height,
         };
 
         if !worker.queue.push(req) {
@@ -176,6 +187,15 @@ impl ThreadPool {
 
         Self::wake_thread(worker.wake_tx.as_raw_fd());
         Ok(())
+    }
+
+    /// Computes scrollback row capacity from the configured byte budget.
+    fn scrollback_capacity(scrollback_size: u64, cols: usize, rows: usize) -> usize {
+        let row_bytes = ScrollbackBuffer::row_bytes(cols);
+        if row_bytes == 0 {
+            return rows;
+        }
+        (scrollback_size as usize / row_bytes).max(rows)
     }
 
     /// Signals all workers to shut down gracefully (drain writes, close all

@@ -4,7 +4,7 @@ use crate::state::State;
 use crate::utils::{find_non_printable, find_non_utf8};
 use core::str;
 
-const MAX_PARAMS: usize = 16;
+const MAX_PARAMS: usize = 32;
 const MAX_INTERMEDIATES: usize = 2;
 
 pub struct ParserContext {

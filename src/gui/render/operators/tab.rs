@@ -144,6 +144,9 @@ impl TabOperator for Engine {
             &ctx.screen,
             decorations.toolbar,
             decorations.custom_buttons,
+            ctx.config.terminal.scrollback_size,
+            ctx.glyph_size.0,
+            ctx.glyph_size.1,
         );
 
         let bindings = &mut self.renderer.chrome.pipeline.bindings;

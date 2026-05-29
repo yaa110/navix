@@ -1,11 +1,7 @@
-use crate::gui::handlers::action::Action;
-use crate::{
-    gui::{
-        Context,
-        handlers::ActionHandler,
-        render::{Engine, operators::TabOperator},
-    },
-    manifest::KeyBinding,
+use crate::gui::{
+    Context,
+    handlers::ActionHandler,
+    render::{Engine, operators::TabOperator},
 };
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
@@ -20,7 +16,6 @@ pub struct KeyboardInputHandler;
 pub struct ModifiersChangedHandler;
 
 impl KeyboardInputHandler {
-    /// Dispatches keyboard events to actions or the terminal.
     pub fn handle(
         ctx: &mut Context,
         engine: &mut Engine,
@@ -28,8 +23,6 @@ impl KeyboardInputHandler {
         conf_path: &str,
         event: KeyEvent,
     ) {
-        // TODO consider raw terminal modes
-
         let is_pressed = matches!(event.state, ElementState::Pressed);
         if is_pressed && engine.tab_drag_end(ctx) {
             ctx.window.request_redraw();
@@ -38,7 +31,7 @@ impl KeyboardInputHandler {
         let PhysicalKey::Code(key) = event.physical_key else {
             return;
         };
-        let binding = KeyBinding {
+        let binding = crate::manifest::KeyBinding {
             key,
             modifiers: ctx.key_modifiers,
         };
@@ -56,30 +49,45 @@ impl KeyboardInputHandler {
             return;
         }
 
-        if is_pressed
-            && let Some(text) = event.text.as_deref()
-            && !text.is_empty()
-        {
+        if is_pressed {
+            let encoded = ctx.keyboard_encoder.encode_press(
+                key,
+                event.text.as_deref(),
+                ctx.key_modifiers,
+                event.repeat,
+            );
+            if !encoded.is_empty() {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                for pty in tab_bar.active_ptys() {
+                    if let Err(err) = pty.write(encoded.as_bytes()) {
+                        tracing::error!(error = %err, "failed to write to pty");
+                    }
+                }
+            }
+            return;
+        }
+
+        if let Some(encoded) = ctx.keyboard_encoder.encode_release(key, ctx.key_modifiers) {
             let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
             for pty in tab_bar.active_ptys() {
-                if let Err(err) = pty.write(text.as_bytes()) {
+                if let Err(err) = pty.write(encoded.as_bytes()) {
                     tracing::error!(error = %err, "failed to write to pty");
                 }
             }
         }
     }
 
-    fn allow_repeat(action: Action) -> bool {
+    fn allow_repeat(action: crate::gui::handlers::Action) -> bool {
         matches!(
             action,
-            Action::PaneResizeDown
-                | Action::PaneResizeLeft
-                | Action::PaneResizeRight
-                | Action::PaneResizeUp
-                | Action::PaneGotoDown
-                | Action::PaneGotoLeft
-                | Action::PaneGotoRight
-                | Action::PaneGotoUp
+            crate::gui::handlers::Action::PaneResizeDown
+                | crate::gui::handlers::Action::PaneResizeLeft
+                | crate::gui::handlers::Action::PaneResizeRight
+                | crate::gui::handlers::Action::PaneResizeUp
+                | crate::gui::handlers::Action::PaneGotoDown
+                | crate::gui::handlers::Action::PaneGotoLeft
+                | crate::gui::handlers::Action::PaneGotoRight
+                | crate::gui::handlers::Action::PaneGotoUp
         )
     }
 
@@ -99,7 +107,6 @@ impl KeyboardInputHandler {
 }
 
 impl ModifiersChangedHandler {
-    /// Updates the global modifier state in the context.
     pub fn handle(ctx: &mut Context, modifiers: Modifiers) {
         ctx.key_modifiers = modifiers.state()
     }

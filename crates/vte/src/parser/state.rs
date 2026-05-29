@@ -1,6 +1,6 @@
 use crate::state::State;
 
-const MAX_PARAMS: usize = 16;
+const MAX_PARAMS: usize = 32;
 const MAX_INTERMEDIATES: usize = 2;
 
 /// Opaque state of the VT parser.

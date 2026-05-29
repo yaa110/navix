@@ -18,6 +18,7 @@ members = [
 
 [dependencies]
 anyhow = "1"
+arboard = "3"
 bytemuck = {version = "1.25", features = ["latest_stable_rust"]}
 clap = {version = "4", features = ["derive"]}
 cosmic-text = "0.19"
@@ -31,6 +32,7 @@ navix-macros = {path = "./crates/macros"}
 navix-pty = {path = "./crates/pty"}
 navix-vte = {path = "./crates/vte"}
 num_cpus = "1"
+unicode-width = "0.2"
 pollster = "0.4"
 rolling-file = "0.2"
 rustc-hash = "2"

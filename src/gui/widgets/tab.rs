@@ -6,7 +6,7 @@ use crate::{
         widgets::{PaneCloseResult, PaneState},
     },
     manifest::{PaneEqualizeMode, TabPosition},
-    pty::PtyHandle,
+    term::pty::PtyHandle,
 };
 use navix_bsp_tree::{Direction, NodeId, Split};
 use rustc_hash::FxHashMap;

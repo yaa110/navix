@@ -15,6 +15,9 @@ pub enum PtyRequest {
         integration: Box<str>,
         reader: RingReadHalf,
         result: Arc<AtomicU64>,
+        scrollback_capacity: usize,
+        cell_width: f32,
+        cell_height: f32,
     },
     Close {
         pty_id: PtyId,

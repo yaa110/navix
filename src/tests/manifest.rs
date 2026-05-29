@@ -58,14 +58,14 @@ fn test_config_defaults() {
 #[test]
 fn test_config_theme_selection() {
     let config = Config::default();
-    // Default config has owned themes
+    // Default config has builtin themes
     match config.theme(true) {
-        Theme::Owned(_) => (),
-        _ => panic!("Expected owned dark theme"),
+        Theme::Builtin(_) => (),
+        _ => panic!("Expected builtin dark theme"),
     }
     match config.theme(false) {
-        Theme::Owned(_) => (),
-        _ => panic!("Expected owned light theme"),
+        Theme::Builtin(_) => (),
+        _ => panic!("Expected builtin light theme"),
     }
 }
 

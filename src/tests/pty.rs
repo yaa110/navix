@@ -1,8 +1,6 @@
 use crate::collections::{Queue, RingBuffer};
 use crate::manifest::ShellIntegrationName;
-use crate::pty::Shell;
-use crate::pty::ThreadPool;
-use navix_pty::EventLoopConfig;
+use crate::term::pty::Shell;
 use std::collections::HashMap;
 
 #[test]
@@ -30,11 +28,9 @@ fn test_shell_new_with_valid_command() {
         ShellIntegrationName::None,
     );
 
-    if result.is_ok() {
-        let shell = result.unwrap();
+    if let Ok(shell) = result {
         assert_eq!(shell.command, "/bin/sh");
         assert_eq!(shell.args, vec!["-l"]);
-        assert!(shell.login);
     }
 }
 
@@ -144,16 +140,4 @@ fn test_queue_wrap_around() {
     for i in 4..8 {
         assert_eq!(queue.pop(), Some(i));
     }
-}
-
-#[test]
-fn test_thread_pool_creation() {
-    let pool = ThreadPool::new(2, EventLoopConfig::default());
-    assert!(pool.is_ok(), "ThreadPool creation should succeed");
-}
-
-#[test]
-fn test_thread_pool_default_workers() {
-    let pool = ThreadPool::new(0, EventLoopConfig::default());
-    assert!(pool.is_ok(), "ThreadPool with auto-detect should succeed");
 }

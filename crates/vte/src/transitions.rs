@@ -29,6 +29,17 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
     ground[0x19] = EXECUTE;
     ground[0x1b] = pack(Action::Ignore, State::Escape);
     ground[0x7f] = IGNORE;
+    let mut i = 0x80usize;
+    while i <= 0x9A {
+        ground[i] = EXECUTE;
+        i += 1;
+    }
+    ground[0x90] = pack(Action::Clear, State::DcsEntry);
+    ground[0x9B] = pack(Action::Clear, State::CsiEntry);
+    ground[0x9C] = pack(Action::Execute, State::Ground);
+    ground[0x9D] = pack(Action::OscStart, State::OscString);
+    ground[0x9E] = pack(Action::ApcStart, State::SosPmApcString);
+    ground[0x9F] = pack(Action::ApcStart, State::SosPmApcString);
     table[State::Ground as usize] = ground;
 
     let mut escape = [EXECUTE; 256];
@@ -90,6 +101,7 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
         i += 1;
     }
     csi_entry[0x3b] = pack(Action::Param, State::CsiParam);
+    csi_entry[0x3a] = pack(Action::Param, State::CsiParam);
     let mut i = 0x3cusize;
     while i <= 0x3f {
         csi_entry[i] = pack(Action::Collect, State::CsiParam);
@@ -115,15 +127,10 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
         i += 1;
     }
     csi_param[0x3b] = pack(Action::Param, State::CsiParam);
+    csi_param[0x3a] = pack(Action::Param, State::CsiParam);
     let mut i = 0x40usize;
     while i <= 0x7e {
         csi_param[i] = pack(Action::CsiDispatch, State::Ground);
-        i += 1;
-    }
-    csi_param[0x3a] = pack(Action::Ignore, State::CsiIgnore);
-    let mut i = 0x3cusize;
-    while i <= 0x3f {
-        csi_param[i] = pack(Action::Ignore, State::CsiIgnore);
         i += 1;
     }
     csi_param[0x7f] = IGNORE;
