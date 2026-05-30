@@ -7,7 +7,7 @@ use winit::{
 
 use crate::gui::{
     Context,
-    handlers::{Action, ActionHandler, HitObject},
+    handlers::{Action, ActionHandler, HitObject, close_window},
     render::{
         Engine,
         operators::{FloatingPaneOperator, MenuOperator, PaneOperator, TabOperator},
@@ -452,7 +452,7 @@ impl PointerButtonHandler {
             HitObject::TabCloseButton(id) => {
                 engine.tab_close(ctx, id);
                 if engine.tab_is_empty() {
-                    event_loop.exit();
+                    close_window(ctx, event_loop);
                 }
                 true
             },

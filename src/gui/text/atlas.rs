@@ -1,11 +1,12 @@
 use core::f32;
 use std::{
     cmp::{Ordering, Reverse},
-    collections::{BinaryHeap, HashMap},
+    collections::BinaryHeap,
 };
 
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, SwashContent};
 use etagere::{AllocId, AtlasAllocator, Size};
+use rustc_hash::FxHashMap;
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
     zeno::{Format, Vector},
@@ -43,7 +44,7 @@ impl PartialOrd for LruEntry {
 pub struct Atlas {
     alloc: AtlasAllocator,
     scale_ctx: ScaleContext,
-    cache: HashMap<CacheKey, Glyph>,
+    cache: FxHashMap<CacheKey, Glyph>,
     lru_heap: BinaryHeap<Reverse<LruEntry>>,
     pub texture: Texture,
     size: u32,
@@ -82,7 +83,7 @@ impl Atlas {
             }),
             size,
             scale_ctx: ScaleContext::new(),
-            cache: HashMap::new(),
+            cache: FxHashMap::with_capacity_and_hasher(512, Default::default()),
             lru_heap: BinaryHeap::new(),
             access_counter: 0,
         }

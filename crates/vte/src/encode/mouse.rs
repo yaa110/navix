@@ -21,7 +21,7 @@ pub enum Mode {
 /// `modifiers`: bitmask (shift=4, alt=8, ctrl=16).
 /// `sgr_pixels`: mode 1016, report pixel positions.
 /// `cell_width` / `cell_height`: character cell dimensions in pixels.
-pub fn encode(
+pub fn encode<W: Write>(
     col: u16,
     row: u16,
     button: u8,
@@ -31,7 +31,7 @@ pub fn encode(
     sgr_pixels: bool,
     cell_width: u16,
     cell_height: u16,
-    w: &mut dyn Write,
+    w: &mut W,
 ) -> core::fmt::Result {
     match mode {
         Mode::Off => Ok(()),
@@ -135,7 +135,7 @@ fn encode_sgr_action(button: u8, press: bool) -> u32 {
     }
 }
 
-fn write_sgr_event(
+fn write_sgr_event<W: Write>(
     action: u32,
     col: u16,
     row: u16,
@@ -143,7 +143,7 @@ fn write_sgr_event(
     sgr_pixels: bool,
     cell_width: u16,
     cell_height: u16,
-    w: &mut dyn Write,
+    w: &mut W,
 ) -> core::fmt::Result {
     if sgr_pixels {
         let px_col = (col as u32).saturating_mul(cell_width as u32);

@@ -21,16 +21,18 @@ pub struct RingBuffer {
     buf: Box<[UnsafeCell<u8>]>,
     capacity: usize,
     mask: usize,
+    _pad1: [u64; 8],
     head: AtomicUsize,
+    _pad2: [u64; 8],
     tail: AtomicUsize,
 }
 
 /// Consumer half of the [`RingBuffer`].
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RingReadHalf(Arc<RingBuffer>);
 
 /// Producer half of the [`RingBuffer`].
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RingWriteHalf(Arc<RingBuffer>);
 
 impl RingBuffer {
@@ -44,7 +46,9 @@ impl RingBuffer {
                 .into_boxed_slice(),
             capacity,
             mask: capacity - 1,
+            _pad1: [0; 8],
             head: AtomicUsize::default(),
+            _pad2: [0; 8],
             tail: AtomicUsize::default(),
         }
     }
@@ -60,6 +64,10 @@ impl RingReadHalf {
     /// Reads available data into `buf`.
     /// Returns the number of bytes read, or 0 if the ring is empty.
     pub fn read(&self, buf: &mut [u8]) -> usize {
+        if buf.is_empty() {
+            return 0;
+        }
+
         let tail = self.0.tail.load(Ordering::Relaxed);
         let head = self.0.head.load(Ordering::Acquire);
         let available = head.wrapping_sub(tail);
@@ -68,11 +76,15 @@ impl RingReadHalf {
         }
 
         let n = available.min(buf.len());
+        if n == 0 {
+            return 0;
+        }
+
         let start = tail & self.0.mask;
         let end = (tail + n) & self.0.mask;
 
         let ptr = self.0.buf.as_ptr() as *const u8;
-        if start < end {
+        if start < end || start + n <= self.0.capacity {
             unsafe { ptr::copy_nonoverlapping(ptr.add(start), buf.as_mut_ptr(), n) };
         } else {
             let first = self.0.capacity - start;

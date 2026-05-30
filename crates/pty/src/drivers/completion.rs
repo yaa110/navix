@@ -1,30 +1,57 @@
-use std::{collections::HashMap, os::fd::RawFd, time::Duration};
+use std::{os::fd::RawFd, time::Duration};
 
 use io_uring::{
     IoUring, cqueue,
     opcode::{AsyncCancel, PollAdd, Timeout},
     types::{Fd, Timespec},
 };
+use rustc_hash::FxHashMap;
 
-use crate::{Driver, Event, Interest, Result, collections::BiHashMap};
+use crate::{Driver, Event, Interest, Result};
+
+struct BiVec<K, V>(Vec<(K, V)>);
+
+impl<K: Eq, V: Eq> BiVec<K, V> {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+    fn get(&self, k: &K) -> Option<&V> {
+        self.0.iter().find(|(key, _)| key == k).map(|(_, v)| v)
+    }
+    fn lookup(&self, v: &V) -> Option<&K> {
+        self.0.iter().find(|(_, val)| val == v).map(|(k, _)| k)
+    }
+    fn insert(&mut self, k: K, v: V) {
+        self.0.retain(|(ek, ev)| ek != &k && ev != &v);
+        self.0.push((k, v));
+    }
+    fn remove(&mut self, k: &K) -> Option<V> {
+        self.0
+            .iter()
+            .position(|(key, _)| key == k)
+            .map(|i| self.0.swap_remove(i).1)
+    }
+}
 
 const TIMEOUT_TOKEN: u64 = u64::MAX;
 const RING_DEPTH: u32 = 1024;
 
 pub struct IoUringDriver {
     ring: IoUring,
-    registered: BiHashMap<RawFd, u64>,
-    interests: HashMap<RawFd, Interest>,
+    registered: BiVec<RawFd, u64>,
+    interests: FxHashMap<RawFd, Interest>,
     next_token: u64,
+    completed_entries: Vec<(u64, i32, u32)>,
 }
 
 impl IoUringDriver {
     pub fn new() -> Result<Self> {
         Ok(Self {
             ring: IoUring::new(RING_DEPTH)?,
-            registered: BiHashMap::new(),
-            interests: HashMap::new(),
+            registered: BiVec::new(),
+            interests: FxHashMap::with_capacity_and_hasher(16, Default::default()),
             next_token: 0,
+            completed_entries: Vec::new(),
         })
     }
 
@@ -110,15 +137,18 @@ impl Driver for IoUringDriver {
 
         self.ring.submit_and_wait(1)?;
 
-        let completed_entries: Vec<(u64, i32, u32)> = {
+        {
             let mut cq = self.ring.completion();
             cq.sync();
-            cq.map(|entry| (entry.user_data(), entry.result(), entry.flags()))
-                .collect()
-        };
+            self.completed_entries.clear();
+            for entry in cq {
+                self.completed_entries
+                    .push((entry.user_data(), entry.result(), entry.flags()));
+            }
+        }
 
-        let mut events = Vec::with_capacity(completed_entries.len());
-        for (token, result, flags) in completed_entries {
+        let mut events = Vec::with_capacity(self.completed_entries.len());
+        for &(token, result, flags) in &self.completed_entries {
             if token == TIMEOUT_TOKEN {
                 continue;
             }
@@ -165,6 +195,7 @@ impl Driver for IoUringDriver {
                 interest: ev_interest,
             });
         }
+        self.completed_entries.clear();
 
         Ok(events)
     }

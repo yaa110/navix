@@ -1,6 +1,10 @@
-use std::sync::{Arc, atomic::AtomicU64};
+use std::{
+    sync::{Arc, Mutex, atomic::AtomicU64},
+    thread::Thread,
+};
 
-use navix_pty::PtyId;
+use navix_pty::{Pid, PtyId};
+use rustc_hash::FxHashMap;
 
 use crate::collections::RingReadHalf;
 
@@ -20,6 +24,12 @@ pub enum PtyRequest {
         scrollback_capacity: usize,
         cell_width: f32,
         cell_height: f32,
+        notify: Thread,
+        /// Shared map where the worker stores the child PID after fork.
+        pids: Arc<Mutex<FxHashMap<PtyId, Pid>>>,
+        /// Slot where the worker writes the child PID so the GUI can
+        /// pick it up synchronously in create_pty.
+        pid_slot: Arc<AtomicU64>,
     },
     Close {
         pty_id: PtyId,

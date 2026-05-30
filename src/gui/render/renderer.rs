@@ -43,6 +43,11 @@ impl Renderer {
         }
     }
 
+    /// Processes any PTY resizes that were deferred during a resize burst.
+    pub fn process_pending_resizes(&mut self) {
+        self.chrome.process_pending_resizes();
+    }
+
     /// Renders the menu and its associated text.
     pub fn render_menu(&mut self, ctx: &Context, queue: &Queue) {
         self.menu.update_menu(queue);

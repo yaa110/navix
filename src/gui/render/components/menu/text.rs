@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
 use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
+use rustc_hash::FxHashMap;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
 use crate::gui::{
@@ -18,7 +17,7 @@ pub struct MenuText {
     pub buffer: Buffer,
     pub count: u32,
     cached_scale_factor: f32,
-    cache: HashMap<MenuCacheKey, Vec<CachedShape>>,
+    cache: FxHashMap<MenuCacheKey, Vec<CachedShape>>,
 }
 
 enum CachedShape {
@@ -43,7 +42,7 @@ impl MenuText {
             }),
             count: 0,
             cached_scale_factor: scale_factor,
-            cache: HashMap::new(),
+            cache: FxHashMap::with_capacity_and_hasher(8, Default::default()),
         }
     }
 

@@ -5,14 +5,14 @@ use crate::{
     types::{KeyAction, KeyEncoderConfig, ModifierMask, ModifyOtherKeys},
 };
 
-pub fn encode(
+pub fn encode<W: Write>(
     kitty_key_number: u32,
     text: Option<&str>,
     codepoint: u32,
     modifiers: ModifierMask,
     action: KeyAction,
     config: &KeyEncoderConfig,
-    w: &mut dyn Write,
+    w: &mut W,
 ) -> core::fmt::Result {
     let ctrl = modifiers & 4 != 0;
     let alt = modifiers & 2 != 0;
@@ -252,14 +252,14 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
     }
 }
 
-fn encode_kitty(
+fn encode_kitty<W: Write>(
     key_num: u32,
     text: Option<&str>,
     codepoint: u32,
     modifiers: ModifierMask,
     action: KeyAction,
     config: &KeyEncoderConfig,
-    w: &mut dyn Write,
+    w: &mut W,
 ) -> core::fmt::Result {
     kitty::encode(key_num, text, codepoint, modifiers, action, config, w)
 }

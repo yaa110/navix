@@ -13,7 +13,7 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
 pub struct PtyId(pub u64);
 
-pub(crate) type Pid = u32;
+pub type Pid = u32;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PtyState {
@@ -104,6 +104,18 @@ pub(crate) fn forkpty(
             };
             libc::ioctl(secondary, libc::TIOCSWINSZ, &winsize);
 
+            // IUTF8 tells the kernel line discipline that this terminal
+            // handles UTF-8, so backspace correctly erases multi-byte
+            // characters (CJK, emoji, etc.) rather than single bytes.
+            #[cfg(target_os = "linux")]
+            {
+                let mut termios: libc::termios = std::mem::zeroed();
+                if libc::tcgetattr(secondary, &mut termios) == 0 {
+                    termios.c_iflag |= 0x00400000; // IUTF8
+                    libc::tcsetattr(secondary, libc::TCSANOW, &termios);
+                }
+            }
+
             #[cfg(target_os = "macos")]
             {
                 if libc::ioctl(secondary, libc::TIOCSCTTY as _, 0) != 0 {
@@ -191,7 +203,11 @@ fn openpty() -> Result<RawFd> {
 
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL, 0) };
     if flags >= 0 {
-        unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+        if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            let err = Error::os_error();
+            unsafe { libc::close(fd) };
+            return Err(err);
+        }
     }
 
     Ok(fd)

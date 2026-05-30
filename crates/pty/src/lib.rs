@@ -22,12 +22,6 @@ mod handler;
 mod interest;
 mod result;
 
-pub mod collections {
-    mod bimap;
-
-    pub use self::bimap::*;
-}
-
 pub mod integrations {
     pub mod bash;
     pub mod fish;
@@ -53,7 +47,6 @@ pub use self::{
 
 #[cfg(test)]
 mod tests {
-    mod bimap;
     mod common;
     mod device;
     mod event_loop;

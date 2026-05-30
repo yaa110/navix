@@ -1,4 +1,8 @@
-use std::{mem, sync::Arc};
+use std::{
+    mem,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
@@ -19,6 +23,34 @@ pub const PANE_TITLE_FONT_SIZE: f32 = 12.0;
 pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
+/// Minimum interval (ms) between resize updates for a single pane.
+/// Scales linearly with pane count up to [`RESIZE_THROTTLE_MAX_MS`].
+const RESIZE_THROTTLE_MIN_MS: u64 = 250;
+/// Maximum interval (ms) reached when pane count equals CPU core count.
+const RESIZE_THROTTLE_MAX_MS: u64 = 1000;
+
+pub fn resize_throttle_ms(total_panes: usize) -> u64 {
+    let cores = core_count();
+    let panes = (total_panes as u64).max(1);
+    if panes >= cores {
+        RESIZE_THROTTLE_MAX_MS
+    } else if cores <= 1 {
+        RESIZE_THROTTLE_MIN_MS
+    } else {
+        RESIZE_THROTTLE_MIN_MS
+            + (RESIZE_THROTTLE_MAX_MS - RESIZE_THROTTLE_MIN_MS) * (panes - 1) / (cores - 1)
+    }
+}
+
+fn core_count() -> u64 {
+    use std::sync::OnceLock;
+    static CORES: OnceLock<u64> = OnceLock::new();
+    *CORES.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get() as u64)
+            .unwrap_or(4)
+    })
+}
 
 /// Calculates PTY columns and rows from pane dimensions using the
 /// monospace glyph metrics from the terminal font.
@@ -31,13 +63,13 @@ fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32) -> (u16, u16) {
 }
 
 /// Represents a single terminal emulator instance.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Pane {
     pub pty: Option<PtyHandle>,
 }
 
 /// A vertical collection of panes occupying a single BSP leaf.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PaneStack {
     pub bounds: Rect,
     pub panes: Vec<Pane>,
@@ -57,6 +89,8 @@ pub struct PaneState {
     scrollback_size: u64,
     glyph_w: f32,
     glyph_h: f32,
+    last_pty_resize: Instant,
+    pending_resize: bool,
 }
 
 /// Outcome of a pane close operation.
@@ -90,7 +124,7 @@ impl PaneState {
         let mut stacks = FxHashMap::default();
         for (id, rect) in bsp.iter() {
             let Ok(pty) = Self::create_pty(
-                pool.as_ref(),
+                &pool,
                 shell.as_ref(),
                 &rect,
                 scrollback_size,
@@ -117,11 +151,13 @@ impl PaneState {
             scrollback_size,
             glyph_w,
             glyph_h,
+            last_pty_resize: Instant::now(),
+            pending_resize: false,
         }
     }
 
     fn create_pty(
-        pool: &ThreadPool,
+        pool: &Arc<ThreadPool>,
         shell: &Shell,
         rect: &Rect,
         scrollback_size: u64,
@@ -129,7 +165,8 @@ impl PaneState {
         glyph_h: f32,
     ) -> anyhow::Result<PtyHandle> {
         let (cols, rows) = calculate_pty_size(rect, glyph_w, glyph_h);
-        pool.create_pty(
+        ThreadPool::create_pty(
+            pool,
             &shell.command,
             &shell.args,
             &shell.envs,
@@ -281,15 +318,23 @@ impl PaneState {
     fn sync_rects(&mut self) {
         let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
         self.stacks.retain(|id, _| valid_ids.contains(id));
+        let throttle = Duration::from_millis(resize_throttle_ms(
+            self.stacks.values().map(|s| s.panes.len()).sum(),
+        ));
+        let can_resize = self.last_pty_resize.elapsed() >= throttle;
+        let mut had_size_change = false;
         self.bsp.iter().for_each(|(id, rect)| {
             if let Some(stack) = self.stacks.get_mut(&id) {
                 if stack.bounds.w != rect.w || stack.bounds.h != rect.h {
-                    let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h);
-                    for pane in &mut stack.panes {
-                        if let Some(pty) = &mut pane.pty
-                            && let Err(err) = self.pool.resize(pty, cols, rows)
-                        {
-                            tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                    had_size_change = true;
+                    if can_resize {
+                        let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h);
+                        for pane in &mut stack.panes {
+                            if let Some(pty) = &mut pane.pty
+                                && let Err(err) = self.pool.resize(pty, cols, rows)
+                            {
+                                tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                            }
                         }
                     }
                 }
@@ -298,6 +343,26 @@ impl PaneState {
                 self.stacks.insert(id, PaneStack::empty(rect));
             }
         });
+        if can_resize {
+            self.last_pty_resize = Instant::now();
+            self.pending_resize = false;
+        } else if had_size_change {
+            self.pending_resize = true;
+        }
+    }
+
+    /// Processes any PTY resize that was deferred during a resize burst.
+    ///
+    /// Call this periodically (e.g. before each frame) to ensure that a
+    /// throttled resize is eventually applied once the throttle period
+    /// has elapsed, even if no further resize events arrive.
+    pub fn process_pending_resize(&mut self) {
+        let throttle = Duration::from_millis(resize_throttle_ms(
+            self.stacks.values().map(|s| s.panes.len()).sum(),
+        ));
+        if self.pending_resize && self.last_pty_resize.elapsed() >= throttle {
+            self.sync_rects();
+        }
     }
 
     /// Swaps the focused pane with an adjacent neighbor.
@@ -343,7 +408,7 @@ impl PaneState {
 
         let rect = self.bsp.get_rect(new_id).unwrap_or_default();
         let Ok(pty) = Self::create_pty(
-            self.pool.as_ref(),
+            &self.pool,
             self.shell.as_ref(),
             &rect,
             self.scrollback_size,
@@ -520,7 +585,7 @@ impl PaneState {
         self.focused = target;
         stack.panes.push(Pane::new(
             Self::create_pty(
-                self.pool.as_ref(),
+                &self.pool,
                 self.shell.as_ref(),
                 &stack.bounds,
                 self.scrollback_size,

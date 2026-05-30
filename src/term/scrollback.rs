@@ -172,7 +172,7 @@ impl ScrollbackBuffer {
         for i in 0..add {
             let phys = (add_start + i) % self.capacity;
             let seq = self.state[phys].load(Ordering::Relaxed) & SEQ_MASK;
-            self.state[phys].store(seq.wrapping_add(1), Ordering::Relaxed);
+            self.state[phys].store(seq.wrapping_add(1), Ordering::Release);
             Self::fill_blank_row(&self.cells, phys, self.cols, ec);
             let final_seq = seq.wrapping_add(2) & SEQ_MASK;
             self.state[phys].store(final_seq, Ordering::Release);
@@ -181,7 +181,7 @@ impl ScrollbackBuffer {
         for i in 0..overwrite {
             let phys = (head + i) % self.capacity;
             let seq = self.state[phys].load(Ordering::Relaxed) & SEQ_MASK;
-            self.state[phys].store(seq.wrapping_add(1), Ordering::Relaxed);
+            self.state[phys].store(seq.wrapping_add(1), Ordering::Release);
             Self::fill_blank_row(&self.cells, phys, self.cols, ec);
             let final_seq = seq.wrapping_add(2) & SEQ_MASK;
             self.state[phys].store(final_seq, Ordering::Release);

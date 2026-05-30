@@ -18,7 +18,7 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
     if !is_grapheme_extender(c) {
         return false;
     }
-    if handler.grid.cursor_col > 0 {
+    if handler.grid.cursor_col > 0 && handler.grid.scrollback.len() > 0 {
         let prev_col = handler.grid.cursor_col - 1;
         let row = if handler.grid.is_alt {
             handler.grid.alt.row_mut(handler.grid.cursor_row)

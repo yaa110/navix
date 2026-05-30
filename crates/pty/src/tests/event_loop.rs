@@ -11,8 +11,9 @@ struct TestHandler {
 }
 
 impl PtyHandler for TestHandler {
-    fn output(&mut self, _id: PtyId, data: &[u8]) {
+    fn output(&mut self, _id: PtyId, data: &[u8]) -> bool {
         self.output.lock().unwrap().extend_from_slice(data);
+        true
     }
 
     fn exit(&mut self, _id: PtyId, _termination: Termination) {
@@ -28,7 +29,7 @@ fn is_pty_available() -> bool {
     };
     match event_loop.create_pty("true", &[], &[], false, 80, 24) {
         Ok(id) => {
-            let _ = event_loop.close(id);
+            let _ = event_loop.close(id, false);
             true
         },
         Err(Error::Io(e)) if e.raw_os_error() == Some(25) => false,
@@ -70,7 +71,7 @@ fn test_event_loop_basic() {
         "Expected output from echo but got nothing"
     );
     assert!(*exited.lock().unwrap(), "Process should have exited");
-    let _ = event_loop.close(pty_id);
+    let _ = event_loop.close(pty_id, false);
 }
 
 #[test]
@@ -112,5 +113,5 @@ fn test_event_loop_write() {
         String::from_utf8_lossy(&final_output)
     );
 
-    let _ = event_loop.close(pty_id);
+    let _ = event_loop.close(pty_id, false);
 }

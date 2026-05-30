@@ -8,7 +8,9 @@ use std::{
 pub struct Queue<T> {
     slots: Box<[AtomicPtr<T>]>,
     mask: usize,
+    _pad1: [u64; 8],
     head: AtomicUsize,
+    _pad2: [u64; 8],
     tail: AtomicUsize,
 }
 
@@ -22,7 +24,9 @@ impl<T> Queue<T> {
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
             mask: capacity - 1,
+            _pad1: [0; 8],
             head: AtomicUsize::new(0),
+            _pad2: [0; 8],
             tail: AtomicUsize::new(0),
         }
     }

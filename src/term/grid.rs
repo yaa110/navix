@@ -214,7 +214,8 @@ impl AlternateScreen {
         let col = self.cursor_col - 1;
         let word_idx = col >> 6;
         let bit_start = col & 63;
-        let word = self.tab_stops[word_idx] & ((1u64 << (bit_start + 1)) - 1);
+        let word =
+            self.tab_stops[word_idx] & (1u64.wrapping_shl(bit_start as u32 + 1).wrapping_sub(1));
         if word != 0 {
             self.cursor_col = (word_idx << 6) | (63 - word.leading_zeros() as usize);
             return;
@@ -696,6 +697,9 @@ impl TerminalGrid {
         if self.is_alt {
             return;
         }
+        if self.cursor_col >= self.cols {
+            self.cursor_col = self.cols.saturating_sub(1);
+        }
         if self.scrollback.len() == 0 {
             let ec = self.erase_cell();
             self.scrollback.push_blank(ec);
@@ -724,9 +728,13 @@ impl TerminalGrid {
     pub fn place_cell(&mut self, cell: Cell, w: usize) {
         self.ensure_row();
         if self.is_alt {
-            if self.alt.auto_wrap && self.alt.pending_wrap {
-                self.alt.carriage_return();
-                self.alt.newline();
+            if self.alt.pending_wrap {
+                if self.alt.auto_wrap {
+                    self.alt.carriage_return();
+                    self.alt.newline();
+                } else {
+                    self.alt.cursor_col = self.alt.cols.saturating_sub(1);
+                }
                 self.alt.pending_wrap = false;
             }
             if self.alt.insert_mode {
@@ -749,10 +757,14 @@ impl TerminalGrid {
             self.cursor_col = self.alt.cursor_col;
             self.cursor_row = self.alt.cursor_row;
         } else {
-            if self.auto_wrap && self.pending_wrap {
-                let ec = self.erase_cell();
-                self.cursor_row = self.scrollback.push_blank_wrapped(ec);
-                self.cursor_col = 0;
+            if self.pending_wrap {
+                if self.auto_wrap {
+                    let ec = self.erase_cell();
+                    self.cursor_row = self.scrollback.push_blank_wrapped(ec);
+                    self.cursor_col = 0;
+                } else {
+                    self.cursor_col = self.cols.saturating_sub(1);
+                }
                 self.pending_wrap = false;
             }
             if self.insert_mode {
@@ -765,7 +777,7 @@ impl TerminalGrid {
                 self.cursor_col = 0;
                 self.pending_wrap = false;
             }
-            let wc = self.cursor_col;
+            let wc = self.cursor_col.min(self.cols.saturating_sub(1));
             let wr = self.cursor_row;
             unsafe {
                 let row = self.scrollback.row_raw_mut(wr);
@@ -803,9 +815,13 @@ impl TerminalGrid {
         debug_assert!(ch as u32 <= 0x7f);
         self.ensure_row();
         if self.is_alt {
-            if self.alt.auto_wrap && self.alt.pending_wrap {
-                self.alt.carriage_return();
-                self.alt.newline();
+            if self.alt.pending_wrap {
+                if self.alt.auto_wrap {
+                    self.alt.carriage_return();
+                    self.alt.newline();
+                } else {
+                    self.alt.cursor_col = self.alt.cols.saturating_sub(1);
+                }
                 self.alt.pending_wrap = false;
             }
             if self.alt.insert_mode {
@@ -836,16 +852,20 @@ impl TerminalGrid {
             self.cursor_col = self.alt.cursor_col;
             self.cursor_row = self.alt.cursor_row;
         } else {
-            if self.auto_wrap && self.pending_wrap {
-                let ec = self.erase_cell();
-                self.cursor_row = self.scrollback.push_blank_wrapped(ec);
-                self.cursor_col = 0;
+            if self.pending_wrap {
+                if self.auto_wrap {
+                    let ec = self.erase_cell();
+                    self.cursor_row = self.scrollback.push_blank_wrapped(ec);
+                    self.cursor_col = 0;
+                } else {
+                    self.cursor_col = self.cols.saturating_sub(1);
+                }
                 self.pending_wrap = false;
             }
             if self.insert_mode {
                 self.insert_chars(1);
             }
-            let wc = self.cursor_col;
+            let wc = self.cursor_col.min(self.cols.saturating_sub(1));
             let wr = self.cursor_row;
             unsafe {
                 let row = self.scrollback.row_raw_mut(wr);
@@ -885,17 +905,7 @@ impl TerminalGrid {
             self.cursor_row = self.alt.cursor_row;
         } else {
             self.cursor_col = 0;
-            let sb_len = self.scrollback.len();
-            let viewport_start = sb_len.saturating_sub(self.rows);
-            let region_bottom = (viewport_start
-                + self.scroll_region_bottom.min(self.rows.saturating_sub(1)))
-            .min(sb_len.saturating_sub(1));
-            if self.cursor_row >= region_bottom {
-                let ec = self.erase_cell();
-                self.cursor_row = self.scrollback.push_blank(ec);
-            } else {
-                self.cursor_row += 1;
-            }
+            self.cursor_row += 1;
         }
     }
 
@@ -971,7 +981,7 @@ impl TerminalGrid {
         }
         self.ensure_row();
         let row_idx = self.cursor_row;
-        let col = self.cursor_col;
+        let col = self.cursor_col.min(self.cols.saturating_sub(1));
         let end = (col + n).min(self.cols);
         let ec = self.erase_cell();
         let row = unsafe { self.scrollback.row_raw_mut(row_idx) };
@@ -985,7 +995,7 @@ impl TerminalGrid {
         }
         self.ensure_row();
         let row_idx = self.cursor_row;
-        let col = self.cursor_col;
+        let col = self.cursor_col.min(self.cols.saturating_sub(1));
         let ec = self.erase_cell();
         let row = unsafe { self.scrollback.row_raw_mut(row_idx) };
         match mode {
@@ -1130,7 +1140,7 @@ impl TerminalGrid {
             return;
         }
         self.ensure_row();
-        let col = self.cursor_col;
+        let col = self.cursor_col.min(self.cols.saturating_sub(1));
         let count = n.min(self.cols.saturating_sub(col));
         if count == 0 {
             return;
@@ -1152,7 +1162,7 @@ impl TerminalGrid {
             return;
         }
         self.ensure_row();
-        let col = self.cursor_col;
+        let col = self.cursor_col.min(self.cols.saturating_sub(1));
         let count = n.min(self.cols.saturating_sub(col));
         if count == 0 {
             return;
@@ -1302,7 +1312,12 @@ impl TerminalGrid {
         } else {
             0
         };
-        self.cursor_col = self.cursor_col.saturating_sub(n).max(left);
+        let right = if self.use_margins {
+            self.margin_right
+        } else {
+            self.cols.saturating_sub(1)
+        };
+        self.cursor_col = self.cursor_col.saturating_sub(n).max(left).min(right);
         self.pending_wrap = false;
         if self.is_alt {
             self.alt.cursor_col = self.cursor_col;

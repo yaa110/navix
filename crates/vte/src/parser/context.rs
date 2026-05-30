@@ -5,7 +5,7 @@ use crate::{
     handler::Handler,
     parser::state::ParserState,
     state::State,
-    utils::{find_non_printable, find_non_utf8},
+    utils::find_non_printable,
 };
 
 pub struct ParserContext {
@@ -96,25 +96,21 @@ impl ParserContext {
                 }
 
                 if byte >= 0xc2 && byte < 0xf5 {
-                    let end = find_non_utf8(data, i);
-                    if end > i {
-                        match str::from_utf8(&data[i..end]) {
-                            Ok(s) => {
+                    match str::from_utf8(&data[i..]) {
+                        Ok(s) => {
+                            handler.print_bulk(s);
+                            i += s.len();
+                            continue;
+                        },
+                        Err(e) => {
+                            let valid = e.valid_up_to();
+                            if valid > 0 {
+                                let s = unsafe { str::from_utf8_unchecked(&data[i..i + valid]) };
                                 handler.print_bulk(s);
-                                i = end;
+                                i += valid;
                                 continue;
-                            },
-                            Err(e) => {
-                                let valid = e.valid_up_to();
-                                if valid > 0 {
-                                    let s =
-                                        unsafe { str::from_utf8_unchecked(&data[i..i + valid]) };
-                                    handler.print_bulk(s);
-                                    i += valid;
-                                    continue;
-                                }
-                            },
-                        }
+                            }
+                        },
                     }
                     let seq_len = if byte < 0xe0 {
                         2

@@ -6,7 +6,7 @@ use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 use crate::{
     gui::{
         Context,
-        handlers::RedrawRequestedHandler,
+        handlers::{RedrawRequestedHandler, close_window},
         render::{
             Engine,
             operators::{FloatingPaneOperator, PaneOperator, TabOperator},
@@ -283,7 +283,7 @@ impl ActionHandler {
             Action::PrefixInvalidCombination => false,
             Action::PrefixMode => false,
             Action::Quit => {
-                event_loop.exit();
+                close_window(ctx, event_loop);
                 false
             },
             Action::Reset => false,           // TODO
@@ -320,7 +320,7 @@ impl ActionHandler {
                 }
 
                 if engine.tab_is_empty() {
-                    event_loop.exit();
+                    close_window(ctx, event_loop);
                 }
                 true
             },

@@ -125,8 +125,15 @@ impl ApplicationHandler for App {
                     event,
                 )
             },
-            WindowEvent::CloseRequested => CloseRequestedHandler::handle(event_loop),
+            WindowEvent::CloseRequested => {
+                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
+                CloseRequestedHandler::handle(ctx, event_loop)
+            },
             WindowEvent::RedrawRequested => {
+                {
+                    let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                    engine.process_pending_resizes();
+                }
                 RedrawRequestedHandler::handle(self.as_ref(), self.as_ref())
             },
             WindowEvent::SurfaceResized(size) => {

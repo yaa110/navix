@@ -151,4 +151,9 @@ impl Engine {
     pub fn escape(&mut self, ctx: &Context) -> bool {
         self.renderer.on_escape(ctx, &self.device, &self.queue)
     }
+
+    /// Processes any PTY resizes that were deferred during a resize burst.
+    pub fn process_pending_resizes(&mut self) {
+        self.renderer.process_pending_resizes();
+    }
 }

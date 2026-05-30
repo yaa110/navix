@@ -2,12 +2,36 @@ use std::{os::fd::RawFd, time::Duration};
 
 use mio::{Events, Poll, Token, unix::SourceFd};
 
-use crate::{Driver, Event, Interest, Result, collections::BiHashMap};
+use crate::{Driver, Event, Interest, Result};
+
+struct BiVec<K, V>(Vec<(K, V)>);
+
+impl<K: Eq, V: Eq> BiVec<K, V> {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+    fn get(&self, k: &K) -> Option<&V> {
+        self.0.iter().find(|(key, _)| key == k).map(|(_, v)| v)
+    }
+    fn lookup(&self, v: &V) -> Option<&K> {
+        self.0.iter().find(|(_, val)| val == v).map(|(k, _)| k)
+    }
+    fn insert(&mut self, k: K, v: V) {
+        self.0.retain(|(ek, ev)| ek != &k && ev != &v);
+        self.0.push((k, v));
+    }
+    fn remove(&mut self, k: &K) -> Option<V> {
+        self.0
+            .iter()
+            .position(|(key, _)| key == k)
+            .map(|i| self.0.swap_remove(i).1)
+    }
+}
 
 pub struct MioDriver {
     poller: Poll,
     events: Events,
-    registered: BiHashMap<RawFd, usize>,
+    registered: BiVec<RawFd, usize>,
     next_token: usize,
 }
 
@@ -16,7 +40,7 @@ impl MioDriver {
         Ok(Self {
             poller: Poll::new()?,
             events: Events::with_capacity(1024),
-            registered: BiHashMap::new(),
+            registered: BiVec::new(),
             next_token: 0,
         })
     }
@@ -56,19 +80,24 @@ impl Driver for MioDriver {
 
     fn poll(&mut self, timeout: Option<Duration>) -> Result<Vec<Event>> {
         self.poller.poll(&mut self.events, timeout)?;
-        Ok(self
-            .events
-            .iter()
-            .filter_map(|event| {
-                Some(Event {
-                    fd: self.registered.lookup(&event.token().0).copied()?,
-                    interest: if event.is_writable() {
-                        Interest::WRITE
-                    } else {
-                        Interest::READ
-                    },
-                })
-            })
-            .collect())
+        let mut res = Vec::with_capacity(self.events.iter().count());
+        for event in self.events.iter() {
+            if let Some(&fd) = self.registered.lookup(&event.token().0) {
+                let mut interest = None;
+                if event.is_readable() || event.is_read_closed() {
+                    interest = Some(Interest::READ);
+                }
+                if event.is_writable() || event.is_write_closed() {
+                    interest = match interest {
+                        Some(i) => Some(i | Interest::WRITE),
+                        None => Some(Interest::WRITE),
+                    };
+                }
+                if let Some(interest) = interest {
+                    res.push(Event { fd, interest });
+                }
+            }
+        }
+        Ok(res)
     }
 }

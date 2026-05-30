@@ -61,6 +61,13 @@ impl ChromeRenderer {
         self.update_tabs_scrollbar(queue);
     }
 
+    /// Processes any PTY resizes that were deferred during a resize burst.
+    pub fn process_pending_resizes(&mut self) {
+        for pane_state in self.pipeline.bindings.tab_bar.panes.values_mut() {
+            pane_state.process_pending_resize();
+        }
+    }
+
     /// Updates screen dimensions and re-syncs buffers.
     pub fn update_screen(&mut self, queue: &Queue, screen: &Screen) {
         self.pipeline.bindings.update_screen(screen);

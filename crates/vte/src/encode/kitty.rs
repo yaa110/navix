@@ -2,14 +2,14 @@ use core::fmt::Write;
 
 use crate::types::{KeyAction, KeyEncoderConfig, ModifierMask};
 
-pub fn encode(
+pub fn encode<W: Write>(
     key_num: u32,
     text: Option<&str>,
     codepoint: u32,
     modifiers: ModifierMask,
     action: KeyAction,
     config: &KeyEncoderConfig,
-    w: &mut dyn Write,
+    w: &mut W,
 ) -> core::fmt::Result {
     let mods = modifiers.wrapping_add(1);
     let event = match action {

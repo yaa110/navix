@@ -52,18 +52,11 @@ pub fn pty_worker_main(
 
     let mut devices = FxHashMap::default();
 
-    loop {
-        {
-            let mut worker = PtyWorker {
-                devices: &mut devices,
-            };
-            if let Err(err) = event_loop.poll(&mut worker) {
-                tracing::error!(error = %err, "failed to poll event loop");
-            }
-        }
-
-        discard(wake_fd);
-
+    fn process_requests(
+        event_loop: &mut EventLoop,
+        devices: &mut FxHashMap<PtyId, PtyContext>,
+        queue: &Queue<PtyRequest>,
+    ) {
         while let Some(cmd) = queue.pop() {
             match cmd {
                 PtyRequest::Create {
@@ -79,6 +72,9 @@ pub fn pty_worker_main(
                     scrollback_capacity,
                     cell_width,
                     cell_height,
+                    notify,
+                    pids,
+                    pid_slot,
                 } => {
                     let args_slice: Vec<&str> = args.iter().map(|s| s.as_ref()).collect();
                     let envs_slice: Vec<(&str, &str)> =
@@ -92,10 +88,14 @@ pub fn pty_worker_main(
                         rows,
                     ) {
                         Ok(pty_id) => {
-                            if let Err(err) = ShellIntegration::inject_post_creation_payload(
-                                &mut event_loop,
-                                pty_id,
-                            ) {
+                            if let Some(pid) = event_loop.pid(pty_id) {
+                                pids.lock().unwrap().insert(pty_id, pid);
+                                pid_slot.store(pid as u64, Ordering::Release);
+                            }
+
+                            if let Err(err) =
+                                ShellIntegration::inject_post_creation_payload(event_loop, pty_id)
+                            {
                                 tracing::error!(error = %err, "failed to inject pty post creation payload");
                             }
 
@@ -106,6 +106,7 @@ pub fn pty_worker_main(
                             }
 
                             result.store(pty_id.0, Ordering::Release);
+                            notify.unpark();
 
                             let grid = TerminalGrid::new(
                                 cols as usize,
@@ -128,6 +129,7 @@ pub fn pty_worker_main(
                         Err(err) => {
                             tracing::error!(error = %err, "failed to create pty");
                             result.store(PTY_CREATE_ERROR, Ordering::Release);
+                            notify.unpark();
                         },
                     }
                 },
@@ -142,7 +144,7 @@ pub fn pty_worker_main(
                             }
                         }
                     }
-                    if let Err(err) = event_loop.close(pty_id) {
+                    if let Err(err) = event_loop.close(pty_id, true) {
                         tracing::error!(id = pty_id.0, error = %err, "failed to close pty");
                     }
                     devices.remove(&pty_id);
@@ -157,6 +159,23 @@ pub fn pty_worker_main(
                 },
             }
         }
+    }
+
+    loop {
+        process_requests(&mut event_loop, &mut devices, &queue);
+
+        {
+            let mut worker = PtyWorker {
+                devices: &mut devices,
+            };
+            if let Err(err) = event_loop.poll(&mut worker) {
+                tracing::error!(error = %err, "failed to poll event loop");
+            }
+        }
+
+        discard(wake_fd);
+
+        process_requests(&mut event_loop, &mut devices, &queue);
 
         let mut buf = [0u8; 4096];
         for (&pty_id, ctx) in devices.iter_mut() {
@@ -171,8 +190,12 @@ pub fn pty_worker_main(
         }
 
         if exit.load(Ordering::Acquire) {
+            // TODO: Before forcefully closing PTYs, prompt the user when a
+            // running command is blocking shutdown (e.g. `yes`). Show a
+            // notification like "Process X is still running. Close anyway?"
+            // with options to wait or force-close.
             for pty_id in devices.keys().copied().collect::<Vec<_>>() {
-                if let Err(err) = event_loop.close(pty_id) {
+                if let Err(err) = event_loop.close(pty_id, true) {
                     tracing::error!(id = pty_id.0, error = %err, "failed to close pty on exit");
                 }
             }
@@ -186,16 +209,28 @@ pub fn pty_worker_main(
 
 fn discard(fd: RawFd) {
     let mut buf = [0u8; 64];
-    while let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) }
-        && n > 0
-    {}
+    loop {
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+        if n > 0 {
+            continue;
+        }
+        if n == 0 {
+            break;
+        }
+        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        if errno == libc::EINTR {
+            continue;
+        }
+        break;
+    }
 }
 
 impl PtyHandler for PtyWorker<'_> {
-    fn output(&mut self, id: PtyId, data: &[u8]) {
+    fn output(&mut self, id: PtyId, data: &[u8]) -> bool {
         if let Some(ctx) = self.devices.get_mut(&id) {
             ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
         }
+        true
     }
 
     fn exit(&mut self, _id: PtyId, _termination: Termination) {}

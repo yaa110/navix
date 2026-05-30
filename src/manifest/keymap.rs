@@ -1,8 +1,6 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::{collections::HashMap, path::Path};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, de::Error};
 use strum::IntoEnumIterator;
 use winit::keyboard::{KeyCode, ModifiersState};
@@ -16,7 +14,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Keymap {
     spec: KeymapSpec,
-    bindings: HashMap<KeyBinding, Action>,
+    bindings: FxHashMap<KeyBinding, Action>,
     in_prefix_mode: bool,
 }
 
@@ -91,7 +89,7 @@ impl Keymap {
     {
         Ok(Self {
             spec: KeymapSpec::new(path)?,
-            bindings: HashMap::new(),
+            bindings: FxHashMap::with_capacity_and_hasher(64, Default::default()),
             in_prefix_mode: false,
         })
     }
@@ -101,7 +99,8 @@ impl Keymap {
             return;
         }
 
-        let mut custom = HashSet::with_capacity(self.spec.bindings.len());
+        let mut custom =
+            FxHashSet::with_capacity_and_hasher(self.spec.bindings.len(), Default::default());
         for (action, binding) in self.spec.bindings.drain() {
             custom.insert(action);
             if !matches!(binding.key, KeyCode::Unidentified) {
@@ -152,7 +151,7 @@ impl Default for Keymap {
     fn default() -> Self {
         let mut keymap = Self {
             spec: KeymapSpec::default(),
-            bindings: HashMap::new(),
+            bindings: FxHashMap::with_capacity_and_hasher(64, Default::default()),
             in_prefix_mode: false,
         };
         keymap.generate_bindings();

@@ -86,6 +86,9 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
         7 => {
             handler.grid.auto_wrap = state;
             handler.grid.alt.auto_wrap = state;
+            if !state {
+                handler.grid.clear_pending_wrap();
+            }
         },
         69 => {
             handler.grid.use_margins = state;

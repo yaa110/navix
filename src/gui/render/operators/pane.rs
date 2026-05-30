@@ -1,9 +1,11 @@
+use std::time::Instant;
+
 use navix_bsp_tree::{Direction, NodeId, Split};
 
 use crate::gui::{
     Context,
     render::{Engine, EventListener},
-    widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult},
+    widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult, resize_throttle_ms},
 };
 
 /// State for an ongoing pane border drag interaction.
@@ -12,6 +14,7 @@ pub struct PaneBorderDrag {
     borders: Vec<(NodeId, Direction)>,
     last_x: f32,
     last_y: f32,
+    last_render: Instant,
 }
 
 /// High-level operations for managing terminal panes and splits.
@@ -268,6 +271,7 @@ impl PaneOperator for Engine {
                     borders,
                     last_x: logical_mouse_x,
                     last_y: logical_mouse_y,
+                    last_render: Instant::now(),
                 });
             }
         }
@@ -287,6 +291,20 @@ impl PaneOperator for Engine {
         if dx.abs() < 0.5 && dy.abs() < 0.5 {
             return false;
         }
+        let total_panes: usize = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .panes
+            .values()
+            .map(|ps| ps.total_panes())
+            .sum();
+        let throttle = std::time::Duration::from_millis(resize_throttle_ms(total_panes));
+        if drag.last_render.elapsed() < throttle {
+            return false;
+        }
 
         let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get_mut(&tab_bar.state.selected) {
@@ -300,6 +318,7 @@ impl PaneOperator for Engine {
         }
         drag.last_x = logical_mouse_x;
         drag.last_y = logical_mouse_y;
+        drag.last_render = Instant::now();
         self.renderer.render_panes(ctx, &self.device, &self.queue);
         true
     }

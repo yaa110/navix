@@ -3,7 +3,10 @@ use crate::PtyId;
 /// Callback interface for PTY event notification.
 pub trait PtyHandler {
     /// Invoked when data is read from the PTY primary.
-    fn output(&mut self, id: PtyId, data: &[u8]);
+    ///
+    /// Returns `true` to continue reading, or `false` to apply backpressure
+    /// and stop reading from this PTY for the current poll cycle.
+    fn output(&mut self, id: PtyId, data: &[u8]) -> bool;
 
     /// Invoked when the child process associated with the PTY exits.
     ///
