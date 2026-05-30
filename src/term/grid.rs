@@ -751,8 +751,7 @@ impl TerminalGrid {
         } else {
             if self.auto_wrap && self.pending_wrap {
                 let ec = self.erase_cell();
-                self.scrollback.set_wrapped(self.cursor_row, true);
-                self.cursor_row = self.scrollback.push_blank(ec);
+                self.cursor_row = self.scrollback.push_blank_wrapped(ec);
                 self.cursor_col = 0;
                 self.pending_wrap = false;
             }
@@ -762,8 +761,7 @@ impl TerminalGrid {
             let c = self.cursor_col;
             if self.auto_wrap && w == 2 && c + 1 >= self.cols {
                 let ec = self.erase_cell();
-                self.scrollback.set_wrapped(self.cursor_row, true);
-                self.cursor_row = self.scrollback.push_blank(ec);
+                self.cursor_row = self.scrollback.push_blank_wrapped(ec);
                 self.cursor_col = 0;
                 self.pending_wrap = false;
             }
@@ -840,8 +838,7 @@ impl TerminalGrid {
         } else {
             if self.auto_wrap && self.pending_wrap {
                 let ec = self.erase_cell();
-                self.scrollback.set_wrapped(self.cursor_row, true);
-                self.cursor_row = self.scrollback.push_blank(ec);
+                self.cursor_row = self.scrollback.push_blank_wrapped(ec);
                 self.cursor_col = 0;
                 self.pending_wrap = false;
             }
@@ -1447,16 +1444,40 @@ impl TerminalGrid {
         }
     }
 
-    /// Resizes both screens. Main scrollback is reset (proper reflow is
-    /// future work).
+    /// Resizes both screens. Main scrollback is eagerly reflowed at the
+    /// new column width, preserving logical line content. Cursor position
+    /// is re-anchored based on its logical offset within the current line.
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
         self.cols = new_cols;
         self.rows = new_rows;
         self.alt.resize(new_cols, new_rows);
-        self.cursor_col = self.cursor_col.min(new_cols.saturating_sub(1));
-        if self.cursor_row >= new_rows {
-            self.cursor_row = new_rows.saturating_sub(1);
+
+        if !self.is_alt {
+            let ec = self.erase_cell();
+            let old_cursor_row = self.cursor_row;
+            let old_cursor_col = self.cursor_col;
+            let old_viewport_top = self.viewport_top;
+            let (new_sb, new_cursor_row, new_cursor_col, new_viewport_top) =
+                self.scrollback.reflow(
+                    new_cols,
+                    ec,
+                    old_cursor_row,
+                    old_cursor_col,
+                    old_viewport_top,
+                );
+            self.scrollback = Arc::new(new_sb);
+            self.cursor_row = new_cursor_row.min(self.scrollback.len().saturating_sub(1));
+            self.cursor_col = new_cursor_col.min(new_cols.saturating_sub(1));
+            self.saved_col = self.saved_col.min(new_cols.saturating_sub(1));
+            self.viewport_top =
+                new_viewport_top.min(self.scrollback.len().saturating_sub(self.rows));
+        } else {
+            self.cursor_col = self.cursor_col.min(new_cols.saturating_sub(1));
+            if self.cursor_row >= new_rows {
+                self.cursor_row = new_rows.saturating_sub(1);
+            }
         }
+
         self.scroll_region_top = 0;
         self.scroll_region_bottom = new_rows.saturating_sub(1);
         self.margin_left = 0;

@@ -5,6 +5,8 @@ use std::{
     thread,
 };
 
+use unicode_width::UnicodeWidthChar;
+
 use crate::term::cell::Cell;
 
 const SEQ_MASK: u16 = 0x1fff;
@@ -12,29 +14,19 @@ const WRAPPED_BIT: u16 = 0x8000;
 const READ_SPIN_LIMIT: u32 = 1024;
 const READ_YIELD_LIMIT: u32 = 4;
 
-/// Lock-free SPSC flat ring buffer storing terminal line history.
+/// Lock-free SPSC ring buffer storing terminal line history as a flat
+/// contiguous cell array.
 ///
-/// All cells live in a single contiguous allocation. A row-level seqlock
-/// (sequence counter packed with the soft-wrap flag in [`AtomicU16`])
-/// ensures safe concurrent access between the single writer (PTY worker)
-/// and any number of readers (GUI thread).
+/// Each physical row occupies exactly `cols` cells in the buffer. The
+/// soft-wrap flag (packed with the seqlock) doubles as the logical line
+/// boundary marker: unwrapped rows start new logical lines, wrapped rows
+/// are auto-wrap continuations.
 ///
-/// # Writer protocol
-///
-/// 1. Bump sequence (odd = writer active).
-/// 2. Copy cells / fill blanks.
-/// 3. Bump sequence again (even = done), set wrapped flag.
-/// 4. Increment `len` with [`Ordering::Release`].
-///
-/// # Reader protocol ([`read_row`])
-///
-/// 1. Snapshot `len` and `head` ([`Ordering::Acquire`]).
-/// 2. Read per-row `state` — if odd, spin.
-/// 3. Read cells.
-/// 4. Re-read `state` — if changed, retry.
+/// Eager reflow on resize preserves O(1) grid access by rebuilding the
+/// entire cell buffer at the new width in a single pass using bulk
+/// `ptr::copy_nonoverlapping`.
 pub struct ScrollbackBuffer {
     cells: Box<[UnsafeCell<Cell>]>,
-    /// Bits 0..12 = sequence counter, bit 15 = soft-wrap flag.
     state: Box<[AtomicU16]>,
     head: AtomicUsize,
     len: AtomicUsize,
@@ -42,22 +34,12 @@ pub struct ScrollbackBuffer {
     cols: usize,
 }
 
-/// A borrowed view of one row of cells together with its soft-wrap flag.
 pub struct RowView<'a> {
     pub cells: &'a [Cell],
     pub wrapped: bool,
 }
 
 impl ScrollbackBuffer {
-    /// Creates a new buffer.
-    ///
-    /// `capacity` is the maximum number of rows. Compute it from the
-    /// configured scrollback size in bytes:
-    ///
-    /// ```ignore
-    /// let row_bytes = cols * size_of::<Cell>() + size_of::<AtomicU16>();
-    /// let capacity = (scrollback_size_bytes / row_bytes).max(rows);
-    /// ```
     pub fn new(cols: usize, capacity: usize) -> Self {
         let n = capacity * cols;
         let mut v = Vec::with_capacity(n);
@@ -78,25 +60,19 @@ impl ScrollbackBuffer {
         }
     }
 
-    /// Returns the per-row memory overhead in bytes (useful for capacity
-    /// planning).
     pub fn row_bytes(cols: usize) -> usize {
         cols * mem::size_of::<Cell>() + mem::size_of::<AtomicU16>()
     }
 
-    /// Number of valid rows currently in the buffer.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.len.load(Ordering::Acquire)
     }
 
-    /// Column count (fixed at creation time; a resize requires a new buffer
-    /// or a reflow).
     pub fn cols(&self) -> usize {
         self.cols
     }
 
-    /// Maximum number of rows the buffer can hold before wrapping.
     pub fn capacity(&self) -> usize {
         self.capacity
     }
@@ -106,15 +82,27 @@ impl ScrollbackBuffer {
         self.len.store(0, Ordering::Release);
     }
 
-    /// Physical index for logical row, given a snapshot of head.
     fn phys(head: usize, logical: usize, capacity: usize) -> usize {
         (head + logical) % capacity
     }
 
-    /// Appends a blank row and returns its logical index.
+    /// True if this row starts a new logical line (is NOT an auto-wrap continuation).
+    pub fn is_logical_start(&self, logical: usize) -> bool {
+        let len = self.len();
+        if logical >= len {
+            return false;
+        }
+        if logical == 0 {
+            return true;
+        }
+        !self.is_wrapped(logical)
+    }
+
+    /// Appends a blank row and returns its logical index. Unwrapped
+    /// (logical line start). Used by newline/LF operations.
     pub fn push_blank(&self, ec: Cell) -> usize {
         let (head, phys, is_new) = self.advance_head();
-        self.write_row_blank(phys, ec);
+        self.write_row_blank(phys, ec, false);
         std::sync::atomic::fence(Ordering::Release);
         if is_new {
             self.len.fetch_add(1, Ordering::Release)
@@ -124,8 +112,22 @@ impl ScrollbackBuffer {
         }
     }
 
-    /// Appends `cells` (truncated / blank-padded to `self.cols`) and
-    /// returns the new row's logical index.
+    /// Appends a blank row with the wrapped flag set. Used by auto-wrap
+    /// continuations so that `is_logical_start` returns false for this row.
+    pub fn push_blank_wrapped(&self, ec: Cell) -> usize {
+        let (head, phys, is_new) = self.advance_head();
+        self.write_row_blank(phys, ec, true);
+        std::sync::atomic::fence(Ordering::Release);
+        if is_new {
+            self.len.fetch_add(1, Ordering::Release)
+        } else {
+            self.head.store(head.wrapping_add(1), Ordering::Release);
+            self.capacity - 1
+        }
+    }
+
+    /// Appends cells; `wrapped` controls the soft-wrap flag (and thus
+    /// whether this row is a logical line start).
     pub fn push_row(&self, cells: &[Cell], wrapped: bool) -> usize {
         let (head, phys, is_new) = self.advance_head();
         self.write_row(phys, cells, wrapped);
@@ -138,10 +140,6 @@ impl ScrollbackBuffer {
         }
     }
 
-    /// Sets the soft-wrap flag on an existing logical row.
-    ///
-    /// SPSC writer-only — no CAS needed since no other thread can touch
-    /// this row's state while the writer holds it.
     pub fn set_wrapped(&self, logical: usize, wrapped: bool) {
         let head = self.head.load(Ordering::Relaxed);
         let phys = Self::phys(head, logical, self.capacity);
@@ -154,14 +152,7 @@ impl ScrollbackBuffer {
         self.state[phys].store(new, Ordering::Release);
     }
 
-    /// Appends `n` blank rows in a single batch.
-    ///
-    /// All rows are filled and the metadata (`len` / `head`) is updated
-    /// atomically once at the end, so readers observe either 0 or N new
-    /// rows — never a partial batch.
-    ///
-    /// `n` is clamped to `capacity` to prevent wrap overflow from
-    /// pathological inputs.
+    /// Batch-append `n` blank rows (logical line starts).
     pub fn push_blanks(&self, n: usize, ec: Cell) {
         let n = n.min(self.capacity);
         if n == 0 {
@@ -213,18 +204,12 @@ impl ScrollbackBuffer {
         }
     }
 
-    /// Returns the wrapped flag for a logical row (writer-side, one-shot
-    /// snapshot — no seqlock retry in the fast path).
     pub fn is_wrapped(&self, logical: usize) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         let phys = Self::phys(head, logical, self.capacity);
         self.state[phys].load(Ordering::Acquire) & WRAPPED_BIT != 0
     }
 
-    /// Returns `(current_head, physical_slot_to_write, is_new_row)`.
-    /// `is_new_row` is `true` when there is space for a fresh row;
-    /// `false` means the buffer is at capacity and the oldest row slot
-    /// is reused.
     fn advance_head(&self) -> (usize, usize, bool) {
         let len = self.len.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Relaxed);
@@ -257,23 +242,18 @@ impl ScrollbackBuffer {
         self.state[phys].store(final_seq | flag, Ordering::Release);
     }
 
-    fn write_row_blank(&self, phys: usize, ec: Cell) {
+    fn write_row_blank(&self, phys: usize, ec: Cell, wrapped: bool) {
         let seq = self.state[phys].load(Ordering::Relaxed) & SEQ_MASK;
         self.state[phys].store(seq.wrapping_add(1), Ordering::Release);
         let start = phys * self.cols;
         let row = unsafe { std::slice::from_raw_parts_mut(self.cells[start].get(), self.cols) };
         row.fill(ec);
         let final_seq = seq.wrapping_add(2) & SEQ_MASK;
-        self.state[phys].store(final_seq, Ordering::Release);
+        let flag = if wrapped { WRAPPED_BIT } else { 0 };
+        self.state[phys].store(final_seq | flag, Ordering::Release);
     }
 
-    /// Returns a consistent snapshot of logical row with seqlock
-    /// protection. Returns [`None`] if the row index is out of range.
-    ///
-    /// Uses bounded spin (1024 iterations) then yields the thread up to 4
-    /// times. If the writer is still mid-commit after yielding, returns
-    /// [`None`] instead of spinning indefinitely — preventing priority
-    /// inversion on preemptive kernels.
+    /// Seqlock-protected read. Returns None if the writer holds the lock too long.
     pub fn read_row(&self, logical: usize) -> Option<RowView<'_>> {
         let len = self.len.load(Ordering::Acquire);
         if logical >= len {
@@ -312,16 +292,12 @@ impl ScrollbackBuffer {
         }
     }
 
-    /// Reads a row without the seqlock.
-    ///
-    /// Only safe when called by the single writer thread on a row that
-    /// is not concurrently being committed by [`push_blank`], [`push_row`]
-    /// or [`set_wrapped`].
+    /// Writer-side read: returns the cells of a logical row without seqlock.
     ///
     /// # Safety
     ///
-    /// The caller must ensure no concurrent `push_*` / `set_wrapped` is
-    /// targeting this row.
+    /// The caller must ensure no concurrent `push_blank`, `push_row`, or
+    /// `set_wrapped` is targeting this row.
     pub unsafe fn row_raw(&self, logical: usize) -> &[Cell] {
         let head = self.head.load(Ordering::Relaxed);
         let phys = Self::phys(head, logical, self.capacity);
@@ -329,11 +305,7 @@ impl ScrollbackBuffer {
         unsafe { std::slice::from_raw_parts(self.cells[start].get(), self.cols) }
     }
 
-    /// Mutable access to a row's cells — writer-side only, no seqlock.
-    ///
-    /// The caller is responsible for bumping seqlock afterwards
-    /// (via [`set_wrapped`] or [`push_row`]) if the change must be
-    /// visible to readers.
+    /// Writer-side write: returns a mutable slice of a logical row's cells.
     ///
     /// # Safety
     ///
@@ -346,9 +318,161 @@ impl ScrollbackBuffer {
         let start = phys * self.cols;
         unsafe { std::slice::from_raw_parts_mut(self.cells[start].get(), self.cols) }
     }
+
+    /// Eager full-history reflow: rebuilds the entire scrollback at
+    /// `new_cols` by replaying logical lines through the new width.
+    ///
+    /// Returns the new buffer. Logical lines are assembled from all
+    /// rows sharing the same logical-start ancestor, then re-wrapped
+    /// at the new width using bulk `copy_from_slice`.
+    ///
+    /// `cursor_cell_offset` returns the cursor's new position as
+    /// (logical_line, cell_offset) after reflow, provided the cursor
+    /// was anchored at `old_cursor_logical` + `old_cursor_offset`.
+    pub fn reflow(
+        &self,
+        new_cols: usize,
+        _erase_cell: Cell,
+        old_cursor_row: usize,
+        old_cursor_col: usize,
+        old_viewport_top: usize,
+    ) -> (Self, usize, usize, usize) {
+        let old_len = self.len();
+        let new_capacity = self.capacity;
+        let new = Self::new(new_cols, new_capacity);
+
+        if old_len == 0 {
+            return (new, 0, 0, 0);
+        }
+
+        let mut old_row = 0usize;
+        let mut new_cursor_row = 0usize;
+        let mut new_cursor_col = 0usize;
+        let mut new_viewport_top = 0usize;
+        let mut buf: Vec<Cell> = Vec::new();
+        let mut row_buf: Vec<Cell> = Vec::with_capacity(new_cols);
+
+        while old_row < old_len {
+            let start = old_row;
+            let mut end = old_row + 1;
+            while end < old_len && self.is_wrapped(end) {
+                end += 1;
+            }
+
+            buf.clear();
+            let total_cells = (end - start) * self.cols;
+            buf.reserve(total_cells.saturating_sub(buf.len()));
+            for r in start..end {
+                let row = unsafe { self.row_raw(r) };
+                buf.extend_from_slice(row);
+            }
+
+            strip_trailing_blanks(&mut buf);
+
+            let first_new_row = rewrap_line(&buf, new_cols, &new, &mut row_buf);
+
+            if old_row <= old_cursor_row && old_cursor_row < end {
+                let cursor_offset_in_line = old_cursor_row - start;
+                let cursor_cell_in_line = cursor_offset_in_line * self.cols + old_cursor_col;
+                new_cursor_row = first_new_row + cursor_cell_in_line / new_cols;
+                new_cursor_col = cursor_cell_in_line % new_cols;
+            }
+
+            if old_row <= old_viewport_top && old_viewport_top < end {
+                let vp_offset_in_line = old_viewport_top - start;
+                let vp_cell_in_line = vp_offset_in_line * self.cols;
+                new_viewport_top = first_new_row + vp_cell_in_line / new_cols;
+            }
+
+            old_row = end;
+        }
+
+        (new, new_cursor_row, new_cursor_col, new_viewport_top)
+    }
+
+    /// Count of logical lines in the buffer.
+    pub fn logical_line_count(&self) -> usize {
+        let len = self.len();
+        if len == 0 {
+            return 0;
+        }
+        let mut count = 1;
+        for i in 1..len {
+            if self.is_logical_start(i) {
+                count += 1;
+            }
+        }
+        count
+    }
 }
 
-// SAFETY: All mutation goes through UnsafeCell + atomic coordination.
-// The seqlock protocol prevents data races.
+fn strip_trailing_blanks(cells: &mut Vec<Cell>) {
+    let mut trim = cells.len();
+    while trim > 0 && cells[trim - 1].is_blank() {
+        trim -= 1;
+    }
+    cells.truncate(trim);
+}
+
+fn rewrap_line(
+    cells: &[Cell],
+    new_cols: usize,
+    new: &ScrollbackBuffer,
+    row_buf: &mut Vec<Cell>,
+) -> usize {
+    let first_row = new.len();
+    row_buf.clear();
+    let mut col = 0usize;
+    let mut cell_pos = 0usize;
+    let mut rows_written = 0usize;
+
+    while cell_pos < cells.len() {
+        let cell = cells[cell_pos];
+
+        if cell.ch == '\u{FFFF}' {
+            cell_pos += 1;
+            continue;
+        }
+
+        let w = match cell.ch.width() {
+            Some(2) => 2,
+            _ => 1,
+        };
+
+        if col + w > new_cols && !row_buf.is_empty() {
+            flush_rewrap_row(row_buf, new_cols, new, rows_written > 0);
+            rows_written += 1;
+            col = 0;
+        }
+
+        if w == 2 && col + 1 == new_cols && !row_buf.is_empty() {
+            flush_rewrap_row(row_buf, new_cols, new, rows_written > 0);
+            rows_written += 1;
+            col = 0;
+        }
+
+        row_buf.push(cell);
+        if w == 2 && col + 1 < new_cols {
+            row_buf.push(Cell {
+                ch: '\u{FFFF}',
+                ..cell
+            });
+        }
+        col += w;
+        cell_pos += 1;
+    }
+
+    flush_rewrap_row(row_buf, new_cols, new, rows_written > 0);
+    first_row
+}
+
+fn flush_rewrap_row(row: &mut Vec<Cell>, cols: usize, new: &ScrollbackBuffer, wrapped: bool) {
+    while row.len() < cols {
+        row.push(Cell::BLANK);
+    }
+    let slice: Vec<Cell> = row.drain(..cols).collect();
+    new.push_row(slice.as_ref(), wrapped);
+}
+
 unsafe impl Send for ScrollbackBuffer {}
 unsafe impl Sync for ScrollbackBuffer {}
