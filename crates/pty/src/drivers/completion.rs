@@ -148,7 +148,8 @@ impl Driver for IoUringDriver {
         }
 
         let mut events = Vec::with_capacity(self.completed_entries.len());
-        for &(token, result, flags) in &self.completed_entries {
+        let entries: Vec<(u64, i32, u32)> = self.completed_entries.drain(..).collect();
+        for &(token, result, flags) in &entries {
             if token == TIMEOUT_TOKEN {
                 continue;
             }
@@ -195,7 +196,6 @@ impl Driver for IoUringDriver {
                 interest: ev_interest,
             });
         }
-        self.completed_entries.clear();
 
         Ok(events)
     }

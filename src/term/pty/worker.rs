@@ -52,116 +52,21 @@ pub fn pty_worker_main(
 
     let mut devices = FxHashMap::default();
 
-    fn process_requests(
-        event_loop: &mut EventLoop,
-        devices: &mut FxHashMap<PtyId, PtyContext>,
-        queue: &Queue<PtyRequest>,
-    ) {
-        while let Some(cmd) = queue.pop() {
-            match cmd {
-                PtyRequest::Create {
-                    command,
-                    args,
-                    envs,
-                    login,
-                    cols,
-                    rows,
-                    integration,
-                    reader,
-                    result,
-                    scrollback_capacity,
-                    cell_width,
-                    cell_height,
-                    notify,
-                    pids,
-                    pid_slot,
-                } => {
-                    let args_slice: Vec<&str> = args.iter().map(|s| s.as_ref()).collect();
-                    let envs_slice: Vec<(&str, &str)> =
-                        envs.iter().map(|(k, v)| (k.as_ref(), v.as_ref())).collect();
-                    match event_loop.create_pty(
-                        &command,
-                        &args_slice,
-                        &envs_slice,
-                        login,
-                        cols,
-                        rows,
-                    ) {
-                        Ok(pty_id) => {
-                            if let Some(pid) = event_loop.pid(pty_id) {
-                                pids.lock().unwrap().insert(pty_id, pid);
-                                pid_slot.store(pid as u64, Ordering::Release);
-                            }
-
-                            if let Err(err) =
-                                ShellIntegration::inject_post_creation_payload(event_loop, pty_id)
-                            {
-                                tracing::error!(error = %err, "failed to inject pty post creation payload");
-                            }
-
-                            if !integration.is_empty()
-                                && let Err(err) = event_loop.write(pty_id, integration.as_bytes())
-                            {
-                                tracing::error!(error = %err, "failed to inject shell integration script");
-                            }
-
-                            result.store(pty_id.0, Ordering::Release);
-                            notify.unpark();
-
-                            let grid = TerminalGrid::new(
-                                cols as usize,
-                                rows as usize,
-                                cell_width,
-                                cell_height,
-                                scrollback_capacity,
-                            );
-                            let handler = TermHandler::new(grid);
-
-                            devices.insert(
-                                pty_id,
-                                PtyContext {
-                                    parser_state: ParserState::default(),
-                                    reader,
-                                    handler,
-                                },
-                            );
-                        },
-                        Err(err) => {
-                            tracing::error!(error = %err, "failed to create pty");
-                            result.store(PTY_CREATE_ERROR, Ordering::Release);
-                            notify.unpark();
-                        },
-                    }
-                },
-                PtyRequest::Close { pty_id } => {
-                    if let Some(ctx) = devices.get_mut(&pty_id) {
-                        let mut buf = [0u8; 4096];
-                        while let n = ctx.reader.read(&mut buf)
-                            && n > 0
-                        {
-                            if let Err(err) = event_loop.write(pty_id, &buf[..n]) {
-                                tracing::error!(error = %err, "failed to write to event loop");
-                            }
-                        }
-                    }
-                    if let Err(err) = event_loop.close(pty_id, true) {
-                        tracing::error!(id = pty_id.0, error = %err, "failed to close pty");
-                    }
-                    devices.remove(&pty_id);
-                },
-                PtyRequest::Resize { pty_id, cols, rows } => {
-                    if let Some(ctx) = devices.get_mut(&pty_id) {
-                        ctx.handler.grid.resize(cols as usize, rows as usize);
-                    }
-                    if let Err(err) = event_loop.resize(pty_id, cols, rows) {
-                        tracing::error!(id = pty_id.0, error = %err, cols, rows, "failed to resize pty");
-                    }
-                },
-            }
-        }
-    }
-
     loop {
+        if exit.load(Ordering::Acquire) {
+            // TODO: Before forcefully closing PTYs, prompt the user when a
+            // running command is blocking shutdown (e.g. `yes`). Show a
+            // notification like "Process X is still running. Close anyway?"
+            // with options to wait or force-close.
+            for pty_id in devices.keys().copied().collect::<Vec<_>>() {
+                if let Err(err) = event_loop.close(pty_id, true) {
+                    tracing::error!(id = pty_id.0, error = %err, "failed to close pty on exit");
+                }
+            }
+            devices.clear();
+            break;
+        }
+
         process_requests(&mut event_loop, &mut devices, &queue);
 
         {
@@ -188,20 +93,6 @@ pub fn pty_worker_main(
                 }
             }
         }
-
-        if exit.load(Ordering::Acquire) {
-            // TODO: Before forcefully closing PTYs, prompt the user when a
-            // running command is blocking shutdown (e.g. `yes`). Show a
-            // notification like "Process X is still running. Close anyway?"
-            // with options to wait or force-close.
-            for pty_id in devices.keys().copied().collect::<Vec<_>>() {
-                if let Err(err) = event_loop.close(pty_id, true) {
-                    tracing::error!(id = pty_id.0, error = %err, "failed to close pty on exit");
-                }
-            }
-            devices.clear();
-            break;
-        }
     }
 
     Ok(event_loop.deregister(wake_fd)?)
@@ -222,6 +113,106 @@ fn discard(fd: RawFd) {
             continue;
         }
         break;
+    }
+}
+
+fn process_requests(
+    event_loop: &mut EventLoop,
+    devices: &mut FxHashMap<PtyId, PtyContext>,
+    queue: &Queue<PtyRequest>,
+) {
+    while let Some(cmd) = queue.pop() {
+        match cmd {
+            PtyRequest::Create {
+                command,
+                args,
+                envs,
+                login,
+                cols,
+                rows,
+                integration,
+                reader,
+                result,
+                scrollback_capacity,
+                cell_width,
+                cell_height,
+                notify,
+                pid_slot,
+            } => {
+                let args_slice: Vec<&str> = args.iter().map(|s| s.as_ref()).collect();
+                let envs_slice: Vec<(&str, &str)> =
+                    envs.iter().map(|(k, v)| (k.as_ref(), v.as_ref())).collect();
+                match event_loop.create_pty(&command, &args_slice, &envs_slice, login, cols, rows) {
+                    Ok(pty_id) => {
+                        if let Some(pid) = event_loop.pid(pty_id) {
+                            pid_slot.store(pid as u64, Ordering::Release);
+                        }
+
+                        if let Err(err) =
+                            ShellIntegration::inject_post_creation_payload(event_loop, pty_id)
+                        {
+                            tracing::error!(error = %err, "failed to inject pty post creation payload");
+                        }
+
+                        if !integration.is_empty()
+                            && let Err(err) = event_loop.write(pty_id, integration.as_bytes())
+                        {
+                            tracing::error!(error = %err, "failed to inject shell integration script");
+                        }
+
+                        result.store(pty_id.0, Ordering::Release);
+                        notify.unpark();
+
+                        let grid = TerminalGrid::new(
+                            cols as usize,
+                            rows as usize,
+                            cell_width,
+                            cell_height,
+                            scrollback_capacity,
+                        );
+                        let handler = TermHandler::new(grid);
+
+                        devices.insert(
+                            pty_id,
+                            PtyContext {
+                                parser_state: ParserState::default(),
+                                reader,
+                                handler,
+                            },
+                        );
+                    },
+                    Err(err) => {
+                        tracing::error!(error = %err, "failed to create pty");
+                        result.store(PTY_CREATE_ERROR, Ordering::Release);
+                        notify.unpark();
+                    },
+                }
+            },
+            PtyRequest::Close { pty_id } => {
+                if let Some(ctx) = devices.get_mut(&pty_id) {
+                    let mut buf = [0u8; 4096];
+                    while let n = ctx.reader.read(&mut buf)
+                        && n > 0
+                    {
+                        if let Err(err) = event_loop.write(pty_id, &buf[..n]) {
+                            tracing::error!(error = %err, "failed to write to event loop");
+                        }
+                    }
+                }
+                if let Err(err) = event_loop.close(pty_id, true) {
+                    tracing::error!(id = pty_id.0, error = %err, "failed to close pty");
+                }
+                devices.remove(&pty_id);
+            },
+            PtyRequest::Resize { pty_id, cols, rows } => {
+                if let Some(ctx) = devices.get_mut(&pty_id) {
+                    ctx.handler.grid.resize(cols as usize, rows as usize);
+                }
+                if let Err(err) = event_loop.resize(pty_id, cols, rows) {
+                    tracing::error!(id = pty_id.0, error = %err, cols, rows, "failed to resize pty");
+                }
+            },
+        }
     }
 }
 

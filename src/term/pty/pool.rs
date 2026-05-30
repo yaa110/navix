@@ -1,5 +1,8 @@
 use std::{
-    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        unix::thread::JoinHandleExt,
+    },
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -69,7 +72,7 @@ impl ThreadPool {
                         .map_err(|err| {
                             tracing::error!(error = %err, "failed to run worker");
                         })
-                        .unwrap()
+                        .unwrap();
                 })?;
 
             workers.push(PtyWorkerHandle {
@@ -137,7 +140,6 @@ impl ThreadPool {
             cell_width,
             cell_height,
             notify: std::thread::current(),
-            pids: pool.pids.clone(),
             pid_slot: pid_slot.clone(),
         };
 
@@ -255,24 +257,30 @@ impl ThreadPool {
         }
 
         // Join each worker with a timeout for graceful cleanup.
-        const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-        for worker in self.workers.drain(..) {
-            let start = std::time::Instant::now();
-            loop {
-                if worker.thread.is_finished() {
-                    let _ = worker.thread.join();
-                    break;
-                }
-                if start.elapsed() >= JOIN_TIMEOUT {
-                    tracing::error!(
-                        "worker thread did not exit within {:?}, detaching",
-                        JOIN_TIMEOUT
-                    );
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+        const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+        let start = std::time::Instant::now();
+        thread::scope(|s| {
+            for worker in self.workers.drain(..) {
+                s.spawn(move || {
+                    loop {
+                        if worker.thread.is_finished() {
+                            let _ = worker.thread.join();
+                            break;
+                        }
+                        if start.elapsed() >= JOIN_TIMEOUT {
+                            tracing::error!(
+                                "worker thread ({}) did not exit within {:?}, detaching",
+                                worker.thread.thread().name().unwrap_or_default(),
+                                JOIN_TIMEOUT,
+                            );
+                            unsafe { libc::pthread_cancel(worker.thread.as_pthread_t()) };
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                });
             }
-        }
+        });
     }
 
     /// Creates a non-blocking, close-on-exec pipe for waking the worker thread.

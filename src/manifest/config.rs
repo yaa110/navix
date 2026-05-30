@@ -40,7 +40,8 @@ pub struct ColorTheme {
 }
 
 /// Window-specific configuration.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
 pub struct Window {
     pub decorations: Decorations,
     pub toolbar: bool,
@@ -48,7 +49,7 @@ pub struct Window {
 }
 
 /// Window decoration style.
-#[derive(Deserialize, Debug, Default, PartialEq)]
+#[derive(Deserialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Decorations {
     #[default]
@@ -58,7 +59,8 @@ pub enum Decorations {
 }
 
 /// Tab-specific configuration.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
 pub struct Tab {
     pub new_position: TabPosition,
 }
@@ -75,7 +77,8 @@ pub enum TabPosition {
 }
 
 /// Pane-specific configuration.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
 pub struct Pane {
     pub border: PaneBorderStyle,
     pub focused_color: Tint,
@@ -116,7 +119,8 @@ pub struct DecorationsState {
 }
 
 /// Represents terminal related configs.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
 pub struct Terminal {
     /// The shell command to execute for each pane.
     pub shell: Option<Shell>,
@@ -130,7 +134,8 @@ pub struct Terminal {
 }
 
 /// The font families for different languages.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
 pub struct FontFamily {
     pub perso_arabic: Option<String>,
     pub latin: Option<String>,

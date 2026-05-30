@@ -56,7 +56,14 @@ fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.appearance, Appearance::System);
     assert!(config.window.toolbar);
-    assert_eq!(config.window.decorations, Decorations::Custom);
+    assert_eq!(
+        config.window.decorations,
+        if cfg!(target_os = "linux") {
+            Decorations::Native
+        } else {
+            Decorations::Custom
+        }
+    );
 }
 
 #[test]

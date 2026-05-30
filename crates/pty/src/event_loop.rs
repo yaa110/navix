@@ -144,7 +144,9 @@ impl EventLoop {
 
         #[cfg(target_os = "linux")]
         {
-            let fd = unsafe { libc::pidfd_open(state.pid as _, 0) };
+            let fd = unsafe {
+                libc::syscall(libc::SYS_pidfd_open, state.pid as libc::pid_t, 0) as RawFd
+            };
             if fd >= 0 {
                 let _ = self.driver.add(fd, Interest::READ);
                 self.pidfds.insert(fd, state.pid);
