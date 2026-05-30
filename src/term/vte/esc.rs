@@ -1,5 +1,6 @@
 use crate::term::{
     charset::GlMap,
+    scrollback::{LINE_DHL_BOTTOM, LINE_DHL_TOP, LINE_DWL},
     vte::{
         handler::TermHandler,
         reset, response,
@@ -23,7 +24,22 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], final_byte: cha
             },
             b'#' => {
                 match final_byte {
-                    '3' | '4' | '5' | '6' => {},
+                    '3' => {
+                        // DECDWL — Double-width single-height line
+                        handler.grid.set_line_type(LINE_DWL);
+                    },
+                    '4' => {
+                        // DECDHL top — Double-height line, top half
+                        handler.grid.set_line_type(LINE_DHL_TOP);
+                    },
+                    '5' => {
+                        // DECDHL bottom — Double-height line, bottom half
+                        handler.grid.set_line_type(LINE_DHL_BOTTOM);
+                    },
+                    '6' => {
+                        // DECDWL + DECDHL top — Double-width, double-height, top half
+                        handler.grid.set_line_type(LINE_DHL_TOP);
+                    },
                     '8' => {
                         handler.grid.alignment_test();
                     },
@@ -94,6 +110,29 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], final_byte: cha
         '~' => handler.charset.lock_shift_gr(GlMap::G1),
         '}' => handler.charset.lock_shift_gr(GlMap::G2),
         '|' => handler.charset.lock_shift_gr(GlMap::G3),
+        '6' => {
+            // DECBI - Back Index: move cursor left, scroll if at left margin
+            if handler.grid.cursor_col > handler.grid.margin_left {
+                handler.grid.cursor_col -= 1;
+            } else if handler.grid.is_alt {
+                handler.grid.alt.cursor_col = handler.grid.alt.cols.saturating_sub(1);
+            }
+        },
+        '9' => {
+            // DECFI - Forward Index: move cursor right, scroll if at right margin
+            let right = if handler.grid.is_alt {
+                handler.grid.alt.cols.saturating_sub(1)
+            } else if handler.grid.use_margins {
+                handler.grid.margin_right
+            } else {
+                handler.grid.cols.saturating_sub(1)
+            };
+            if handler.grid.cursor_col < right {
+                handler.grid.cursor_col += 1;
+            } else if handler.grid.is_alt {
+                handler.grid.alt.cursor_col = 0;
+            }
+        },
         _ => {},
     }
 }

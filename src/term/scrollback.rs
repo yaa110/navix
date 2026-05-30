@@ -14,6 +14,12 @@ const WRAPPED_BIT: u16 = 0x8000;
 const READ_SPIN_LIMIT: u32 = 1024;
 const READ_YIELD_LIMIT: u32 = 4;
 
+/// Line type constants for double-width/height line support (VT100 ESC # sequences).
+pub const LINE_NORMAL: u8 = 0;
+pub const LINE_DWL: u8 = 1;
+pub const LINE_DHL_TOP: u8 = 2;
+pub const LINE_DHL_BOTTOM: u8 = 3;
+
 /// Lock-free SPSC ring buffer storing terminal line history as a flat
 /// contiguous cell array.
 ///
@@ -27,6 +33,7 @@ const READ_YIELD_LIMIT: u32 = 4;
 /// `ptr::copy_nonoverlapping`.
 pub struct ScrollbackBuffer {
     cells: Box<[UnsafeCell<Cell>]>,
+    line_types: Box<[u8]>,
     state: Box<[AtomicU16]>,
     head: AtomicUsize,
     len: AtomicUsize,
@@ -34,9 +41,17 @@ pub struct ScrollbackBuffer {
     cols: usize,
 }
 
+/// A row view returned by the seqlock-protected `read_row`.
+///
+/// TODO: The renderer should use `line_type` to determine display:
+/// - `LINE_NORMAL` (0): Normal character width, normal row height
+/// - `LINE_DWL` (1): Render each cell at 2× column width (double-width line)
+/// - `LINE_DHL_TOP` (2): Render top half of double-height cell at normal width
+/// - `LINE_DHL_BOTTOM` (3): Render bottom half of double-height cell at normal width
 pub struct RowView<'a> {
     pub cells: &'a [Cell],
     pub wrapped: bool,
+    pub line_type: u8,
 }
 
 impl ScrollbackBuffer {
@@ -46,12 +61,15 @@ impl ScrollbackBuffer {
         for _ in 0..n {
             v.push(UnsafeCell::new(Cell::BLANK));
         }
+        let mut lt = vec![0u8; capacity];
+        lt.fill(LINE_NORMAL);
         let mut s = Vec::with_capacity(capacity);
         for _ in 0..capacity {
             s.push(AtomicU16::new(0));
         }
         Self {
             cells: v.into_boxed_slice(),
+            line_types: lt.into_boxed_slice(),
             state: s.into_boxed_slice(),
             head: AtomicUsize::new(0),
             len: AtomicUsize::new(0),
@@ -275,6 +293,7 @@ impl ScrollbackBuffer {
                         return Some(RowView {
                             cells,
                             wrapped: s2 & WRAPPED_BIT != 0,
+                            line_type: self.line_types[phys],
                         });
                     }
                 }
@@ -317,6 +336,30 @@ impl ScrollbackBuffer {
         let phys = Self::phys(head, logical, self.capacity);
         let start = phys * self.cols;
         unsafe { std::slice::from_raw_parts_mut(self.cells[start].get(), self.cols) }
+    }
+
+    /// Returns the line type for a logical row (writer-side, single-thread only).
+    pub fn line_type(&self, logical: usize) -> u8 {
+        let head = self.head.load(Ordering::Relaxed);
+        let phys = Self::phys(head, logical, self.capacity);
+        self.line_types[phys]
+    }
+
+    /// Sets the line type for a logical row (writer-side, single-thread only).
+    ///
+    /// # Safety
+    ///
+    /// Only call from the single writer thread. The GUI thread reads line_type
+    /// via `RowView` which copies the value, so no data race occurs in practice.
+    pub fn set_line_type(&self, logical: usize, line_type: u8) {
+        let head = self.head.load(Ordering::Relaxed);
+        let phys = Self::phys(head, logical, self.capacity);
+        // SAFETY: Only called from the single writer thread. The GUI thread
+        // reads line_type via RowView which copies the value atomically.
+        unsafe {
+            let ptr = self.line_types.as_ptr() as *mut u8;
+            *ptr.add(phys) = line_type;
+        }
     }
 
     /// Eager full-history reflow: rebuilds the entire scrollback at

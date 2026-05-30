@@ -3,7 +3,7 @@ use core::str;
 use crate::{
     constants::{MAX_INTERMEDIATES, MAX_PARAMS},
     handler::Handler,
-    parser::state::ParserState,
+    parser::state::{ParserState, StringType},
     state::State,
     utils::find_non_printable,
 };
@@ -18,6 +18,7 @@ pub struct ParserContext {
     utf8_buffer: [u8; 4],
     utf8_len: usize,
     utf8_needed: usize,
+    string_type: StringType,
 }
 
 impl ParserContext {
@@ -32,6 +33,7 @@ impl ParserContext {
             utf8_buffer: state.utf8_buffer,
             utf8_len: state.utf8_len,
             utf8_needed: state.utf8_needed,
+            string_type: state.string_type,
         }
     }
 
@@ -46,6 +48,7 @@ impl ParserContext {
             utf8_buffer: self.utf8_buffer,
             utf8_len: self.utf8_len,
             utf8_needed: self.utf8_needed,
+            string_type: self.string_type,
         }
     }
 
@@ -83,6 +86,7 @@ impl ParserContext {
                         i += 1;
                         continue;
                     } else if byte <= 0x1f || byte == 0x7f {
+                        self.utf8_len = 0;
                     } else {
                         self.utf8_len = 0;
                     }
@@ -144,7 +148,7 @@ impl ParserContext {
             match self.state {
                 State::OscString => handler.osc_end(),
                 State::DcsPassthrough => handler.dcs_unhook(),
-                State::SosPmApcString => handler.apc_end(),
+                State::SosPmApcString => self.end_string(handler),
                 _ => {},
             }
             self.clear();
@@ -160,7 +164,7 @@ impl ParserContext {
             match self.state {
                 State::OscString => handler.osc_end(),
                 State::DcsPassthrough => handler.dcs_unhook(),
-                State::SosPmApcString => handler.apc_end(),
+                State::SosPmApcString => self.end_string(handler),
                 _ => {},
             }
             self.clear();
@@ -180,6 +184,36 @@ impl ParserContext {
         self.perform_action(action, byte, handler);
         self.state = crate::transitions::u8_to_state(next_state);
     }
+
+    fn end_string<H: Handler>(&self, handler: &mut H) {
+        match self.string_type {
+            StringType::Apc => handler.apc_end(),
+            StringType::Pm => handler.pm_end(),
+            StringType::Sos => handler.sos_end(),
+        }
+    }
+
+    fn put_string<H: Handler>(&self, byte: u8, handler: &mut H) {
+        match self.string_type {
+            StringType::Apc => handler.apc_put(byte),
+            StringType::Pm => handler.pm_put(byte),
+            StringType::Sos => handler.sos_put(byte),
+        }
+    }
+
+    fn start_string<H: Handler>(&mut self, byte: u8, handler: &mut H) {
+        self.string_type = match byte {
+            0x98 | b'X' => StringType::Sos,
+            0x9e | b'Y' => StringType::Pm,
+            _ => StringType::Apc,
+        };
+        match self.string_type {
+            StringType::Apc => handler.apc_start(),
+            StringType::Pm => handler.pm_start(),
+            StringType::Sos => handler.sos_start(),
+        }
+    }
+
     fn perform_action<H: Handler>(&mut self, action: u8, byte: u8, handler: &mut H) {
         match action {
             1 => self.handle_print(byte, handler),
@@ -233,8 +267,8 @@ impl ParserContext {
             10 => handler.osc_start(),
             11 => handler.osc_put(byte),
             12 => handler.osc_end(),
-            13 => handler.apc_start(),
-            14 => handler.apc_put(byte),
+            13 => self.start_string(byte, handler),
+            14 => self.put_string(byte, handler),
             _ => {
                 self.utf8_len = 0;
             },

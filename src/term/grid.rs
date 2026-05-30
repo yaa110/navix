@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::term::{
     cell::{Cell, WIDE_CONT, char_col_width},
-    scrollback::ScrollbackBuffer,
+    scrollback::{LINE_NORMAL, ScrollbackBuffer},
 };
 
 fn resize_tab_stops(
@@ -39,6 +39,7 @@ fn resize_tab_stops(
 /// worker thread exclusively so no synchronisation is required.
 pub struct AlternateScreen {
     cells: Box<[Cell]>,
+    line_types: Box<[u8]>,
     pub cols: usize,
     pub rows: usize,
     pub cursor_col: usize,
@@ -81,6 +82,7 @@ impl AlternateScreen {
         }
         Self {
             cells: vec![Cell::BLANK; cols * rows].into_boxed_slice(),
+            line_types: vec![LINE_NORMAL; rows].into_boxed_slice(),
             cols,
             rows,
             cursor_col: 0,
@@ -970,6 +972,41 @@ impl TerminalGrid {
                     self.cursor_col = col;
                     return;
                 }
+            }
+        }
+    }
+
+    /// Sets the line type for the current cursor row.
+    /// Used by ESC #3/#4/#5/#6 sequences.
+    pub fn set_line_type(&mut self, line_type: u8) {
+        if self.is_alt {
+            if self.cursor_row < self.alt.line_types.len() {
+                self.alt.line_types[self.cursor_row] = line_type;
+            }
+        } else {
+            let _ = self.scrollback.set_line_type(self.cursor_row, line_type);
+        }
+    }
+
+    /// Returns the line type for a given row.
+    ///
+    /// TODO: The renderer should call this for each visible row to determine:
+    /// - Character cell width (double for LINE_DWL, normal for others)
+    /// - Vertical clipping (top/bottom half for LINE_DHL_TOP/DHL_BOTTOM)
+    /// - Row height allocation (2× for DHL pairs)
+    pub fn get_line_type(&self, row: usize) -> u8 {
+        if self.is_alt {
+            if row < self.alt.line_types.len() {
+                self.alt.line_types[row]
+            } else {
+                LINE_NORMAL
+            }
+        } else {
+            let sb_len = self.scrollback.len();
+            if row < sb_len {
+                self.scrollback.line_type(row)
+            } else {
+                LINE_NORMAL
             }
         }
     }

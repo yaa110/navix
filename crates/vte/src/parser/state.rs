@@ -3,6 +3,16 @@ use crate::{
     state::State,
 };
 
+/// Identifies which string type initiated the SosPmApcString state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum StringType {
+    #[default]
+    Apc = 0,
+    Pm = 1,
+    Sos = 2,
+}
+
 /// Opaque state of the VT parser.
 ///
 /// This struct must be preserved between calls to `parse` to maintain
@@ -18,6 +28,7 @@ pub struct ParserState {
     pub(crate) utf8_buffer: [u8; 4],
     pub(crate) utf8_len: usize,
     pub(crate) utf8_needed: usize,
+    pub(crate) string_type: StringType,
 }
 
 impl ParserState {
@@ -33,6 +44,7 @@ impl ParserState {
             utf8_buffer: [0; 4],
             utf8_len: 0,
             utf8_needed: 0,
+            string_type: StringType::Apc,
         }
     }
 

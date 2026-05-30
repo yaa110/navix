@@ -59,6 +59,14 @@ pub struct TermHandler {
     pub bell_pending: bool,
     pub working_dir: Option<String>,
     pub notifications: Vec<(String, String)>,
+    /// Parsed Kitty graphics protocol actions for the renderer to consume.
+    /// TODO: Renderer should iterate this after each poll cycle and process
+    /// Transmit/Display/Delete/Query actions to manage image textures.
+    pub kitty_actions: Vec<KittyAction>,
+    /// Parsed Sixel graphics data for the renderer to consume.
+    /// TODO: Renderer should decode sixel pixel data into a texture and
+    /// render it at the current cursor position.
+    pub sixel_data: Option<SixelData>,
 }
 
 impl Handler for TermHandler {

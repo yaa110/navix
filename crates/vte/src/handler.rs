@@ -32,6 +32,18 @@ pub trait Handler {
     fn osc_start(&mut self);
     /// Processes a single printable character.
     fn print(&mut self, c: char);
+    /// Finalizes a Privacy Message (PM) sequence.
+    fn pm_end(&mut self) {}
+    /// Processes a byte within a PM sequence.
+    fn pm_put(&mut self, _byte: u8) {}
+    /// Initiates a Privacy Message (PM) sequence.
+    fn pm_start(&mut self) {}
+    /// Finalizes a Start of String (SOS) sequence.
+    fn sos_end(&mut self) {}
+    /// Processes a byte within an SOS sequence.
+    fn sos_put(&mut self, _byte: u8) {}
+    /// Initiates a Start of String (SOS) sequence.
+    fn sos_start(&mut self) {}
 
     /// Processes a string of printable characters.
     fn print_bulk(&mut self, s: &str) {

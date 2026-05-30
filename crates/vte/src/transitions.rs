@@ -268,6 +268,7 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
         osc_string[i] = IGNORE;
         i += 1;
     }
+    osc_string[0x7f] = IGNORE;
     table[State::OscString as usize] = osc_string;
 
     let mut sos_pm_apc = [pack(Action::ApcPut, State::SosPmApcString); 256];

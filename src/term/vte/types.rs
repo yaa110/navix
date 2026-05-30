@@ -38,6 +38,82 @@ pub struct SavedMode {
     pub state: bool,
 }
 
+/// Kitty graphics protocol action (APC T).
+///
+/// TODO: The renderer should:
+/// 1. Maintain a texture atlas for uploaded images
+/// 2. For Transmit: decode base64 payload, create GPU texture
+/// 3. For Display: calculate pixel position from (row, col) + cell metrics, place inline image
+///    reference at that grid position
+/// 4. For Delete: remove image from texture atlas
+/// 5. For Query: respond with last displayed image ID via DCS
+#[derive(Clone, Debug)]
+pub enum KittyAction {
+    /// Transmit data (action=100/'t').
+    Transmit {
+        image_id: u32,
+        image_number: u32,
+        placement_id: u32,
+        format: u32,
+        size: u32,
+        movement: u32,
+        data: Vec<u8>,
+    },
+    /// Display data (action=100/'t' with m=1).
+    Display {
+        image_id: u32,
+        placement_id: u32,
+        col: u32,
+        row: u32,
+        width: u32,
+        height: u32,
+    },
+    /// Delete (action=100/'d').
+    Delete {
+        target: u32,
+        image_id: u32,
+        image_number: u32,
+        placement_id: u32,
+    },
+    /// Query last displayed image (action=100/'j').
+    Query,
+}
+
+/// Sixel graphics data (DCS q).
+///
+/// TODO: The renderer should:
+/// 1. Decode sixel pixel data (RLE-compressed per-color rows)
+/// 2. Convert to RGBA texture at (width × height)
+/// 3. Render at cursor position, sized to fit character cells
+/// 4. Support transparency (sixel supports transparent pixels)
+/// 5. Images scroll with the grid when scrolling
+#[derive(Clone, Debug)]
+pub struct SixelData {
+    pub width: u16,
+    pub height: u16,
+    pub pixel_data: Vec<u8>,
+}
+
+/// An inline image placed on the terminal grid.
+/// TODO: Renderer should consume this to display images at the correct
+/// grid position. Each image occupies a virtual cell with width/height
+/// in character cells. The renderer needs to:
+/// 1. Look up images by ID from the image store
+/// 2. Calculate pixel position from grid (row, col) + cell metrics
+/// 3. Render the image texture at that position
+/// 4. Handle scrolling (images scroll with the grid)
+#[derive(Clone, Debug)]
+pub struct InlineImage {
+    pub image_id: u32,
+    pub placement_id: u32,
+    pub col: usize,
+    pub row: usize,
+    pub width_cells: u32,
+    pub height_cells: u32,
+    pub width_pixels: u32,
+    pub height_pixels: u32,
+}
+
 pub const MODE_APP_CURSOR: u64 = 1 << 0;
 pub const MODE_INSERT: u64 = 1 << 1;
 pub const MODE_REVERSE_VIDEO: u64 = 1 << 2;

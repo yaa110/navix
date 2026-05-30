@@ -59,6 +59,8 @@ pub fn new(grid: TerminalGrid) -> TermHandler {
         bell_pending: false,
         working_dir: None,
         notifications: Vec::new(),
+        kitty_actions: Vec::new(),
+        sixel_data: None,
     }
 }
 
@@ -210,6 +212,8 @@ pub fn hard(h: &mut TermHandler) {
     h.color_palette = default_palette();
     h.working_dir = None;
     h.notifications.clear();
+    h.kitty_actions.clear();
+    h.sixel_data = None;
     h.bell_pending = false;
     h.dcs_buf.clear();
     h.dcs_intermediates = [0; 2];
