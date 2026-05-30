@@ -22,6 +22,7 @@ if [ -z "$__NAVIX_INTEGRATION_LOADED" ]; then
         _navix_ue_in="$1"
         _navix_ue_out=""
         _navix_ue_i=0
+        LC_ALL=C
         _navix_ue_len=$(printf '%s' "$_navix_ue_in" | wc -c)
         while [ "$_navix_ue_i" -lt "$_navix_ue_len" ]; do
             _navix_ue_j=$((_navix_ue_i + 1))

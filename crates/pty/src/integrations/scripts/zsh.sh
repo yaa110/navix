@@ -9,6 +9,7 @@ _navix_entrypoint() {
 
     __navix_urlencode() {
         builtin local string="$1" encoded="" i char c
+        LC_ALL=C
         builtin local -i len=${#string}
         for ((i=0; i<len; i++)); do
             char="${string:$i:1}"
@@ -17,8 +18,8 @@ _navix_entrypoint() {
                     encoded+="$char"
                     ;;
                 *)
-                    c=$((#char))
-                    encoded+="%$([##16]c)"
+                    c=$(printf '%d' "'$char")
+                    encoded+="%$(printf '%02X' "$c")"
                     ;;
             esac
         done
@@ -195,29 +196,14 @@ _navix_deferred_init() {
       }
     fi
 
-    builtin local hook func widget orig_widget flag
-    for hook in line-init line-finish keymap-select; do
-        func=_navix_zle_${hook/-/_}
-        (( $+functions[$func] )) || builtin continue
-        widget=zle-$hook
-        if [[ $widgets[$widget] == user:azhw:* &&
-              $+functions[add-zle-hook-widget] -eq 1 ]]; then
+    if (( $+functions[add-zle-hook-widget] )); then
+        builtin local hook func
+        for hook in line-init line-finish keymap-select; do
+            func=_navix_zle_${hook/-/_}
+            (( $+functions[$func] )) || builtin continue
             add-zle-hook-widget $hook $func
-        else
-            if (( $+widgets[$widget] )); then
-                orig_widget=._navix_orig_$widget
-                builtin zle -A $widget $orig_widget
-                if [[ $widgets[$widget] == user:* ]]; then
-                    flag=
-                else
-                    flag=w
-                fi
-                functions[$func]+="
-                    builtin zle $orig_widget -N$flag -- \"\$@\""
-            fi
-            builtin zle -N $widget $func
-        fi
-    done
+        done
+    fi
 
     if (( $+functions[_navix_preexec] )); then
         builtin typeset -ag preexec_functions

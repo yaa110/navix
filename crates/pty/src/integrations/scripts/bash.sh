@@ -52,16 +52,17 @@ function __navix_urlencode() {
   local string="$1"
   local encoded=""
   local i char c
-  for ((i=0; i<${#string}; i++)); do
+  LC_ALL=C
+  for ((i = 0; i < ${#string}; i++)); do
     char="${string:$i:1}"
     case "$char" in
-                [a-zA-Z0-9-_.~])
-                    encoded+="$char"
-                    ;;
-                *)
-        c=$(printf '%d' "'$char")
-        encoded+="%$(printf '%02X' "$c")"
-        ;;
+    [a-zA-Z0-9-_.~])
+      encoded+="$char"
+      ;;
+    *)
+      c=$(printf '%d' "'$char")
+      encoded+="%$(printf '%02X' "$c")"
+      ;;
     esac
   done
   builtin printf '%s' "$encoded"
@@ -103,7 +104,7 @@ function __navix_precmd() {
     _navix_last_reported_cwd="$PWD"
     local url_path
     url_path=$(__navix_urlencode "$PWD")
-    builtin printf "\e]7;file://%s%s\a" "$HOSTNAME" "$url_path"
+    builtin printf "\e]7;file://%s%s\a" "${HOSTNAME:-localhost}" "$url_path"
   fi
 
   _navix_executing=0
@@ -122,45 +123,46 @@ function __navix_preexec() {
   _navix_executing=1
 }
 
+# Use DEBUG trap for reliable preexec (avoids HISTCONTROL=ignorespace edge cases
+# that break the history-based approach).
 if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
-  __navix_preexec_hook() {
-    builtin local cmd
-    cmd=$(LC_ALL=C HISTTIMEFORMAT='' builtin history 1)
-    cmd="${cmd#*[[:digit:]][* ] }"
-    [[ -n "$cmd" ]] && __navix_preexec "$cmd"
-  }
-
-  if [[ -z "${__navix_ps0+x}" ]]; then
-    if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 3))); then
-      # shellcheck disable=SC2016
-      builtin readonly __navix_ps0='${ __navix_preexec_hook; }'
-    else
-      # shellcheck disable=SC2016
-      builtin readonly __navix_ps0='$(__navix_preexec_hook >/dev/tty)'
+  __navix_debug_trap() {
+    if [[ -n "$__navix_debug_active" ]]; then
+      return
     fi
-  fi
+    __navix_debug_active=1
+    __navix_preexec "$BASH_COMMAND"
+  }
+  trap '__navix_debug_trap' DEBUG
 
   __navix_hook() {
     builtin local ret=$?
     __navix_precmd "$ret"
-    if [[ "$PS0" != *"$__navix_ps0"* ]]; then
-      PS0=$PS0"${__navix_ps0}"
-    fi
+    __navix_debug_active=""
   }
 
   # shellcheck disable=SC2128,SC2178,SC2179
-  if [[ ";${PROMPT_COMMAND[*]:-};" != *";__navix_hook;"* ]]; then
-    if [[ -z "${PROMPT_COMMAND[*]}" ]]; then
-      if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))); then
-        PROMPT_COMMAND=(__navix_hook)
-      else
-        PROMPT_COMMAND="__navix_hook"
-      fi
-    elif [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a "* ]]; then
-      PROMPT_COMMAND+=(__navix_hook)
+  if [[ -z "${PROMPT_COMMAND[*]}" ]]; then
+    if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))); then
+      PROMPT_COMMAND=(__navix_hook)
     else
+      PROMPT_COMMAND="__navix_hook"
+    fi
+  elif [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a "* ]]; then
+    _navix_found=0
+    for _navix_cmd in "${PROMPT_COMMAND[@]}"; do
+      if [[ "$_navix_cmd" == "__navix_hook" ]]; then
+        _navix_found=1
+        builtin break
+      fi
+    done
+    if ((_navix_found == 0)); then
+      PROMPT_COMMAND+=(__navix_hook)
+    fi
+  else
+    [[ "${PROMPT_COMMAND}" == *"__navix_hook"* ]] || {
       [[ "${PROMPT_COMMAND}" =~ \;[[:space:]]*$ ]] || PROMPT_COMMAND+=";"
       PROMPT_COMMAND+=" __navix_hook"
-    fi
+    }
   fi
 fi

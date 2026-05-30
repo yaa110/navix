@@ -113,7 +113,9 @@ function __navix_setup --on-event fish_prompt
         if status --is-command-substitution || set -q INSIDE_EMACS
             return
         end
-        printf \e\]7\;file://%s%s\a $hostname (__navix_urlencode "$PWD")
+        set -l host $hostname
+        test -z "$host" && set host localhost
+        printf \e\]7\;file://%s%s\a $host (__navix_urlencode "$PWD")
     end
 
     set --global fish_handle_reflow 1
