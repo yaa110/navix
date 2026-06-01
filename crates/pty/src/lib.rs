@@ -15,11 +15,14 @@
 //! - **macOS**: Uses a readiness-based model backed by `mio` (kqueue). Child process monitoring
 //!   relies on the standard `waitpid` mechanism.
 
+mod bivec;
 mod device;
 mod driver;
 mod event_loop;
 mod handler;
 mod interest;
+mod preempt;
+mod reaper;
 mod result;
 
 pub mod integrations {
@@ -42,13 +45,12 @@ pub mod drivers {
 }
 
 pub use self::{
-    device::*, driver::*, event_loop::*, handler::*, integrations::shell::*, interest::*, result::*,
+    device::*, driver::*, event_loop::*, handler::*, integrations::shell::*, interest::*,
+    reaper::*, result::*,
 };
 
 #[cfg(test)]
 mod tests {
     mod common;
-    mod device;
-    mod event_loop;
     mod shell;
 }

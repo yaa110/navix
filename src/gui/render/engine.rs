@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use wgpu::{
     BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
     InstanceDescriptor, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode, Queue,
@@ -38,7 +40,7 @@ impl Engine {
             display: Some(Box::new(ThreadSafeDisplayHandle::from(display_handle))),
         });
 
-        let surface = instance.create_surface(ctx.window.clone())?;
+        let surface = instance.create_surface(Arc::clone(&ctx.window))?;
 
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {

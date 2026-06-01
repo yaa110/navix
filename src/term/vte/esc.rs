@@ -25,19 +25,15 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], final_byte: cha
             b'#' => {
                 match final_byte {
                     '3' => {
-                        // DECDWL — Double-width single-height line
                         handler.grid.set_line_type(LINE_DWL);
                     },
                     '4' => {
-                        // DECDHL top — Double-height line, top half
                         handler.grid.set_line_type(LINE_DHL_TOP);
                     },
                     '5' => {
-                        // DECDHL bottom — Double-height line, bottom half
                         handler.grid.set_line_type(LINE_DHL_BOTTOM);
                     },
                     '6' => {
-                        // DECDWL + DECDHL top — Double-width, double-height, top half
                         handler.grid.set_line_type(LINE_DHL_TOP);
                     },
                     '8' => {

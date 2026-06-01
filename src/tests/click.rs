@@ -6,13 +6,10 @@ use crate::utils::click::DoubleClick;
 fn test_double_click_basic() {
     let mut dc = DoubleClick::new();
 
-    // First click
     assert!(!dc.check(10.0, 10.0));
 
-    // Second click within threshold
     assert!(dc.check(12.0, 12.0));
 
-    // Third click (resets)
     assert!(!dc.check(12.0, 12.0));
 }
 
@@ -24,7 +21,6 @@ fn test_double_click_timeout() {
 
     thread::sleep(Duration::from_millis(100));
 
-    // Should fail due to timeout
     assert!(!dc.check(10.0, 10.0));
 }
 
@@ -34,7 +30,6 @@ fn test_double_click_distance() {
 
     assert!(!dc.check(10.0, 10.0));
 
-    // Should fail due to distance (> 5.0)
     assert!(!dc.check(20.0, 20.0));
 }
 
@@ -45,6 +40,5 @@ fn test_double_click_reset() {
     assert!(!dc.check(10.0, 10.0));
     dc.reset();
 
-    // Should fail as if it's the first click
     assert!(!dc.check(10.0, 10.0));
 }

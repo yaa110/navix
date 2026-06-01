@@ -22,7 +22,6 @@ fn test_basic_push_pop() {
 
 #[test]
 fn test_capacity_and_full() {
-    // The queue rounds up to 64 or the next power of two.
     let capacity = 64;
     let queue = Queue::new(capacity);
 
@@ -30,10 +29,8 @@ fn test_capacity_and_full() {
         assert!(queue.push(i), "Failed to push item {}", i);
     }
 
-    // The next push should fail
     assert!(!queue.push(999), "Queue should be full");
 
-    // Pop one, then we should be able to push one
     assert_eq!(queue.pop(), Some(0));
     assert!(queue.push(999));
 }
@@ -74,7 +71,6 @@ fn test_spsc_concurrency() {
     let q_clone = Arc::clone(&queue);
     let count = 100_000;
 
-    // Producer thread
     let producer = thread::spawn(move || {
         for i in 0..count {
             while !q_clone.push(i) {
@@ -83,7 +79,6 @@ fn test_spsc_concurrency() {
         }
     });
 
-    // Consumer thread
     let consumer = thread::spawn(move || {
         let mut expected = 0;
         while expected < count {

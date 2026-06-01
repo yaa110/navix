@@ -118,7 +118,6 @@ impl TabBar {
         }
     }
 
-    // Returns a list of active PTYs to write text.
     pub fn active_ptys(&self) -> Vec<&PtyHandle> {
         let Some(pane_state) = self.panes.get(&self.state.selected) else {
             return Vec::new();

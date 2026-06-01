@@ -132,50 +132,65 @@ impl TermHandler {
     pub fn new(grid: TerminalGrid) -> Self {
         reset::new(grid)
     }
+
     pub fn apply_sgr(&mut self, params: &[u16], subparams: u32) {
         sgr::apply(self, params, subparams);
         self.grid.set_erase_bg(self.sgr.bg);
     }
+
     pub fn color_from_256(n: u16) -> u32 {
         sgr::color_from_256(n)
     }
+
     pub fn color_from_palette(&self, index: u8) -> u32 {
         let entry = &self.color_palette[index as usize];
         encode_rgb(entry.r, entry.g, entry.b)
     }
+
     pub fn queue_response(&mut self, data: &[u8]) {
         response::queue(self, data);
     }
+
     pub fn queue_response_always(&mut self, data: &[u8]) {
         response::queue_always(self, data);
     }
+
     pub fn flush_responses(&mut self) -> Vec<Vec<u8>> {
         response::flush(self)
     }
+
     pub fn get_mode_state(&self, mode: u16) -> bool {
         mode::get_state(self, mode)
     }
+
     pub fn set_mode(&mut self, mode: u16, state: bool) {
         mode::set(self, mode, state);
     }
+
     pub fn soft_reset(&mut self) {
         reset::soft(self);
     }
+
     pub fn build_encoder(&self) -> KeyboardEncoder {
         reset::build_encoder(self)
     }
+
     pub fn decode_base64(input: &str) -> String {
         csi::base64_decode(input)
     }
+
     pub fn cell_height(&self) -> f32 {
         self.grid.cell_height
     }
+
     pub fn cell_width(&self) -> f32 {
         self.grid.cell_width
     }
+
     pub fn respond_xtgettcap(&mut self, params: &[u16]) {
         response::respond_xtgettcap(self, params);
     }
+
     pub fn respond_decrqss(&mut self, kind: u16) {
         response::respond_decrqss(self, kind);
     }

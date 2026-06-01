@@ -1,7 +1,7 @@
 use std::{os::fd::RawFd, time::Duration};
 
 use io_uring::{
-    IoUring, cqueue,
+    IoUring,
     opcode::{AsyncCancel, PollAdd, Timeout},
     types::{Fd, Timespec},
 };
@@ -33,7 +33,10 @@ impl<K: Eq, V: Eq> BiVec<K, V> {
     }
 }
 
-const TIMEOUT_TOKEN: u64 = u64::MAX;
+/// Sentinel user_data for completions we want to ignore (cancellations,
+/// timer expirations from an older API). Real registrations never reach
+/// this value because `next_token` would have to wrap u64.
+const IGNORED_TOKEN: u64 = u64::MAX;
 const RING_DEPTH: u32 = 1024;
 
 pub struct IoUringDriver {
@@ -55,16 +58,20 @@ impl IoUringDriver {
         })
     }
 
+    /// Submits a one-shot `PollAdd` for `fd`. We deliberately do NOT use
+    /// `multi(true)` here: multi-shot polls require kernel ≥ 5.13 and have
+    /// had silent re-arm bugs in various intermediate versions. If the
+    /// wake fd's multi-shot ever drops without setting `F_MORE = false`,
+    /// every subsequent `notify()` is lost and the worker deadlocks until
+    /// the configured poll timeout. One-shot + manual re-arm matches what
+    /// mio's epoll backend does on Linux and never loses a wake-up.
     fn submit_poll_add(&mut self, fd: RawFd, token: u64, interest: Interest) -> Result<()> {
         let mask = if interest.contains(Interest::WRITE) {
             libc::POLLIN | libc::POLLOUT
         } else {
             libc::POLLIN
         };
-        let entry = PollAdd::new(Fd(fd), mask as _)
-            .multi(true)
-            .build()
-            .user_data(token);
+        let entry = PollAdd::new(Fd(fd), mask as _).build().user_data(token);
         unsafe {
             self.ring.submission().push(&entry)?;
         }
@@ -76,7 +83,7 @@ impl Driver for IoUringDriver {
     fn add(&mut self, fd: RawFd, interest: Interest) -> Result<()> {
         let token = if let Some(&old_token) = self.registered.get(&fd) {
             // Cancel old poll request. The old token will eventually come back as ECANCELED.
-            let cancel_entry = AsyncCancel::new(old_token).build().user_data(TIMEOUT_TOKEN);
+            let cancel_entry = AsyncCancel::new(old_token).build().user_data(IGNORED_TOKEN);
             unsafe {
                 if self.ring.submission().push(&cancel_entry).is_err() {
                     self.ring.submit()?;
@@ -106,7 +113,7 @@ impl Driver for IoUringDriver {
 
     fn remove(&mut self, fd: RawFd) -> Result<()> {
         if let Some(token) = self.registered.remove(&fd) {
-            let entry = AsyncCancel::new(token).build().user_data(TIMEOUT_TOKEN);
+            let entry = AsyncCancel::new(token).build().user_data(IGNORED_TOKEN);
             unsafe {
                 if self.ring.submission().push(&entry).is_err() {
                     self.ring.submit()?;
@@ -120,27 +127,38 @@ impl Driver for IoUringDriver {
     }
 
     fn poll(&mut self, timeout: Option<Duration>) -> Result<Vec<Event>> {
-        self.ring.submit()?;
-
-        if let Some(duration) = timeout {
-            if duration > Duration::ZERO {
-                let ts: Timespec = duration.into();
-                let entry = Timeout::new(&ts).build().user_data(TIMEOUT_TOKEN);
-                unsafe {
-                    if self.ring.submission().push(&entry).is_err() {
-                        self.ring.submit()?;
-                        let _ = self.ring.submission().push(&entry);
-                    }
+        // For bounded waits we submit a Timeout SQE that is auto-cleared by
+        // io_uring once the wait completes (count = 1, no IORING_TIMEOUT_*
+        // flags). This avoids `submit_with_args` (needs kernel ≥ 5.11) and
+        // avoids the multi-call CQE-accumulation problem the original code
+        // had: the Timeout op cancels itself the first time _any_ CQE
+        // satisfies the wait, including the timer firing.
+        if let Some(d) = timeout
+            && !d.is_zero()
+        {
+            let ts: Timespec = d.into();
+            let entry = Timeout::new(&ts).build().user_data(IGNORED_TOKEN);
+            unsafe {
+                if self.ring.submission().push(&entry).is_err() {
+                    self.ring.submit()?;
+                    let _ = self.ring.submission().push(&entry);
                 }
             }
         }
 
-        self.ring.submit_and_wait(1)?;
+        let wait_for = match timeout {
+            Some(d) if d.is_zero() => 0,
+            _ => 1,
+        };
 
+        // submit_and_wait(0) submits without waiting; submit_and_wait(n>0)
+        // submits then waits for `n` CQEs (or the Timeout SQE to expire).
+        self.ring.submit_and_wait(wait_for)?;
+
+        self.completed_entries.clear();
         {
             let mut cq = self.ring.completion();
             cq.sync();
-            self.completed_entries.clear();
             for entry in cq {
                 self.completed_entries
                     .push((entry.user_data(), entry.result(), entry.flags()));
@@ -149,8 +167,10 @@ impl Driver for IoUringDriver {
 
         let mut events = Vec::with_capacity(self.completed_entries.len());
         let entries: Vec<(u64, i32, u32)> = self.completed_entries.drain(..).collect();
-        for &(token, result, flags) in &entries {
-            if token == TIMEOUT_TOKEN {
+        for &(token, result, _flags) in &entries {
+            if token == IGNORED_TOKEN {
+                // Timer expirations, cancel completions, and old POLL_ADDs
+                // canceled by `add()`/`remove()` all funnel here.
                 continue;
             }
 
@@ -160,22 +180,21 @@ impl Driver for IoUringDriver {
                 continue;
             };
 
-            if result < 0 {
-                let err = -result;
-                if err == libc::ECANCELED {
-                    continue;
-                }
-                // Log/handle other errors? For poll_add, negative result is an error.
-                continue;
-            }
-
             let interest = self.interests.get(&fd).copied().unwrap_or(Interest::READ);
 
-            if !cqueue::more(flags) {
-                if self.submit_poll_add(fd, token, interest).is_err() {
-                    self.ring.submit()?;
-                    let _ = self.submit_poll_add(fd, token, interest);
-                }
+            // One-shot PollAdd fires exactly once then disarms — re-arm now
+            // so the next edge produces a CQE. We re-arm BEFORE deciding
+            // whether to emit an Event so an error result (e.g. POLLHUP)
+            // doesn't permanently disable the fd.
+            if self.submit_poll_add(fd, token, interest).is_err() {
+                self.ring.submit()?;
+                let _ = self.submit_poll_add(fd, token, interest);
+            }
+
+            if result < 0 {
+                // Most often ECANCELED from a stale registration. Nothing
+                // to deliver to the caller; we've already re-armed above.
+                continue;
             }
 
             let is_read = (result & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) as i32) != 0;

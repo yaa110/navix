@@ -17,11 +17,9 @@ pub fn dispatch_hook(
     if handler.dcs_intermediates_len > 1 {
         handler.dcs_intermediates[1] = intermediates[1];
     }
-    // Store the DCS final byte so dispatch_unhook knows the DCS type
     if !handler.dcs_buf.is_empty() {
         handler.dcs_buf.clear();
     }
-    // Use first byte of buf as a tag for the DCS type
     handler.dcs_buf.push(final_byte as u8);
 }
 
@@ -38,14 +36,12 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
 
     // First byte is the DCS final byte (stored in dispatch_hook)
     let dcs_type = handler.dcs_buf[0] as char;
-    // Copy intermediates info before mutable borrow
     let has_intermediate = handler.dcs_intermediates_len > 0;
     let intermediate0 = if has_intermediate {
         handler.dcs_intermediates[0]
     } else {
         0
     };
-    // Copy the payload to avoid borrow conflict
     let payload: Vec<u8> = handler.dcs_buf[1..].to_vec();
     handler.dcs_buf.clear();
 

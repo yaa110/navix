@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{
     gui::{
         Context,
@@ -139,8 +141,8 @@ impl TabOperator for Engine {
 
         let decorations = ctx.config.window.decorations_state();
         let pane = PaneState::new(
-            ctx.pty_pool.clone(),
-            ctx.shell.clone(),
+            Arc::clone(&ctx.pty_pool),
+            Arc::clone(&ctx.shell),
             &ctx.screen,
             decorations.toolbar,
             decorations.custom_buttons,

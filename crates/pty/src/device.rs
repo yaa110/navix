@@ -16,14 +16,14 @@ pub struct PtyId(pub u64);
 pub type Pid = u32;
 
 #[derive(Debug, Clone)]
-pub(crate) struct PtyState {
+pub struct PtyState {
     pub primary_fd: RawFd,
     pub pid: Pid,
     /// Path to the secondary PTY device (macOS only).
     /// Stored as CString to avoid re-querying via ptsname on each resize.
     /// On macOS, TIOCSWINSZ must be called on the secondary PTY, not the primary.
     #[cfg(target_os = "macos")]
-    pub secondary_path: std::ffi::CString,
+    pub(crate) secondary_path: std::ffi::CString,
 }
 
 impl PartialEq for PtyState {
@@ -63,7 +63,6 @@ pub(crate) fn forkpty(
     let buf = ptsname(primary_fd).inspect_err(|_err| {
         unsafe { libc::close(primary_fd) };
     })?;
-    // Find the null terminator in the buffer
     let path_len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let path_bytes: Vec<u8> = buf[..path_len].iter().map(|&c| c as u8).collect();
     let secondary_path_cstr = std::ffi::CString::new(path_bytes).map_err(|_| {
@@ -202,12 +201,10 @@ fn openpty() -> Result<RawFd> {
     }
 
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL, 0) };
-    if flags >= 0 {
-        if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-            let err = Error::os_error();
-            unsafe { libc::close(fd) };
-            return Err(err);
-        }
+    if flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        let err = Error::os_error();
+        unsafe { libc::close(fd) };
+        return Err(err);
     }
 
     Ok(fd)

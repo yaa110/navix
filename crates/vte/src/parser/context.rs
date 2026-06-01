@@ -85,8 +85,6 @@ impl ParserContext {
                         }
                         i += 1;
                         continue;
-                    } else if byte <= 0x1f || byte == 0x7f {
-                        self.utf8_len = 0;
                     } else {
                         self.utf8_len = 0;
                     }

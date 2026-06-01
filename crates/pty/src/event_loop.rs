@@ -1,75 +1,130 @@
-use std::{collections::VecDeque, io::Error as IoError, os::fd::RawFd, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    io::Error as IoError,
+    os::fd::RawFd,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(target_os = "linux")]
 use crate::drivers::IoUringDriver;
 use crate::{
-    Driver, Error, Interest, PtyHandler, PtyId, PtyState, Result, Termination, device,
-    drivers::MioDriver,
+    Driver, Error, Interest, PtyHandler, PtyId, PtyState, Reaper, Result, bivec::BiVec, device,
+    drivers::MioDriver, preempt::PreemptSet,
 };
 
-struct BiVec<K, V>(Vec<(K, V)>);
-
-impl<K: Eq, V: Eq> BiVec<K, V> {
-    fn new() -> Self {
-        Self(Vec::new())
-    }
-    fn get(&self, k: &K) -> Option<&V> {
-        self.0.iter().find(|(key, _)| key == k).map(|(_, v)| v)
-    }
-    fn lookup(&self, v: &V) -> Option<&K> {
-        self.0.iter().find(|(_, val)| val == v).map(|(k, _)| k)
-    }
-    fn insert(&mut self, k: K, v: V) {
-        self.0.retain(|(ek, ev)| ek != &k && ev != &v);
-        self.0.push((k, v));
-    }
-    fn remove(&mut self, k: &K) -> Option<V> {
-        self.0
-            .iter()
-            .position(|(key, _)| key == k)
-            .map(|i| self.0.swap_remove(i).1)
-    }
+/// Per-fd buffer of pending writes with a running byte count for limit enforcement.
+///
+/// When a write to a PTY blocks (EAGAIN) or the write budget is exceeded,
+/// the unwritten tail is pushed into the queue. The byte count is kept in
+/// sync with the total length of all buffered chunks so that the global
+/// [`EventLoopConfig::backpressure_limit`] can be checked in O(1).
+struct WriteQueue {
+    chunks: VecDeque<WriteChunk>,
+    total_bytes: usize,
 }
 
-/// A buffered write payload with a write-offset cursor.
-///
-/// When a write to a PTY blocks (EAGAIN) or the write budget is reached,
-/// the remaining data is enqueued as a `PendingWrite`. The `offset`
-/// tracks how many bytes have already been written, avoiding re-copying
-/// the buffer when `writev` makes partial progress.
-struct PendingWrite {
+struct WriteChunk {
     buf: Vec<u8>,
     offset: usize,
+}
+
+impl WriteQueue {
+    fn new() -> Self {
+        Self {
+            chunks: VecDeque::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    /// Attempt to buffer `data`. Returns `false` if doing so would exceed the backpressure limit.
+    fn push(&mut self, data: Vec<u8>, backpressure_limit: usize) -> bool {
+        if self.total_bytes + data.len() > backpressure_limit {
+            return false;
+        }
+        self.total_bytes += data.len();
+        self.chunks.push_back(WriteChunk {
+            buf: data,
+            offset: 0,
+        });
+        true
+    }
+
+    /// Fill up to 16 iovecs from the front of the queue. Returns the number filled.
+    fn prepare_iovecs(&self, iovs: &mut [libc::iovec; 16]) -> usize {
+        let count = self.chunks.len().min(16);
+        for (i, chunk) in self.chunks.iter().take(count).enumerate() {
+            let remaining = chunk.buf.len() - chunk.offset;
+            iovs[i] = libc::iovec {
+                iov_base: unsafe { chunk.buf.as_ptr().add(chunk.offset) as *mut libc::c_void },
+                iov_len: remaining,
+            };
+        }
+        count
+    }
+
+    /// Advance the write cursor by `written` bytes, popping fully-consumed chunks.
+    fn advance(&mut self, mut written: usize) {
+        self.total_bytes = self.total_bytes.saturating_sub(written);
+        while let Some(chunk) = self.chunks.front_mut() {
+            let remaining = chunk.buf.len() - chunk.offset;
+            if written >= remaining {
+                written -= remaining;
+                self.chunks.pop_front();
+            } else {
+                chunk.offset += written;
+                break;
+            }
+        }
+    }
 }
 
 /// Core event loop managing PTY devices and asynchronous I/O operations.
 pub struct EventLoop {
     config: Arc<EventLoopConfig>,
     driver: Box<dyn Driver + Send>,
+    reaper: Arc<Reaper>,
+    next_id: Arc<AtomicU64>,
     devices: BiVec<RawFd, PtyState>,
-    ids: BiVec<RawFd, PtyId>,
-    pending_writes: FxHashMap<RawFd, VecDeque<PendingWrite>>,
-    pending_write_bytes: FxHashMap<RawFd, usize>,
-    preempted_reads: FxHashSet<RawFd>,
-    preempted_writes: FxHashSet<RawFd>,
-    preempted_reads_work: FxHashSet<RawFd>,
-    preempted_writes_work: FxHashSet<RawFd>,
+    pty_ids: BiVec<RawFd, PtyId>,
+    write_queues: FxHashMap<RawFd, WriteQueue>,
+    eof_fds: FxHashSet<RawFd>,
+    preempted_reads: PreemptSet<RawFd>,
+    preempted_writes: PreemptSet<RawFd>,
     read_buf: Vec<u8>,
-    child_pids_work: Vec<device::Pid>,
-    next_id: u64,
-    #[cfg(target_os = "linux")]
-    pidfds: FxHashMap<RawFd, device::Pid>,
-    child_pids: FxHashSet<device::Pid>,
+    /// Optional waker fd used by the worker to interrupt `poll()` from
+    /// another thread. Tracked separately so we can drain it after every
+    /// poll cycle (required for edge-triggered drivers like mio).
+    waker_fd: Option<RawFd>,
 }
 
 /// Configuration options for the event loop.
 pub struct EventLoopConfig {
+    /// Max bytes a single `read_fd` call will pull from one PTY before
+    /// preempting. Caps memory churn from a single chatty pty.
     pub read_budget: usize,
+    /// Max wall-clock time a single `read_fd` call may spend before
+    /// preempting. This is the dominant fairness lever: it bounds the
+    /// worst-case event-loop iteration time regardless of how slow the
+    /// VTE handler is, which in turn bounds shutdown latency. Roughly
+    /// `read_time_budget * active_pty_count` is the cap on how long the
+    /// worker can take to notice `should_exit`.
+    pub read_time_budget: Duration,
     pub write_budget: usize,
-    pub write_queue_limit: usize,
+    pub backpressure_limit: usize,
     pub max_events: usize,
+    /// Max blocking time for `driver.poll()` when there is no pending
+    /// preempted work. When work IS pending, the event loop polls with
+    /// a zero timeout regardless of this setting.
     pub poll_timeout: Option<Duration>,
     pub pty_create_timeout: Duration,
 }
@@ -77,19 +132,53 @@ pub struct EventLoopConfig {
 impl Default for EventLoopConfig {
     fn default() -> Self {
         Self {
-            read_budget: 64 * 1024,
+            read_budget: 256 * 1024,
+            read_time_budget: Duration::from_millis(2),
             write_budget: 64 * 1024,
-            write_queue_limit: 16 * 1024 * 1024,
+            backpressure_limit: 16 * 1024 * 1024,
             max_events: 1024,
-            poll_timeout: Some(Duration::from_millis(1000)),
+            poll_timeout: Some(Duration::from_millis(250)),
             pty_create_timeout: Duration::from_secs(10),
         }
     }
 }
 
+/// Outcome of draining readable data from an fd.
+#[derive(PartialEq, Eq)]
+enum ReadOutcome {
+    /// No more data available — wait for the next driver event.
+    Idle,
+    /// EOF, read error, or handler backpressure — stop processing this fd.
+    Done,
+    /// Per-call read or time budget reached but more data may be
+    /// available — schedule via [`PreemptSet`] and retry next cycle.
+    Preempted,
+}
+
+/// Outcome of flushing the write queue for an fd.
+#[derive(PartialEq, Eq)]
+enum FlushOutcome {
+    /// Queue is empty — no more work.
+    Done,
+    /// Write would block — wait for driver to signal writability.
+    Waiting,
+    /// Budget exhausted or interrupted — retry next cycle via preemption.
+    Pending,
+}
+
 impl EventLoop {
     /// Creates a new event loop with the given configuration.
-    pub fn new(config: Arc<EventLoopConfig>) -> Result<Self> {
+    ///
+    /// `next_id` is a shared atomic counter used to assign globally unique
+    /// [`PtyId`]s across all event loops backed by the same [`Reaper`].
+    /// Two event loops MUST share the same counter, otherwise their PTY
+    /// ids will collide in the reaper's tracking map and a close in one
+    /// loop can mistakenly tear down a PTY owned by the other.
+    pub fn new(
+        config: Arc<EventLoopConfig>,
+        reaper: Arc<Reaper>,
+        next_id: Arc<AtomicU64>,
+    ) -> Result<Self> {
         #[cfg(target_os = "linux")]
         let driver = IoUringDriver::new()
             .map(|d| Box::new(d) as Box<dyn Driver + Send>)
@@ -101,20 +190,23 @@ impl EventLoop {
         Ok(Self {
             config,
             driver,
+            reaper,
+            next_id,
             devices: BiVec::new(),
-            ids: BiVec::new(),
-            pending_writes: FxHashMap::with_capacity_and_hasher(16, Default::default()),
-            pending_write_bytes: FxHashMap::with_capacity_and_hasher(16, Default::default()),
-            preempted_reads: FxHashSet::with_capacity_and_hasher(16, Default::default()),
-            preempted_writes: FxHashSet::with_capacity_and_hasher(16, Default::default()),
-            preempted_reads_work: FxHashSet::with_capacity_and_hasher(16, Default::default()),
-            preempted_writes_work: FxHashSet::with_capacity_and_hasher(16, Default::default()),
-            read_buf: vec![0u8; 32 * 1024],
-            child_pids_work: Vec::with_capacity(16),
-            next_id: 0,
-            #[cfg(target_os = "linux")]
-            pidfds: FxHashMap::with_capacity_and_hasher(4, Default::default()),
-            child_pids: FxHashSet::with_capacity_and_hasher(4, Default::default()),
+            pty_ids: BiVec::new(),
+            write_queues: FxHashMap::with_capacity_and_hasher(16, Default::default()),
+            eof_fds: FxHashSet::with_capacity_and_hasher(16, Default::default()),
+            preempted_reads: PreemptSet::with_capacity(16),
+            preempted_writes: PreemptSet::with_capacity(16),
+            // Kept deliberately small. A `read()` returns at most this many
+            // bytes, and `handler.output` is called once per syscall — so this
+            // is also the upper bound on the data a single (potentially slow)
+            // handler call has to process. With this cap, worst-case
+            // read_fd iteration time is `handler_cost_per_8KB` rather than
+            // `handler_cost_per_64KB`, which matters on Linux where the PTY
+            // kernel buffer can hand us tens of KB per syscall.
+            read_buf: vec![0u8; 8 * 1024],
+            waker_fd: None,
         })
     }
 
@@ -129,172 +221,171 @@ impl EventLoop {
         rows: u16,
     ) -> Result<PtyId> {
         let state = device::forkpty(command, args, env, login, cols, rows)?;
-        let id = PtyId(self.next_id);
-        self.next_id = self.next_id.saturating_add(1);
+        let fd = state.primary_fd;
+        let id = PtyId(self.next_id.fetch_add(1, Ordering::Relaxed));
 
-        self.driver.add(state.primary_fd, Interest::READ)?;
-        self.ids.insert(state.primary_fd, id);
-        self.devices.insert(state.primary_fd, state.clone());
-        self.child_pids.insert(state.pid);
+        // Track the child with the reaper BEFORE registering with the driver,
+        // so that if the child exits very early the reaper sees the entry
+        // and removes it on waitpid.
+        self.reaper.insert(id, state.pid);
+
+        if let Err(err) = self.driver.add(fd, Interest::READ) {
+            // Roll back: kill the child and close the fd we just opened.
+            self.reaper.kill(id);
+            unsafe { libc::close(fd) };
+            return Err(err);
+        }
+
+        self.pty_ids.insert(fd, id);
+        self.devices.insert(fd, state);
 
         // Edge-triggered poll mechanisms (kqueue on macOS, epoll on Linux) may
         // miss data written by the child process before the fd is registered.
         // Mark for immediate reading on the next poll to avoid losing it.
-        self.preempted_reads.insert(state.primary_fd);
-
-        #[cfg(target_os = "linux")]
-        {
-            let fd = unsafe {
-                libc::syscall(libc::SYS_pidfd_open, state.pid as libc::pid_t, 0) as RawFd
-            };
-            if fd >= 0 {
-                let _ = self.driver.add(fd, Interest::READ);
-                self.pidfds.insert(fd, state.pid);
-            }
-        }
+        self.preempted_reads.mark(fd);
 
         Ok(id)
     }
 
-    /// Returns the child PID for a given PTY, if it exists.
-    pub fn pid(&self, pty_id: PtyId) -> Option<device::Pid> {
-        let fd = self.ids.lookup(&pty_id).copied()?;
-        self.devices.get(&fd).map(|s| s.pid)
+    /// Registers a file descriptor used to wake `poll()` from another
+    /// thread (typically a pipe/eventfd). The event loop reads any pending
+    /// bytes after every poll cycle so subsequent writes always generate a
+    /// fresh edge — required for edge-triggered drivers like mio.
+    pub fn set_waker(&mut self, fd: RawFd) -> Result<()> {
+        self.waker_fd = Some(fd);
+        self.driver.add(fd, Interest::READ)
     }
 
     /// Polls for I/O events and processes them, dispatching output and exit events to the handler.
+    ///
+    /// If any fd was preempted (more work pending after the per-call read
+    /// or time budget), the driver poll runs with a zero timeout — we
+    /// already have work to do and waiting for a fresh edge that
+    /// edge-triggered drivers will not emit while the kernel buffer
+    /// stays non-empty would just stall the worker.
     pub fn poll<H>(&mut self, handler: &mut H) -> Result<()>
     where
         H: PtyHandler,
     {
-        let mut reads_work = std::mem::take(&mut self.preempted_reads_work);
-        std::mem::swap(&mut self.preempted_reads, &mut reads_work);
-        for fd in reads_work.drain() {
-            let Some(id) = self.ids.get(&fd).copied() else {
-                continue;
-            };
-            if !self.process_reads_until_eagain(fd, id, handler) {
-                self.preempted_reads.insert(fd);
-            }
-        }
-        self.preempted_reads_work = reads_work;
+        self.drain_preempted_reads(handler);
+        self.drain_preempted_writes();
 
-        let mut writes_work = std::mem::take(&mut self.preempted_writes_work);
-        std::mem::swap(&mut self.preempted_writes, &mut writes_work);
-        for fd in writes_work.drain() {
-            if !self.flush_pending_writes(fd) {
-                self.preempted_writes.insert(fd);
-            }
-        }
-        self.preempted_writes_work = writes_work;
+        let timeout = if self.preempted_reads.is_empty() && self.preempted_writes.is_empty() {
+            self.config.poll_timeout
+        } else {
+            Some(Duration::ZERO)
+        };
 
-        for event in self.driver.poll(self.config.poll_timeout)? {
-            let Some(id) = self.ids.get(&event.fd).copied() else {
-                #[cfg(target_os = "linux")]
-                if let Some(&pid) = self.pidfds.get(&event.fd) {
-                    let mut status = 0i32;
-                    let res = unsafe { libc::waitpid(pid as _, &mut status, libc::WNOHANG) };
-
-                    if res > 0 {
-                        self.child_pids.remove(&pid);
-                        if let Some(fd) = self.devices.lookup(&(pid as libc::pid_t).into()).copied()
-                        {
-                            if let Some(id) = self.ids.get(&fd).copied() {
-                                handler.exit(
-                                    id,
-                                    if libc::WIFEXITED(status) {
-                                        Termination::Exit(libc::WEXITSTATUS(status))
-                                    } else if libc::WIFSIGNALED(status) {
-                                        Termination::Signal(libc::WTERMSIG(status))
-                                    } else {
-                                        Termination::Unknown
-                                    },
-                                );
-                            }
-                        }
-                    } else if res < 0 {
-                        let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
-                        if errno == libc::EINTR {
-                            continue;
-                        }
-                    }
-
-                    if res != 0 {
-                        let _ = self.driver.remove(event.fd);
-                        let fd = event.fd;
-                        self.pidfds.remove(&fd);
-                        self.child_pids.remove(&pid);
-                        unsafe {
-                            libc::close(fd);
-                        }
-                    }
-                }
-                continue;
-            };
-
-            if event.interest.contains(Interest::WRITE) && !self.flush_pending_writes(event.fd) {
-                self.preempted_writes.insert(event.fd);
-            }
-
-            if event.interest.contains(Interest::READ)
-                && !self.process_reads_until_eagain(event.fd, id, handler)
-            {
-                self.preempted_reads.insert(event.fd);
-            }
-        }
-
-        self.poll_child_exits(handler);
-
-        Ok(())
+        let result = self.process_driver_events(timeout, handler);
+        self.drain_waker();
+        result
     }
 
-    fn process_reads_until_eagain<H>(&mut self, fd: RawFd, id: PtyId, handler: &mut H) -> bool
+    fn drain_preempted_reads<H>(&mut self, handler: &mut H)
     where
         H: PtyHandler,
     {
-        let mut total_read = 0usize;
-        loop {
-            let n = unsafe {
-                libc::read(
-                    fd,
-                    self.read_buf.as_mut_ptr() as *mut libc::c_void,
-                    self.read_buf.len(),
-                )
+        for fd in self.preempted_reads.drain() {
+            // The fd may have been removed by `close` since the mark was set.
+            let Some(id) = self.pty_ids.get(&fd).copied() else {
+                continue;
             };
-            if n == 0 {
-                return false;
+            if self.read_fd(fd, id, handler) == ReadOutcome::Preempted {
+                self.preempted_reads.mark(fd);
             }
-            if n < 0 {
+        }
+    }
+
+    fn drain_preempted_writes(&mut self) {
+        for fd in self.preempted_writes.drain() {
+            if self.flush_write_queue(fd) == FlushOutcome::Pending {
+                self.preempted_writes.mark(fd);
+            }
+        }
+    }
+
+    fn process_driver_events<H>(&mut self, timeout: Option<Duration>, handler: &mut H) -> Result<()>
+    where
+        H: PtyHandler,
+    {
+        for event in self.driver.poll(timeout)? {
+            // Ignore events for the waker fd — `drain_waker` consumes any
+            // bytes after the poll. Without this skip, a waker event would
+            // fall through into the `pty_ids` lookup and be silently dropped,
+            // which is correct but wastes the lookup.
+            if Some(event.fd) == self.waker_fd {
+                continue;
+            }
+
+            let Some(id) = self.pty_ids.get(&event.fd).copied() else {
+                continue;
+            };
+
+            if event.interest.contains(Interest::WRITE)
+                && self.flush_write_queue(event.fd) == FlushOutcome::Pending
+            {
+                self.preempted_writes.mark(event.fd);
+            }
+
+            if event.interest.contains(Interest::READ) && !self.eof_fds.contains(&event.fd) {
+                match self.read_fd(event.fd, id, handler) {
+                    ReadOutcome::Preempted => self.preempted_reads.mark(event.fd),
+                    ReadOutcome::Done | ReadOutcome::Idle => {},
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Drains any pending bytes from the waker fd so the next external
+    /// `notify()` produces a fresh edge that wakes `poll()`.
+    fn drain_waker(&self) {
+        let Some(fd) = self.waker_fd else {
+            return;
+        };
+        let mut buf = [0u8; 64];
+        loop {
+            let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+            if n <= 0 {
                 let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
                 if errno == libc::EINTR {
                     continue;
                 }
-                if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
-                    return true;
-                }
-                return false;
-            }
-
-            if !handler.output(id, &self.read_buf[..n as usize]) {
-                return false;
-            }
-            total_read += n as usize;
-            if total_read >= self.config.read_budget {
-                return false;
+                break;
             }
         }
     }
 
     /// Enqueues data to be written to the specified PTY.
+    ///
+    /// Preserves byte-stream order: if a write queue already exists for this
+    /// fd (because an earlier write was partial / EAGAIN'd), `data` is
+    /// appended to the back of that queue rather than being sent to the
+    /// kernel directly. Without this, a kernel-side EAGAIN on a large write
+    /// (e.g. the shell integration script we send at PTY creation, which
+    /// easily exceeds the slave's input buffer) would leave a tail in the
+    /// queue, and the very next call (a user keystroke) could slip in front
+    /// of that tail via a successful `libc::write` — the shell would then
+    /// see the keystroke spliced into the middle of its own startup script,
+    /// breaking prompt setup and silently swallowing subsequent input.
     pub fn write(&mut self, id: PtyId, data: &[u8]) -> Result<usize> {
         let fd = self
-            .ids
+            .pty_ids
             .lookup(&id)
             .ok_or(Error::PtyNotFound(id))
             .copied()?;
 
+        if self.write_queues.contains_key(&fd) {
+            if !self.enqueue_write(fd, data.to_vec()) {
+                return Err(Error::Io(IoError::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "write queue full",
+                )));
+            }
+            return Ok(data.len());
+        }
+
         let mut written = 0usize;
-        let mut total_written = 0usize;
 
         while written < data.len() {
             let n = unsafe { libc::write(fd, data[written..].as_ptr() as _, data.len() - written) };
@@ -304,12 +395,16 @@ impl EventLoop {
                     continue;
                 }
                 if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
-                    if !self.enqueue_pending_write(fd, data[written..].to_vec()) {
+                    if !self.enqueue_write(fd, data[written..].to_vec()) {
                         return Err(Error::Io(IoError::new(
                             std::io::ErrorKind::WouldBlock,
                             "write queue full",
                         )));
                     }
+                    // The unwritten tail has been accepted into the queue;
+                    // tell the caller all of `data` is acknowledged so it
+                    // doesn't retry and re-queue the same bytes.
+                    written = data.len();
                     break;
                 }
                 return Err(Error::os_error());
@@ -318,105 +413,20 @@ impl EventLoop {
                 break;
             }
             written += n as usize;
-            total_written += n as usize;
             if written >= self.config.write_budget {
-                self.enqueue_pending_write(fd, data[written..].to_vec());
+                if self.enqueue_write(fd, data[written..].to_vec()) {
+                    written = data.len();
+                }
                 break;
             }
         }
-        Ok(total_written)
-    }
-
-    fn enqueue_pending_write(&mut self, fd: RawFd, data: Vec<u8>) -> bool {
-        let current_bytes = self.pending_write_bytes.get(&fd).copied().unwrap_or(0);
-        if current_bytes + data.len() > self.config.write_queue_limit {
-            return false;
-        }
-
-        self.pending_write_bytes
-            .insert(fd, current_bytes + data.len());
-        self.pending_writes
-            .entry(fd)
-            .or_insert_with(|| {
-                let _ = self.driver.add(fd, Interest::READ | Interest::WRITE);
-                VecDeque::new()
-            })
-            .push_back(PendingWrite {
-                buf: data,
-                offset: 0,
-            });
-
-        true
-    }
-
-    fn flush_pending_writes(&mut self, fd: RawFd) -> bool {
-        let Some(queue) = self.pending_writes.get_mut(&fd) else {
-            return true;
-        };
-
-        if queue.is_empty() {
-            self.pending_writes.remove(&fd);
-            self.pending_write_bytes.remove(&fd);
-            let _ = self.driver.add(fd, Interest::READ);
-            return true;
-        }
-
-        let mut iovs = [libc::iovec {
-            iov_base: std::ptr::null_mut(),
-            iov_len: 0,
-        }; 16];
-        let iov_count = queue.len().min(16);
-        for (i, pending) in queue.iter().take(iov_count).enumerate() {
-            let remaining = pending.buf.len() - pending.offset;
-            iovs[i] = libc::iovec {
-                iov_base: unsafe { pending.buf.as_ptr().add(pending.offset) as *mut libc::c_void },
-                iov_len: remaining,
-            };
-        }
-
-        let n = unsafe { libc::writev(fd, iovs.as_ptr(), iov_count as i32) };
-        if n < 0 {
-            let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
-            if errno == libc::EINTR {
-                return false;
-            }
-            if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
-                return true;
-            }
-            return true;
-        }
-
-        let mut total_written = n as usize;
-        let written_overall = total_written;
-
-        if let Some(bytes) = self.pending_write_bytes.get_mut(&fd) {
-            *bytes = bytes.saturating_sub(written_overall);
-        }
-
-        while let Some(pending) = queue.front_mut() {
-            let remaining = pending.buf.len() - pending.offset;
-            if total_written >= remaining {
-                total_written -= remaining;
-                queue.pop_front();
-            } else {
-                pending.offset += total_written;
-                break;
-            }
-        }
-
-        if queue.is_empty() {
-            self.pending_writes.remove(&fd);
-            let _ = self.driver.add(fd, Interest::READ);
-            true
-        } else {
-            written_overall < self.config.write_budget
-        }
+        Ok(written)
     }
 
     /// Resizes the specified PTY.
     pub fn resize(&mut self, id: PtyId, cols: u16, rows: u16) -> Result<()> {
         let fd = self
-            .ids
+            .pty_ids
             .lookup(&id)
             .ok_or(Error::PtyNotFound(id))
             .copied()?;
@@ -450,153 +460,133 @@ impl EventLoop {
 
     /// Closes the specified PTY and releases associated resources.
     ///
-    /// Sends escalating signals to the child process group to ensure
-    /// termination (SIGHUP → SIGTERM → SIGKILL), preventing hangs from
-    /// commands like `yes` that may not respond to SIGHUP from the kernel.
-    ///
-    /// When `async_kill` is true, the signal escalation runs in a spawned
-    /// thread so the caller is never blocked (used during shutdown).
-    pub fn close(&mut self, pty_id: PtyId, async_kill: bool) -> Result<()> {
-        let Some(fd) = self.ids.lookup(&pty_id).copied() else {
+    /// Removes the fd from the driver and internal tables, asks the reaper
+    /// to terminate the child process group asynchronously, and closes the
+    /// primary fd. Closing the fd here (rather than after `waitpid`) keeps
+    /// the kernel from recycling the fd value while the event loop still
+    /// believes it points to this PTY.
+    pub fn close(&mut self, pty_id: PtyId) -> Result<()> {
+        let Some(fd) = self.pty_ids.lookup(&pty_id).copied() else {
+            self.reaper.kill(pty_id);
             return Ok(());
         };
-        let res = self.driver.remove(fd);
-        self.ids.remove(&fd);
-        if let Some(state) = self.devices.remove(&fd) {
-            if async_kill {
-                let pid = state.pid;
-                std::thread::spawn(move || Self::kill_process_group(pid));
-            } else {
-                Self::kill_process_group(state.pid);
-            }
-            self.child_pids.remove(&state.pid);
-            #[cfg(target_os = "linux")]
-            {
-                if let Some((&pidfd_fd, _)) = self.pidfds.iter().find(|&(_, &p)| p == state.pid) {
-                    let _ = self.driver.remove(pidfd_fd);
-                    self.pidfds.remove(&pidfd_fd);
-                    unsafe {
-                        libc::close(pidfd_fd);
-                    }
-                }
-            }
-            unsafe {
-                libc::close(state.primary_fd);
-            }
-        }
-        self.pending_writes.remove(&fd);
+
+        let driver_res = self.driver.remove(fd);
+
+        self.pty_ids.remove(&fd);
+        self.devices.remove(&fd);
+        self.write_queues.remove(&fd);
+        self.eof_fds.remove(&fd);
         self.preempted_reads.remove(&fd);
         self.preempted_writes.remove(&fd);
-        res
+
+        self.reaper.kill(pty_id);
+
+        // Closing the master is what actually signals the slave session
+        // (writes return EIO / produce SIGPIPE on the child). Do this AFTER
+        // removing the fd from our tables so a concurrent fd recycle by the
+        // kernel cannot alias an entry that still exists in the event loop.
+        unsafe { libc::close(fd) };
+
+        driver_res
     }
 
-    /// Kills a child process group: sends SIGHUP first (terminal gone),
-    /// then SIGTERM if still alive, escalating to SIGKILL as last resort.
-    /// All signals target the process group (`-pgid`) so that child
-    /// processes of the shell (like `yes`) are also terminated.
-    pub fn kill_process_group(pgid: device::Pid) {
-        const HUP_WAIT_MS: u64 = 100;
-        const TERM_WAIT_MS: u64 = 100;
-        const KILL_WAIT_MS: u64 = 100;
-        const POLL_INTERVAL_MS: u64 = 10;
-
-        let neg_pgid = -(pgid as i32);
-
-        if unsafe { libc::kill(neg_pgid, libc::SIGHUP) } != 0 {
-            return;
-        }
-        if !Self::wait_group_dead(neg_pgid, HUP_WAIT_MS, POLL_INTERVAL_MS) {
-            if unsafe { libc::kill(neg_pgid, libc::SIGTERM) } != 0 {
-                return;
-            }
-            if !Self::wait_group_dead(neg_pgid, TERM_WAIT_MS, POLL_INTERVAL_MS) {
-                if unsafe { libc::kill(neg_pgid, libc::SIGKILL) } != 0 {
-                    return;
-                }
-                Self::wait_group_dead(neg_pgid, KILL_WAIT_MS, POLL_INTERVAL_MS);
-            }
-        }
-    }
-
-    /// Reaps all exited children in a process group and returns true when the
-    /// group no longer exists (all processes died). Uses `kill(neg_pgid, 0)` to
-    /// check for existence of the group without sending a signal.
-    fn wait_group_dead(neg_pgid: i32, timeout_ms: u64, poll_interval_ms: u64) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    fn read_fd<H>(&mut self, fd: RawFd, id: PtyId, handler: &mut H) -> ReadOutcome
+    where
+        H: PtyHandler,
+    {
+        let deadline = Instant::now() + self.config.read_time_budget;
+        let mut total_read = 0usize;
         loop {
-            // Reap every exited child in the group (not just the first).
-            loop {
-                let mut status = 0i32;
-                match unsafe { libc::waitpid(neg_pgid, &mut status, libc::WNOHANG) } {
-                    -1 | 0 => break,
-                    _ => continue,
-                }
-            }
-            // Check whether the process group itself still exists.
-            if unsafe { libc::kill(neg_pgid, 0) } != 0 {
-                return true;
-            }
-            if std::time::Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(poll_interval_ms));
-        }
-        false
-    }
+            let n = unsafe {
+                libc::read(
+                    fd,
+                    self.read_buf.as_mut_ptr() as *mut libc::c_void,
+                    self.read_buf.len(),
+                )
+            };
 
-    /// Registers an external file descriptor for read readiness monitoring.
-    /// Events for this FD will be returned by [`poll`] but ignored by the
-    /// [`EventLoop`] (the caller is responsible for draining and handling them).
-    pub fn register(&mut self, fd: RawFd) -> Result<()> {
-        self.driver.add(fd, Interest::READ)
-    }
+            if n == 0 {
+                self.eof_fds.insert(fd);
+                return ReadOutcome::Done;
+            }
 
-    /// Deregisters an external file descriptor previously registered with
-    /// [`register`].
-    pub fn deregister(&mut self, fd: RawFd) -> Result<()> {
-        self.driver.remove(fd)
-    }
-
-    fn poll_child_exits<H: PtyHandler>(&mut self, handler: &mut H) {
-        self.child_pids_work.clear();
-        self.child_pids_work.extend(self.child_pids.iter());
-        let mut pids = std::mem::take(&mut self.child_pids_work);
-        for pid in pids.drain(..) {
-            // On Linux, PIDs with active pidfds are notified via driver events
-            // and should not be polled here to avoid redundant syscalls.
-            #[cfg(target_os = "linux")]
-            {
-                if self.pidfds.values().any(|&p| p == pid) {
+            if n < 0 {
+                let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
+                if errno == libc::EINTR {
                     continue;
                 }
+                if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
+                    return ReadOutcome::Idle;
+                }
+                return ReadOutcome::Done;
             }
 
-            let mut status = 0i32;
-            match unsafe { libc::waitpid(pid as _, &mut status, libc::WNOHANG) } {
-                0 => {},
-                -1 => {
-                    self.child_pids.remove(&pid);
-                },
-                _ => {
-                    self.child_pids.remove(&pid);
-                    if let Some(fd) = self.devices.lookup(&(pid as libc::pid_t).into()).copied() {
-                        if let Some(id) = self.ids.get(&fd).copied() {
-                            let _ = self.process_reads_until_eagain(fd, id, handler);
-                            handler.exit(
-                                id,
-                                if libc::WIFEXITED(status) {
-                                    Termination::Exit(libc::WEXITSTATUS(status))
-                                } else if libc::WIFSIGNALED(status) {
-                                    Termination::Signal(libc::WTERMSIG(status))
-                                } else {
-                                    Termination::Unknown
-                                },
-                            );
-                        }
-                    }
-                },
+            if !handler.output(id, &self.read_buf[..n as usize]) {
+                return ReadOutcome::Done;
+            }
+
+            total_read += n as usize;
+            // Preempt on EITHER limit. The byte budget caps per-fd memory
+            // pressure; the time budget caps worst-case latency between
+            // iterations (and therefore shutdown responsiveness).
+            //
+            // The deadline check happens AFTER `handler.output`, so a slow
+            // handler call can overshoot the budget. We keep `read_buf`
+            // small (see EventLoop::new) so a single syscall + handler call
+            // is bounded.
+            if total_read >= self.config.read_budget || Instant::now() >= deadline {
+                return ReadOutcome::Preempted;
             }
         }
-        self.child_pids_work = pids;
+    }
+
+    fn enqueue_write(&mut self, fd: RawFd, data: Vec<u8>) -> bool {
+        let queue = self.write_queues.entry(fd).or_insert_with(|| {
+            let _ = self.driver.add(fd, Interest::READ | Interest::WRITE);
+            WriteQueue::new()
+        });
+        queue.push(data, self.config.backpressure_limit)
+    }
+
+    fn flush_write_queue(&mut self, fd: RawFd) -> FlushOutcome {
+        let Some(queue) = self.write_queues.get_mut(&fd) else {
+            return FlushOutcome::Done;
+        };
+
+        if queue.is_empty() {
+            self.write_queues.remove(&fd);
+            let _ = self.driver.add(fd, Interest::READ);
+            return FlushOutcome::Done;
+        }
+
+        let mut iovs = [libc::iovec {
+            iov_base: std::ptr::null_mut(),
+            iov_len: 0,
+        }; 16];
+        let iov_count = queue.prepare_iovecs(&mut iovs);
+
+        let n = unsafe { libc::writev(fd, iovs.as_ptr(), iov_count as i32) };
+        if n < 0 {
+            let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
+            if errno == libc::EINTR {
+                return FlushOutcome::Pending;
+            }
+            if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
+                return FlushOutcome::Waiting;
+            }
+            return FlushOutcome::Waiting;
+        }
+
+        let written = n as usize;
+        queue.advance(written);
+
+        if queue.is_empty() {
+            self.write_queues.remove(&fd);
+            let _ = self.driver.add(fd, Interest::READ);
+            FlushOutcome::Done
+        } else {
+            FlushOutcome::Pending
+        }
     }
 }

@@ -39,7 +39,6 @@ fn test_spec_new_valid_theme() {
 #[test]
 fn test_spec_new_wrong_kind() {
     let path = get_test_data_path("wrong_kind.yaml");
-    // Trying to load a config from a file marked as kind: Theme
     let result = Config::new(path);
     assert!(result.is_err());
     assert!(format!("{:?}", result.unwrap_err()).contains("kind must be Config"));
@@ -69,7 +68,6 @@ fn test_config_defaults() {
 #[test]
 fn test_config_theme_selection() {
     let config = Config::default();
-    // Default config has builtin themes
     match config.theme(true) {
         Theme::Builtin(_) => (),
         _ => panic!("Expected builtin dark theme"),
@@ -84,7 +82,6 @@ fn test_config_theme_selection() {
 fn test_keymap_direct_action() {
     let mut keymap = Keymap::default();
 
-    // Test a default direct binding (e.g. Escape)
     let binding = KeyBinding {
         key: KeyCode::Escape,
         modifiers: ModifiersState::empty(),

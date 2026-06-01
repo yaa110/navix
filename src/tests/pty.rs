@@ -55,12 +55,10 @@ fn test_shell_new_with_invalid_command() {
 fn test_ring_buffer_basic_write_read() {
     let (reader, writer) = RingBuffer::new(1024).into_split();
 
-    // Write some data
     let data = b"Hello, World!";
     let written = writer.write(data).expect("Failed to write");
     assert_eq!(written, data.len());
 
-    // Read the data back
     let mut buf = vec![0u8; 64];
     let read = reader.read(&mut buf);
     assert_eq!(read, data.len());

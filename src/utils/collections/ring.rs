@@ -56,7 +56,7 @@ impl RingBuffer {
     /// Creates a paired transmitter and receiver.
     pub fn into_split(self) -> (RingReadHalf, RingWriteHalf) {
         let ring = Arc::new(self);
-        (RingReadHalf(ring.clone()), RingWriteHalf(ring))
+        (RingReadHalf(Arc::clone(&ring)), RingWriteHalf(ring))
     }
 }
 

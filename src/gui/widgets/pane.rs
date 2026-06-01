@@ -165,8 +165,7 @@ impl PaneState {
         glyph_h: f32,
     ) -> anyhow::Result<PtyHandle> {
         let (cols, rows) = calculate_pty_size(rect, glyph_w, glyph_h);
-        ThreadPool::create_pty(
-            pool,
+        pool.create_pty(
             &shell.command,
             &shell.args,
             &shell.envs,

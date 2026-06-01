@@ -50,10 +50,8 @@ impl RedrawRequestedHandler {
                 ..Default::default()
             });
 
-            // Pass 1: Chrome
             pass.draw_chrome(&engine.renderer.chrome.pipeline);
 
-            // Pass 2: Tab bar
             if let Some((x, y, w, h)) = tabs_bounds {
                 pass.set_scissor_rect(x, y, w, h);
 
@@ -101,10 +99,8 @@ impl RedrawRequestedHandler {
                 pass.set_scissor_rect(0, 0, ctx.screen.width, ctx.screen.height);
             }
 
-            // Pass 3: Pane
             pass.draw_pane(&engine.renderer.pane.pipeline, 0..pane_instances);
 
-            // Pass 4: Pane Text
             let pane_text = &engine.renderer.text.pipeline.bindings.pane;
             if pane_text.should_render() {
                 pass.draw_text(
@@ -114,10 +110,8 @@ impl RedrawRequestedHandler {
                 );
             }
 
-            // Pass 5: Floating pane
             pass.draw_floating_pane(&engine.renderer.floating_pane.pipeline);
 
-            // Pass 6: Floating pane text
             if pane_text.should_render_floating() {
                 pass.draw_text(
                     &engine.renderer.text.pipeline,
@@ -126,10 +120,8 @@ impl RedrawRequestedHandler {
                 );
             }
 
-            // Pass 7: Menu
             pass.draw_menu(&engine.renderer.menu.pipeline);
 
-            // Pass 7: Menu Text
             let menu = &engine.renderer.text.pipeline.bindings.menu;
             if menu.should_render() {
                 pass.draw_text(&engine.renderer.text.pipeline, &menu.buffer, 0..menu.count);

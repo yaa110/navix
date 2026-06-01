@@ -1,6 +1,6 @@
 use std::{os::fd::RawFd, sync::Arc};
 
-use navix_pty::{Error, Pid, PtyId};
+use navix_pty::PtyId;
 
 use crate::{collections::RingWriteHalf, term::pty::ThreadPool};
 
@@ -18,30 +18,35 @@ use crate::{collections::RingWriteHalf, term::pty::ThreadPool};
 pub struct PtyHandle {
     pub pty_id: PtyId,
     pub thread_index: usize,
-    pub wake_fd: RawFd,
+    pub waker: RawFd,
     pub writer: RingWriteHalf,
-    pub pid: Pid,
     pub(super) pool: Arc<ThreadPool>,
 }
 
 impl PtyHandle {
     /// Writes user input (keyboard, mouse escape sequences, paste) to the PTY.
     ///
-    /// This pushes data to a lock-free SPSC ring buffer and wakes the owning
-    /// worker thread. The worker thread's event loop will drain the buffer and
-    /// write to the PTY primary FD.
+    /// Data goes into the lock-free SPSC ring buffer first; that is the part
+    /// the worker actually consumes. The byte we then write to the wake pipe
+    /// is purely a low-latency hint that work is pending — the worker drains
+    /// rings on every loop iteration regardless. So if the wake write itself
+    /// fails (`EAGAIN` because the pipe is full, transient `EINTR`, etc.) we
+    /// log and move on rather than tell the caller the write failed, because
+    /// dropping the keystroke would be incorrect — it's already in the ring.
     pub fn write(&self, data: &[u8]) -> anyhow::Result<()> {
         self.writer.write(data)?;
         let buf = [1u8; 1];
         loop {
-            let n = unsafe { libc::write(self.wake_fd, buf.as_ptr() as *const libc::c_void, 1) };
-            if n < 0 {
-                if std::io::Error::last_os_error().raw_os_error().unwrap_or(0) == libc::EINTR {
-                    continue;
-                }
-                return Err(Error::os_error().into());
+            let n = unsafe { libc::write(self.waker, buf.as_ptr() as *const libc::c_void, 1) };
+            if n > 0 {
+                break;
             }
-            break;
+            match std::io::Error::last_os_error().raw_os_error().unwrap_or(0) {
+                libc::EINTR => continue,
+                // Pipe full / closed / other: input is already in the ring;
+                // the worker will pick it up on its next iteration.
+                _ => break,
+            }
         }
         Ok(())
     }

@@ -984,7 +984,7 @@ impl TerminalGrid {
                 self.alt.line_types[self.cursor_row] = line_type;
             }
         } else {
-            let _ = self.scrollback.set_line_type(self.cursor_row, line_type);
+            self.scrollback.set_line_type(self.cursor_row, line_type);
         }
     }
 

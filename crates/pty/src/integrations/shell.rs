@@ -47,7 +47,7 @@ impl ShellIntegration {
     }
 
     /// Injects an initial payload into PTY after creation to clear the screen.
-    pub fn inject_post_creation_payload(event_loop: &mut EventLoop, pty_id: PtyId) -> Result<()> {
+    pub fn inject_clear_screen(event_loop: &mut EventLoop, pty_id: PtyId) -> Result<()> {
         let payload = b"\x1b[2J\x1b[H";
         event_loop.write(pty_id, payload)?;
         Ok(())
