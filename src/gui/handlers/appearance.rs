@@ -1,9 +1,6 @@
 use winit::window::Theme;
 
-use crate::{
-    gui::{Context, render::Engine},
-    manifest::Appearance,
-};
+use crate::gui::{Context, render::Engine};
 
 /// Responds to system-wide theme changes.
 pub struct ThemeChangedHandler;
@@ -11,11 +8,7 @@ pub struct ThemeChangedHandler;
 impl ThemeChangedHandler {
     /// Updates the application theme and triggers a redraw.
     pub fn handle(ctx: &mut Context, engine: &mut Engine, theme: Theme) {
-        ctx.is_dark = match ctx.config.appearance {
-            Appearance::System => matches!(theme, Theme::Dark),
-            Appearance::Light => false,
-            Appearance::Dark => true,
-        };
+        ctx.is_dark = Context::determine_is_dark(&ctx.window, ctx.config.appearance, Some(theme));
         engine.update_appearance(ctx);
         ctx.window.request_redraw();
     }

@@ -3,6 +3,10 @@ use navix_macros::Std140;
 
 use crate::{color::Color, gui::Screen};
 
+#[cfg(target_os = "linux")]
+pub const WINDOW_RADIUS: f32 = 0.0;
+
+#[cfg(target_os = "macos")]
 pub const WINDOW_RADIUS: f32 = 20.0;
 
 /// GPU uniform for general application state.

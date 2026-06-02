@@ -65,11 +65,7 @@ impl Context {
         let font_size = conf.terminal.font_size;
 
         Ok(Self {
-            is_dark: match conf.appearance {
-                Appearance::System => matches!(window.theme(), Some(Theme::Dark)),
-                Appearance::Light => false,
-                Appearance::Dark => true,
-            },
+            is_dark: Self::determine_is_dark(&window, conf.appearance, None),
             shell: Self::create_shell(&conf),
             glyph_size: Self::measure_glyph(&conf, font_size),
             font_size,
@@ -82,22 +78,31 @@ impl Context {
         })
     }
 
-    /// Measures monospace glyph size using the config's font system.
-    fn measure_glyph(conf: &Config, font_size: f32) -> (f32, f32) {
-        let mut font_system = FontSystem::new();
-        let db = font_system.db_mut();
-        db.load_system_fonts();
-        Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
+    pub fn determine_is_dark(
+        window: &Box<dyn Window>,
+        appearance: Appearance,
+        system_theme: Option<Theme>,
+    ) -> bool {
+        match appearance {
+            Appearance::System => {
+                window.set_theme(None);
+                !matches!(system_theme.or_else(|| window.theme()), Some(Theme::Light))
+            },
+            Appearance::Light => {
+                window.set_theme(Some(Theme::Light));
+                false
+            },
+            Appearance::Dark => {
+                window.set_theme(Some(Theme::Dark));
+                true
+            },
+        }
     }
 
     /// Reloads the configuration and updates the engine.
     pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> anyhow::Result<bool> {
         let conf = Config::new(conf_path)?;
-        let is_dark = match conf.appearance {
-            Appearance::System => matches!(self.window.theme(), Some(Theme::Dark)),
-            Appearance::Light => false,
-            Appearance::Dark => true,
-        };
+        let is_dark = Self::determine_is_dark(&self.window, conf.appearance, None);
 
         let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
         let is_decorations_changed = self.config.window.toolbar != conf.window.toolbar
@@ -133,6 +138,14 @@ impl Context {
                 })
                 .unwrap_or_default(),
         )
+    }
+
+    /// Measures monospace glyph size using the config's font system.
+    fn measure_glyph(conf: &Config, font_size: f32) -> (f32, f32) {
+        let mut font_system = FontSystem::new();
+        let db = font_system.db_mut();
+        db.load_system_fonts();
+        Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
     }
 }
 

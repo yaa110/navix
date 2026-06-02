@@ -23,7 +23,7 @@ pub struct Config {
 }
 
 /// System-wide appearance mode.
-#[derive(Deserialize, Debug, Default, PartialEq)]
+#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
     Dark,
