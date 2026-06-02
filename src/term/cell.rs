@@ -59,16 +59,54 @@ pub fn is_rtl_char(ch: char) -> bool {
 }
 
 /// A single character cell in the terminal grid.
-#[derive(Clone, Copy, PartialEq, Eq)]
+///
+/// Heavy / infrequently-needed data (underline colour, hyperlink id,
+/// grapheme-cluster suffix) is stored out-of-line via [`CellExtra`]
+/// and indexed with `extra_index`.  0 means “no extra data”.
+#[derive(Clone, Copy, Debug)]
 pub struct Cell {
     pub ch: char,
     pub fg: u32,
     pub bg: u32,
     pub flags: u16,
-    pub suffix: [char; 3],
-    pub suffix_len: u8,
+    pub extra_index: u16,
+}
+
+/// Out-of-line heavy / rare per-cell data.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CellExtra {
     pub underline_color: u32,
     pub hyperlink_id: u32,
+    pub suffix: [char; 3],
+    pub suffix_len: u8,
+}
+
+impl Cell {
+    /// Ensure the cell has an entry in the extra table, returning its index.
+    fn ensure_extra_index(extra_table: &mut Vec<CellExtra>, cell: &mut Cell) -> u16 {
+        if cell.extra_index == 0 {
+            extra_table.push(CellExtra::default());
+            cell.extra_index = extra_table.len() as u16;
+        }
+        cell.extra_index
+    }
+
+    pub fn extra_mut<'a>(
+        extra_table: &'a mut Vec<CellExtra>,
+        cell: &mut Cell,
+    ) -> &'a mut CellExtra {
+        let idx = Self::ensure_extra_index(extra_table, cell);
+        &mut extra_table[idx as usize - 1]
+    }
+
+    /// Returns `Some(CellExtra)` if the cell has extra data.
+    pub fn extra<'a>(extra_table: &'a [CellExtra], cell: &Cell) -> Option<&'a CellExtra> {
+        if cell.extra_index == 0 {
+            None
+        } else {
+            Some(&extra_table[cell.extra_index as usize - 1])
+        }
+    }
 }
 
 impl Default for Cell {
@@ -83,19 +121,10 @@ impl Cell {
         fg: 0,
         bg: 0,
         flags: 0,
-        suffix: ['\0', '\0', '\0'],
-        suffix_len: 0,
-        underline_color: 0,
-        hyperlink_id: 0,
+        extra_index: 0,
     };
 
     pub fn is_blank(&self) -> bool {
-        self.ch == ' '
-            && self.flags == 0
-            && self.suffix_len == 0
-            && self.underline_color == 0
-            && self.fg == 0
-            && self.bg == 0
-            && self.hyperlink_id == 0
+        self.ch == ' ' && self.flags == 0 && self.fg == 0 && self.bg == 0 && self.extra_index == 0
     }
 }

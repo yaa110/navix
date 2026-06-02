@@ -176,6 +176,7 @@ mod utils {
 }
 
 pub mod term {
+    mod alt;
     mod cell;
     mod charset;
     mod grid;
@@ -206,10 +207,11 @@ pub mod term {
         pub mod reset;
         pub mod response;
         pub mod sgr;
+        pub mod state;
         pub mod types;
     }
 
-    pub use self::{cell::*, charset::*, grid::*, keyboard::*, modes::*, scrollback::*};
+    pub use self::{alt::*, cell::*, charset::*, grid::*, keyboard::*, modes::*, scrollback::*};
 }
 
 pub use self::utils::*;

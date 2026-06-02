@@ -1,36 +1,33 @@
-use crate::term::vte::{
-    handler::{SemanticZone, TermHandler},
-    types::OscState,
-};
+use crate::term::vte::{handler::TermHandler, state::SemanticZone, types::OscState};
 
 const OSC_BUFFER_MAX: usize = 16 * 1024 * 1024;
 
 pub fn dispatch_start(handler: &mut TermHandler) {
-    handler.osc = OscState::default();
+    handler.parser.osc = OscState::default();
 }
 
 pub fn dispatch_put(handler: &mut TermHandler, byte: u8) {
-    if handler.osc.buf.len() < OSC_BUFFER_MAX {
-        handler.osc.buf.push(byte);
+    if handler.parser.osc.buf.len() < OSC_BUFFER_MAX {
+        handler.parser.osc.buf.push(byte);
     }
 }
 
 pub fn dispatch_end(handler: &mut TermHandler) {
-    if handler.osc.buf.is_empty() {
+    if handler.parser.osc.buf.is_empty() {
         return;
     }
-    if let Ok(s) = std::str::from_utf8(&handler.osc.buf)
+    if let Ok(s) = std::str::from_utf8(&handler.parser.osc.buf)
         && let Some((kind_str, payload)) = s.split_once(';')
         && let Ok(kind) = kind_str.parse::<u16>()
     {
-        handler.osc.kind = kind;
+        handler.parser.osc.kind = kind;
         match kind {
             0 | 2 => {
-                handler.window_title = payload.to_string();
-                handler.icon_name = payload.to_string();
+                handler.window.title = payload.to_string();
+                handler.window.icon_name = payload.to_string();
             },
             1 => {
-                handler.icon_name = payload.to_string();
+                handler.window.icon_name = payload.to_string();
             },
             4 => {
                 if let Some((index_str, spec)) = payload.split_once(';')
@@ -46,7 +43,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 }
             },
             7 => {
-                handler.working_dir = Some(payload.to_string());
+                handler.shell.working_dir = Some(payload.to_string());
             },
             8 => {
                 let params: Vec<&str> = payload.split(';').collect();
@@ -59,18 +56,18 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     }
                 }
                 if url.is_empty() {
-                    handler.current_hyperlink = None;
-                    handler.current_hyperlink_id = 0;
+                    handler.hyperlink.current = None;
+                    handler.hyperlink.current_id = 0;
                 } else {
-                    handler.current_hyperlink = Some(url.to_string());
+                    handler.hyperlink.current = Some(url.to_string());
                     let id_str = id.unwrap_or(url);
-                    if let Some(&existing_id) = handler.hyperlink_map.get(id_str) {
-                        handler.current_hyperlink_id = existing_id;
+                    if let Some(&existing_id) = handler.hyperlink.map.get(id_str) {
+                        handler.hyperlink.current_id = existing_id;
                     } else {
-                        let new_id = handler.next_hyperlink_id;
-                        handler.next_hyperlink_id = new_id.wrapping_add(1);
-                        handler.hyperlink_map.insert(id_str.to_string(), new_id);
-                        handler.current_hyperlink_id = new_id;
+                        let new_id = handler.hyperlink.next_id;
+                        handler.hyperlink.next_id = new_id.wrapping_add(1);
+                        handler.hyperlink.map.insert(id_str.to_string(), new_id);
+                        handler.hyperlink.current_id = new_id;
                     }
                 }
             },
@@ -79,6 +76,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     let kind = &payload[..semicolon];
                     let body = &payload[semicolon + 1..];
                     handler
+                        .shell
                         .notifications
                         .push((kind.to_string(), body.to_string()));
                 }
@@ -89,26 +87,26 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 if payload.is_empty() || payload.contains('?') {
                     crate::term::vte::response::respond_cursor_color(handler);
                 } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
-                    handler.cursor_color = Some((r, g, b));
+                    handler.cursor.color = Some((r, g, b));
                 }
             },
             17 => {
                 if payload.is_empty() || payload.contains('?') {
                     crate::term::vte::response::respond_highlight_bg(handler);
                 } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
-                    handler.highlight_bg = Some((r, g, b));
+                    handler.color.highlight_bg = Some((r, g, b));
                 }
             },
             19 => {
                 if payload.is_empty() || payload.contains('?') {
                     crate::term::vte::response::respond_highlight_fg(handler);
                 } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
-                    handler.highlight_fg = Some((r, g, b));
+                    handler.color.highlight_fg = Some((r, g, b));
                 }
             },
             21 => {},
             22 => {
-                handler.mouse_shape = Some(payload.to_string());
+                handler.mouse.shape = Some(payload.to_string());
             },
             52 => {
                 if let Some((prefix, data)) = payload.split_once(';') {
@@ -116,23 +114,23 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                         "c" => {
                             if data.is_empty() || data.contains('?') {
                                 handler.queue_response_always(
-                                    format!("\x1b]52;c;{}\x07", handler.clipboard_data).as_bytes(),
+                                    format!("\x1b]52;c;{}\x07", handler.clipboard.data).as_bytes(),
                                 );
                             } else {
-                                handler.clipboard_data = TermHandler::decode_base64(data);
-                                handler.clipboard_dirty = true;
+                                handler.clipboard.data = TermHandler::decode_base64(data);
+                                handler.clipboard.dirty = true;
                             }
                         },
                         "p" => {
                             if data.is_empty() || data.contains('?') {
-                                let sel_data = handler.clipboard_selection.as_deref().unwrap_or("");
+                                let sel_data = handler.clipboard.selection.as_deref().unwrap_or("");
                                 handler.queue_response_always(
                                     format!("\x1b]52;p;{}\x07", sel_data).as_bytes(),
                                 );
                             } else {
-                                handler.clipboard_selection =
+                                handler.clipboard.selection =
                                     Some(TermHandler::decode_base64(data));
-                                handler.clipboard_selection_dirty = true;
+                                handler.clipboard.selection_dirty = true;
                             }
                         },
                         _ => {},
@@ -149,7 +147,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             110 => crate::term::vte::response::respond_color(handler, false),
             111 => crate::term::vte::response::respond_color(handler, true),
             112 => {
-                handler.cursor_color = None;
+                handler.cursor.color = None;
             },
             113 => {
                 crate::term::vte::response::reset_palette_color(handler, 13);
@@ -164,13 +162,13 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 crate::term::vte::response::reset_palette_color(handler, 16);
             },
             117 => {
-                handler.highlight_bg = None;
+                handler.color.highlight_bg = None;
             },
             118 => {
                 crate::term::vte::response::reset_palette_color(handler, 17);
             },
             119 => {
-                handler.highlight_fg = None;
+                handler.color.highlight_fg = None;
             },
             133 => {
                 let semicolon = payload.find(';').unwrap_or(payload.len());
@@ -182,19 +180,23 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 };
                 match sub {
                     0xa => handler
+                        .shell
                         .semantic_zones
                         .push((handler.grid.cursor_row, SemanticZone::PromptStart)),
                     0xb => handler
+                        .shell
                         .semantic_zones
                         .push((handler.grid.cursor_row, SemanticZone::CommandStart)),
                     0xc => handler
+                        .shell
                         .semantic_zones
                         .push((handler.grid.cursor_row, SemanticZone::CommandExecuted)),
                     0xd => handler
+                        .shell
                         .semantic_zones
                         .push((handler.grid.cursor_row, SemanticZone::CommandFinished)),
                     0 if !rest.is_empty() => {
-                        handler.window_title = rest.to_string();
+                        handler.window.title = rest.to_string();
                     },
                     _ => {},
                 }
@@ -203,5 +205,5 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             _ => {},
         }
     }
-    handler.osc.buf.clear();
+    handler.parser.osc.buf.clear();
 }

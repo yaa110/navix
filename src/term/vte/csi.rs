@@ -22,7 +22,7 @@ pub fn dispatch(
                 if intermediates[0] == b'>' {
                     modify_other_keys(handler, params);
                 } else if intermediates[0] == b'?' && params.first() == Some(&4) {
-                    let level = match handler.modify_other_keys {
+                    let level = match handler.keyboard.modify_other_keys {
                         navix_vte::ModifyOtherKeys::Off => 0u16,
                         navix_vte::ModifyOtherKeys::CursorKeys => 1,
                         navix_vte::ModifyOtherKeys::FunctionKeys => 2,
@@ -30,7 +30,7 @@ pub fn dispatch(
                         navix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
                     };
                     let sub = if matches!(
-                        handler.modify_other_keys,
+                        handler.keyboard.modify_other_keys,
                         navix_vte::ModifyOtherKeys::OtherKeysNumeric
                     ) {
                         2
@@ -214,7 +214,7 @@ pub fn dispatch(
         },
         'q' if !intermediates.is_empty() => match intermediates[0] {
             b' ' => {
-                handler.cursor_shape = match param_or(params, 0, 0) {
+                handler.cursor.shape = match param_or(params, 0, 0) {
                     0 | 1 => CursorShape::BlinkingBlock,
                     2 => CursorShape::SteadyBlock,
                     3 => CursorShape::BlinkingUnderline,
@@ -338,7 +338,7 @@ pub fn dispatch(
                         }
                     },
                     b'>' => {
-                        handler.mouse_encoding = if param_or(params, 0, 0) >= 1 { 1 } else { 0 };
+                        handler.mouse.encoding = if param_or(params, 0, 0) >= 1 { 1 } else { 0 };
                     },
                     _ => {},
                 }
@@ -361,13 +361,13 @@ pub fn dispatch(
             if !intermediates.is_empty() {
                 match intermediates[0] {
                     b'>' => {
-                        handler.kitty_keyboard.push_flags();
+                        handler.keyboard.kitty_keyboard.push_flags();
                     },
                     b'<' => {
-                        handler.kitty_keyboard.pop_flags();
+                        handler.keyboard.kitty_keyboard.pop_flags();
                     },
                     b'?' => {
-                        let bits = handler.kitty_keyboard.flags.to_bits();
+                        let bits = handler.keyboard.kitty_keyboard.flags.to_bits();
                         let r = format!("\x1b[?{}u", bits);
                         handler.queue_response(r.as_bytes());
                     },
@@ -376,6 +376,7 @@ pub fn dispatch(
             } else if !params.is_empty() && params[0] == 1 {
                 let op = param_or(params, 1, 1);
                 handler
+                    .keyboard
                     .kitty_keyboard
                     .set_flags(op as u8, param_or(params, 2, 0) as u8);
             } else {
@@ -411,24 +412,30 @@ pub fn dispatch(
                 },
                 22 if !params.is_empty() => {
                     if params[0] == 0 {
-                        handler.title_stack.push(handler.window_title.clone());
+                        handler
+                            .window
+                            .title_stack
+                            .push(handler.window.title.clone());
                     } else if params[0] == 1 {
-                        handler.title_stack.push(handler.icon_name.clone());
+                        handler
+                            .window
+                            .title_stack
+                            .push(handler.window.icon_name.clone());
                     }
                 },
                 23 if !params.is_empty() => {
                     if params[0] == 0 {
-                        if let Some(t) = handler.title_stack.pop() {
-                            handler.window_title = t;
+                        if let Some(t) = handler.window.title_stack.pop() {
+                            handler.window.title = t;
                         }
                     } else if params[0] == 1
-                        && let Some(t) = handler.title_stack.pop()
+                        && let Some(t) = handler.window.title_stack.pop()
                     {
-                        handler.icon_name = t;
+                        handler.window.icon_name = t;
                     }
                 },
                 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 15 | 19 | 20 | 21 | 24 => {
-                    handler.window_manip_pending = Some((cmd, params[1..].to_vec()));
+                    handler.window.manipulation_pending = Some((cmd, params[1..].to_vec()));
                 },
                 _ => {},
             }
@@ -445,12 +452,12 @@ pub fn modify_other_keys(handler: &mut TermHandler, params: &[u16]) {
         return;
     }
     match params[0] {
-        0 => handler.modify_other_keys = navix_vte::ModifyOtherKeys::Off,
-        1 => handler.modify_other_keys = navix_vte::ModifyOtherKeys::CursorKeys,
-        2 => handler.modify_other_keys = navix_vte::ModifyOtherKeys::FunctionKeys,
+        0 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::Off,
+        1 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::CursorKeys,
+        2 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::FunctionKeys,
         4 => {
             let sub = if params.len() > 1 { params[1] } else { 0 };
-            handler.modify_other_keys = match sub {
+            handler.keyboard.modify_other_keys = match sub {
                 0 => navix_vte::ModifyOtherKeys::Off,
                 2 => navix_vte::ModifyOtherKeys::OtherKeysNumeric,
                 _ => navix_vte::ModifyOtherKeys::OtherKeysAll,

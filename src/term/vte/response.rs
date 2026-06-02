@@ -13,23 +13,23 @@ const RESPONSE_QUEUE_CAP: usize = 48;
 
 pub fn queue(handler: &mut TermHandler, data: &[u8]) {
     if handler.modes & MODE_SEND_RECEIVE != 0 {
-        handler.pending_responses.push(PendingResponse {
+        handler.output.pending_responses.push(PendingResponse {
             data: data.to_vec(),
         });
     }
 }
 
 pub fn queue_always(handler: &mut TermHandler, data: &[u8]) {
-    if handler.pending_responses.len() >= RESPONSE_QUEUE_CAP {
+    if handler.output.pending_responses.len() >= RESPONSE_QUEUE_CAP {
         return;
     }
-    handler.pending_responses.push(PendingResponse {
+    handler.output.pending_responses.push(PendingResponse {
         data: data.to_vec(),
     });
 }
 
 pub fn flush(handler: &mut TermHandler) -> Vec<Vec<u8>> {
-    std::mem::take(&mut handler.pending_responses)
+    std::mem::take(&mut handler.output.pending_responses)
         .into_iter()
         .map(|r| r.data)
         .collect()
@@ -78,21 +78,21 @@ pub fn respond_color(handler: &mut TermHandler, bg: bool) {
 }
 
 pub fn respond_cursor_color(handler: &mut TermHandler) {
-    if let Some((r, g, b)) = handler.cursor_color {
+    if let Some((r, g, b)) = handler.cursor.color {
         let response = format!("\x1b]12;rgb:{:04x}/{:04x}/{:04x}\x07", r, g, b);
         queue_always(handler, response.as_bytes());
     }
 }
 
 pub fn respond_highlight_bg(handler: &mut TermHandler) {
-    if let Some((r, g, b)) = handler.highlight_bg {
+    if let Some((r, g, b)) = handler.color.highlight_bg {
         let response = format!("\x1b]17;rgb:{:04x}/{:04x}/{:04x}\x07", r, g, b);
         queue_always(handler, response.as_bytes());
     }
 }
 
 pub fn respond_highlight_fg(handler: &mut TermHandler) {
-    if let Some((r, g, b)) = handler.highlight_fg {
+    if let Some((r, g, b)) = handler.color.highlight_fg {
         let response = format!("\x1b]19;rgb:{:04x}/{:04x}/{:04x}\x07", r, g, b);
         queue_always(handler, response.as_bytes());
     }
@@ -105,7 +105,7 @@ pub fn respond_decrqm(handler: &mut TermHandler, mode: u16) {
 }
 
 pub fn respond_color_scheme(handler: &mut TermHandler) {
-    let v = if handler.is_dark_scheme { 1 } else { 2 };
+    let v = if handler.color.is_dark_scheme { 1 } else { 2 };
     let response = format!("\x1b[?997;{}n", v);
     queue(handler, response.as_bytes());
 }
@@ -148,7 +148,7 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
             queue_always(handler, response.as_bytes());
         },
         1 => {
-            let style = match handler.cursor_shape {
+            let style = match handler.cursor.shape {
                 navix_vte::CursorShape::BlinkingBlock => 1,
                 navix_vte::CursorShape::SteadyBlock => 2,
                 navix_vte::CursorShape::BlinkingUnderline => 3,
@@ -191,7 +191,7 @@ pub fn decode_color(handler: &TermHandler, color: u32) -> String {
     if color <= 256 {
         let index = (color - 1) as u8;
         if (index as usize) < 256 {
-            let entry = &handler.color_palette[index as usize];
+            let entry = &handler.color.palette[index as usize];
             return format!("rgb:{:04x}/{:04x}/{:04x}", entry.r, entry.g, entry.b);
         }
     }
@@ -242,12 +242,12 @@ fn parse_color_component(s: &str) -> u8 {
 
 pub fn apply_palette_color(handler: &mut TermHandler, index: usize, r: u8, g: u8, b: u8) {
     if index < 256 {
-        handler.color_palette[index] = ColorEntry { r, g, b };
+        handler.color.palette[index] = ColorEntry { r, g, b };
     }
 }
 
 pub fn reset_palette_color(handler: &mut TermHandler, index: usize) {
     if index < 256 {
-        handler.color_palette[index] = ColorEntry::default();
+        handler.color.palette[index] = ColorEntry::default();
     }
 }

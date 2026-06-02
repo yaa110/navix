@@ -24,28 +24,28 @@ impl Default for ApcState {
 }
 
 pub fn dispatch_start(handler: &mut TermHandler) {
-    handler.apc_state.buf.clear();
-    handler.apc_state.kind = ApcKind::Unknown;
+    handler.parser.apc.buf.clear();
+    handler.parser.apc.kind = ApcKind::Unknown;
 }
 
 pub fn dispatch_put(handler: &mut TermHandler, byte: u8) {
-    if handler.apc_state.buf.len() < APC_BUFFER_MAX {
-        handler.apc_state.buf.push(byte);
-        if handler.apc_state.buf.len() == 1 && byte == b'T' {
-            handler.apc_state.kind = ApcKind::KittyGraphics;
+    if handler.parser.apc.buf.len() < APC_BUFFER_MAX {
+        handler.parser.apc.buf.push(byte);
+        if handler.parser.apc.buf.len() == 1 && byte == b'T' {
+            handler.parser.apc.kind = ApcKind::KittyGraphics;
         }
     }
 }
 
 pub fn dispatch_end(handler: &mut TermHandler) {
-    if handler.apc_state.buf.is_empty() {
+    if handler.parser.apc.buf.is_empty() {
         return;
     }
-    match handler.apc_state.kind {
+    match handler.parser.apc.kind {
         ApcKind::KittyGraphics => handle_kitty_graphics(handler),
         ApcKind::Unknown => {},
     }
-    handler.apc_state.buf.clear();
+    handler.parser.apc.buf.clear();
 }
 
 /// Handles Kitty Graphics protocol (APC T ... ST).
@@ -60,7 +60,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
 /// 3. For Delete: remove image from texture atlas
 /// 4. For Query: report last displayed image ID via DCS response
 fn handle_kitty_graphics(handler: &mut TermHandler) {
-    let data = &handler.apc_state.buf;
+    let data = &handler.parser.apc.buf;
     if data.len() < 2 {
         return;
     }
@@ -122,7 +122,7 @@ fn handle_kitty_graphics(handler: &mut TermHandler) {
     match action {
         100 => {
             // Delete
-            handler.kitty_actions.push(KittyAction::Delete {
+            handler.graphics.kitty_actions.push(KittyAction::Delete {
                 target: delete_target,
                 image_id,
                 image_number,
@@ -131,12 +131,12 @@ fn handle_kitty_graphics(handler: &mut TermHandler) {
         },
         106 => {
             // Query
-            handler.kitty_actions.push(KittyAction::Query);
+            handler.graphics.kitty_actions.push(KittyAction::Query);
         },
         _ => {
             // Transmit/Display (action 100 with different sub-params)
             if display_mode == 1 {
-                handler.kitty_actions.push(KittyAction::Display {
+                handler.graphics.kitty_actions.push(KittyAction::Display {
                     image_id,
                     placement_id,
                     col: display_col,
@@ -145,7 +145,7 @@ fn handle_kitty_graphics(handler: &mut TermHandler) {
                     height: display_height,
                 });
             } else if !payload_data.is_empty() {
-                handler.kitty_actions.push(KittyAction::Transmit {
+                handler.graphics.kitty_actions.push(KittyAction::Transmit {
                     image_id,
                     image_number,
                     placement_id,

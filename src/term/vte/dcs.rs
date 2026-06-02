@@ -9,41 +9,41 @@ pub fn dispatch_hook(
     intermediates: &[u8],
     final_byte: char,
 ) {
-    handler.dcs_buf.clear();
-    handler.dcs_intermediates_len = intermediates.len().min(2);
-    if handler.dcs_intermediates_len > 0 {
-        handler.dcs_intermediates[0] = intermediates[0];
+    handler.parser.dcs_buf.clear();
+    handler.parser.dcs_intermediates_len = intermediates.len().min(2) as u8;
+    if handler.parser.dcs_intermediates_len > 0 {
+        handler.parser.dcs_intermediates[0] = intermediates[0];
     }
-    if handler.dcs_intermediates_len > 1 {
-        handler.dcs_intermediates[1] = intermediates[1];
+    if handler.parser.dcs_intermediates_len > 1 {
+        handler.parser.dcs_intermediates[1] = intermediates[1];
     }
-    if !handler.dcs_buf.is_empty() {
-        handler.dcs_buf.clear();
+    if !handler.parser.dcs_buf.is_empty() {
+        handler.parser.dcs_buf.clear();
     }
-    handler.dcs_buf.push(final_byte as u8);
+    handler.parser.dcs_buf.push(final_byte as u8);
 }
 
 pub fn dispatch_put(handler: &mut TermHandler, byte: u8) {
-    if handler.dcs_buf.len() < DCS_BUFFER_MAX {
-        handler.dcs_buf.push(byte);
+    if handler.parser.dcs_buf.len() < DCS_BUFFER_MAX {
+        handler.parser.dcs_buf.push(byte);
     }
 }
 
 pub fn dispatch_unhook(handler: &mut TermHandler) {
-    if handler.dcs_buf.is_empty() {
+    if handler.parser.dcs_buf.is_empty() {
         return;
     }
 
     // First byte is the DCS final byte (stored in dispatch_hook)
-    let dcs_type = handler.dcs_buf[0] as char;
-    let has_intermediate = handler.dcs_intermediates_len > 0;
+    let dcs_type = handler.parser.dcs_buf[0] as char;
+    let has_intermediate = handler.parser.dcs_intermediates_len > 0;
     let intermediate0 = if has_intermediate {
-        handler.dcs_intermediates[0]
+        handler.parser.dcs_intermediates[0]
     } else {
         0
     };
-    let payload: Vec<u8> = handler.dcs_buf[1..].to_vec();
-    handler.dcs_buf.clear();
+    let payload: Vec<u8> = handler.parser.dcs_buf[1..].to_vec();
+    handler.parser.dcs_buf.clear();
 
     match dcs_type {
         'q' => {
@@ -68,7 +68,7 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
                 // 5. Handle transparency (sixel supports 0% transparent pixels)
                 if !payload.is_empty() {
                     let (width, height) = parse_sixel_dimensions(&payload);
-                    handler.sixel_data = Some(SixelData {
+                    handler.graphics.sixel_data = Some(SixelData {
                         width,
                         height,
                         pixel_data: payload.to_vec(),

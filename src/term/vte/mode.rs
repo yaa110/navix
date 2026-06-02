@@ -23,14 +23,14 @@ pub fn get_state(handler: &TermHandler, mode: u16) -> bool {
     }
 
     match mode {
-        9 => handler.mouse_tracking_mode == 1,
+        9 => handler.mouse.tracking_mode == 1,
         47 | 1047 | 1048 | 1049 => handler.grid.is_alt,
-        1000 => handler.mouse_tracking_mode == 1,
-        1002 => handler.mouse_tracking_mode == 2,
-        1003 => handler.mouse_tracking_mode == 3,
-        1005 => handler.mouse_encoding == 1,
-        1006 => handler.mouse_tracking_mode == 3,
-        1015 => handler.mouse_tracking_mode == 4,
+        1000 => handler.mouse.tracking_mode == 1,
+        1002 => handler.mouse.tracking_mode == 2,
+        1003 => handler.mouse.tracking_mode == 3,
+        1005 => handler.mouse.encoding == 1,
+        1006 => handler.mouse.tracking_mode == 3,
+        1015 => handler.mouse.tracking_mode == 4,
         1007 | 1035 | 2027 => false,
         _ => false,
     }
@@ -47,7 +47,7 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         2 => {},
         3 => {},
         9 => {
-            handler.mouse_tracking_mode = if state { 1 } else { 0 };
+            handler.mouse.tracking_mode = if state { 1 } else { 0 };
         },
         40 => {},
         47 | 1047 | 1048 | 1049 => {
@@ -57,21 +57,21 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
                 handler.grid.exit_alt()
             }
         },
-        1000 => handler.mouse_tracking_mode = if state { 1 } else { 0 },
-        1002 => handler.mouse_tracking_mode = if state { 2 } else { 0 },
+        1000 => handler.mouse.tracking_mode = if state { 1 } else { 0 },
+        1002 => handler.mouse.tracking_mode = if state { 2 } else { 0 },
         1003 => {
-            handler.mouse_tracking_mode = if state { 3 } else { 0 };
+            handler.mouse.tracking_mode = if state { 3 } else { 0 };
             if !state {
                 set_bit(handler, MODE_SGR_PIXELS, false);
             }
         },
-        1005 => handler.mouse_encoding = if state { 1 } else { 0 },
+        1005 => handler.mouse.encoding = if state { 1 } else { 0 },
         1006 => {
-            handler.mouse_tracking_mode = if state { 3 } else { 0 };
+            handler.mouse.tracking_mode = if state { 3 } else { 0 };
             set_bit(handler, MODE_SGR_PIXELS, false);
         },
         1007 => {},
-        1015 => handler.mouse_tracking_mode = if state { 4 } else { 0 },
+        1015 => handler.mouse.tracking_mode = if state { 4 } else { 0 },
         1035 => {},
         _ => {},
     }
@@ -81,11 +81,11 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
     match mode {
         4 => {
             handler.grid.insert_mode = state;
-            handler.grid.alt.insert_mode = state;
+            handler.grid.alt.state.insert_mode = state;
         },
         7 => {
             handler.grid.auto_wrap = state;
-            handler.grid.alt.auto_wrap = state;
+            handler.grid.alt.state.auto_wrap = state;
             if !state {
                 handler.grid.clear_pending_wrap();
             }
@@ -93,7 +93,7 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
         69 => {
             handler.grid.use_margins = state;
             if handler.grid.is_alt {
-                handler.grid.alt.use_margins = state;
+                handler.grid.alt.state.use_margins = state;
             }
         },
         2026 => {

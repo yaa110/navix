@@ -1,72 +1,32 @@
-use navix_vte::{CursorShape, Handler, KittyKeyboard, ModifyOtherKeys};
-use rustc_hash::FxHashMap;
+use navix_vte::Handler;
 
 use crate::term::{
     cell::encode_rgb,
     charset::CharsetState,
     grid::TerminalGrid,
     keyboard::KeyboardEncoder,
-    vte::{apc, csi, dcs, esc, mode, osc, print, reset, response, sgr, types::*},
+    vte::{apc, csi, dcs, esc, mode, osc, print, reset, response, sgr, state::*, types::*},
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SemanticZone {
-    PromptStart,
-    CommandStart,
-    CommandExecuted,
-    CommandFinished,
-}
 
 pub struct TermHandler {
     pub grid: TerminalGrid,
     pub sgr: SgrState,
     pub saved: Vec<SavedState>,
-    pub osc: OscState,
     pub last_char: char,
     pub modes: u64,
-    pub mouse_tracking_mode: u8,
-    pub mouse_encoding: u8,
-    pub window_title: String,
-    pub icon_name: String,
-    pub window_manip_pending: Option<(u16, Vec<u16>)>,
-    pub pending_responses: Vec<PendingResponse>,
-    pub color_palette: [ColorEntry; 256],
-    pub current_hyperlink: Option<String>,
-    pub current_hyperlink_id: u32,
-    pub hyperlink_map: FxHashMap<String, u32>,
-    pub next_hyperlink_id: u32,
-    pub shell_markers: Vec<(usize, String)>,
-    pub semantic_zones: Vec<(usize, SemanticZone)>,
-    pub kitty_keyboard: KittyKeyboard,
-    pub modify_other_keys: ModifyOtherKeys,
-    pub cursor_shape: CursorShape,
     pub saved_modes: Vec<SavedMode>,
-    pub cursor_color: Option<(u8, u8, u8)>,
-    pub highlight_bg: Option<(u8, u8, u8)>,
-    pub highlight_fg: Option<(u8, u8, u8)>,
-    pub mouse_shape: Option<String>,
-    pub clipboard_data: String,
-    pub clipboard_dirty: bool,
-    pub clipboard_selection: Option<String>,
-    pub clipboard_selection_dirty: bool,
     pub charset: CharsetState,
-    pub title_stack: Vec<String>,
-    pub is_dark_scheme: bool,
-    pub apc_state: apc::ApcState,
-    pub dcs_buf: Vec<u8>,
-    pub dcs_intermediates: [u8; 2],
-    pub dcs_intermediates_len: usize,
-    pub bell_pending: bool,
-    pub working_dir: Option<String>,
-    pub notifications: Vec<(String, String)>,
-    /// Parsed Kitty graphics protocol actions for the renderer to consume.
-    /// TODO: Renderer should iterate this after each poll cycle and process
-    /// Transmit/Display/Delete/Query actions to manage image textures.
-    pub kitty_actions: Vec<KittyAction>,
-    /// Parsed Sixel graphics data for the renderer to consume.
-    /// TODO: Renderer should decode sixel pixel data into a texture and
-    /// render it at the current cursor position.
-    pub sixel_data: Option<SixelData>,
+    pub cursor: CursorState,
+    pub keyboard: KeyboardState,
+    pub mouse: MouseState,
+    pub window: WindowState,
+    pub color: ColorState,
+    pub hyperlink: HyperlinkState,
+    pub clipboard: ClipboardState,
+    pub graphics: GraphicsState,
+    pub shell: ShellState,
+    pub parser: ParserState,
+    pub output: OutputState,
 }
 
 impl Handler for TermHandler {
@@ -143,7 +103,7 @@ impl TermHandler {
     }
 
     pub fn color_from_palette(&self, index: u8) -> u32 {
-        let entry = &self.color_palette[index as usize];
+        let entry = &self.color.palette[index as usize];
         encode_rgb(entry.r, entry.g, entry.b)
     }
 

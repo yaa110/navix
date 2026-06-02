@@ -21,7 +21,7 @@ pub struct OscState {
     pub kind: u16,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ColorEntry {
     pub r: u8,
     pub g: u8,

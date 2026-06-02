@@ -68,7 +68,7 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], final_byte: cha
         'D' => {
             let sb_len = handler.grid.scrollback.len();
             let region_bottom = if handler.grid.is_alt {
-                handler.grid.alt.scroll_region_bottom
+                handler.grid.alt.state.scroll_region_bottom
             } else {
                 let vs = sb_len.saturating_sub(handler.grid.rows);
                 (vs + handler
@@ -111,7 +111,7 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], final_byte: cha
             if handler.grid.cursor_col > handler.grid.margin_left {
                 handler.grid.cursor_col -= 1;
             } else if handler.grid.is_alt {
-                handler.grid.alt.cursor_col = handler.grid.alt.cols.saturating_sub(1);
+                handler.grid.alt.state.cursor_col = handler.grid.alt.cols.saturating_sub(1);
             }
         },
         '9' => {
@@ -126,7 +126,7 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], final_byte: cha
             if handler.grid.cursor_col < right {
                 handler.grid.cursor_col += 1;
             } else if handler.grid.is_alt {
-                handler.grid.alt.cursor_col = 0;
+                handler.grid.alt.state.cursor_col = 0;
             }
         },
         _ => {},

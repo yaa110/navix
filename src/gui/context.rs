@@ -65,7 +65,7 @@ impl Context {
         let font_size = conf.terminal.font_size;
 
         Ok(Self {
-            is_dark: Self::determine_is_dark(&window, conf.appearance, None),
+            is_dark: Self::determine_is_dark(window.as_ref().as_ref(), conf.appearance, None),
             shell: Self::create_shell(&conf),
             glyph_size: Self::measure_glyph(&conf, font_size),
             font_size,
@@ -79,7 +79,7 @@ impl Context {
     }
 
     pub fn determine_is_dark(
-        window: &Box<dyn Window>,
+        window: &dyn Window,
         appearance: Appearance,
         system_theme: Option<Theme>,
     ) -> bool {
@@ -102,7 +102,7 @@ impl Context {
     /// Reloads the configuration and updates the engine.
     pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> anyhow::Result<bool> {
         let conf = Config::new(conf_path)?;
-        let is_dark = Self::determine_is_dark(&self.window, conf.appearance, None);
+        let is_dark = Self::determine_is_dark(self.window.as_ref().as_ref(), conf.appearance, None);
 
         let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
         let is_decorations_changed = self.config.window.toolbar != conf.window.toolbar
