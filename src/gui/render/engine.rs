@@ -8,9 +8,12 @@ use wgpu::{
 };
 use winit::event_loop::OwnedDisplayHandle;
 
-use crate::gui::{
-    Context,
-    render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
+use crate::{
+    color::SRGB_SUPPORTED,
+    gui::{
+        Context,
+        render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
+    },
 };
 
 /// Main rendering engine utilizing WGPU.
@@ -52,12 +55,25 @@ impl Engine {
 
         let caps = surface.get_capabilities(&adapter);
 
-        let surface_format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+        let surface_format = if cfg!(target_os = "macos") {
+            caps.formats
+                .iter()
+                .copied()
+                .find(|f| f.is_srgb())
+                .unwrap_or(caps.formats[0])
+        } else {
+            caps.formats
+                .iter()
+                .copied()
+                .find(|f| !f.is_srgb())
+                .unwrap_or(caps.formats[0])
+        };
+
+        // Configure color conversion based on whether the surface actually uses sRGB.
+        unsafe {
+            SRGB_SUPPORTED = surface_format.is_srgb();
+        }
+
         let alpha_mode = caps
             .alpha_modes
             .iter()

@@ -4,6 +4,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, de::Error};
 
+pub static mut SRGB_SUPPORTED: bool = true;
+
 /// Represents a RGBA color with linear components.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Color {
@@ -17,15 +19,14 @@ impl Color {
     /// Creates a new color from 8-bit sRGB components.
     pub fn new(red: u8, green: u8, blue: u8, alpha: f32) -> Self {
         Self {
-            red: Self::srgb_to_linear(red),
-            green: Self::srgb_to_linear(green),
-            blue: Self::srgb_to_linear(blue),
+            red: red as f32 / 255.0,
+            green: green as f32 / 255.0,
+            blue: blue as f32 / 255.0,
             alpha,
         }
     }
 
-    fn srgb_to_linear(c: u8) -> f32 {
-        let s = c as f32 / 255.0;
+    fn srgb_to_linear_f32(s: f32) -> f32 {
         if s <= 0.04045 {
             s / 12.92
         } else {
@@ -68,12 +69,30 @@ impl<'de> Deserialize<'de> for Color {
 
 impl From<Color> for [f32; 4] {
     fn from(c: Color) -> Self {
-        [c.red, c.green, c.blue, c.alpha]
+        if unsafe { SRGB_SUPPORTED } {
+            [
+                Color::srgb_to_linear_f32(c.red),
+                Color::srgb_to_linear_f32(c.green),
+                Color::srgb_to_linear_f32(c.blue),
+                c.alpha,
+            ]
+        } else {
+            [c.red, c.green, c.blue, c.alpha]
+        }
     }
 }
 
 impl From<&Color> for [f32; 4] {
     fn from(c: &Color) -> Self {
-        [c.red, c.green, c.blue, c.alpha]
+        if unsafe { SRGB_SUPPORTED } {
+            [
+                Color::srgb_to_linear_f32(c.red),
+                Color::srgb_to_linear_f32(c.green),
+                Color::srgb_to_linear_f32(c.blue),
+                c.alpha,
+            ]
+        } else {
+            [c.red, c.green, c.blue, c.alpha]
+        }
     }
 }

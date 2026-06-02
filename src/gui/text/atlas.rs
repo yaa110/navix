@@ -16,6 +16,8 @@ use wgpu::{
     TextureAspect, TextureDimension, TextureFormat, TextureUsages, wgt::TextureDescriptor,
 };
 
+use crate::color::SRGB_SUPPORTED;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LruEntry {
     key: CacheKey,
@@ -77,7 +79,11 @@ impl Atlas {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8UnormSrgb,
+                format: if unsafe { SRGB_SUPPORTED } {
+                    TextureFormat::Rgba8UnormSrgb
+                } else {
+                    TextureFormat::Rgba8Unorm
+                },
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                 view_formats: &[],
             }),
