@@ -1,4 +1,4 @@
-# Navix Pseudoterminal
+# Zepix Pseudoterminal
 
 Asynchronous Pseudoterminal (PTY) management for Linux and macOS. It provides a unified interface for spawning and communicating with shell processes.
 
@@ -10,7 +10,7 @@ Asynchronous Pseudoterminal (PTY) management for Linux and macOS. It provides a 
 ## Getting Started
 
 ```rust
-use navix_pty::{EventLoop, EventLoopConfig, PtyHandler, PtyId, Termination};
+use zepix_pty::{EventLoop, EventLoopConfig, PtyHandler, PtyId, Termination};
 
 struct MyHandler;
 

@@ -3,7 +3,7 @@ use std::{
     thread::Thread,
 };
 
-use navix_pty::PtyId;
+use zepix_pty::PtyId;
 
 use crate::collections::RingReadHalf;
 

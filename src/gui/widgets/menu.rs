@@ -234,7 +234,7 @@ impl MenuItem {
             },
             MenuItem::Action {
                 action: Action::About,
-                label: concat!["About ", env!("CARGO_PKG_NAME")],
+                label: "About Zepix",
                 icon: "\u{e0f9}",
             },
             MenuItem::Splitter,

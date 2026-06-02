@@ -1,4 +1,4 @@
-//! Core library for the Navix terminal emulator.
+//! Core library for the Zepix terminal emulator.
 //!
 //! This crate contains the main application logic, including the GUI,
 //! configuration management, and terminal emulation drivers.

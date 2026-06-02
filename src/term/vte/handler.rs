@@ -1,4 +1,4 @@
-use navix_vte::Handler;
+use zepix_vte::Handler;
 
 use crate::term::{
     cell::encode_rgb,

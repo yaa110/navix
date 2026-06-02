@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use cosmic_text::FontSystem;
-use navix_pty::EventLoopConfig;
 use winit::{
     event_loop::ActiveEventLoop,
     keyboard::ModifiersState,
     window::{Theme, Window, WindowAttributes, WindowButtons},
 };
+use zepix_pty::EventLoopConfig;
 
 use crate::{
     gui::render::Engine,

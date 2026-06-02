@@ -1,16 +1,16 @@
-# Navix Shell Integration for Fish
+# Zepix Shell Integration for Fish
 # Enables OSC 7 (CWD), OSC 133 (Semantic Prompts), and SSH/Sudo wrappers.
 
 status --is-interactive || exit 0
 
-function __navix_setup --on-event fish_prompt
-    functions -e __navix_setup
+function __zepix_setup --on-event fish_prompt
+    functions -e __zepix_setup
 
-    set -l features (string split , $NAVIX_SHELL_FEATURES)
+    set -l features (string split , $ZEPIX_SHELL_FEATURES)
 
-    set -g __navix_prompt_start_mark "\e]133;A\a"
+    set -g __zepix_prompt_start_mark "\e]133;A\a"
 
-    function __navix_urlencode
+    function __zepix_urlencode
         set -l input $argv[1]
         set -l output ""
         set -l i 1
@@ -30,20 +30,20 @@ function __navix_setup --on-event fish_prompt
         string join '' -- $output
     end
 
-    if contains path $features; and test -n "$NAVIX_BIN_DIR"
-        fish_add_path --global --path --append "$NAVIX_BIN_DIR"
+    if contains path $features; and test -n "$ZEPIX_BIN_DIR"
+        fish_add_path --global --path --append "$ZEPIX_BIN_DIR"
     end
 
     if string match -q 'cursor*' -- $features
         set -l cursor 5
         contains cursor:steady $features && set cursor 6
 
-        function __navix_set_cursor_beam --on-event fish_prompt -V cursor
+        function __zepix_set_cursor_beam --on-event fish_prompt -V cursor
             if not functions -q fish_vi_cursor_handle
                 echo -en "\e[$cursor q"
             end
         end
-        function __navix_reset_cursor --on-event fish_preexec
+        function __zepix_reset_cursor --on-event fish_preexec
             if not functions -q fish_vi_cursor_handle
                 echo -en "\e[0 q"
             end
@@ -51,10 +51,10 @@ function __navix_setup --on-event fish_prompt
     end
 
     if contains title $features
-        function __navix_set_title_prompt --on-event fish_prompt
+        function __zepix_set_title_prompt --on-event fish_prompt
             echo -en "\e]2;"(prompt_pwd)"\a"
         end
-        function __navix_set_title_preexec --on-event fish_preexec
+        function __zepix_set_title_preexec --on-event fish_preexec
             echo -en "\e]2;"(string replace -ra '[[:cntrl:]]' '' -- $argv[1])"\a"
         end
     end
@@ -91,38 +91,38 @@ function __navix_setup --on-event fish_prompt
         end
     end
 
-    function __navix_mark_prompt_start --on-event fish_prompt --on-event fish_posterror
-        if test "$__navix_prompt_state" != prompt-start
+    function __zepix_mark_prompt_start --on-event fish_prompt --on-event fish_posterror
+        if test "$__zepix_prompt_state" != prompt-start
             echo -en "\e]133;D\a"
         end
-        set --global __navix_prompt_state prompt-start
-        echo -en $__navix_prompt_start_mark
+        set --global __zepix_prompt_state prompt-start
+        echo -en $__zepix_prompt_start_mark
     end
 
-    function __navix_mark_output_start --on-event fish_preexec
-        set --global __navix_prompt_state pre-exec
+    function __zepix_mark_output_start --on-event fish_preexec
+        set --global __zepix_prompt_state pre-exec
         echo -en "\e]133;C\a"
     end
 
-    function __navix_mark_output_end --on-event fish_postexec
-        set --global __navix_prompt_state post-exec
+    function __zepix_mark_output_end --on-event fish_postexec
+        set --global __zepix_prompt_state post-exec
         echo -en "\e]133;D;$status\a"
     end
 
-    function __navix_update_cwd_osc --on-variable PWD
+    function __zepix_update_cwd_osc --on-variable PWD
         if status --is-command-substitution || set -q INSIDE_EMACS
             return
         end
         set -l host $hostname
         test -z "$host" && set host localhost
-        printf \e\]7\;file://%s%s\a $host (__navix_urlencode "$PWD")
+        printf \e\]7\;file://%s%s\a $host (__zepix_urlencode "$PWD")
     end
 
     set --global fish_handle_reflow 1
 
     if string match -q 'cursor*' -- $features
-        __navix_set_cursor_beam
+        __zepix_set_cursor_beam
     end
-    __navix_mark_prompt_start
-    __navix_update_cwd_osc
+    __zepix_mark_prompt_start
+    __zepix_update_cwd_osc
 end

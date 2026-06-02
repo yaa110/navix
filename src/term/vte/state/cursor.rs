@@ -1,4 +1,4 @@
-use navix_vte::{CursorShape, KittyKeyboard, ModifyOtherKeys};
+use zepix_vte::{CursorShape, KittyKeyboard, ModifyOtherKeys};
 
 #[derive(Clone, Debug)]
 pub struct CursorState {

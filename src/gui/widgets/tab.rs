@@ -1,5 +1,5 @@
-use navix_bsp_tree::{Direction, NodeId, Split};
 use rustc_hash::FxHashMap;
+use zepix_bsp_tree::{Direction, NodeId, Split};
 
 use crate::{
     gui::{

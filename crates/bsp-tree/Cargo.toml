@@ -2,9 +2,9 @@
 authors = ["Navid <yaa110@gmail.com>"]
 edition = "2024"
 license-file = "LICENSE"
-name = "navix-bsp-tree"
+name = "zepix-bsp-tree"
 readme = "README.md"
-repository = "https://github.com/navixterm/navix"
+repository = "https://github.com/zepixterm/zepix"
 version = "1.0.0"
 
 [dependencies]

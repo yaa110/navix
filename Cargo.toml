@@ -2,9 +2,9 @@
 authors = ["Navid <yaa110@gmail.com>"]
 edition = "2024"
 license-file = "LICENSE"
-name = "navix"
+name = "zepix"
 readme = "README.md"
-repository = "https://github.com/navixterm/navix"
+repository = "https://github.com/zepixterm/zepix"
 version = "1.0.0"
 
 [workspace]
@@ -27,10 +27,10 @@ directories = "6"
 etagere = "0.3"
 libc = "0.2"
 lru = {version = "0.18", default-features = false}
-navix-bsp-tree = {path = "./crates/bsp-tree"}
-navix-macros = {path = "./crates/macros"}
-navix-pty = {path = "./crates/pty"}
-navix-vte = {path = "./crates/vte"}
+zepix-bsp-tree = {path = "./crates/bsp-tree"}
+zepix-macros = {path = "./crates/macros"}
+zepix-pty = {path = "./crates/pty"}
+zepix-vte = {path = "./crates/vte"}
 num_cpus = "1"
 pollster = "0.4"
 rolling-file = "0.2"

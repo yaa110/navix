@@ -1,8 +1,8 @@
 use std::mem;
 
 use bytemuck::{Pod, Zeroable};
-use navix_macros::Std140;
 use wgpu::{VertexAttribute, VertexBufferLayout, VertexFormat, VertexStepMode};
+use zepix_macros::Std140;
 
 /// GPU instance data for a single pane or pane segment.
 #[repr(C)]

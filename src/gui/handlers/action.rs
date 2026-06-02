@@ -1,7 +1,7 @@
-use navix_bsp_tree::{Direction, Split};
 use serde::Deserialize;
 use strum_macros::EnumIter;
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
+use zepix_bsp_tree::{Direction, Split};
 
 use crate::{
     gui::{

@@ -1,4 +1,4 @@
-use navix_macros::Std140;
+use zepix_macros::Std140;
 
 #[derive(Std140)]
 struct Valid {

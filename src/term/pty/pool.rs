@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use navix_pty::{EventLoopConfig, PtyId, Reaper};
+use zepix_pty::{EventLoopConfig, PtyId, Reaper};
 
 use crate::{
     collections::RingBuffer,

@@ -1,4 +1,4 @@
-use navix_vte::CursorShape;
+use zepix_vte::CursorShape;
 
 use crate::term::vte::{
     handler::TermHandler,
@@ -23,15 +23,15 @@ pub fn dispatch(
                     modify_other_keys(handler, params);
                 } else if intermediates[0] == b'?' && params.first() == Some(&4) {
                     let level = match handler.keyboard.modify_other_keys {
-                        navix_vte::ModifyOtherKeys::Off => 0u16,
-                        navix_vte::ModifyOtherKeys::CursorKeys => 1,
-                        navix_vte::ModifyOtherKeys::FunctionKeys => 2,
-                        navix_vte::ModifyOtherKeys::OtherKeysAll => 4,
-                        navix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
+                        zepix_vte::ModifyOtherKeys::Off => 0u16,
+                        zepix_vte::ModifyOtherKeys::CursorKeys => 1,
+                        zepix_vte::ModifyOtherKeys::FunctionKeys => 2,
+                        zepix_vte::ModifyOtherKeys::OtherKeysAll => 4,
+                        zepix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
                     };
                     let sub = if matches!(
                         handler.keyboard.modify_other_keys,
-                        navix_vte::ModifyOtherKeys::OtherKeysNumeric
+                        zepix_vte::ModifyOtherKeys::OtherKeysNumeric
                     ) {
                         2
                     } else {
@@ -452,15 +452,15 @@ pub fn modify_other_keys(handler: &mut TermHandler, params: &[u16]) {
         return;
     }
     match params[0] {
-        0 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::Off,
-        1 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::CursorKeys,
-        2 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::FunctionKeys,
+        0 => handler.keyboard.modify_other_keys = zepix_vte::ModifyOtherKeys::Off,
+        1 => handler.keyboard.modify_other_keys = zepix_vte::ModifyOtherKeys::CursorKeys,
+        2 => handler.keyboard.modify_other_keys = zepix_vte::ModifyOtherKeys::FunctionKeys,
         4 => {
             let sub = if params.len() > 1 { params[1] } else { 0 };
             handler.keyboard.modify_other_keys = match sub {
-                0 => navix_vte::ModifyOtherKeys::Off,
-                2 => navix_vte::ModifyOtherKeys::OtherKeysNumeric,
-                _ => navix_vte::ModifyOtherKeys::OtherKeysAll,
+                0 => zepix_vte::ModifyOtherKeys::Off,
+                2 => zepix_vte::ModifyOtherKeys::OtherKeysNumeric,
+                _ => zepix_vte::ModifyOtherKeys::OtherKeysAll,
             };
         },
         _ => {},

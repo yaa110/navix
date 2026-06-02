@@ -1,6 +1,6 @@
 use std::{os::fd::RawFd, sync::Arc};
 
-use navix_pty::PtyId;
+use zepix_pty::PtyId;
 
 use crate::{collections::RingWriteHalf, term::pty::ThreadPool};
 

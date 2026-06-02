@@ -1,4 +1,4 @@
-# Navix VT parser
+# Zepix VT parser
 
 A high-performance, zero-copy VT parser based on Paul Williams' state machine. It implements the VT100/VT220 state machine and is optimized for correctness and speed.
 
@@ -14,7 +14,7 @@ A high-performance, zero-copy VT parser based on Paul Williams' state machine. I
 Implement the `Handler` trait and use the `parse` function:
 
 ```rust
-use navix_vte::{Handler, ParserState, parse, PtyId};
+use zepix_vte::{Handler, ParserState, parse, PtyId};
 
 struct MyHandler;
 

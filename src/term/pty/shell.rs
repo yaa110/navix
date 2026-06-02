@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ffi::CStr, path::Path};
 
-use navix_pty::ShellIntegration;
 use rustc_hash::FxHashSet;
+use zepix_pty::ShellIntegration;
 
 use crate::manifest::ShellIntegrationName;
 

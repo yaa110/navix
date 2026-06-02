@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use navix_macros::Std140;
+use zepix_macros::Std140;
 
 use crate::{color::Color, gui::handlers::HitObject};
 

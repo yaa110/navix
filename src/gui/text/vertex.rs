@@ -2,8 +2,8 @@ use std::mem;
 
 use bytemuck::{Pod, Zeroable};
 use cosmic_text::{Buffer, FontSystem};
-use navix_macros::Std140;
 use wgpu::{Queue, VertexAttribute, VertexBufferLayout, VertexFormat, VertexStepMode};
+use zepix_macros::Std140;
 
 use crate::gui::text::Atlas;
 

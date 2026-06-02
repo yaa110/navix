@@ -1,4 +1,4 @@
-use navix_vte::parser::ParserState;
+use zepix_vte::parser::ParserState;
 
 use crate::{collections::RingReadHalf, term::vte::handler::TermHandler};
 

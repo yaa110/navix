@@ -1,4 +1,4 @@
-# Navix BSP Tree
+# Zepix BSP Tree
 
 A Binary Space Partitioning (BSP) tree implementation designed for pane management. It supports splitting nodes, navigating between neighbors, and batched updates.
 
@@ -12,7 +12,7 @@ A Binary Space Partitioning (BSP) tree implementation designed for pane manageme
 ## Getting Started
 
 ```rust
-use navix_bsp_tree::{BspTree, Split, Direction};
+use zepix_bsp_tree::{BspTree, Split, Direction};
 
 let mut tree = BspTree::new(0.0, 0.0, 1920.0, 1080.0);
 let root = tree.root();

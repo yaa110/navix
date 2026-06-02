@@ -1,4 +1,4 @@
-//! Procedural macros for the Navix terminal emulator.
+//! Procedural macros for the Zepix terminal emulator.
 //!
 //! This crate provides macros for automating repetitive tasks and ensuring
 //! compile-time safety for memory layouts, particularly for GPU-related structures.

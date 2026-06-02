@@ -1,1 +1,1 @@
-# Navix Terminal
+# Zepix Terminal

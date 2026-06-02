@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use navix_bsp_tree::{Direction, NodeId, Split};
+use zepix_bsp_tree::{Direction, NodeId, Split};
 
 use crate::gui::{
     Context,

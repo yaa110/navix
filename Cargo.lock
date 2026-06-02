@@ -1335,72 +1335,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "navix"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "arboard",
- "askama",
- "bytemuck",
- "clap",
- "cosmic-text",
- "cursor-icon",
- "directories",
- "etagere",
- "libc",
- "lru",
- "navix-bsp-tree",
- "navix-macros",
- "navix-pty",
- "navix-vte",
- "num_cpus",
- "pollster",
- "rolling-file",
- "rustc-hash 2.1.2",
- "serde",
- "serde-saphyr",
- "strum",
- "strum_macros",
- "swash",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "unicode-width",
- "wgpu",
- "winit",
-]
-
-[[package]]
-name = "navix-bsp-tree"
-version = "1.0.0"
-dependencies = [
- "rustc-hash 2.1.2",
-]
-
-[[package]]
-name = "navix-macros"
-version = "1.0.0"
-dependencies = [
- "navix-macros",
- "quote",
- "syn",
-]
-
-[[package]]
-name = "navix-pty"
-version = "1.0.0"
-dependencies = [
- "io-uring",
- "libc",
- "mio",
- "rustc-hash 2.1.2",
-]
-
-[[package]]
-name = "navix-vte"
-version = "1.0.0"
-
-[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3509,6 +3443,72 @@ name = "zeno"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
+
+[[package]]
+name = "zepix"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "askama",
+ "bytemuck",
+ "clap",
+ "cosmic-text",
+ "cursor-icon",
+ "directories",
+ "etagere",
+ "libc",
+ "lru",
+ "num_cpus",
+ "pollster",
+ "rolling-file",
+ "rustc-hash 2.1.2",
+ "serde",
+ "serde-saphyr",
+ "strum",
+ "strum_macros",
+ "swash",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "unicode-width",
+ "wgpu",
+ "winit",
+ "zepix-bsp-tree",
+ "zepix-macros",
+ "zepix-pty",
+ "zepix-vte",
+]
+
+[[package]]
+name = "zepix-bsp-tree"
+version = "1.0.0"
+dependencies = [
+ "rustc-hash 2.1.2",
+]
+
+[[package]]
+name = "zepix-macros"
+version = "1.0.0"
+dependencies = [
+ "quote",
+ "syn",
+ "zepix-macros",
+]
+
+[[package]]
+name = "zepix-pty"
+version = "1.0.0"
+dependencies = [
+ "io-uring",
+ "libc",
+ "mio",
+ "rustc-hash 2.1.2",
+]
+
+[[package]]
+name = "zepix-vte"
+version = "1.0.0"
 
 [[package]]
 name = "zerocopy"

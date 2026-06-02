@@ -22,7 +22,7 @@ pub enum Commands {
 impl Args {
     /// Returns the default OS-specific configuration path.
     pub fn default_config_path() -> String {
-        ProjectDirs::from("org", "navixterm", env!("CARGO_PKG_NAME"))
+        ProjectDirs::from("org", env!("CARGO_PKG_NAME"), "term")
             .and_then(|dirs| {
                 dirs.config_dir()
                     .join(concat![env!("CARGO_PKG_NAME"), ".yaml"])

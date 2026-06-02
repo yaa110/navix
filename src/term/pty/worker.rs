@@ -8,9 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use navix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper, ShellIntegration};
-use navix_vte::parser::ParserState;
 use rustc_hash::FxHashMap;
+use zepix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper, ShellIntegration};
+use zepix_vte::parser::ParserState;
 
 use crate::{
     collections::Queue,
@@ -357,7 +357,7 @@ impl Runner {
 impl PtyHandler for Runner {
     fn output(&mut self, id: PtyId, data: &[u8]) -> bool {
         if let Some(ctx) = self.contexts.get_mut(&id) {
-            ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
+            ctx.parser_state = zepix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
         }
         true
     }

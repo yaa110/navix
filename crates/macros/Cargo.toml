@@ -2,9 +2,9 @@
 authors = ["Navid <yaa110@gmail.com>"]
 edition = "2024"
 license-file = "LICENSE"
-name = "navix-macros"
+name = "zepix-macros"
 readme = "README.md"
-repository = "https://github.com/navixterm/navix"
+repository = "https://github.com/zepixterm/zepix"
 version = "1.0.0"
 
 [lib]
@@ -15,5 +15,5 @@ quote = "1"
 syn = "2"
 
 [dev-dependencies]
-navix-macros = { path = "." }
+zepix-macros = { path = "." }
 

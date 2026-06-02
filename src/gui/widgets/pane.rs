@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
+use zepix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 
 use crate::{
     gui::{Screen, uniforms::TOOLBAR_HEIGHT},
