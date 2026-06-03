@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
+use duration_str::deserialize_duration;
 use serde::Deserialize;
 
 use crate::{
@@ -131,6 +132,37 @@ pub struct Terminal {
     /// Base font size in logical pixels. Can be temporarily adjusted by
     /// keyboard shortcuts and resets to this value on config reload.
     pub font_size: f32,
+    /// Determines cursor shape and settings.
+    pub cursor: Cursor,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(default)]
+pub struct Cursor {
+    pub shape: CursorShape,
+    pub blink: bool,
+    #[serde(deserialize_with = "deserialize_duration")]
+    pub blink_interval: Duration,
+    pub thickness: f32,
+    pub unfocused: UnfocusedCursorShape,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorShape {
+    Block,
+    #[default]
+    Beam,
+    Underline,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum UnfocusedCursorShape {
+    Hidden,
+    #[default]
+    Hollow,
+    Steady,
 }
 
 /// The font families for different languages.
@@ -206,11 +238,11 @@ pub enum Tint {
     Red,
     Green,
     Yellow,
-    #[default]
     Blue,
     Magenta,
     Cyan,
     White,
+    #[default]
     Foreground,
     #[serde(untagged)]
     Color(Color),
@@ -244,13 +276,9 @@ impl Default for Config {
             terminal: Terminal {
                 shell: None,
                 scrollback_size: 64 * 1024 * 1024,
-                font_family: FontFamily {
-                    perso_arabic: None,
-                    latin: None,
-                    cjk: None,
-                    font_system: None,
-                },
+                font_family: FontFamily::default(),
                 font_size: 14.0,
+                cursor: Cursor::default(),
             },
         }
     }
@@ -349,6 +377,18 @@ impl Tint {
             Self::White => theme.palettes.normal.white.clone(),
             Self::Foreground => theme.surface.primary.foreground.clone(),
             Self::Color(color) => color.clone(),
+        }
+    }
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Self {
+            shape: CursorShape::default(),
+            blink: true,
+            blink_interval: Duration::from_millis(530),
+            thickness: 2.0,
+            unfocused: UnfocusedCursorShape::default(),
         }
     }
 }

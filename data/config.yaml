@@ -16,7 +16,15 @@ spec:
     new_position: next
   pane:
     border: frame
-    focused_color: blue
+    focused_color: foreground
     resize_step: 16
     padding: 16
     equalize_mode: axis
+  terminal:
+    font_size: 14.0
+    cursor:
+      shape: beam
+      blink: true
+      blink_interval: 530ms
+      thickness: 2.0
+      unfocused: hollow
