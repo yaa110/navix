@@ -207,8 +207,26 @@ pub mod term {
         pub mod reset;
         pub mod response;
         pub mod sgr;
-        pub mod state;
         pub mod types;
+
+        pub mod state {
+            mod clipboard;
+            mod color;
+            mod cursor;
+            mod graphics;
+            mod grid;
+            mod hyperlink;
+            mod mouse;
+            mod output;
+            mod parser;
+            mod shell;
+            mod window;
+
+            pub use self::{
+                clipboard::*, color::*, cursor::*, graphics::*, grid::*, hyperlink::*, mouse::*,
+                output::*, parser::*, shell::*, window::*,
+            };
+        }
     }
 
     pub use self::{alt::*, cell::*, charset::*, grid::*, keyboard::*, modes::*, scrollback::*};
