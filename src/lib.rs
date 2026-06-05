@@ -243,4 +243,5 @@ mod tests {
     mod pty;
     mod queue;
     mod ring;
+    mod scrollback;
 }

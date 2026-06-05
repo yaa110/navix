@@ -1,7 +1,7 @@
 use std::{
     cell::UnsafeCell,
     mem, ptr,
-    sync::atomic::{AtomicU16, AtomicUsize, Ordering},
+    sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering},
     thread,
 };
 
@@ -39,6 +39,9 @@ pub struct ScrollbackBuffer {
     len: AtomicUsize,
     capacity: usize,
     cols: usize,
+    /// Packed dirty bits: 1 bit per physical row, 64 rows per u64.
+    /// Writer sets via fetch_or, reader atomically swaps each word to 0.
+    dirty_rows: Vec<AtomicU64>,
 }
 
 /// A row view returned by the seqlock-protected `read_row`.
@@ -57,16 +60,26 @@ pub struct RowView<'a> {
 impl ScrollbackBuffer {
     pub fn new(cols: usize, capacity: usize) -> Self {
         let n = capacity * cols;
+
         let mut v = Vec::with_capacity(n);
         for _ in 0..n {
             v.push(UnsafeCell::new(Cell::BLANK));
         }
+
         let mut lt = vec![0u8; capacity];
         lt.fill(LINE_NORMAL);
+
         let mut s = Vec::with_capacity(capacity);
         for _ in 0..capacity {
             s.push(AtomicU16::new(0));
         }
+
+        let dirty_words = (capacity + 63) / 64;
+        let mut dirty_rows = Vec::with_capacity(dirty_words);
+        for _ in 0..dirty_words {
+            dirty_rows.push(AtomicU64::new(0));
+        }
+
         Self {
             cells: v.into_boxed_slice(),
             line_types: lt.into_boxed_slice(),
@@ -75,7 +88,43 @@ impl ScrollbackBuffer {
             len: AtomicUsize::new(0),
             capacity,
             cols,
+            dirty_rows,
         }
+    }
+
+    /// Publishes the head index for the renderer.
+    pub fn head(&self) -> usize {
+        self.head.load(Ordering::Relaxed)
+    }
+
+    /// Number of dirty-bit words (one u64 per 64 physical rows).
+    pub fn dirty_rows_len(&self) -> usize {
+        self.dirty_rows.len()
+    }
+
+    /// Mark a physical row as dirty. Called by the PTY writer thread
+    /// after cell data has been committed (seqlock released).
+    pub fn mark_row_dirty(&self, phys: usize) {
+        let word = phys / 64;
+        let bit = phys % 64;
+        self.dirty_rows[word].fetch_or(1u64 << bit, Ordering::Release);
+    }
+
+    /// Atomically read and clear a dirty-bit word. Called by the renderer.
+    pub fn flush_dirty_row(&self, word: usize) -> u64 {
+        self.dirty_rows[word].swap(0, Ordering::AcqRel)
+    }
+
+    /// Converts a logical row index to a physical index.
+    /// Returns None if the logical index is out of bounds.
+    pub fn logical_to_phys(&self, logical: usize) -> Option<usize> {
+        let len = self.len.load(Ordering::Acquire);
+        if logical >= len {
+            return None;
+        }
+
+        let head = self.head.load(Ordering::Acquire);
+        Some(Self::phys(head, logical, self.capacity))
     }
 
     pub fn row_bytes(cols: usize) -> usize {
