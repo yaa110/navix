@@ -1,11 +1,11 @@
 use std::{
-    sync::{Arc, atomic::AtomicU64},
+    sync::{Arc, OnceLock, atomic::AtomicU64},
     thread::Thread,
 };
 
 use zepix_pty::PtyId;
 
-use crate::collections::RingReadHalf;
+use crate::{collections::RingReadHalf, term::ScrollbackBuffer};
 
 /// Command sent from the GUI thread to a worker thread.
 #[derive(Debug)]
@@ -27,6 +27,7 @@ pub struct CreateRequestPayload {
     pub integration: Box<str>,
     pub reader: RingReadHalf,
     pub result: Arc<AtomicU64>,
+    pub scrollback: Arc<OnceLock<Arc<ScrollbackBuffer>>>,
     pub scrollback_capacity: usize,
     pub cell_width: f32,
     pub cell_height: f32,

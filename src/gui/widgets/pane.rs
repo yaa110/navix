@@ -10,7 +10,10 @@ use zepix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use crate::{
     gui::{Screen, uniforms::TOOLBAR_HEIGHT},
     manifest::PaneEqualizeMode,
-    term::pty::{PtyHandle, Shell, ThreadPool},
+    term::{
+        ScrollbackBuffer,
+        pty::{PtyHandle, Shell, ThreadPool},
+    },
 };
 
 pub const PANE_BORDER_HIT_AREA: f32 = 5.0;
@@ -660,5 +663,9 @@ impl PaneStack {
 impl Pane {
     fn new(pty: Option<PtyHandle>) -> Self {
         Self { pty }
+    }
+
+    pub fn scrollback(&self) -> &Arc<ScrollbackBuffer> {
+        &unsafe { self.pty.as_ref().unwrap_unchecked() }.scrollback
     }
 }

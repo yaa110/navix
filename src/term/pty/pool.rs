@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread,
@@ -98,6 +98,7 @@ impl ThreadPool {
         let worker = &self.workers[thread_index];
         let (reader, writer) = RingBuffer::new(BUFFER_SIZE).into_split();
         let result = Arc::new(AtomicU64::new(u64::MAX));
+        let scrollback = Arc::new(OnceLock::new());
 
         let capacity = Self::scrollback_capacity(scrollback_size, cols as usize, rows as usize);
 
@@ -120,6 +121,7 @@ impl ThreadPool {
             reader,
             result: Arc::clone(&result),
             scrollback_capacity: capacity,
+            scrollback: Arc::clone(&scrollback),
             cell_width,
             cell_height,
             parked_thread: thread::current(),
@@ -144,6 +146,7 @@ impl ThreadPool {
                     thread_index,
                     waker: worker.waker(),
                     writer,
+                    scrollback: Arc::clone(unsafe { scrollback.get().unwrap_unchecked() }),
                     pool: Arc::clone(self),
                 });
             }

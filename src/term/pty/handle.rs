@@ -2,7 +2,10 @@ use std::{os::fd::RawFd, sync::Arc};
 
 use zepix_pty::PtyId;
 
-use crate::{collections::RingWriteHalf, term::pty::ThreadPool};
+use crate::{
+    collections::RingWriteHalf,
+    term::{ScrollbackBuffer, pty::ThreadPool},
+};
 
 /// External thread's reference to a single pty.
 ///
@@ -20,6 +23,7 @@ pub struct PtyHandle {
     pub thread_index: usize,
     pub waker: RawFd,
     pub writer: RingWriteHalf,
+    pub scrollback: Arc<ScrollbackBuffer>,
     pub(super) pool: Arc<ThreadPool>,
 }
 

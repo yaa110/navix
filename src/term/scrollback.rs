@@ -31,6 +31,7 @@ pub const LINE_DHL_BOTTOM: u8 = 3;
 /// Eager reflow on resize preserves O(1) grid access by rebuilding the
 /// entire cell buffer at the new width in a single pass using bulk
 /// `ptr::copy_nonoverlapping`.
+#[derive(Debug)]
 pub struct ScrollbackBuffer {
     cells: Box<[UnsafeCell<Cell>]>,
     line_types: Box<[u8]>,

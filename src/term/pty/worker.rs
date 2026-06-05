@@ -293,6 +293,7 @@ impl Runner {
                                 payload.cell_height,
                                 payload.scrollback_capacity,
                             );
+                            let _ = payload.scrollback.set(Arc::clone(&grid.scrollback));
                             let handler = TermHandler::new(grid);
 
                             // Insert the context BEFORE waking the GUI: as soon as
