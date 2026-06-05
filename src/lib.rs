@@ -154,6 +154,23 @@ pub mod gui {
                     bindings::*, drawer::*, pipeline::*, renderer::*, text::*, vertex::*,
                 };
             }
+
+            pub mod term {
+                mod bindings;
+                mod cache;
+                mod composite;
+                mod dirty;
+                mod drawer;
+                mod pipeline;
+                mod renderer;
+                mod shaper;
+                mod vertex;
+
+                pub use self::{
+                    bindings::*, cache::*, composite::*, dirty::*, drawer::*, pipeline::*,
+                    renderer::*, shaper::*, vertex::*,
+                };
+            }
         }
 
         pub use self::{display::*, engine::*, listener::*, renderer::*};
