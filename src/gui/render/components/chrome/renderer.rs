@@ -193,6 +193,10 @@ impl EventListener for ChromeRenderer {
         if !decorations.toolbar {
             self.tabs_bar_drop(queue);
         }
+        self.pipeline
+            .bindings
+            .tab_bar
+            .set_pane_padding(ctx.config.pane.padding);
     }
 
     fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {

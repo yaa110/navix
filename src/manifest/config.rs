@@ -84,7 +84,7 @@ pub struct Pane {
     pub border: PaneBorderStyle,
     pub focused_color: Tint,
     pub resize_step: usize,
-    pub padding: usize,
+    pub padding: f32,
     pub equalize_mode: PaneEqualizeMode,
 }
 
@@ -270,7 +270,7 @@ impl Default for Config {
                 border: PaneBorderStyle::default(),
                 focused_color: Tint::default(),
                 resize_step: 16,
-                padding: 16,
+                padding: 8.0,
                 equalize_mode: PaneEqualizeMode::default(),
             },
             terminal: Terminal {

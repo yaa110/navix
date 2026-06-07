@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use zepix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 
 use crate::{
-    gui::{Screen, uniforms::TOOLBAR_HEIGHT},
+    gui::{Context, Screen, uniforms::TOOLBAR_HEIGHT},
     manifest::PaneEqualizeMode,
     term::{
         ScrollbackBuffer,
@@ -19,7 +19,6 @@ use crate::{
 pub const PANE_BORDER_HIT_AREA: f32 = 5.0;
 pub const PANE_BORDER_THICKNESS: f32 = 1.0;
 pub const PANE_BORDER_RADIUS: f32 = 6.0;
-pub const PANE_INNER_PADDING: f32 = 8.0;
 pub const PANE_OUTER_GAP: f32 = 8.0;
 pub const PANE_STACK_OFFSET: f32 = 24.0;
 pub const PANE_TITLE_FONT_SIZE: f32 = 12.0;
@@ -31,39 +30,6 @@ pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 const RESIZE_THROTTLE_MIN_MS: u64 = 250;
 /// Maximum interval (ms) reached when pane count equals CPU core count.
 const RESIZE_THROTTLE_MAX_MS: u64 = 1000;
-
-pub fn resize_throttle_ms(total_panes: usize) -> u64 {
-    let cores = core_count();
-    let panes = (total_panes as u64).max(1);
-    if panes >= cores {
-        RESIZE_THROTTLE_MAX_MS
-    } else if cores <= 1 {
-        RESIZE_THROTTLE_MIN_MS
-    } else {
-        RESIZE_THROTTLE_MIN_MS
-            + (RESIZE_THROTTLE_MAX_MS - RESIZE_THROTTLE_MIN_MS) * (panes - 1) / (cores - 1)
-    }
-}
-
-fn core_count() -> u64 {
-    use std::sync::OnceLock;
-    static CORES: OnceLock<u64> = OnceLock::new();
-    *CORES.get_or_init(|| {
-        std::thread::available_parallelism()
-            .map(|n| n.get() as u64)
-            .unwrap_or(4)
-    })
-}
-
-/// Calculates PTY columns and rows from pane dimensions using the
-/// monospace glyph metrics from the terminal font.
-fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32) -> (u16, u16) {
-    let inner_w = rect.w - 2.0 * PANE_INNER_PADDING;
-    let inner_h = rect.h - 2.0 * PANE_INNER_PADDING;
-    let cols = (inner_w / glyph_w).max(2.0) as u16;
-    let rows = (inner_h / glyph_h).max(1.0) as u16;
-    (cols, rows)
-}
 
 /// Represents a single terminal emulator instance.
 #[derive(Debug)]
@@ -94,6 +60,7 @@ pub struct PaneState {
     glyph_h: f32,
     last_pty_resize: Instant,
     pending_resize: bool,
+    padding: f32,
 }
 
 /// Outcome of a pane close operation.
@@ -106,22 +73,21 @@ pub enum PaneCloseResult {
 
 impl PaneState {
     /// Creates a new pane state, initializing the BSP tree.
-    pub fn new(
-        pool: Arc<ThreadPool>,
-        shell: Arc<Shell>,
-        screen: &Screen,
-        show_toolbar: bool,
-        custom_buttons: bool,
-        scrollback_size: u64,
-        glyph_w: f32,
-        glyph_h: f32,
-    ) -> Self {
-        let top = Self::top(show_toolbar, custom_buttons);
+    pub fn new(ctx: &Context) -> Self {
+        let decorations = ctx.config.window.decorations_state();
+        let pool = Arc::clone(&ctx.pty_pool);
+        let shell = Arc::clone(&ctx.shell);
+        let scrollback_size = ctx.config.terminal.scrollback_size;
+        let glyph_w = ctx.glyph_size.0;
+        let glyph_h = ctx.glyph_size.1;
+        let padding = ctx.config.pane.padding;
+
+        let top = Self::top(decorations.toolbar, decorations.custom_buttons);
         let bsp = BspTree::new(
             0.0,
             top,
-            screen.logical_width(),
-            screen.logical_height() - top,
+            ctx.screen.logical_width(),
+            ctx.screen.logical_height() - top,
         );
 
         let mut stacks = FxHashMap::default();
@@ -133,6 +99,7 @@ impl PaneState {
                 scrollback_size,
                 glyph_w,
                 glyph_h,
+                padding,
             )
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create pty for the pane");
@@ -156,7 +123,13 @@ impl PaneState {
             glyph_h,
             last_pty_resize: Instant::now(),
             pending_resize: false,
+            padding,
         }
+    }
+
+    pub fn set_padding(&mut self, padding: f32) {
+        self.padding = padding;
+        self.sync_rects();
     }
 
     fn create_pty(
@@ -166,8 +139,9 @@ impl PaneState {
         scrollback_size: u64,
         glyph_w: f32,
         glyph_h: f32,
+        padding: f32,
     ) -> anyhow::Result<PtyHandle> {
-        let (cols, rows) = calculate_pty_size(rect, glyph_w, glyph_h);
+        let (cols, rows) = calculate_pty_size(rect, glyph_w, glyph_h, padding);
         pool.create_pty(
             &shell.command,
             &shell.args,
@@ -330,7 +304,8 @@ impl PaneState {
                 if stack.bounds.w != rect.w || stack.bounds.h != rect.h {
                     had_size_change = true;
                     if can_resize {
-                        let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h);
+                        let (cols, rows) =
+                            calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
                         for pane in &mut stack.panes {
                             if let Some(pty) = &mut pane.pty
                                 && let Err(err) = self.pool.resize(pty, cols, rows)
@@ -416,6 +391,7 @@ impl PaneState {
             self.scrollback_size,
             self.glyph_w,
             self.glyph_h,
+            self.padding,
         )
         .map_err(|err| {
             tracing::error!(error = %err, "failed to create pty on split");
@@ -593,6 +569,7 @@ impl PaneState {
                 self.scrollback_size,
                 self.glyph_w,
                 self.glyph_h,
+                self.padding,
             )
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create pty for the first pane");
@@ -668,4 +645,37 @@ impl Pane {
     pub fn scrollback(&self) -> &Arc<ScrollbackBuffer> {
         &unsafe { self.pty.as_ref().unwrap_unchecked() }.scrollback
     }
+}
+
+pub fn resize_throttle_ms(total_panes: usize) -> u64 {
+    let cores = core_count();
+    let panes = (total_panes as u64).max(1);
+    if panes >= cores {
+        RESIZE_THROTTLE_MAX_MS
+    } else if cores <= 1 {
+        RESIZE_THROTTLE_MIN_MS
+    } else {
+        RESIZE_THROTTLE_MIN_MS
+            + (RESIZE_THROTTLE_MAX_MS - RESIZE_THROTTLE_MIN_MS) * (panes - 1) / (cores - 1)
+    }
+}
+
+fn core_count() -> u64 {
+    use std::sync::OnceLock;
+    static CORES: OnceLock<u64> = OnceLock::new();
+    *CORES.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get() as u64)
+            .unwrap_or(4)
+    })
+}
+
+/// Calculates PTY columns and rows from pane dimensions using the
+/// monospace glyph metrics from the terminal font.
+fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32, padding: f32) -> (u16, u16) {
+    let inner_w = rect.w - 2.0 * padding;
+    let inner_h = rect.h - 2.0 * padding;
+    let cols = (inner_w / glyph_w).max(2.0) as u16;
+    let rows = (inner_h / glyph_h).max(1.0) as u16;
+    (cols, rows)
 }

@@ -153,6 +153,12 @@ impl TabBar {
         ptys
     }
 
+    pub fn set_pane_padding(&mut self, padding: f32) {
+        for pane in self.panes.values_mut() {
+            pane.set_padding(padding);
+        }
+    }
+
     /// Zooms to a pane selected by the mouse position.
     pub fn zoom_pane(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
         let Some(pane) = self.panes.get_mut(&self.state.selected) else {

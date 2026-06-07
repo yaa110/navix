@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use crate::{
     gui::{
         Context,
@@ -139,17 +137,7 @@ impl TabOperator for Engine {
 
         self.renderer.on_escape(ctx, &self.device, &self.queue);
 
-        let decorations = ctx.config.window.decorations_state();
-        let pane = PaneState::new(
-            Arc::clone(&ctx.pty_pool),
-            Arc::clone(&ctx.shell),
-            &ctx.screen,
-            decorations.toolbar,
-            decorations.custom_buttons,
-            ctx.config.terminal.scrollback_size,
-            ctx.glyph_size.0,
-            ctx.glyph_size.1,
-        );
+        let pane = PaneState::new(ctx);
 
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
         let id = bindings.tab_bar.create(source_id, title, position, pane);

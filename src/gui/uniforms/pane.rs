@@ -2,7 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use zepix_macros::Std140;
 
 use crate::{
-    gui::widgets::{PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS, PANE_INNER_PADDING, PANE_OUTER_GAP},
+    gui::widgets::{PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS, PANE_OUTER_GAP},
     manifest::{Config, PaneBorderStyle, Theme, Tint},
 };
 
@@ -34,7 +34,7 @@ impl PaneUniform {
             border_style: conf.pane.border.as_f32(),
             border_radius: PANE_BORDER_RADIUS,
             outer_gap: PANE_OUTER_GAP,
-            inner_padding: PANE_INNER_PADDING,
+            inner_padding: conf.pane.padding,
             border_thickness: PANE_BORDER_THICKNESS,
             _padding: [0.0; 3],
         }
