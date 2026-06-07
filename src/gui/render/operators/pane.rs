@@ -169,6 +169,18 @@ impl PaneOperator for Engine {
             .tab_bar
             .close_pane(mouse_pos);
         if matches!(res, PaneCloseResult::Merge) {
+            if let Some(pane) = self.renderer.chrome.pipeline.bindings.tab_bar.panes.get(
+                &self
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .state
+                    .selected,
+            ) {
+                self.renderer.term.prune_dirty_tracker(pane);
+            }
             self.renderer.render_panes(ctx, &self.device, &self.queue);
         }
         res
@@ -188,6 +200,18 @@ impl PaneOperator for Engine {
             .tab_bar
             .close_pane_stack(mouse_pos);
         if matches!(res, PaneCloseResult::Merge) {
+            if let Some(pane) = self.renderer.chrome.pipeline.bindings.tab_bar.panes.get(
+                &self
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .state
+                    .selected,
+            ) {
+                self.renderer.term.prune_dirty_tracker(pane);
+            }
             self.renderer.render_panes(ctx, &self.device, &self.queue);
         }
         res

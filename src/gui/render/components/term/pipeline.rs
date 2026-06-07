@@ -1,5 +1,5 @@
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
+    AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendState, Buffer, BufferBindingType,
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, Device, FilterMode,
     FragmentState, MultisampleState, PipelineLayoutDescriptor, PrimitiveState, RenderPipeline,
@@ -21,7 +21,7 @@ pub struct TermPipeline {
     pub composite_pipeline: RenderPipeline,
     pub screen_bind_group: BindGroup,
     pub atlas_bind_group: BindGroup,
-    pub composite_bind_group: Option<BindGroup>,
+    pub composite_bind_group: BindGroup,
     pub bindings: TermBindings,
     pub buffers: Buffers,
 }
@@ -35,7 +35,13 @@ pub struct Buffers {
 }
 
 impl TermPipeline {
-    pub fn new(ctx: &Context, device: &Device, format: TextureFormat, atlas: &Atlas) -> Self {
+    pub fn new(
+        ctx: &Context,
+        device: &Device,
+        accum_view: &TextureView,
+        format: TextureFormat,
+        atlas: &Atlas,
+    ) -> Self {
         let bg_shader =
             device.create_shader_module(wgpu::include_wgsl!("../../../shaders/term/bg.wgsl"));
         let glyph_shader =
@@ -231,17 +237,17 @@ impl TermPipeline {
             composite_pipeline,
             screen_bind_group,
             atlas_bind_group,
-            composite_bind_group: None,
             bindings,
             buffers,
+            composite_bind_group: Self::composite_bind_group(device, accum_view),
         }
     }
 
-    pub fn set_composite_bind_group(&mut self, device: &Device, accum_view: &TextureView) {
+    pub fn composite_bind_group(device: &Device, accum_view: &TextureView) -> BindGroup {
         let accum_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("term.composite.sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
             mag_filter: FilterMode::Nearest,
             min_filter: FilterMode::Nearest,
             ..Default::default()
@@ -269,7 +275,7 @@ impl TermPipeline {
             ],
         });
 
-        self.composite_bind_group = Some(device.create_bind_group(&BindGroupDescriptor {
+        device.create_bind_group(&BindGroupDescriptor {
             label: Some("term.composite.bind_group"),
             layout: &accum_layout,
             entries: &[
@@ -282,7 +288,7 @@ impl TermPipeline {
                     resource: BindingResource::Sampler(&accum_sampler),
                 },
             ],
-        }));
+        })
     }
 }
 
@@ -318,9 +324,9 @@ impl Buffers {
     pub fn ensure_capacity(
         &mut self,
         device: &Device,
-        bg_count: u32,
-        glyph_count: u32,
-        composite_count: u32,
+        bg_count: usize,
+        glyph_count: usize,
+        composite_count: usize,
     ) {
         let bg_required = BgVertex::SIZE * bg_count as u64;
         if bg_required > self.bg.size() {

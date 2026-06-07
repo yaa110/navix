@@ -1,5 +1,3 @@
-use std::usize;
-
 use crate::term::ScrollbackBuffer;
 
 /// Outcome of checking dirty rows for a single frame.
@@ -139,12 +137,7 @@ impl DirtyTracker {
                 let bit = remaining.trailing_zeros() as usize;
                 remaining &= remaining - 1;
                 let phys = base + bit;
-                // Only consider bits within the requested physical range
                 if phys < phys_start || phys >= phys_end {
-                    if phys_start > phys_end {
-                        // Wrapped range: accept phys >= phys_start OR phys < phys_end
-                        // Already handled by splitting into two calls
-                    }
                     continue;
                 }
                 let logical = (phys + capacity - head) % capacity;

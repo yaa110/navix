@@ -33,16 +33,12 @@ impl<'a> TermDrawer<'a> for RenderPass<'a> {
     }
 
     fn draw_terminal_composite(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>) {
-        if instances.is_empty() || pipeline.composite_bind_group.is_none() {
+        if instances.is_empty() {
             return;
         }
         self.set_pipeline(&pipeline.composite_pipeline);
         self.set_bind_group(0, &pipeline.screen_bind_group, &[]);
-        self.set_bind_group(
-            1,
-            unsafe { pipeline.composite_bind_group.as_ref().unwrap_unchecked() },
-            &[],
-        );
+        self.set_bind_group(1, &pipeline.composite_bind_group, &[]);
         self.set_vertex_buffer(0, pipeline.buffers.composite.slice(..));
         self.draw(0..6, instances);
     }

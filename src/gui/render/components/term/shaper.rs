@@ -18,9 +18,9 @@ use crate::{
     },
 };
 
-pub struct Shaper<'a> {
+#[derive(Default)]
+pub struct TermShaper {
     cache: FxHashMap<u64, CachedGlyphs>,
-    queue: &'a Queue,
 }
 
 /// Cached shaped glyph data for one text run.
@@ -29,20 +29,14 @@ struct CachedGlyphs {
     glyphs: Vec<(f32, CacheKey, bool)>,
 }
 
-impl<'a> Shaper<'a> {
-    pub fn new(queue: &'a Queue) -> Self {
-        Self {
-            cache: FxHashMap::default(),
-            queue,
-        }
-    }
-
+impl TermShaper {
     /// Shapes a single terminal row into bg and glyph vertices.
     ///
     /// All positions are in physical pixels relative to the pane's content origin.
     pub fn shape_row(
         &mut self,
-        ctx: &mut Context,
+        ctx: &Context,
+        queue: &Queue,
         atlas: &mut Atlas,
         cells: &[Cell],
         row_y: f32,
@@ -113,7 +107,7 @@ impl<'a> Shaper<'a> {
                     }
                 }
                 for (_, key, is_color) in glyphs.iter_mut() {
-                    if let Some(meta) = atlas.get(self.queue, &mut *font_system, *key) {
+                    if let Some(meta) = atlas.get(queue, &mut *font_system, *key) {
                         *is_color = meta.is_color;
                     }
                 }
@@ -124,7 +118,7 @@ impl<'a> Shaper<'a> {
             let fg_color = Self::resolve_color(theme, anchor.fg, true);
             let span_x = pane_x + span_start as f32 * glyph_wh.0;
             for (rel_x, cache_key, is_color) in cached.glyphs.iter() {
-                let Some(meta) = atlas.get(self.queue, &mut *font_system, *cache_key) else {
+                let Some(meta) = atlas.get(queue, &mut *font_system, *cache_key) else {
                     continue;
                 };
                 glyph_vertices.push(GlyphVertex {

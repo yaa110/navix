@@ -6,7 +6,7 @@ use crate::gui::{
         EventListener,
         components::{
             chrome::ChromeRenderer, floating_pane::FloatingPaneRenderer, menu::MenuRenderer,
-            pane::PaneRenderer, tab::TabRenderer,
+            pane::PaneRenderer, tab::TabRenderer, term::TermRenderer,
         },
     },
     text::TextRenderer,
@@ -20,6 +20,7 @@ pub struct Renderer {
     pub pane: PaneRenderer,
     pub tab: TabRenderer,
     pub text: TextRenderer,
+    pub term: TermRenderer,
 }
 
 impl Renderer {
@@ -32,6 +33,7 @@ impl Renderer {
     ) -> Self {
         let mut text = TextRenderer::new(device, config.format, ctx.screen.scale_factor);
         text.configure(queue, &ctx.screen);
+        let term = TermRenderer::new(ctx, device, config.format);
 
         Self {
             chrome: ChromeRenderer::new(ctx, device, config),
@@ -40,6 +42,7 @@ impl Renderer {
             pane: PaneRenderer::new(ctx, device, config.format),
             floating_pane: FloatingPaneRenderer::new(ctx, device, config.format),
             text,
+            term,
         }
     }
 
@@ -99,6 +102,7 @@ impl Renderer {
         );
         self.text
             .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
+        self.term.render(ctx, device, queue, pane_state);
         self.render_floating_pane_text(ctx, queue);
     }
 
@@ -139,6 +143,7 @@ impl EventListener for Renderer {
         self.pane.on_config(ctx, device, queue);
         self.tab.on_config(ctx, device, queue);
         self.text.on_config(ctx, device, queue);
+        self.term.on_config(ctx, device, queue);
 
         if !ctx.config.window.toolbar {
             self.tab_drag_end(ctx, queue);
@@ -157,6 +162,7 @@ impl EventListener for Renderer {
         self.pane.on_appearance(ctx, device, queue);
         self.tab.on_appearance(ctx, device, queue);
         self.text.on_appearance(ctx, device, queue);
+        self.term.on_appearance(ctx, device, queue);
 
         self.render_menu(ctx, queue);
         self.render_tabs(ctx, queue);
@@ -170,6 +176,7 @@ impl EventListener for Renderer {
         self.pane.on_screen(ctx, device, queue);
         self.tab.on_screen(ctx, device, queue);
         self.text.on_screen(ctx, device, queue);
+        self.term.on_screen(ctx, device, queue);
 
         self.render_tabs(ctx, queue);
         self.render_panes(ctx, device, queue);
@@ -202,6 +209,9 @@ impl EventListener for Renderer {
         dirty |= self
             .text
             .on_cursor_move(ctx, device, queue, physical_x, physical_y);
+        dirty |= self
+            .term
+            .on_cursor_move(ctx, device, queue, physical_x, physical_y);
 
         if dirty {
             self.render_tabs(ctx, queue);
@@ -217,6 +227,7 @@ impl EventListener for Renderer {
         self.pane.on_mouse_press(ctx, device, queue, is_pressed);
         self.tab.on_mouse_press(ctx, device, queue, is_pressed);
         self.text.on_mouse_press(ctx, device, queue, is_pressed);
+        self.term.on_mouse_press(ctx, device, queue, is_pressed);
 
         self.render_tabs(ctx, queue);
     }
@@ -228,6 +239,7 @@ impl EventListener for Renderer {
         dirty |= self.pane.on_escape(ctx, device, queue);
         dirty |= self.tab.on_escape(ctx, device, queue);
         dirty |= self.text.on_escape(ctx, device, queue);
+        dirty |= self.term.on_escape(ctx, device, queue);
 
         if dirty {
             self.render_menu(ctx, queue);

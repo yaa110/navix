@@ -25,7 +25,7 @@ impl TextRenderer {
         db.load_font_data(include_bytes!("../../../fonts/inter/normal.ttf").into());
         db.load_font_data(include_bytes!("../../../fonts/lucide/lucide.ttf").into());
 
-        let atlas = Atlas::new(device, 4096);
+        let atlas = Atlas::new(device, 1024);
 
         Self {
             pipeline: TextPipeline::new(device, format, &atlas, scale_factor),
