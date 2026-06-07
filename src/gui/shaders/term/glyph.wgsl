@@ -17,6 +17,7 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) flags: vec4<f32>,
+    @location(3) local_uv: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;
@@ -34,16 +35,60 @@ fn vs_main(in: VertexInput, @builtin(vertex_index) vid: u32) -> VertexOutput {
     let pos = in.origin + corner * in.size;
     let ndc = (pos / screen.resolution) * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
     let uv = in.uv.xy + corner.xy * (in.uv.zw - in.uv.xy);
-    return VertexOutput(vec4(ndc, 0.0, 1.0), uv, in.color, in.flags);
+    return VertexOutput(vec4(ndc, 0.0, 1.0), uv, in.color, in.flags, corner.xy);
+}
+
+fn curly_underline_mask(local_uv: vec2<f32>) -> f32 {
+    let phase = local_uv.x * 6.28318530718;
+    let wave_offset = sin(phase) * 0.20;
+    let wave_center = 0.65 + wave_offset;
+    let dist = abs(local_uv.y - wave_center);
+    let edge = fwidth(dist);
+    return 1.0 - smoothstep(0.10 - edge, 0.10 + edge, dist);
+}
+
+fn dotted_underline_mask(local_uv: vec2<f32>) -> f32 {
+    let period = 0.25;
+    let x_phase = fract(local_uv.x / period);
+    let dist = length(vec2((x_phase - 0.5) * 2.0, (local_uv.y - 0.5) * 2.0));
+    let edge = fwidth(dist);
+    let dot = 1.0 - smoothstep(0.4 - edge, 0.4 + edge, dist);
+    let in_dot = step(0.35, x_phase) * step(x_phase, 0.65);
+    let in_line = step(0.35, local_uv.y) * step(local_uv.y, 0.65);
+    return dot * in_dot * in_line;
+}
+
+fn dashed_underline_mask(local_uv: vec2<f32>) -> f32 {
+    let period = 2.0;
+    let x_phase = fract(local_uv.x / period);
+    let in_dash = step(0.1, x_phase) * step(x_phase, 0.9);
+    let in_line = step(0.375, local_uv.y) * step(local_uv.y, 0.625);
+    return in_dash * in_line;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let sampled = textureSample(font_texture, font_sampler, in.uv);
     let is_color = step(0.5, in.flags.x);
+
     let normal_rgb = in.color.rgb * sampled.a;
     let color_rgb = sampled.rgb * in.color.a;
     let rgb = mix(normal_rgb, color_rgb, is_color);
     let alpha = sampled.a * in.color.a;
-    return vec4(rgb, alpha);
+
+    let decorations = in.flags.y;
+    let is_curly = step(1.5, decorations) * step(decorations, 2.5);
+    let is_dotted = step(2.5, decorations) * step(decorations, 3.5);
+    let is_dashed = step(3.5, decorations) * step(decorations, 4.5);
+    let is_decorations = is_curly + is_dotted + is_dashed;
+
+    let decorations_alpha = is_curly * curly_underline_mask(in.local_uv)
+        + is_dotted * dotted_underline_mask(in.local_uv)
+        + is_dashed * dashed_underline_mask(in.local_uv);
+    let decorations_rgb = in.color.rgb * decorations_alpha;
+
+    let final_rgb = mix(rgb, decorations_rgb, is_decorations);
+    let final_alpha = mix(alpha, decorations_alpha * in.color.a, is_decorations);
+
+    return vec4(final_rgb, final_alpha);
 }

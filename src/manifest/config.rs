@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Duration};
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 use duration_str::deserialize_duration;
@@ -173,7 +173,7 @@ pub struct FontFamily {
     pub latin: Option<String>,
     pub cjk: Option<String>,
     #[serde(skip)]
-    font_system: Option<FontSystem>,
+    font_system: Option<RefCell<FontSystem>>,
 }
 
 /// Shell command and attributes to run on each pane.
@@ -305,7 +305,7 @@ impl Spec for Config {
             db.load_font_data(include_bytes!("../../fonts/source-code-pro/normal.ttf").into());
         }
 
-        self.terminal.font_family.font_system = Some(font_system);
+        self.terminal.font_family.font_system = Some(RefCell::new(font_system));
     }
 }
 
@@ -344,7 +344,7 @@ impl Config {
 }
 
 impl FontFamily {
-    pub fn font_system(&self) -> &FontSystem {
+    pub fn font_system(&self) -> &RefCell<FontSystem> {
         unsafe { self.font_system.as_ref().unwrap_unchecked() }
     }
 

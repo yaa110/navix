@@ -73,3 +73,27 @@ impl Deref for Theme {
         }
     }
 }
+
+impl Palettes {
+    pub fn from_index(&self, index: u32) -> Option<&Color> {
+        Some(match index {
+            0 => &self.normal.black,
+            1 => &self.normal.red,
+            2 => &self.normal.green,
+            3 => &self.normal.yellow,
+            4 => &self.normal.blue,
+            5 => &self.normal.magenta,
+            6 => &self.normal.cyan,
+            7 => &self.normal.white,
+            8 => &self.bright.black,
+            9 => &self.bright.red,
+            10 => &self.bright.green,
+            11 => &self.bright.yellow,
+            12 => &self.bright.blue,
+            13 => &self.bright.magenta,
+            14 => &self.bright.cyan,
+            15 => &self.bright.white,
+            _ => return None,
+        })
+    }
+}
