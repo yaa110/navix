@@ -244,6 +244,7 @@ impl ScrollbackBuffer {
             Self::fill_blank_row(&self.cells, phys, self.cols, ec);
             let final_seq = seq.wrapping_add(2) & SEQ_MASK;
             self.state[phys].store(final_seq, Ordering::Release);
+            self.mark_row_dirty(phys);
         }
 
         for i in 0..overwrite {
@@ -253,6 +254,7 @@ impl ScrollbackBuffer {
             Self::fill_blank_row(&self.cells, phys, self.cols, ec);
             let final_seq = seq.wrapping_add(2) & SEQ_MASK;
             self.state[phys].store(final_seq, Ordering::Release);
+            self.mark_row_dirty(phys);
         }
 
         std::sync::atomic::fence(Ordering::Release);
@@ -308,6 +310,7 @@ impl ScrollbackBuffer {
         let final_seq = seq.wrapping_add(2) & SEQ_MASK;
         let flag = if wrapped { WRAPPED_BIT } else { 0 };
         self.state[phys].store(final_seq | flag, Ordering::Release);
+        self.mark_row_dirty(phys);
     }
 
     fn write_row_blank(&self, phys: usize, ec: Cell, wrapped: bool) {
@@ -319,6 +322,7 @@ impl ScrollbackBuffer {
         let final_seq = seq.wrapping_add(2) & SEQ_MASK;
         let flag = if wrapped { WRAPPED_BIT } else { 0 };
         self.state[phys].store(final_seq | flag, Ordering::Release);
+        self.mark_row_dirty(phys);
     }
 
     /// Seqlock-protected read. Returns None if the writer holds the lock too long.

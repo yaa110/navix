@@ -142,6 +142,14 @@ impl TerminalGrid {
         }
     }
 
+    /// Marks a logical row as dirty for the renderer by converting to physical row.
+    #[inline]
+    fn mark_row_dirty(&self, logical: usize) {
+        if let Some(phys) = self.scrollback.logical_to_phys(logical) {
+            self.scrollback.mark_row_dirty(phys);
+        }
+    }
+
     /// Syncs the viewport so that the bottom of the scrollback is visible.
     pub fn sync_viewport(&mut self) {
         if self.is_alt {
@@ -227,6 +235,7 @@ impl TerminalGrid {
                     extra.hyperlink_id = hyperlink_id;
                 }
             }
+            self.mark_row_dirty(wr);
             self.cursor_col = wc + w;
             if self.cursor_col >= self.cols {
                 if self.auto_wrap {
@@ -325,6 +334,7 @@ impl TerminalGrid {
                     extra.hyperlink_id = hyperlink_id;
                 }
             }
+            self.mark_row_dirty(wr);
             self.cursor_col = wc + 1;
             if self.cursor_col >= self.cols {
                 if self.auto_wrap {
@@ -466,6 +476,7 @@ impl TerminalGrid {
         let ec = self.erase_cell();
         let row = unsafe { self.scrollback.row_raw_mut(row_idx) };
         row[col..end].fill(ec);
+        self.mark_row_dirty(row_idx);
     }
 
     pub fn erase_line(&mut self, mode: u16) {
@@ -483,6 +494,7 @@ impl TerminalGrid {
             1 => row[..=col.min(self.cols - 1)].fill(ec),
             _ => row.fill(ec),
         }
+        self.mark_row_dirty(row_idx);
     }
 
     pub fn erase_display(&mut self, mode: u16) {
@@ -500,6 +512,7 @@ impl TerminalGrid {
                     unsafe {
                         self.scrollback.row_raw_mut(r).fill(ec);
                     }
+                    self.mark_row_dirty(r);
                 }
             },
             1 => {
@@ -507,6 +520,7 @@ impl TerminalGrid {
                     unsafe {
                         self.scrollback.row_raw_mut(r).fill(ec);
                     }
+                    self.mark_row_dirty(r);
                 }
             },
             2 => {
@@ -514,6 +528,7 @@ impl TerminalGrid {
                     unsafe {
                         self.scrollback.row_raw_mut(r).fill(ec);
                     }
+                    self.mark_row_dirty(r);
                 }
             },
             3 => {
@@ -609,6 +624,7 @@ impl TerminalGrid {
             unsafe {
                 self.scrollback.row_raw_mut(r).fill(ec);
             }
+            self.mark_row_dirty(r);
         }
         self.cursor_col = 0;
     }
@@ -633,6 +649,7 @@ impl TerminalGrid {
         }
         let ec = self.erase_cell();
         row[col..col + count].fill(ec);
+        self.mark_row_dirty(row_idx);
     }
 
     pub fn delete_chars(&mut self, n: usize) {
@@ -655,6 +672,7 @@ impl TerminalGrid {
         }
         let ec = self.erase_cell();
         row[self.cols - count..].fill(ec);
+        self.mark_row_dirty(row_idx);
     }
 
     pub fn save_cursor(&mut self) {
@@ -830,6 +848,7 @@ impl TerminalGrid {
                 unsafe {
                     self.scrollback.row_raw_mut(r).fill(Cell { ch: 'E', ..ec });
                 }
+                self.mark_row_dirty(r);
             }
         }
     }
@@ -858,6 +877,7 @@ impl TerminalGrid {
             for cell in &mut row[l..=r] {
                 *cell = Cell { ch, ..ec };
             }
+            self.mark_row_dirty(row_idx);
         }
     }
 
@@ -918,6 +938,7 @@ impl TerminalGrid {
                 let src_ptr = (*rect_buf_ptr).as_ptr();
                 let src = std::slice::from_raw_parts(src_ptr.add(i), actual_width);
                 row_slice[dl..dl + actual_width].copy_from_slice(src);
+                self.mark_row_dirty(row_idx);
             }
             i += actual_width;
         }
