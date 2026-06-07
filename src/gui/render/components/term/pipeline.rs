@@ -1,1 +1,226 @@
+use wgpu::{
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
+    BindGroupLayoutEntry, BindingResource, BindingType, BlendState, Buffer, BufferBindingType,
+    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, Device, FilterMode,
+    FragmentState, MultisampleState, PipelineLayoutDescriptor, PrimitiveState, RenderPipeline,
+    RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages, TextureFormat,
+    TextureSampleType, TextureViewDimension, VertexState,
+    util::{BufferInitDescriptor, DeviceExt},
+};
 
+use crate::gui::{
+    Context,
+    render::components::term::{BgVertex, GlyphVertex, TermBindings},
+    text::Atlas,
+};
+
+/// WGPU pipelines for terminal cell rendering.
+pub struct TermPipeline {
+    pub bg_pipeline: RenderPipeline,
+    pub glyph_pipeline: RenderPipeline,
+    pub screen_bind_group: BindGroup,
+    pub atlas_bind_group: BindGroup,
+    pub bindings: TermBindings,
+    pub buffers: Buffers,
+}
+
+/// GPU buffers for terminal uniforms and instance data.
+pub struct Buffers {
+    pub screen: Buffer,
+    pub bg: Buffer,
+    pub glyph: Buffer,
+}
+
+impl TermPipeline {
+    pub fn new(ctx: &Context, device: &Device, format: TextureFormat, atlas: &Atlas) -> Self {
+        let bg_shader =
+            device.create_shader_module(wgpu::include_wgsl!("../../../shaders/term/bg.wgsl"));
+        let glyph_shader =
+            device.create_shader_module(wgpu::include_wgsl!("../../../shaders/term/glyph.wgsl"));
+
+        let bindings = TermBindings::new(ctx);
+        let buffers = Buffers::new(device, &bindings);
+
+        let screen_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("term.screen.layout"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let screen_bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("term.screen.bind_group"),
+            layout: &screen_layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: buffers.screen.as_entire_binding(),
+            }],
+        });
+
+        let atlas_view = atlas.texture.create_view(&Default::default());
+        let atlas_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("term.atlas.sampler"),
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let atlas_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("term.atlas.layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let atlas_bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("term.atlas.bind_group"),
+            layout: &atlas_layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&atlas_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&atlas_sampler),
+                },
+            ],
+        });
+
+        let bg_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("term.bg.layout"),
+            bind_group_layouts: &[Some(&screen_layout), Some(&atlas_layout)],
+            immediate_size: 0,
+        });
+        let bg_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("term.bg.pipeline"),
+            layout: Some(&bg_layout),
+            vertex: VertexState {
+                module: &bg_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[BgVertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &bg_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let glyph_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("term.glyph.layout"),
+            bind_group_layouts: &[Some(&screen_layout), Some(&atlas_layout)],
+            immediate_size: 0,
+        });
+        let glyph_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("term.glyph.pipeline"),
+            layout: Some(&glyph_layout),
+            vertex: VertexState {
+                module: &glyph_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[GlyphVertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &glyph_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        Self {
+            bg_pipeline,
+            glyph_pipeline,
+            screen_bind_group,
+            atlas_bind_group,
+            bindings,
+            buffers,
+        }
+    }
+}
+
+impl Buffers {
+    fn new(device: &Device, bindings: &TermBindings) -> Self {
+        Self {
+            screen: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("term.screen.buffer"),
+                contents: bytemuck::cast_slice(&[bindings.screen]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            }),
+            bg: device.create_buffer(&BufferDescriptor {
+                label: Some("term.bg.buffer"),
+                size: BgVertex::SIZE,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            glyph: device.create_buffer(&BufferDescriptor {
+                label: Some("term.glyph.buffer"),
+                size: GlyphVertex::SIZE,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+        }
+    }
+
+    pub fn ensure_capacity(&mut self, device: &Device, bg_count: u32, glyph_count: u32) {
+        let bg_required = BgVertex::SIZE * bg_count as u64;
+        if bg_required > self.bg.size() {
+            self.bg = device.create_buffer(&BufferDescriptor {
+                label: Some("term.bg.buffer"),
+                size: bg_required,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        }
+
+        let glyph_required = GlyphVertex::SIZE * glyph_count as u64;
+        if glyph_required > self.glyph.size() {
+            self.glyph = device.create_buffer(&BufferDescriptor {
+                label: Some("term.glyph.buffer"),
+                size: glyph_required,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+    }
+}

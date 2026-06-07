@@ -60,7 +60,6 @@ impl TextPipeline {
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
-
         let atlas_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("text.atlas.layout"),
             entries: &[
