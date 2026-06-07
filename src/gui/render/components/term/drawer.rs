@@ -5,13 +5,13 @@ use wgpu::RenderPass;
 use crate::gui::render::components::term::TermPipeline;
 
 pub trait TermDrawer<'a> {
-    fn draw_terminal_bg(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>);
-    fn draw_terminal_glyph(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>);
-    fn draw_terminal_composite(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>);
+    fn draw_term_bg(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>);
+    fn draw_term_glyph(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>);
+    fn draw_term_composite(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>);
 }
 
 impl<'a> TermDrawer<'a> for RenderPass<'a> {
-    fn draw_terminal_bg(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>) {
+    fn draw_term_bg(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>) {
         if instances.is_empty() {
             return;
         }
@@ -21,7 +21,7 @@ impl<'a> TermDrawer<'a> for RenderPass<'a> {
         self.draw(0..6, instances);
     }
 
-    fn draw_terminal_glyph(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>) {
+    fn draw_term_glyph(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>) {
         if instances.is_empty() {
             return;
         }
@@ -32,7 +32,7 @@ impl<'a> TermDrawer<'a> for RenderPass<'a> {
         self.draw(0..6, instances);
     }
 
-    fn draw_terminal_composite(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>) {
+    fn draw_term_composite(&mut self, pipeline: &'a TermPipeline, instances: Range<u32>) {
         if instances.is_empty() {
             return;
         }

@@ -25,6 +25,7 @@ pub struct TermRenderer {
     pub accum_load_op: LoadOp<Color>,
     pub bg_count: usize,
     pub glyph_count: usize,
+    pub composite_count: usize,
     atlas: Atlas,
     shaper: TermShaper,
     dirty_trackers: FxHashMap<NodeId, DirtyTracker>,
@@ -65,6 +66,7 @@ impl TermRenderer {
             vertices: Vertices::new(),
             bg_count: 0,
             glyph_count: 0,
+            composite_count: 0,
             accum_texture,
             accum_view,
             atlas,
@@ -176,13 +178,13 @@ impl TermRenderer {
 
         self.bg_count = self.vertices.bg.len();
         self.glyph_count = self.vertices.glyph.len();
-        let composite_count = self.vertices.composite.len();
+        self.composite_count = self.vertices.composite.len();
 
         self.pipeline.buffers.ensure_capacity(
             device,
             self.bg_count,
             self.glyph_count,
-            composite_count,
+            self.composite_count,
         );
 
         if self.bg_count > 0 {
@@ -199,7 +201,7 @@ impl TermRenderer {
                 bytemuck::cast_slice(&self.vertices.glyph),
             );
         }
-        if composite_count > 0 {
+        if self.composite_count > 0 {
             queue.write_buffer(
                 &self.pipeline.buffers.composite,
                 0,

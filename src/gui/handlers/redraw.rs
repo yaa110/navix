@@ -1,4 +1,7 @@
-use wgpu::{CurrentSurfaceTexture, Operations, RenderPassColorAttachment, TextureViewDescriptor};
+use wgpu::{
+    Color, CurrentSurfaceTexture, LoadOp, Operations, RenderPassColorAttachment,
+    RenderPassDescriptor, StoreOp, TextureViewDescriptor,
+};
 
 use crate::gui::{
     Context,
@@ -6,7 +9,7 @@ use crate::gui::{
         Engine,
         components::{
             chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
-            pane::PaneDrawer, tab::TabDrawer,
+            pane::PaneDrawer, tab::TabDrawer, term::TermDrawer,
         },
         operators::TabOperator,
     },
@@ -37,14 +40,34 @@ impl RedrawRequestedHandler {
         let pane_instances = engine.renderer.pane.instance_count;
 
         {
+            let term = &engine.renderer.term;
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("term.accum.pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &term.accum_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: term.accum_load_op,
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+
+            pass.draw_term_bg(&term.pipeline, 0..term.bg_count as u32);
+            pass.draw_term_glyph(&term.pipeline, 0..term.glyph_count as u32);
+        }
+
+        {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
+                        load: LoadOp::Clear(Color::TRANSPARENT),
+                        store: StoreOp::Store,
                     },
                 })],
                 ..Default::default()
@@ -97,6 +120,11 @@ impl RedrawRequestedHandler {
                 );
 
                 pass.set_scissor_rect(0, 0, ctx.screen.width, ctx.screen.height);
+            }
+
+            let term = &engine.renderer.term;
+            if term.composite_count > 0 {
+                pass.draw_term_composite(&term.pipeline, 0..term.composite_count as u32);
             }
 
             pass.draw_pane(&engine.renderer.pane.pipeline, 0..pane_instances);
