@@ -24,6 +24,15 @@ pub struct GlyphVertex {
     pub flags: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
+pub struct CompositeVertex {
+    pub dst_origin: [f32; 2],
+    pub dst_size: [f32; 2],
+    pub src_uv_origin: [f32; 2],
+    pub src_uv_size: [f32; 2],
+}
+
 impl BgVertex {
     pub const SIZE: u64 = mem::size_of::<Self>() as _;
 
@@ -84,6 +93,39 @@ impl GlyphVertex {
                     offset: 48,
                     shader_location: 4,
                     format: VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}
+
+impl CompositeVertex {
+    pub const SIZE: u64 = mem::size_of::<Self>() as u64;
+
+    pub fn layout<'a>() -> VertexBufferLayout<'a> {
+        VertexBufferLayout {
+            array_stride: Self::SIZE,
+            step_mode: VertexStepMode::Instance,
+            attributes: &[
+                VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: VertexFormat::Float32x2,
+                },
+                VertexAttribute {
+                    offset: 8,
+                    shader_location: 1,
+                    format: VertexFormat::Float32x2,
+                },
+                VertexAttribute {
+                    offset: 16,
+                    shader_location: 2,
+                    format: VertexFormat::Float32x2,
+                },
+                VertexAttribute {
+                    offset: 24,
+                    shader_location: 3,
+                    format: VertexFormat::Float32x2,
                 },
             ],
         }

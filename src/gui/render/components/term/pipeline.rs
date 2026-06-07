@@ -4,13 +4,13 @@ use wgpu::{
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, Device, FilterMode,
     FragmentState, MultisampleState, PipelineLayoutDescriptor, PrimitiveState, RenderPipeline,
     RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages, TextureFormat,
-    TextureSampleType, TextureViewDimension, VertexState,
+    TextureSampleType, TextureView, TextureViewDimension, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
 use crate::gui::{
     Context,
-    render::components::term::{BgVertex, GlyphVertex, TermBindings},
+    render::components::term::{BgVertex, CompositeVertex, GlyphVertex, TermBindings},
     text::Atlas,
 };
 
@@ -18,8 +18,10 @@ use crate::gui::{
 pub struct TermPipeline {
     pub bg_pipeline: RenderPipeline,
     pub glyph_pipeline: RenderPipeline,
+    pub composite_pipeline: RenderPipeline,
     pub screen_bind_group: BindGroup,
     pub atlas_bind_group: BindGroup,
+    pub composite_bind_group: Option<BindGroup>,
     pub bindings: TermBindings,
     pub buffers: Buffers,
 }
@@ -29,6 +31,7 @@ pub struct Buffers {
     pub screen: Buffer,
     pub bg: Buffer,
     pub glyph: Buffer,
+    pub composite: Buffer,
 }
 
 impl TermPipeline {
@@ -37,6 +40,8 @@ impl TermPipeline {
             device.create_shader_module(wgpu::include_wgsl!("../../../shaders/term/bg.wgsl"));
         let glyph_shader =
             device.create_shader_module(wgpu::include_wgsl!("../../../shaders/term/glyph.wgsl"));
+        let composite_shader = device
+            .create_shader_module(wgpu::include_wgsl!("../../../shaders/term/composite.wgsl"));
 
         let bindings = TermBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
@@ -108,7 +113,7 @@ impl TermPipeline {
 
         let bg_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("term.bg.layout"),
-            bind_group_layouts: &[Some(&screen_layout), Some(&atlas_layout)],
+            bind_group_layouts: &[Some(&screen_layout)],
             immediate_size: 0,
         });
         let bg_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -168,14 +173,116 @@ impl TermPipeline {
             cache: None,
         });
 
+        let accum_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("term.composite.accum.layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let composite_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("term.composite.layout"),
+            bind_group_layouts: &[Some(&screen_layout), Some(&accum_layout)],
+            immediate_size: 0,
+        });
+        let composite_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("term.composite.pipeline"),
+            layout: Some(&composite_layout),
+            vertex: VertexState {
+                module: &composite_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[CompositeVertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &composite_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         Self {
             bg_pipeline,
             glyph_pipeline,
+            composite_pipeline,
             screen_bind_group,
             atlas_bind_group,
+            composite_bind_group: None,
             bindings,
             buffers,
         }
+    }
+
+    pub fn set_composite_bind_group(&mut self, device: &Device, accum_view: &TextureView) {
+        let accum_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("term.composite.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Nearest,
+            min_filter: FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let accum_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("term.composite.accum.layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        self.composite_bind_group = Some(device.create_bind_group(&BindGroupDescriptor {
+            label: Some("term.composite.bind_group"),
+            layout: &accum_layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(accum_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&accum_sampler),
+                },
+            ],
+        }));
     }
 }
 
@@ -199,10 +306,22 @@ impl Buffers {
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            composite: device.create_buffer(&BufferDescriptor {
+                label: Some("term.composite.buffer"),
+                size: CompositeVertex::SIZE,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
         }
     }
 
-    pub fn ensure_capacity(&mut self, device: &Device, bg_count: u32, glyph_count: u32) {
+    pub fn ensure_capacity(
+        &mut self,
+        device: &Device,
+        bg_count: u32,
+        glyph_count: u32,
+        composite_count: u32,
+    ) {
         let bg_required = BgVertex::SIZE * bg_count as u64;
         if bg_required > self.bg.size() {
             self.bg = device.create_buffer(&BufferDescriptor {
@@ -218,6 +337,16 @@ impl Buffers {
             self.glyph = device.create_buffer(&BufferDescriptor {
                 label: Some("term.glyph.buffer"),
                 size: glyph_required,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+
+        let composite_required = CompositeVertex::SIZE * composite_count as u64;
+        if composite_required > self.composite.size() {
+            self.composite = device.create_buffer(&BufferDescriptor {
+                label: Some("term.composite.buffer"),
+                size: composite_required,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
