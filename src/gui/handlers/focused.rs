@@ -19,9 +19,7 @@ impl FocusedHandler {
             let seq = if focused { b"\x1b[I" } else { b"\x1b[O" };
             let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
             for pty in tab_bar.active_ptys() {
-                if let Err(err) = pty.write(seq) {
-                    tracing::error!(error = %err, "failed to write focus event");
-                }
+                pty.write(seq);
             }
         }
     }

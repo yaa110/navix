@@ -56,7 +56,7 @@ fn test_ring_buffer_basic_write_read() {
     let (reader, writer) = RingBuffer::new(1024).into_split();
 
     let data = b"Hello, World!";
-    let written = writer.write(data).expect("Failed to write");
+    let written = writer.write(data);
     assert_eq!(written, data.len());
 
     let mut buf = vec![0u8; 64];
@@ -72,13 +72,13 @@ fn test_ring_buffer_wrap_around() {
     let data1 = b"Hello";
     let data2 = b"World!";
 
-    writer.write(data1).unwrap();
+    writer.write(data1);
 
     let mut buf = vec![0u8; 64];
     let read = reader.read(&mut buf);
     assert_eq!(read, data1.len());
 
-    writer.write(data2).unwrap();
+    writer.write(data2);
 
     let read = reader.read(&mut buf);
     assert_eq!(read, data2.len());

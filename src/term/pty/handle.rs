@@ -37,8 +37,8 @@ impl PtyHandle {
     /// fails (`EAGAIN` because the pipe is full, transient `EINTR`, etc.) we
     /// log and move on rather than tell the caller the write failed, because
     /// dropping the keystroke would be incorrect — it's already in the ring.
-    pub fn write(&self, data: &[u8]) -> anyhow::Result<()> {
-        self.writer.write(data)?;
+    pub fn write(&self, data: &[u8]) {
+        self.writer.write(data);
         let buf = [1u8; 1];
         loop {
             let n = unsafe { libc::write(self.waker, buf.as_ptr() as *const libc::c_void, 1) };
@@ -52,7 +52,6 @@ impl PtyHandle {
                 _ => break,
             }
         }
-        Ok(())
     }
 }
 

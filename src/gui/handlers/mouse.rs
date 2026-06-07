@@ -46,9 +46,7 @@ fn send_mouse_event(
     ) {
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         for pty in tab_bar.active_ptys() {
-            if let Err(err) = pty.write(seq.as_bytes()) {
-                tracing::error!(error = %err, "failed to write mouse event");
-            }
+            pty.write(seq.as_bytes());
         }
     }
 }

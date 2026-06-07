@@ -5,7 +5,7 @@ use crate::collections::RingBuffer;
 #[test]
 fn basic_push_pop() {
     let (rx, tx) = RingBuffer::new(64).into_split();
-    tx.write(b"hello").unwrap();
+    tx.write(b"hello");
     let mut buf = [0u8; 32];
     let n = rx.read(&mut buf);
     assert_eq!(&buf[..n], b"hello");
@@ -14,10 +14,10 @@ fn basic_push_pop() {
 #[test]
 fn wrap_around() {
     let (rx, tx) = RingBuffer::new(8).into_split();
-    tx.write(b"12345").unwrap();
+    tx.write(b"12345");
     let mut buf = [0u8; 32];
     assert_eq!(rx.read(&mut buf), 5);
-    tx.write(b"abcde").unwrap();
+    tx.write(b"abcde");
     let n = rx.read(&mut buf);
     assert_eq!(&buf[..n], b"abcde");
 }
@@ -28,7 +28,7 @@ fn multithreaded_stress() {
     let producer = thread::spawn(move || {
         for i in 0u64..100_000 {
             let bytes = i.to_le_bytes();
-            tx.write(&bytes).unwrap();
+            tx.write(&bytes);
         }
     });
     let consumer = thread::spawn(move || {

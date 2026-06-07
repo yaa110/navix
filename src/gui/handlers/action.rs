@@ -273,9 +273,7 @@ impl ActionHandler {
                         clipboard_text
                     };
                     for pty in tab_bar.active_ptys() {
-                        if let Err(err) = pty.write(data.as_bytes()) {
-                            tracing::error!(error = %err, "failed to write paste to pty");
-                        }
+                        pty.write(data.as_bytes());
                     }
                 }
                 false

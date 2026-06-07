@@ -99,34 +99,44 @@ impl RingReadHalf {
 
 impl RingWriteHalf {
     /// Writes data into the ring.
-    pub fn write(&self, data: &[u8]) -> anyhow::Result<usize> {
+    pub fn write(&self, data: &[u8]) -> usize {
         if data.is_empty() {
-            return Ok(0);
+            return 0;
         }
+
+        let max_cap = self.0.capacity - 1;
+        let data = if data.len() > max_cap {
+            &data[data.len() - max_cap..]
+        } else {
+            data
+        };
 
         let n = data.len();
         let head = self.0.head.load(Ordering::Relaxed);
         let tail = self.0.tail.load(Ordering::Acquire);
         let used = head.wrapping_sub(tail);
         let free = self.0.capacity - used - 1;
+
         if n > free {
-            return Err(anyhow::anyhow!("buffer overflow, free size: {free}"));
+            let advance = n - free;
+            self.0
+                .tail
+                .store(tail.wrapping_add(advance), Ordering::Release);
         }
 
         let start = head & self.0.mask;
-        let end = (head + n) & self.0.mask;
-
         let ptr = self.0.buf.as_ptr() as *mut u8;
-        if start < end {
+
+        if start + n <= self.0.capacity {
             unsafe { ptr::copy_nonoverlapping(data.as_ptr(), ptr.add(start), n) };
         } else {
-            let first = self.0.capacity - start;
-            unsafe { ptr::copy_nonoverlapping(data.as_ptr(), ptr.add(start), first) };
-            unsafe { ptr::copy_nonoverlapping(data.as_ptr().add(first), ptr, n - first) };
+            let cut = self.0.capacity - start;
+            unsafe { ptr::copy_nonoverlapping(data.as_ptr(), ptr.add(start), cut) };
+            unsafe { ptr::copy_nonoverlapping(data.as_ptr().add(cut), ptr, n - cut) };
         }
 
         self.0.head.store(head.wrapping_add(n), Ordering::Release);
-        Ok(n)
+        n
     }
 }
 
