@@ -49,18 +49,18 @@ pub fn soft(h: &mut TermHandler) {
     h.keyboard = KeyboardState::default();
     h.grid.use_margins = false;
     h.grid.sync_output = false;
-    h.grid.erase_bg = 0;
+    h.grid.formatting.erase_bg = 0;
     h.grid.alt.state.erase_bg = 0;
     h.grid.auto_wrap = true;
     h.grid.alt.state.auto_wrap = true;
-    h.grid.cursor_col = 0;
-    h.grid.cursor_row = 0;
-    h.grid.saved_col = 0;
-    h.grid.saved_row = 0;
+    h.grid.cursor.col = 0;
+    h.grid.cursor.row = 0;
+    h.grid.cursor.saved_col = 0;
+    h.grid.cursor.saved_row = 0;
     h.grid.scroll_region_top = 0;
-    h.grid.scroll_region_bottom = h.grid.rows.saturating_sub(1);
+    h.grid.scroll_region_bottom = h.grid.rows().saturating_sub(1);
     h.grid.margin_left = 0;
-    h.grid.margin_right = h.grid.cols.saturating_sub(1);
+    h.grid.margin_right = h.grid.cols().saturating_sub(1);
     if h.grid.is_alt {
         h.grid.alt.state.margin_left = 0;
         h.grid.alt.state.margin_right = h.grid.alt.cols.saturating_sub(1);
@@ -70,13 +70,13 @@ pub fn soft(h: &mut TermHandler) {
 
 pub fn hard(h: &mut TermHandler) {
     soft(h);
-    h.grid.scrollback.clear_history();
+    h.grid.scrollback().clear_history();
     h.grid.is_alt = false;
-    h.grid.alt = AlternateScreen::new(h.grid.cols, h.grid.rows);
+    h.grid.alt = AlternateScreen::new(h.grid.cols(), h.grid.rows());
     h.grid.enter_alt();
     h.grid.exit_alt();
-    h.grid.cursor_col = 0;
-    h.grid.cursor_row = 0;
+    h.grid.cursor.col = 0;
+    h.grid.cursor.row = 0;
     h.charset = CharsetState::default();
     h.window.title_stack.clear();
     h.saved_modes.clear();
@@ -92,7 +92,13 @@ pub fn hard(h: &mut TermHandler) {
 
 impl Clone for TerminalGrid {
     fn clone(&self) -> Self {
-        Self::new(self.cols, self.rows, self.cell_width, self.cell_height, 0)
+        Self::new(
+            self.cols(),
+            self.rows(),
+            self.cell_width,
+            self.cell_height,
+            0,
+        )
     }
 }
 

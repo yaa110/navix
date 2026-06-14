@@ -2,14 +2,14 @@ use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use rustc_hash::FxHashMap;
-use zepix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper, ShellIntegration};
+use zepix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper};
 use zepix_vte::parser::ParserState;
 
 use crate::{
@@ -33,6 +33,7 @@ const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub struct Worker {
     pub queue: Arc<Queue<PtyRequest>>,
+    pub pty_count: Arc<AtomicUsize>,
     wake_tx: OwnedFd,
     should_exit: Arc<AtomicBool>,
     thread: JoinHandle<()>,
@@ -49,6 +50,12 @@ struct Runner {
     reaper: Arc<Reaper>,
     next_pty_id: Arc<AtomicU64>,
     wake_rx: OwnedFd,
+    window: Arc<Box<dyn winit::window::Window>>,
+    needs_redraw: bool,
+    last_redraw_request: Instant,
+    last_winsize_update: FxHashMap<PtyId, Instant>,
+    pending_winsize_update: FxHashMap<PtyId, (u16, u16)>,
+    last_resize_request_time: FxHashMap<PtyId, Instant>,
 }
 
 impl Worker {
@@ -57,6 +64,7 @@ impl Worker {
         reaper: Arc<Reaper>,
         config: Arc<EventLoopConfig>,
         next_pty_id: Arc<AtomicU64>,
+        window: Arc<Box<dyn winit::window::Window>>,
     ) -> anyhow::Result<Self> {
         let (wake_rx, wake_tx) = Self::create_wake_pipe()?;
         let queue = Arc::new(Queue::new(QUEUE_CAPACITY));
@@ -67,10 +75,12 @@ impl Worker {
             reaper,
             next_pty_id,
             Arc::clone(&should_exit),
+            window,
         );
         Ok(Self {
             wake_tx,
             queue,
+            pty_count: Arc::new(AtomicUsize::new(0)),
             should_exit,
             thread: thread::Builder::new().name(name).spawn(move || {
                 if let Err(err) = runner.run(config) {
@@ -180,6 +190,7 @@ impl Runner {
         reaper: Arc<Reaper>,
         next_pty_id: Arc<AtomicU64>,
         should_exit: Arc<AtomicBool>,
+        window: Arc<Box<dyn winit::window::Window>>,
     ) -> Self {
         Self {
             contexts: FxHashMap::default(),
@@ -188,6 +199,12 @@ impl Runner {
             queue,
             reaper,
             next_pty_id,
+            window,
+            needs_redraw: false,
+            last_redraw_request: Instant::now() - Duration::from_secs(1),
+            last_winsize_update: FxHashMap::default(),
+            pending_winsize_update: FxHashMap::default(),
+            last_resize_request_time: FxHashMap::default(),
         }
     }
 
@@ -204,19 +221,52 @@ impl Runner {
 
         let mut buf = [0u8; 4096];
         loop {
-            // Drain the request queue FIRST so any Close requests pushed
-            // during shutdown are processed before we honour `should_exit`.
             self.process_request(&mut event_loop);
+            self.process_data(&mut event_loop, &mut buf);
+            self.flush_pending_winsize_updates(&mut event_loop);
 
             if self.should_exit.load(Ordering::Acquire) {
                 break;
             }
 
+            // Set up poll timeout override to throttle redraw requests without blocking PTY reads
+            if self.needs_redraw || !self.pending_winsize_update.is_empty() {
+                let elapsed = self.last_redraw_request.elapsed();
+                let throttle_interval = Duration::from_millis(8); // ~125 FPS
+                if self.needs_redraw {
+                    if elapsed >= throttle_interval {
+                        self.window.request_redraw();
+                        self.last_redraw_request = Instant::now();
+                        self.needs_redraw = false;
+                    } else {
+                        let remaining = throttle_interval - elapsed;
+                        event_loop.poll_timeout_override = Some(Some(remaining));
+                    }
+                }
+
+                // If we have a pending winsize update, wake up promptly to flush it
+                if !self.pending_winsize_update.is_empty() {
+                    let remaining = Duration::from_millis(16);
+                    if let Some(Some(ref mut current_override)) = event_loop.poll_timeout_override {
+                        *current_override = (*current_override).min(remaining);
+                    } else {
+                        event_loop.poll_timeout_override = Some(Some(remaining));
+                    }
+                }
+            } else {
+                event_loop.poll_timeout_override = None;
+            }
+
             if let Err(err) = event_loop.poll(self) {
                 tracing::error!(error = %err, "failed to poll event loop");
             }
+            event_loop.poll_timeout_override = None;
 
-            self.process_data(&mut event_loop, &mut buf);
+            if self.needs_redraw && self.last_redraw_request.elapsed() >= Duration::from_millis(8) {
+                self.window.request_redraw();
+                self.last_redraw_request = Instant::now();
+                self.needs_redraw = false;
+            }
         }
 
         // Tear down any PTYs still owned by this worker so primary fds are
@@ -243,6 +293,13 @@ impl Runner {
 
     fn process_data(&mut self, event_loop: &mut EventLoop, buf: &mut [u8]) {
         for (&pty_id, ctx) in self.contexts.iter_mut() {
+            // Write any VTE pending responses back to the PTY
+            for resp in ctx.handler.flush_responses() {
+                if let Err(err) = event_loop.write(pty_id, &resp) {
+                    tracing::error!(id = pty_id.0, error = %err, "failed to write VTE response to pty");
+                }
+            }
+
             while let n = ctx.reader.read(buf)
                 && n > 0
             {
@@ -254,7 +311,34 @@ impl Runner {
         }
     }
 
+    fn flush_pending_winsize_updates(&mut self, event_loop: &mut EventLoop) {
+        let now = Instant::now();
+        let debounce_duration = Duration::from_millis(200); // 200ms of quiet time
+
+        let to_update: Vec<(PtyId, u16, u16)> = self
+            .pending_winsize_update
+            .iter()
+            .filter(|(pty_id, _)| {
+                if let Some(last_req_time) = self.last_resize_request_time.get(pty_id) {
+                    now.duration_since(*last_req_time) >= debounce_duration
+                } else {
+                    true
+                }
+            })
+            .map(|(&pty_id, &(cols, rows))| (pty_id, cols, rows))
+            .collect();
+
+        for (pty_id, cols, rows) in to_update {
+            if let Err(err) = event_loop.resize(pty_id, cols, rows) {
+                tracing::error!(id = pty_id.0, error = %err, cols, rows, "failed to resize pty");
+            }
+            self.last_winsize_update.insert(pty_id, now);
+            self.pending_winsize_update.remove(&pty_id);
+        }
+    }
+
     fn process_request(&mut self, event_loop: &mut EventLoop) {
+        let mut pending_resizes = FxHashMap::default();
         while let Some(req) = self.queue.pop() {
             match req {
                 PtyRequest::Create(payload) => {
@@ -273,19 +357,6 @@ impl Runner {
                         payload.rows,
                     ) {
                         Ok(pty_id) => {
-                            if let Err(err) =
-                                ShellIntegration::inject_clear_screen(event_loop, pty_id)
-                            {
-                                tracing::error!(error = %err, "failed to inject pty post creation payload");
-                            }
-
-                            if !payload.integration.is_empty()
-                                && let Err(err) =
-                                    event_loop.write(pty_id, payload.integration.as_bytes())
-                            {
-                                tracing::error!(error = %err, "failed to inject shell integration script");
-                            }
-
                             let grid = TerminalGrid::new(
                                 payload.cols as usize,
                                 payload.rows as usize,
@@ -293,26 +364,24 @@ impl Runner {
                                 payload.cell_height,
                                 payload.scrollback_capacity,
                             );
-                            let _ = payload.scrollback.set(Arc::clone(&grid.scrollback));
+                            *payload.scrollback_source.write().unwrap() =
+                                Arc::clone(&grid.scrollback());
                             let handler = TermHandler::new(grid);
 
-                            // Insert the context BEFORE waking the GUI: as soon as
-                            // the GUI sees `result`, it holds a PtyHandle and can
-                            // call `write()`, which lands input in the ring buffer
-                            // and notifies us. If `contexts` did not yet contain
-                            // this pty when the next `process_data` ran, the input
-                            // would sit undrained until a later cycle — and on a
-                            // busy worker the visible effect is that the new pane
-                            // appears unresponsive to its first keystrokes.
                             self.contexts.insert(
                                 pty_id,
                                 PtyContext {
                                     parser_state: ParserState::default(),
                                     reader: payload.reader,
                                     handler,
+                                    scrollback_source: Arc::clone(&payload.scrollback_source),
+                                    extra_table_source: Arc::clone(&payload.extra_table_source),
                                 },
                             );
 
+                            // Shell integration is sourced via environment variables
+                            // (BASH_ENV, ZDOTDIR, ENV) set at PTY spawn time by Shell::new /
+                            // Shell::default — no stdin injection needed here.
                             payload.result.store(pty_id.0, Ordering::Release);
                             payload.parked_thread.unpark();
                         },
@@ -324,6 +393,7 @@ impl Runner {
                     }
                 },
                 PtyRequest::Close(pty_id) => {
+                    pending_resizes.remove(&pty_id);
                     if let Some(ctx) = self.contexts.remove(&pty_id) {
                         // Move the PtyContext to a background thread for Drop.
                         // The terminal grid + scrollback can be tens of MB; freeing
@@ -340,16 +410,43 @@ impl Runner {
                     }
                 },
                 PtyRequest::Resize(payload) => {
-                    if let Some(ctx) = self.contexts.get_mut(&payload.pty_id) {
-                        ctx.handler
-                            .grid
-                            .resize(payload.cols as usize, payload.rows as usize);
-                    }
-                    if let Err(err) = event_loop.resize(payload.pty_id, payload.cols, payload.rows)
-                    {
-                        tracing::error!(id = payload.pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
-                    }
+                    pending_resizes.insert(payload.pty_id, payload);
                 },
+            }
+        }
+
+        let _num_resizes = pending_resizes.len();
+
+        for (pty_id, payload) in pending_resizes {
+            if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                ctx.handler
+                    .grid
+                    .resize(payload.cols as usize, payload.rows as usize);
+                *ctx.scrollback_source.write().unwrap() =
+                    Arc::clone(&ctx.handler.grid.scrollback());
+            }
+
+            // Throttle and Debounce OS PTY winsize updates
+            let now = Instant::now();
+            let last_req = self.last_resize_request_time.get(&pty_id).copied();
+
+            self.last_resize_request_time.insert(pty_id, now);
+            self.pending_winsize_update
+                .insert(pty_id, (payload.cols, payload.rows));
+
+            // If the last request was more than 500ms ago, execute immediately.
+            // Otherwise, we debounce it until dragging settles down (200ms of quiet time).
+            let is_rapid_fire = match last_req {
+                None => false,
+                Some(inst) => now.duration_since(inst) < Duration::from_millis(500),
+            };
+
+            if !is_rapid_fire {
+                if let Err(err) = event_loop.resize(pty_id, payload.cols, payload.rows) {
+                    tracing::error!(id = pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
+                }
+                self.last_winsize_update.insert(pty_id, now);
+                self.pending_winsize_update.remove(&pty_id);
             }
         }
     }
@@ -358,8 +455,57 @@ impl Runner {
 impl PtyHandler for Runner {
     fn output(&mut self, id: PtyId, data: &[u8]) -> bool {
         if let Some(ctx) = self.contexts.get_mut(&id) {
+            ctx.handler.grid.reset_dirty_cache();
             ctx.parser_state = zepix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
+            ctx.handler.grid.sync_alt_to_scrollback();
+            ctx.handler.grid.scrollback().keyboard_state.store(
+                ctx.handler.build_keyboard_encoder().pack(),
+                Ordering::Release,
+            );
+
+            let (cursor_row, cursor_col) = if ctx.handler.grid.is_alt {
+                (
+                    ctx.handler.grid.alt.state.cursor_row,
+                    ctx.handler.grid.alt.state.cursor_col,
+                )
+            } else {
+                (ctx.handler.grid.cursor.row, ctx.handler.grid.cursor.col)
+            };
+            let cursor_packed = (cursor_row as u64 & 0xffffffff)
+                | ((cursor_col as u64 & 0xffff) << 32)
+                | ((ctx.handler.cursor.shape as u64 & 0x7) << 48)
+                | (if ctx.handler.cursor.visible {
+                    1u64 << 51
+                } else {
+                    0
+                });
+            let sb = ctx.handler.grid.scrollback();
+            sb.cursor_state.store(cursor_packed, Ordering::Release);
+            sb.cursor_gen.fetch_add(1, Ordering::Release);
+
+            // Publish the extra_table snapshot so the renderer can resolve
+            // combining characters (diacritics, harakat, etc.) without touching
+            // the worker's private data.  Only update when the table is non-empty
+            // to avoid unnecessary locking on terminals that never use combining chars.
+            if !ctx.handler.grid.extra_table.is_empty() {
+                if let Ok(mut shared) = ctx.extra_table_source.write() {
+                    shared.clone_from(&ctx.handler.grid.extra_table);
+                }
+            }
+
+            self.needs_redraw = true;
         }
         true
+    }
+
+    fn exit(&mut self, id: PtyId) {
+        if let Some(ctx) = self.contexts.get_mut(&id) {
+            ctx.handler
+                .grid
+                .scrollback()
+                .is_closed
+                .store(true, Ordering::Release);
+            self.needs_redraw = true;
+        }
     }
 }

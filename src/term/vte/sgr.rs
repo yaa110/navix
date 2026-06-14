@@ -1,5 +1,5 @@
 use crate::term::{
-    cell::*,
+    scrollback,
     vte::{handler::TermHandler, types::SgrState},
 };
 
@@ -15,51 +15,51 @@ pub fn apply(h: &mut TermHandler, params: &[u16], subparams: u32) {
 
         match p {
             0 => h.sgr = SgrState::default(),
-            1 => h.sgr.flags |= FLAG_BOLD,
-            2 => h.sgr.flags |= FLAG_DIM,
-            3 => h.sgr.flags |= FLAG_ITALIC,
+            1 => h.sgr.flags |= scrollback::FLAG_BOLD,
+            2 => h.sgr.flags |= scrollback::FLAG_DIM,
+            3 => h.sgr.flags |= scrollback::FLAG_ITALIC,
             4 => {
                 if has_sub {
                     let sub = params[i + 1];
                     match sub {
                         0 => {
-                            h.sgr.flags &= !(FLAG_UNDERLINE
-                                | FLAG_DOUBLE_UNDERLINE
-                                | FLAG_CURLY_UNDERLINE
-                                | FLAG_DOTTED_UNDERLINE
-                                | FLAG_DASHED_UNDERLINE);
+                            h.sgr.flags &= !(scrollback::FLAG_UNDERLINE
+                                | scrollback::FLAG_DOUBLE_UNDERLINE
+                                | scrollback::FLAG_CURLY_UNDERLINE
+                                | scrollback::FLAG_DOTTED_UNDERLINE
+                                | scrollback::FLAG_DASHED_UNDERLINE);
                         },
-                        2 => h.sgr.flags |= FLAG_DOUBLE_UNDERLINE,
-                        3 => h.sgr.flags |= FLAG_CURLY_UNDERLINE,
-                        4 => h.sgr.flags |= FLAG_DOTTED_UNDERLINE,
-                        5 => h.sgr.flags |= FLAG_DASHED_UNDERLINE,
-                        _ => h.sgr.flags |= FLAG_UNDERLINE,
+                        2 => h.sgr.flags |= scrollback::FLAG_DOUBLE_UNDERLINE,
+                        3 => h.sgr.flags |= scrollback::FLAG_CURLY_UNDERLINE,
+                        4 => h.sgr.flags |= scrollback::FLAG_DOTTED_UNDERLINE,
+                        5 => h.sgr.flags |= scrollback::FLAG_DASHED_UNDERLINE,
+                        _ => h.sgr.flags |= scrollback::FLAG_UNDERLINE,
                     }
                     i += 1;
                 } else {
-                    h.sgr.flags |= FLAG_UNDERLINE;
+                    h.sgr.flags |= scrollback::FLAG_UNDERLINE;
                 }
             },
-            5 => h.sgr.flags |= FLAG_BLINK,
-            6 => h.sgr.flags |= FLAG_RAPID_BLINK,
-            7 => h.sgr.flags |= FLAG_INVERSE,
-            8 => h.sgr.flags |= FLAG_HIDDEN,
-            9 => h.sgr.flags |= FLAG_STRIKETHROUGH,
-            21 => h.sgr.flags |= FLAG_DOUBLE_UNDERLINE,
-            22 => h.sgr.flags &= !(FLAG_BOLD | FLAG_DIM),
-            23 => h.sgr.flags &= !FLAG_ITALIC,
+            5 => h.sgr.flags |= scrollback::FLAG_BLINK,
+            6 => h.sgr.flags |= scrollback::FLAG_RAPID_BLINK,
+            7 => h.sgr.flags |= scrollback::FLAG_INVERSE,
+            8 => h.sgr.flags |= scrollback::FLAG_HIDDEN,
+            9 => h.sgr.flags |= scrollback::FLAG_STRIKETHROUGH,
+            21 => h.sgr.flags |= scrollback::FLAG_DOUBLE_UNDERLINE,
+            22 => h.sgr.flags &= !(scrollback::FLAG_BOLD | scrollback::FLAG_DIM),
+            23 => h.sgr.flags &= !scrollback::FLAG_ITALIC,
             24 => {
-                h.sgr.flags &= !(FLAG_UNDERLINE
-                    | FLAG_DOUBLE_UNDERLINE
-                    | FLAG_CURLY_UNDERLINE
-                    | FLAG_DOTTED_UNDERLINE
-                    | FLAG_DASHED_UNDERLINE)
+                h.sgr.flags &= !(scrollback::FLAG_UNDERLINE
+                    | scrollback::FLAG_DOUBLE_UNDERLINE
+                    | scrollback::FLAG_CURLY_UNDERLINE
+                    | scrollback::FLAG_DOTTED_UNDERLINE
+                    | scrollback::FLAG_DASHED_UNDERLINE)
             },
-            25 => h.sgr.flags &= !(FLAG_BLINK | FLAG_RAPID_BLINK),
-            27 => h.sgr.flags &= !FLAG_INVERSE,
-            28 => h.sgr.flags &= !FLAG_HIDDEN,
-            29 => h.sgr.flags &= !FLAG_STRIKETHROUGH,
-            30..=37 => h.sgr.fg = encode_palette((p - 30) as u8),
+            25 => h.sgr.flags &= !(scrollback::FLAG_BLINK | scrollback::FLAG_RAPID_BLINK),
+            27 => h.sgr.flags &= !scrollback::FLAG_INVERSE,
+            28 => h.sgr.flags &= !scrollback::FLAG_HIDDEN,
+            29 => h.sgr.flags &= !scrollback::FLAG_STRIKETHROUGH,
+            30..=37 => h.sgr.fg = scrollback::encode_palette((p - 30) as u8),
             38 | 48 | 58 => {
                 if let Some(color) = parse_color(params, subparams, &mut i) {
                     if p == 38 {
@@ -72,13 +72,13 @@ pub fn apply(h: &mut TermHandler, params: &[u16], subparams: u32) {
                 }
             },
             39 => h.sgr.fg = 0,
-            40..=47 => h.sgr.bg = encode_palette((p - 40) as u8),
+            40..=47 => h.sgr.bg = scrollback::encode_palette((p - 40) as u8),
             49 => h.sgr.bg = 0,
-            51 => h.sgr.flags |= FLAG_FRAMED,
-            52 => h.sgr.flags |= FLAG_ENCIRCLED,
-            53 => h.sgr.flags |= FLAG_OVERLINED,
-            54 => h.sgr.flags &= !(FLAG_FRAMED | FLAG_ENCIRCLED),
-            55 => h.sgr.flags &= !FLAG_OVERLINED,
+            51 => h.sgr.flags |= scrollback::FLAG_FRAMED,
+            52 => h.sgr.flags |= scrollback::FLAG_ENCIRCLED,
+            53 => h.sgr.flags |= scrollback::FLAG_OVERLINED,
+            54 => h.sgr.flags &= !(scrollback::FLAG_FRAMED | scrollback::FLAG_ENCIRCLED),
+            55 => h.sgr.flags &= !scrollback::FLAG_OVERLINED,
             59 => h.sgr.underline_color = 0,
             60 => h.sgr.ideogram |= 0x01,
             61 => h.sgr.ideogram |= 0x02,
@@ -89,8 +89,8 @@ pub fn apply(h: &mut TermHandler, params: &[u16], subparams: u32) {
             73 => h.sgr.super_sub = 1,
             74 => h.sgr.super_sub = 2,
             75 => h.sgr.super_sub = 0,
-            90..=97 => h.sgr.fg = encode_palette((p - 90 + 8) as u8),
-            100..=107 => h.sgr.bg = encode_palette((p - 100 + 8) as u8),
+            90..=97 => h.sgr.fg = scrollback::encode_palette((p - 90 + 8) as u8),
+            100..=107 => h.sgr.bg = scrollback::encode_palette((p - 100 + 8) as u8),
             _ => {},
         }
         i += 1;
@@ -126,7 +126,7 @@ fn parse_color(params: &[u16], subparams: u32, i: &mut usize) -> Option<u32> {
                 let g = params[*i + offset + 1] as u8;
                 let b = params[*i + offset + 2] as u8;
                 *i = j - 1;
-                return Some(encode_rgb(r, g, b));
+                return Some(scrollback::encode_rgb(r, g, b));
             }
         } else {
             if *i + 4 < params.len() {
@@ -134,7 +134,7 @@ fn parse_color(params: &[u16], subparams: u32, i: &mut usize) -> Option<u32> {
                 let g = params[*i + 3] as u8;
                 let b = params[*i + 4] as u8;
                 *i += 4;
-                return Some(encode_rgb(r, g, b));
+                return Some(scrollback::encode_rgb(r, g, b));
             }
         }
     }
@@ -144,16 +144,16 @@ fn parse_color(params: &[u16], subparams: u32, i: &mut usize) -> Option<u32> {
 pub fn color_from_256(n: u16) -> u32 {
     let n = n as u32;
     if n < 16 {
-        encode_palette(n as u8)
+        scrollback::encode_palette(n as u8)
     } else if n < 232 {
         let idx = n - 16;
-        encode_rgb(
+        scrollback::encode_rgb(
             ((idx / 36) * 51) as u8,
             (((idx / 6) % 6) * 51) as u8,
             ((idx % 6) * 51) as u8,
         )
     } else {
         let gray = ((n - 232) * 10 + 8) as u8;
-        encode_rgb(gray, gray, gray)
+        scrollback::encode_rgb(gray, gray, gray)
     }
 }

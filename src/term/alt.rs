@@ -1,6 +1,5 @@
 use crate::term::{
-    cell::{Cell, WIDE_CONT, char_col_width},
-    scrollback::LINE_NORMAL,
+    scrollback::{self, Cell, LINE_NORMAL, WIDE_CONT},
     vte::state::GridState,
 };
 
@@ -72,7 +71,7 @@ impl AlternateScreen {
             }
             return;
         }
-        let w = char_col_width(cell.ch);
+        let w = scrollback::char_col_width(cell.ch);
         self.set(col, self.state.cursor_row, cell);
         if w == 2 && col + 1 < self.cols {
             self.set(
@@ -259,14 +258,9 @@ impl AlternateScreen {
             return;
         }
         let width = self.cols;
-        let cell_size = std::mem::size_of::<Cell>();
-        unsafe {
-            let dst = self.cells.as_mut_ptr().add(top * width);
-            let src = self.cells.as_ptr().add((top + count) * width);
-            let bytes = (bottom + 1 - top - count) * width * cell_size;
-            if bytes > 0 {
-                std::ptr::copy(src, dst, bytes);
-            }
+        if bottom + 1 > top + count {
+            self.cells
+                .copy_within((top + count) * width..(bottom + 1) * width, top * width);
         }
         let ec = self.erase_cell();
         for r in (bottom + 1).saturating_sub(count)..=bottom {
@@ -285,14 +279,11 @@ impl AlternateScreen {
             return;
         }
         let width = self.cols;
-        let cell_size = std::mem::size_of::<Cell>();
-        unsafe {
-            let dst = self.cells.as_mut_ptr().add((top + count) * width);
-            let src = self.cells.as_ptr().add(top * width);
-            let bytes = (bottom + 1 - top - count) * width * cell_size;
-            if bytes > 0 {
-                std::ptr::copy(src, dst, bytes);
-            }
+        if bottom + 1 > top + count {
+            self.cells.copy_within(
+                top * width..(bottom + 1 - count) * width,
+                (top + count) * width,
+            );
         }
         let ec = self.erase_cell();
         for r in top..top + count {
@@ -312,18 +303,13 @@ impl AlternateScreen {
             return;
         }
         let width = self.cols;
-        let cell_size = std::mem::size_of::<Cell>();
         let shift_start = cursor;
         let shift_end = bottom + 1 - count;
         if shift_end > shift_start {
-            unsafe {
-                let dst = self.cells.as_mut_ptr().add((shift_start + count) * width);
-                let src = self.cells.as_ptr().add(shift_start * width);
-                let bytes = (shift_end - shift_start) * width * cell_size;
-                if bytes > 0 {
-                    std::ptr::copy(src, dst, bytes);
-                }
-            }
+            self.cells.copy_within(
+                shift_start * width..shift_end * width,
+                (shift_start + count) * width,
+            );
         }
         let ec = self.erase_cell();
         for r in 0..count {
@@ -342,17 +328,10 @@ impl AlternateScreen {
             return;
         }
         let width = self.cols;
-        let cell_size = std::mem::size_of::<Cell>();
         let shift_start = cursor + count;
         if shift_start <= bottom {
-            unsafe {
-                let dst = self.cells.as_mut_ptr().add(cursor * width);
-                let src = self.cells.as_ptr().add(shift_start * width);
-                let bytes = (bottom + 1 - shift_start) * width * cell_size;
-                if bytes > 0 {
-                    std::ptr::copy(src, dst, bytes);
-                }
-            }
+            self.cells
+                .copy_within(shift_start * width..(bottom + 1) * width, cursor * width);
         }
         let ec = self.erase_cell();
         for r in (bottom + 1).saturating_sub(count)..=bottom {

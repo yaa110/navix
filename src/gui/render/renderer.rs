@@ -84,7 +84,14 @@ impl Renderer {
     }
 
     /// Renders the panes and their associated text.
-    pub fn render_panes(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+    // Optional floating_pty: (pty, body_x, body_y, body_w, body_h) in logical coords.
+    pub fn render_panes(
+        &mut self,
+        ctx: &Context,
+        device: &Device,
+        queue: &Queue,
+        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+    ) {
         let tab_bar = &self.chrome.pipeline.bindings.tab_bar;
         let selected = tab_bar.state.selected;
         let Some(pane_state) = tab_bar.panes.get(&selected) else {
@@ -102,7 +109,8 @@ impl Renderer {
         );
         self.text
             .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
-        self.term.render(ctx, device, queue, pane_state);
+        self.term
+            .render(ctx, device, queue, pane_state, floating_pty);
         self.render_floating_pane_text(ctx, queue);
     }
 
@@ -152,7 +160,7 @@ impl EventListener for Renderer {
 
         self.render_menu(ctx, queue);
         self.render_tabs(ctx, queue);
-        self.render_panes(ctx, device, queue);
+        self.render_panes(ctx, device, queue, None);
     }
 
     fn on_appearance(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
@@ -166,7 +174,7 @@ impl EventListener for Renderer {
 
         self.render_menu(ctx, queue);
         self.render_tabs(ctx, queue);
-        self.render_panes(ctx, device, queue);
+        self.render_panes(ctx, device, queue, None);
     }
 
     fn on_screen(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
@@ -179,7 +187,7 @@ impl EventListener for Renderer {
         self.term.on_screen(ctx, device, queue);
 
         self.render_tabs(ctx, queue);
-        self.render_panes(ctx, device, queue);
+        self.render_panes(ctx, device, queue, None);
     }
 
     fn on_cursor_move(

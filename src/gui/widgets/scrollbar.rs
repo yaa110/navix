@@ -52,7 +52,7 @@ impl Scrollbar {
 
         let track_left = self.uniform.track_x;
         let track_right = track_left + self.uniform.track_width;
-        if logical_mouse_x >= track_left || logical_mouse_x <= track_right {
+        if logical_mouse_x >= track_left && logical_mouse_x <= track_right {
             return HitObject::TabsScrollbarTrack;
         }
 

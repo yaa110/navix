@@ -31,7 +31,7 @@ mod encode {
     pub mod types;
     pub use self::{
         key::encode as encode_key,
-        mouse::{Mode as MouseMode, encode as encode_mouse},
+        mouse::{Mode as MouseMode, MouseEvent, encode as encode_mouse},
         types::*,
     };
 }

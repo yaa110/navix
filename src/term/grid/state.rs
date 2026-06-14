@@ -1,0 +1,455 @@
+use std::sync::Arc;
+
+use super::{cursor::CursorState, formatting::FormattingState};
+use crate::term::scrollback::{Cell, CellExtra, ScrollbackBuffer, WIDE_CONT};
+
+pub struct GridState {
+    pub cols: usize,
+    pub rows: usize,
+    pub scrollback: Arc<ScrollbackBuffer>,
+    pub viewport_top: usize,
+    pub last_marked_row: std::cell::Cell<Option<usize>>,
+}
+
+impl GridState {
+    pub fn new(cols: usize, rows: usize, scrollback_capacity: usize) -> Self {
+        Self {
+            cols,
+            rows,
+            scrollback: Arc::new(ScrollbackBuffer::new(cols, rows, scrollback_capacity)),
+            viewport_top: 0,
+            last_marked_row: std::cell::Cell::new(None),
+        }
+    }
+
+    pub fn place_cell(
+        &self,
+        cell_info: (Cell, usize, u32, u32),
+        cursor: &mut CursorState,
+        formatting: &FormattingState,
+        extra_table: &mut Vec<CellExtra>,
+        auto_wrap: bool,
+        insert_mode: bool,
+    ) {
+        let (cell, w, ul, hyperlink_id) = cell_info;
+        let mut was_wrapped = false;
+        if cursor.pending_wrap {
+            if auto_wrap {
+                let ec = formatting.erase_cell();
+                cursor.row = self.scrollback.push_blank_wrapped(ec);
+                cursor.col = 0;
+                was_wrapped = true;
+            } else {
+                cursor.col = self.cols.saturating_sub(1);
+            }
+            cursor.pending_wrap = false;
+        }
+        if insert_mode {
+            let col = cursor.col.min(self.cols.saturating_sub(1));
+            let count = w.min(self.cols.saturating_sub(col));
+            if count > 0 {
+                let shift = self.cols - col - count;
+                let row_idx = cursor.row;
+                self.scrollback.with_row_mut(row_idx, |row| {
+                    if shift > 0 {
+                        row.copy_within(col..col + shift, col + count);
+                    }
+                    let ec = formatting.erase_cell();
+                    row[col..col + count].fill(ec);
+                });
+            }
+        }
+        let c = cursor.col;
+        if auto_wrap && w == 2 && c + 1 >= self.cols {
+            let ec = formatting.erase_cell();
+            cursor.row = self.scrollback.push_blank_wrapped(ec);
+            cursor.col = 0;
+            cursor.pending_wrap = false;
+            was_wrapped = true;
+        }
+        let wc = cursor.col.min(self.cols.saturating_sub(1));
+        let wr = cursor.row;
+        if wc == 0 && !was_wrapped {
+            self.scrollback.set_wrapped(wr, false);
+        }
+        self.scrollback.with_row_mut(wr, |row| {
+            row[wc] = cell;
+            if w == 2 && wc + 1 < self.cols {
+                row[wc + 1] = Cell {
+                    ch: WIDE_CONT,
+                    ..cell
+                };
+            }
+            if ul != 0 || hyperlink_id != 0 {
+                let extra = Cell::extra_mut(extra_table, &mut row[wc]);
+                extra.underline_color = ul;
+                extra.hyperlink_id = hyperlink_id;
+            }
+        });
+        cursor.col = wc + w;
+        if cursor.col >= self.cols {
+            if auto_wrap {
+                cursor.pending_wrap = true;
+            } else {
+                cursor.col = self.cols.saturating_sub(1);
+            }
+        }
+    }
+
+    pub fn write_ascii(
+        &self,
+        char_info: (char, u32, u32, u16, u32, u32),
+        cursor: &mut CursorState,
+        formatting: &FormattingState,
+        extra_table: &mut Vec<CellExtra>,
+        auto_wrap: bool,
+        insert_mode: bool,
+    ) {
+        let (ch, fg, bg, flags, ul, hyperlink_id) = char_info;
+        let mut was_wrapped = false;
+        if cursor.pending_wrap {
+            if auto_wrap {
+                let ec = formatting.erase_cell();
+                cursor.row = self.scrollback.push_blank_wrapped(ec);
+                cursor.col = 0;
+                was_wrapped = true;
+            } else {
+                cursor.col = self.cols.saturating_sub(1);
+            }
+            cursor.pending_wrap = false;
+        }
+        if insert_mode {
+            let col = cursor.col.min(self.cols.saturating_sub(1));
+            let count = 1usize.min(self.cols.saturating_sub(col));
+            if count > 0 {
+                let shift = self.cols - col - count;
+                let row_idx = cursor.row;
+                self.scrollback.with_row_mut(row_idx, |row| {
+                    if shift > 0 {
+                        row.copy_within(col..col + shift, col + count);
+                    }
+                    let ec = formatting.erase_cell();
+                    row[col..col + count].fill(ec);
+                });
+            }
+        }
+        let wc = cursor.col.min(self.cols.saturating_sub(1));
+        let wr = cursor.row;
+        if wc == 0 && !was_wrapped {
+            self.scrollback.set_wrapped(wr, false);
+        }
+        self.scrollback.with_row_mut(wr, |row| {
+            row[wc] = Cell {
+                ch,
+                fg,
+                bg,
+                flags,
+                extra_index: 0,
+            };
+            if ul != 0 || hyperlink_id != 0 {
+                let extra = Cell::extra_mut(extra_table, &mut row[wc]);
+                extra.underline_color = ul;
+                extra.hyperlink_id = hyperlink_id;
+            }
+        });
+        cursor.col = wc + 1;
+        if cursor.col >= self.cols {
+            if auto_wrap {
+                cursor.pending_wrap = true;
+            } else {
+                cursor.col = self.cols.saturating_sub(1);
+            }
+        }
+    }
+
+    pub fn visible_rows(&self) -> usize {
+        self.rows
+    }
+
+    pub fn total_rows(&self) -> usize {
+        self.scrollback.len() + self.rows
+    }
+
+    pub fn logical_to_visual(&self, logical: usize) -> Option<usize> {
+        let len = self.scrollback.len();
+        let top_logical = len.saturating_sub(self.rows) + self.viewport_top;
+        if logical < top_logical || logical >= top_logical + self.rows {
+            None
+        } else {
+            Some(logical - top_logical)
+        }
+    }
+
+    pub fn scroll_up(&mut self, lines: usize) {
+        let max_scroll = self.scrollback.len().saturating_sub(self.rows);
+        self.viewport_top = self.viewport_top.saturating_add(lines).min(max_scroll);
+    }
+
+    pub fn scroll_down(&mut self, lines: usize) {
+        self.viewport_top = self.viewport_top.saturating_sub(lines);
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.viewport_top = 0;
+    }
+
+    pub fn sync_viewport(&mut self) {
+        let sb_len = self.scrollback.len();
+        self.viewport_top = sb_len.saturating_sub(self.rows);
+    }
+
+    #[inline]
+    pub fn mark_row_dirty(&self, logical: usize) {
+        if self.last_marked_row.get() == Some(logical) {
+            return;
+        }
+        self.scrollback.mark_row_dirty(logical);
+        self.last_marked_row.set(Some(logical));
+    }
+
+    pub fn reset_dirty_cache(&self) {
+        self.last_marked_row.set(None);
+    }
+
+    pub fn ensure_row(&self, cursor: &mut CursorState, formatting: &FormattingState) {
+        if cursor.col >= self.cols {
+            cursor.col = self.cols.saturating_sub(1);
+        }
+        let sb_len = self.scrollback.len();
+        if sb_len == 0 {
+            let ec = formatting.erase_cell();
+            self.scrollback.push_blank(ec);
+            cursor.row = 0;
+            return;
+        }
+        let needed = cursor.row.saturating_sub(sb_len.saturating_sub(1));
+        if needed > 0 {
+            let ec = formatting.erase_cell();
+            self.scrollback.push_blanks(needed, ec);
+        }
+    }
+
+    pub fn erase_chars(&self, n: usize, cursor: &CursorState, formatting: &FormattingState) {
+        let row_idx = cursor.row;
+        let col = cursor.col.min(self.cols.saturating_sub(1));
+        let end = (col + n).min(self.cols);
+        let ec = formatting.erase_cell();
+        self.scrollback.with_row_mut(row_idx, |row| {
+            row[col..end].fill(ec);
+        });
+    }
+
+    pub fn erase_line(&self, mode: u16, cursor: &CursorState, formatting: &FormattingState) {
+        let row_idx = cursor.row;
+        self.scrollback.set_wrapped(row_idx, false);
+        let col = cursor.col.min(self.cols.saturating_sub(1));
+        let ec = formatting.erase_cell();
+        self.scrollback.with_row_mut(row_idx, |row| match mode {
+            0 => row[col..].fill(ec),
+            1 => row[..=col.min(self.cols - 1)].fill(ec),
+            _ => row.fill(ec),
+        });
+    }
+
+    pub fn insert_chars(&self, n: usize, cursor: &CursorState, formatting: &FormattingState) {
+        let col = cursor.col.min(self.cols.saturating_sub(1));
+        let count = n.min(self.cols.saturating_sub(col));
+        if count == 0 {
+            return;
+        }
+        let shift = self.cols - col - count;
+        let row_idx = cursor.row;
+        self.scrollback.with_row_mut(row_idx, |row| {
+            if shift > 0 {
+                row.copy_within(col..col + shift, col + count);
+            }
+            let ec = formatting.erase_cell();
+            row[col..col + count].fill(ec);
+        });
+    }
+
+    pub fn delete_chars(&self, n: usize, cursor: &CursorState, formatting: &FormattingState) {
+        let col = cursor.col.min(self.cols.saturating_sub(1));
+        let count = n.min(self.cols.saturating_sub(col));
+        if count == 0 {
+            return;
+        }
+        let shift = self.cols - col - count;
+        let row_idx = cursor.row;
+        self.scrollback.with_row_mut(row_idx, |row| {
+            if shift > 0 {
+                row.copy_within(col + count.., col);
+            }
+            let ec = formatting.erase_cell();
+            let len = row.len();
+            row[len - count..].fill(ec);
+        });
+    }
+
+    pub fn scroll_buffer_up(
+        &self,
+        n: usize,
+        cursor: &mut CursorState,
+        sb_rows: usize,
+        scroll_region_bottom: usize,
+        ec: Cell,
+    ) {
+        let count = n.max(1);
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(sb_rows);
+        let region_bottom = viewport_start + scroll_region_bottom.min(sb_rows.saturating_sub(1));
+        if cursor.row >= region_bottom {
+            cursor.row = self.scrollback.len();
+            self.scrollback.push_blanks(count, ec);
+        } else {
+            cursor.row = (cursor.row + count).min(region_bottom);
+        }
+    }
+
+    pub fn scroll_buffer_down(&self, n: usize, cursor: &mut CursorState) {
+        let count = n.max(1);
+        cursor.row = cursor.row.saturating_sub(count);
+    }
+
+    pub fn rect_fill(
+        &self,
+        ch: char,
+        top: usize,
+        left: usize,
+        bottom: usize,
+        right: usize,
+        formatting: &FormattingState,
+    ) -> Vec<usize> {
+        let t = top.min(self.cols.saturating_sub(1));
+        let b = bottom.min(self.cols.saturating_sub(1));
+        let l = left.min(self.cols.saturating_sub(1));
+        let r = right.min(self.cols.saturating_sub(1));
+        if t > b || l > r {
+            return Vec::new();
+        }
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(self.rows);
+        let start_row = (viewport_start + t).min(sb_len.saturating_sub(1));
+        let end_row = (viewport_start + b).min(sb_len.saturating_sub(1));
+        let ec = formatting.erase_cell();
+        let mut dirty = Vec::with_capacity(end_row - start_row + 1);
+        for row_idx in start_row..=end_row {
+            self.scrollback.with_row_mut(row_idx, |row| {
+                for cell in &mut row[l..=r] {
+                    *cell = Cell { ch, ..ec };
+                }
+            });
+            dirty.push(row_idx);
+        }
+        dirty
+    }
+
+    pub fn rect_copy(
+        &self,
+        src: (usize, usize, usize, usize),
+        dst: (usize, usize),
+        rect_buf: &mut Vec<Cell>,
+    ) -> Vec<usize> {
+        let (src_t, src_l, src_b, src_r) = src;
+        let (dst_t, dst_l) = dst;
+        let st = src_t.min(self.rows.saturating_sub(1));
+        let sb = src_b.min(self.rows.saturating_sub(1));
+        let sl = src_l.min(self.cols.saturating_sub(1));
+        let sr = src_r.min(self.cols.saturating_sub(1));
+        if st > sb || sl > sr {
+            return Vec::new();
+        }
+        let height = sb - st + 1;
+        let width = sr - sl + 1;
+        let dt = dst_t;
+        let dl = dst_l;
+        if dt >= self.rows || dl >= self.cols {
+            return Vec::new();
+        }
+        let max_dt = (dt + height - 1).min(self.rows.saturating_sub(1));
+        let actual_height = max_dt - dt + 1;
+        let actual_width = width.min(self.cols - dl);
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(self.rows);
+        rect_buf.clear();
+        rect_buf.reserve(actual_width * actual_height);
+        for row_offset in 0..actual_height {
+            let row_idx = (viewport_start + st + row_offset).min(sb_len.saturating_sub(1));
+            self.scrollback.with_row(row_idx, |row_slice| {
+                rect_buf.extend_from_slice(&row_slice[sl..sl + actual_width]);
+            });
+        }
+        let mut i = 0;
+        let mut dirty = Vec::with_capacity(actual_height);
+        for row_offset in 0..actual_height {
+            let row_idx = (viewport_start + dt + row_offset).min(sb_len.saturating_sub(1));
+            self.scrollback.with_row_mut(row_idx, |row_slice| {
+                row_slice[dl..dl + actual_width].copy_from_slice(&rect_buf[i..i + actual_width]);
+            });
+            dirty.push(row_idx);
+            i += actual_width;
+        }
+        dirty
+    }
+
+    pub fn alignment_test(&self, formatting: &FormattingState) -> Vec<usize> {
+        let len = self.scrollback.len();
+        let ec = formatting.erase_cell();
+        let mut dirty = Vec::with_capacity(len);
+        for r in 0..len {
+            self.scrollback.with_row_mut(r, |row| {
+                row.fill(Cell { ch: 'E', ..ec });
+            });
+            dirty.push(r);
+        }
+        dirty
+    }
+
+    pub fn insert_lines(
+        &self,
+        n: usize,
+        cursor: &mut CursorState,
+        sb_rows: usize,
+        scroll_region_top: usize,
+        scroll_region_bottom: usize,
+        ec: Cell,
+    ) {
+        let count = n.max(1);
+        let top = scroll_region_top;
+        let bottom = scroll_region_bottom.min(sb_rows.saturating_sub(1));
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(sb_rows);
+        let region_top = (viewport_start + top).min(sb_len.saturating_sub(1));
+        let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
+        if cursor.row < region_top || cursor.row > region_bottom {
+            return;
+        }
+        let shift_count = count.min(region_bottom.saturating_sub(cursor.row).wrapping_add(1));
+        self.scrollback.push_blanks(shift_count, ec);
+        cursor.col = 0;
+    }
+
+    pub fn delete_lines(
+        &self,
+        n: usize,
+        cursor: &mut CursorState,
+        sb_rows: usize,
+        scroll_region_bottom: usize,
+        ec: Cell,
+    ) {
+        let count = n.max(1);
+        let bottom = scroll_region_bottom.min(sb_rows.saturating_sub(1));
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(sb_rows);
+        let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
+        if cursor.row > region_bottom {
+            return;
+        }
+        let del_count = count.min(region_bottom.saturating_sub(cursor.row).wrapping_add(1));
+        let end = (cursor.row + del_count).min(sb_len);
+        for r in cursor.row..end {
+            self.scrollback.with_row_mut(r, |row| row.fill(ec));
+        }
+        cursor.col = 0;
+    }
+}

@@ -96,15 +96,25 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     dist = mix(dist, d_sharp, in_br);
     let visibility = fp.is_visible;
 
-    // Fill
+    // Fill mask covers the entire rounded body
     let fill_mask = coverage(dist, aa);
-    let fill_a = fill_mask * fp.background_rgba.a * visibility;
-    var color = composite(vec4<f32>(0.0), fp.background_rgba.rgb, fill_a);
 
-    // Top bar: overlay on the top portion
+    // Top bar region: only the top strip (height = top_bar_h)
     let top_bar_h = fp.top_bar_height * scale;
     let top_local_y = pos.y - (center.y - half_ext.y);
     let in_top = step(0.0, top_local_y) * step(top_local_y, top_bar_h);
+
+    // Body region (below the top bar): leave it TRANSPARENT so the term
+    // content composited into the accum texture shows through. Without this,
+    // the opaque background_rgba covers the floating pane PTY output.
+    // Only fill the top bar with the background+top_bar colors.
+    var color = vec4<f32>(0.0);
+
+    // Background fill applied ONLY to the top bar region (not the body).
+    let top_fill_a = fill_mask * in_top * fp.background_rgba.a * visibility;
+    color = composite(color, fp.background_rgba.rgb, top_fill_a);
+
+    // Top bar overlay color on top of background
     let top_bar_mask = fill_mask * in_top * visibility;
     color = composite(color, fp.top_bar_rgba.rgb, top_bar_mask * fp.top_bar_rgba.a);
 

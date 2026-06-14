@@ -1,5 +1,5 @@
 use crate::term::{
-    cell::{Cell, char_col_width},
+    scrollback::{self, Cell},
     vte::{handler::TermHandler, types::MODE_NEWLINE},
 };
 
@@ -117,20 +117,38 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
     if !is_ext {
         return false;
     }
-    if handler.grid.cursor_col > 0 && handler.grid.scrollback.len() > 0 {
-        let prev_col = handler.grid.cursor_col - 1;
-        let row = if handler.grid.is_alt {
-            handler.grid.alt.row_mut(handler.grid.cursor_row)
+    if handler.grid.cursor.col > 0 && handler.grid.scrollback().len() > 0 {
+        let prev_col = handler.grid.cursor.col - 1;
+        if handler.grid.is_alt {
+            let row = handler.grid.alt.row_mut(handler.grid.cursor.row);
+            if prev_col < row.len() {
+                let cell = &mut row[prev_col];
+                let extra = Cell::extra_mut(&mut handler.grid.extra_table, cell);
+                let idx = extra.suffix_len as usize;
+                if idx < 3 {
+                    extra.suffix[idx] = c;
+                    extra.suffix_len = idx as u8 + 1;
+                    return true;
+                }
+            }
         } else {
-            unsafe { handler.grid.scrollback.row_raw_mut(handler.grid.cursor_row) }
-        };
-        if prev_col < row.len() {
-            let cell = &mut row[prev_col];
-            let extra = Cell::extra_mut(&mut handler.grid.extra_table, cell);
-            let idx = extra.suffix_len as usize;
-            if idx < 3 {
-                extra.suffix[idx] = c;
-                extra.suffix_len = idx as u8 + 1;
+            let scrollback = handler.grid.scrollback();
+            let row_idx = handler.grid.cursor.row;
+            let extra_table = &mut handler.grid.extra_table;
+            let mut success = false;
+            scrollback.with_row_mut(row_idx, |row| {
+                if prev_col < row.len() {
+                    let cell = &mut row[prev_col];
+                    let extra = Cell::extra_mut(extra_table, cell);
+                    let idx = extra.suffix_len as usize;
+                    if idx < 3 {
+                        extra.suffix[idx] = c;
+                        extra.suffix_len = idx as u8 + 1;
+                        success = true;
+                    }
+                }
+            });
+            if success {
                 return true;
             }
         }
@@ -158,7 +176,7 @@ pub fn dispatch_print(handler: &mut TermHandler, c: char) {
         return;
     }
     let translated = translate_char(handler, c);
-    let w = char_col_width(translated);
+    let w = scrollback::char_col_width(translated);
     let ul = handler.sgr.underline_color;
     let hyperlink_id = handler.hyperlink.current_id;
     handler.grid.place_cell(
@@ -195,7 +213,7 @@ pub fn dispatch_print_bulk(handler: &mut TermHandler, s: &str) {
                 .grid
                 .write_ascii(translated, fg, bg, flags, ul, hyperlink_id);
         } else {
-            let w = char_col_width(translated);
+            let w = scrollback::char_col_width(translated);
             handler.grid.place_cell(
                 Cell {
                     ch: translated,

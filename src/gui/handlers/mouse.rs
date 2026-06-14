@@ -5,49 +5,123 @@ use winit::{
     event_loop::ActiveEventLoop,
 };
 
-use crate::gui::{
-    Context,
-    handlers::{Action, ActionHandler, HitObject, close_window},
-    render::{
-        Engine,
-        operators::{FloatingPaneOperator, MenuOperator, PaneOperator, TabOperator},
+use crate::{
+    gui::{
+        Context,
+        handlers::{Action, ActionHandler, HitObject, close_window},
+        render::{
+            Engine,
+            operators::{FloatingPaneOperator, MenuOperator, PaneOperator, TabOperator},
+        },
+        uniforms::TOOLBAR_HEIGHT,
+        widgets::{
+            MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA, SCROLLBAR_WHEEL_STEP,
+            TABS_LEFT_INSET_SHOW_BUTTONS,
+        },
     },
-    uniforms::TOOLBAR_HEIGHT,
-    widgets::{
-        MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA, SCROLLBAR_WHEEL_STEP,
-        TABS_LEFT_INSET_SHOW_BUTTONS,
-    },
+    term::pty::PtyHandle,
 };
 
-fn send_mouse_event(
-    ctx: &Context,
+fn cell_under_cursor(
     engine: &Engine,
-    col: f32,
-    row: f32,
+    logical_mouse_x: f32,
+    logical_mouse_y: f32,
+) -> Option<(&PtyHandle, usize, usize)> {
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let pane_state = tab_bar.panes.get(&tab_bar.state.selected)?;
+    let leaf_id = pane_state.find(logical_mouse_x, logical_mouse_y)?;
+    let stack = pane_state.stacks.get(&leaf_id)?;
+    let active_pane = &stack.panes[stack.active];
+    let pty = active_pane.pty.as_ref()?;
+    let pane_x = (logical_mouse_x - stack.bounds.x - pane_state.padding()).max(0.0);
+    let pane_y = (logical_mouse_y - stack.bounds.y - pane_state.padding()).max(0.0);
+    let cell_w = pane_state.glyph_w().max(1.0);
+    let cell_h = pane_state.glyph_h().max(1.0);
+    let col = (pane_x / cell_w) as usize;
+    let row = (pane_y / cell_h) as usize;
+    Some((pty, col, row))
+}
+
+fn selection_cell_row(_engine: &Engine, pty: &PtyHandle, screen_row: usize) -> Option<usize> {
+    let sb = pty.scrollback.read().unwrap();
+    let alt_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+    let total = sb.len();
+    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+    let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
+    if screen_row < alt_rows {
+        Some(viewport_start + screen_row)
+    } else {
+        None
+    }
+}
+
+fn pty_under_cursor(
+    engine: &Engine,
+    logical_mouse_x: f32,
+    logical_mouse_y: f32,
+) -> Option<(&PtyHandle, f32, f32)> {
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let pane_state = tab_bar.panes.get(&tab_bar.state.selected)?;
+    let leaf_id = pane_state.find(logical_mouse_x, logical_mouse_y)?;
+    let stack = pane_state.stacks.get(&leaf_id)?;
+    let active_pane = &stack.panes[stack.active];
+    let pty = active_pane.pty.as_ref()?;
+    let pane_x = logical_mouse_x - stack.bounds.x - pane_state.padding();
+    let pane_y = logical_mouse_y - stack.bounds.y - pane_state.padding();
+    Some((pty, pane_x, pane_y))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_mouse_event(
+    _ctx: &Context,
+    engine: &Engine,
+    logical_mouse_x: f32,
+    logical_mouse_y: f32,
     button: u8,
     press: bool,
     mods: u8,
+    min_tracking_mode: u8,
 ) {
-    if ctx.keyboard_encoder.mouse_tracking_mode == 0 {
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) else {
         return;
+    };
+    let Some(leaf_id) = pane_state.find(logical_mouse_x, logical_mouse_y) else {
+        return;
+    };
+    let Some(stack) = pane_state.stacks.get(&leaf_id) else {
+        return;
+    };
+    let active_pane = &stack.panes[stack.active];
+    let Some(pty) = active_pane.pty.as_ref() else {
+        return;
+    };
+
+    let encoder = pty.keyboard_encoder();
+    if encoder.mouse_tracking_mode < min_tracking_mode {
+        // Allow through if encoding is set (e.g. mode 1006 alone enables SGR-format events)
+        if min_tracking_mode > 1 || encoder.mouse_encoding == 0 {
+            return;
+        }
     }
-    let cell_w = ctx.glyph_size.0.max(1.0);
-    let cell_h = ctx.glyph_size.1.max(1.0);
-    let cell_col = ((col).max(0.0) / cell_w) as u16;
-    let cell_row = ((row).max(0.0) / cell_h) as u16;
-    if let Some(seq) = ctx.keyboard_encoder.encode_mouse(
+
+    let pane_x = logical_mouse_x - stack.bounds.x - pane_state.padding();
+    let pane_y = logical_mouse_y - stack.bounds.y - pane_state.padding();
+
+    let cell_w = pane_state.glyph_w().max(1.0);
+    let cell_h = pane_state.glyph_h().max(1.0);
+    let cell_col = (pane_x.max(0.0) / cell_w) as u16;
+    let cell_row = (pane_y.max(0.0) / cell_h) as u16;
+
+    if let Some(seq) = encoder.encode_mouse(
         cell_col,
         cell_row,
         button,
         press,
         mods,
-        cell_w as u16,
-        cell_h as u16,
+        (cell_w as u16, cell_h as u16),
     ) {
-        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-        for pty in tab_bar.active_ptys() {
-            pty.write(seq.as_bytes());
-        }
+        pty.write(seq.as_bytes());
     }
 }
 
@@ -82,15 +156,20 @@ impl PointerMovedHandler {
         let y = position.y as f32;
         let scale_factor = ctx.screen.scale_factor;
 
-        if ctx.keyboard_encoder.mouse_tracking_mode >= 3 {
-            let pane_x = x / scale_factor;
-            let pane_y = y / scale_factor - TOOLBAR_HEIGHT;
-            if pane_y >= 0.0 {
-                let mods = mouse_mods(ctx);
-                let btn = 0u8;
-                send_mouse_event(ctx, engine, pane_x, pane_y, btn, true, mods);
-            }
-        }
+        let logical_mouse_x = x / scale_factor;
+        let logical_mouse_y = y / scale_factor;
+
+        let mods = mouse_mods(ctx);
+        send_mouse_event(
+            ctx,
+            engine,
+            logical_mouse_x,
+            logical_mouse_y,
+            0u8,
+            true,
+            mods,
+            4,
+        );
 
         if engine.floating_pane_is_dragging() {
             engine.floating_pane_drag_to(ctx, x / scale_factor, y / scale_factor);
@@ -158,6 +237,33 @@ impl PointerMovedHandler {
             ctx.window.set_cursor(winit::cursor::Cursor::Icon(cursor));
 
             return;
+        }
+
+        // Extend selection while mouse is held. Selection becomes "active"
+        // (visible / copied on release) only once the mouse has moved to a
+        // different cell than the anchor — a bare click without drag should
+        // NOT highlight anything.
+        if let Some((pty, col, screen_row)) =
+            cell_under_cursor(engine, x / scale_factor, y / scale_factor)
+            && pty.is_selecting.get()
+            && let Some(logical_row) = selection_cell_row(engine, pty, screen_row)
+        {
+            let mut sel = pty.selection.get();
+            let cols = pty.scrollback.read().unwrap().cols();
+            let new_col = col.min(cols.saturating_sub(1));
+            sel.extent_row = logical_row;
+            sel.extent_col = new_col;
+            // Activate as soon as the mouse moves to a different cell than
+            // the anchor.  Once active, stay active for the duration of the
+            // drag (even if the mouse moves back to the anchor cell).
+            if !sel.active && (sel.extent_row != sel.anchor_row || sel.extent_col != sel.anchor_col)
+            {
+                sel.active = true;
+            }
+            pty.selection.set(sel);
+            if sel.active {
+                ctx.window.request_redraw();
+            }
         }
 
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
@@ -262,17 +368,35 @@ impl PointerButtonHandler {
         let scale_factor = ctx.screen.scale_factor;
         let x = position.x as f32;
         let y = position.y as f32;
-        let pane_x = x / scale_factor;
-        let pane_y = y / scale_factor - TOOLBAR_HEIGHT;
+        let logical_mouse_x = x / scale_factor;
+        let logical_mouse_y = y / scale_factor;
 
-        if pane_y >= 0.0 && ctx.keyboard_encoder.mouse_tracking_mode > 0 {
+        {
             let mods = mouse_mods(ctx);
             let (btn, scroll) = mouse_button_kind(&button);
             if scroll {
                 let scr_btn = if btn == 5 { 5u8 } else { 4u8 };
-                send_mouse_event(ctx, engine, pane_x, pane_y, scr_btn, true, mods);
+                send_mouse_event(
+                    ctx,
+                    engine,
+                    logical_mouse_x,
+                    logical_mouse_y,
+                    scr_btn,
+                    true,
+                    mods,
+                    1,
+                );
             } else {
-                send_mouse_event(ctx, engine, pane_x, pane_y, btn, is_pressed, mods);
+                send_mouse_event(
+                    ctx,
+                    engine,
+                    logical_mouse_x,
+                    logical_mouse_y,
+                    btn,
+                    is_pressed,
+                    mods,
+                    1,
+                );
             }
         }
 
@@ -281,6 +405,9 @@ impl PointerButtonHandler {
                 dirty |= Self::on_press(ctx, engine, position);
             }
         } else {
+            // The release event for the PTY is already sent unconditionally at
+            // the top of handle() via send_mouse_event (with is_pressed=false).
+            // Here we only need to dispatch UI-side handling for each button.
             match button {
                 ButtonSource::Mouse(MouseButton::Left) => {
                     dirty |= Self::on_click(ctx, engine, event_loop, conf_path, position);
@@ -289,6 +416,9 @@ impl PointerButtonHandler {
                     // TODO show context menu when mouse is_pressed (not when released). It should
                     // handle movement.
                     dirty |= Self::on_right_click(ctx, engine, event_loop, conf_path, position);
+                },
+                ButtonSource::Mouse(MouseButton::Middle) => {
+                    // No UI-side action for middle-click — PTY release was sent above.
                 },
                 _ => (),
             };
@@ -299,6 +429,60 @@ impl PointerButtonHandler {
         if dirty {
             ctx.window.request_redraw();
         }
+    }
+
+    fn start_selection(
+        _ctx: &Context,
+        engine: &mut Engine,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) {
+        use std::sync::atomic::Ordering;
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) else {
+            return;
+        };
+        let Some(leaf_id) = pane_state.find(logical_mouse_x, logical_mouse_y) else {
+            return;
+        };
+        let Some(stack) = pane_state.stacks.get(&leaf_id) else {
+            return;
+        };
+        let active_pane = &stack.panes[stack.active];
+        let Some(pty) = active_pane.pty.as_ref() else {
+            return;
+        };
+        // Don't start selection if mouse tracking is on
+        let encoder = pty.keyboard_encoder();
+        if encoder.mouse_tracking_mode > 0 || encoder.mouse_encoding > 0 {
+            return;
+        }
+        let pane_x = (logical_mouse_x - stack.bounds.x - pane_state.padding()).max(0.0);
+        let pane_y = (logical_mouse_y - stack.bounds.y - pane_state.padding()).max(0.0);
+        let cell_w = pane_state.glyph_w().max(1.0);
+        let cell_h = pane_state.glyph_h().max(1.0);
+        let col = (pane_x / cell_w) as usize;
+        let row = (pane_y / cell_h) as usize;
+        let sb = pty.scrollback.read().unwrap();
+        let alt_rows = sb.alt_rows.load(Ordering::Acquire);
+        let total = sb.len();
+        let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
+        let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
+        let logical_row = viewport_start + row.min(alt_rows.saturating_sub(1));
+
+        // Record the anchor point but mark selection inactive. A bare click
+        // should NOT highlight a single cell — that only happens when the
+        // mouse moves to a different cell (drag). The move handler activates
+        // the selection once `extent != anchor`.
+        pty.selection.set(crate::term::pty::Selection {
+            active: false,
+            anchor_row: logical_row,
+            anchor_col: col,
+            extent_row: logical_row,
+            extent_col: col,
+            mode: crate::term::pty::SelectionMode::Char,
+        });
+        pty.is_selecting.set(true);
     }
 
     fn on_press(ctx: &Context, engine: &mut Engine, position: PhysicalPosition<f64>) -> bool {
@@ -360,7 +544,11 @@ impl PointerButtonHandler {
                 true
             },
             HitObject::Tab(id, _) => engine.tab_drag_begin(ctx, id, logical_mouse_x),
-            HitObject::Pane(id) => engine.pane_focus(ctx, id),
+            HitObject::Pane(id) => {
+                let dirty = engine.pane_focus(ctx, id);
+                Self::start_selection(ctx, engine, logical_mouse_x, logical_mouse_y);
+                dirty
+            },
             HitObject::PaneBorder(split_id, direction) => {
                 engine.pane_border_drag_begin(
                     split_id,
@@ -382,6 +570,11 @@ impl PointerButtonHandler {
         conf_path: &str,
         position: PhysicalPosition<f64>,
     ) -> bool {
+        // NOTE: the button-release PTY event is already sent unconditionally at
+        // the top of `handle()` (via send_mouse_event with is_pressed=false).
+        // Do NOT send it again here — duplicate release events confuse htop and
+        // other apps' click detection.
+
         if engine.floating_pane_is_dragging() {
             engine.floating_pane_drag_end();
             return true;
@@ -409,6 +602,18 @@ impl PointerButtonHandler {
         if engine.tab_is_scrollbar_dragging() {
             engine.tab_scrollbar_drag_end();
             return true;
+        }
+
+        // Clear mouse selection drag state on release
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+            for stack in pane_state.stacks.values() {
+                for pane in &stack.panes {
+                    if let Some(pty) = &pane.pty {
+                        pty.is_selecting.set(false);
+                    }
+                }
+            }
         }
 
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
@@ -566,28 +771,80 @@ impl MouseWheelHandler {
         let x = position.x as f32 / scale_factor;
         let y = position.y as f32 / scale_factor;
 
-        if y > TOOLBAR_HEIGHT && ctx.keyboard_encoder.mouse_tracking_mode > 0 {
-            let pane_x = x;
-            let pane_y = y - TOOLBAR_HEIGHT;
-            let mods = mouse_mods(ctx);
-            let dy = match delta {
-                MouseScrollDelta::LineDelta(_, dy) => dy,
-                MouseScrollDelta::PixelDelta(p) => {
-                    if p.y > 0.0 {
-                        1.0
-                    } else if p.y < 0.0 {
-                        -1.0
+        let mods = mouse_mods(ctx);
+        let dy = match delta {
+            MouseScrollDelta::LineDelta(_, dy) => dy,
+            MouseScrollDelta::PixelDelta(p) => {
+                if p.y > 0.0 {
+                    1.0
+                } else if p.y < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                }
+            },
+        };
+
+        if let Some((pty, _, _)) = pty_under_cursor(engine, x, y) {
+            let encoder = pty.keyboard_encoder();
+            if encoder.mouse_tracking_mode > 0 {
+                // Mouse tracking on: send wheel as mouse event
+                let btn = if dy > 0.0 {
+                    4u8
+                } else if dy < 0.0 {
+                    5u8
+                } else {
+                    return;
+                };
+                send_mouse_event(ctx, engine, x, y, btn, true, mods, 1);
+            } else if pty
+                .scrollback
+                .read()
+                .unwrap()
+                .is_alt
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                // Alt screen, no mouse tracking: send navigation keys
+                if dy > 0.0 {
+                    if mods & 8 != 0 {
+                        // Alt modifier → PageUp
+                        pty.write(b"\x1b[5~");
                     } else {
-                        0.0
+                        pty.write(b"\x1b[A");
                     }
-                },
-            };
-            if dy > 0.0 {
-                send_mouse_event(ctx, engine, pane_x, pane_y, 4, true, mods);
-            } else if dy < 0.0 {
-                send_mouse_event(ctx, engine, pane_x, pane_y, 5, true, mods);
+                } else if dy < 0.0 {
+                    if mods & 8 != 0 {
+                        // Alt modifier → PageDown
+                        pty.write(b"\x1b[6~");
+                    } else {
+                        pty.write(b"\x1b[B");
+                    }
+                }
+                return;
+            } else {
+                // Normal screen, no mouse tracking: scroll viewport
+                if dy == 0.0 {
+                    return;
+                }
+                let sb = pty.scrollback.read().unwrap();
+                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+                let total = sb.len() as i64;
+                let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
+                // Maximum reader value is total rows minus visible rows so we can't
+                // scroll past the beginning of the scrollback history.
+                let max_reader = (total - visible).max(0);
+                let new_reader = if dy > 0.0 {
+                    (reader + 3).min(max_reader)
+                } else {
+                    (reader - 3).max(0)
+                };
+                sb.reader
+                    .store(new_reader, std::sync::atomic::Ordering::Release);
+                ctx.window.request_redraw();
+                return;
             }
         }
+
         if engine.renderer.menu.pipeline.bindings.menu.is_visible || !engine.tab_bar_in_zone(x, y) {
             return;
         }

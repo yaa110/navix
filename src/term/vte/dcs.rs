@@ -52,9 +52,9 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
                 // DECRQSS — Request Status String
                 handle_decrqss(handler, &payload);
             } else if has_intermediate && intermediate0 == b'+' {
-                // XTGETTCAP
-                let caps = "TN;RGBC;AX;XT";
-                let response = format!("\x1bP+r{}\x1b\\", caps);
+                // XTGETTCAP (unsupported)
+                let pt = String::from_utf8_lossy(&payload);
+                let response = format!("\x1bP0+r{}\x1b\\", pt);
                 handler.queue_response_always(response.as_bytes());
             } else {
                 // Sixel Graphics — store structured data for renderer.
@@ -77,9 +77,9 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
             }
         },
         '+' => {
-            // XTGETTCAP
-            let caps = "TN;RGBC;AX;XT";
-            let response = format!("\x1bP+r{}\x1b\\", caps);
+            // XTGETTCAP (unsupported)
+            let pt = String::from_utf8_lossy(&payload);
+            let response = format!("\x1bP0+r{}\x1b\\", pt);
             handler.queue_response_always(response.as_bytes());
         },
         '$' => {

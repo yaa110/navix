@@ -1,22 +1,23 @@
 use std::fmt::Write;
 
 use crate::term::{
-    cell::*,
+    scrollback,
     vte::{
         handler::TermHandler,
         mode,
-        types::{ColorEntry, MODE_SEND_RECEIVE, PendingResponse},
+        types::{ColorEntry, PendingResponse},
     },
 };
 
 const RESPONSE_QUEUE_CAP: usize = 48;
 
 pub fn queue(handler: &mut TermHandler, data: &[u8]) {
-    if handler.modes & MODE_SEND_RECEIVE != 0 {
-        handler.output.pending_responses.push(PendingResponse {
-            data: data.to_vec(),
-        });
+    if handler.output.pending_responses.len() >= RESPONSE_QUEUE_CAP {
+        return;
     }
+    handler.output.pending_responses.push(PendingResponse {
+        data: data.to_vec(),
+    });
 }
 
 pub fn queue_always(handler: &mut TermHandler, data: &[u8]) {
@@ -59,8 +60,19 @@ pub fn respond_dsr(handler: &mut TermHandler, mode: u16) {
     match mode {
         5 => queue(handler, b"\x1b[0n"),
         6 => {
-            let row = handler.grid.cursor_row + 1;
-            let col = handler.grid.cursor_col + 1;
+            let row = if handler.grid.is_alt {
+                handler.grid.cursor.row + 1
+            } else {
+                let sb_len = handler
+                    .grid
+                    .state
+                    .scrollback
+                    .len()
+                    .max(handler.grid.cursor.row + 1);
+                let viewport_top = sb_len.saturating_sub(handler.grid.rows());
+                handler.grid.cursor.row.saturating_sub(viewport_top) + 1
+            };
+            let col = handler.grid.cursor.col + 1;
             let mut response = String::new();
             let _ = write!(&mut response, "\x1b[{};{}R", row, col);
             queue(handler, response.as_bytes());
@@ -121,21 +133,21 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
             let sgr = &handler.sgr;
             let response = format!(
                 "\x1bP1$r{};{};{};{};{};{};{};{};{};{};{};{}m\x1b\\",
-                sgr_flag(sgr.flags, FLAG_BOLD),
-                sgr_flag(sgr.flags, FLAG_DIM),
-                sgr_flag(sgr.flags, FLAG_ITALIC),
+                sgr_flag(sgr.flags, scrollback::FLAG_BOLD),
+                sgr_flag(sgr.flags, scrollback::FLAG_DIM),
+                sgr_flag(sgr.flags, scrollback::FLAG_ITALIC),
                 sgr_flag_or(
                     sgr.flags,
-                    FLAG_UNDERLINE
-                        | FLAG_DOUBLE_UNDERLINE
-                        | FLAG_CURLY_UNDERLINE
-                        | FLAG_DOTTED_UNDERLINE
-                        | FLAG_DASHED_UNDERLINE
+                    scrollback::FLAG_UNDERLINE
+                        | scrollback::FLAG_DOUBLE_UNDERLINE
+                        | scrollback::FLAG_CURLY_UNDERLINE
+                        | scrollback::FLAG_DOTTED_UNDERLINE
+                        | scrollback::FLAG_DASHED_UNDERLINE
                 ),
-                sgr_flag(sgr.flags, FLAG_BLINK),
-                sgr_flag(sgr.flags, FLAG_INVERSE),
-                sgr_flag(sgr.flags, FLAG_HIDDEN),
-                sgr_flag(sgr.flags, FLAG_STRIKETHROUGH),
+                sgr_flag(sgr.flags, scrollback::FLAG_BLINK),
+                sgr_flag(sgr.flags, scrollback::FLAG_INVERSE),
+                sgr_flag(sgr.flags, scrollback::FLAG_HIDDEN),
+                sgr_flag(sgr.flags, scrollback::FLAG_STRIKETHROUGH),
                 decode_color(handler, sgr.fg),
                 decode_color(handler, sgr.bg),
                 if sgr.underline_color != 0 {
@@ -143,7 +155,7 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
                 } else {
                     String::new()
                 },
-                sgr_flag(sgr.flags, FLAG_OVERLINED),
+                sgr_flag(sgr.flags, scrollback::FLAG_OVERLINED),
             );
             queue_always(handler, response.as_bytes());
         },
@@ -162,7 +174,7 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
         },
         2 => {
             let top = handler.grid.scroll_region_top + 1;
-            let bottom = (handler.grid.scroll_region_bottom + 1).min(handler.grid.rows);
+            let bottom = (handler.grid.scroll_region_bottom + 1).min(handler.grid.rows());
             let response = format!("\x1bP1$r{};{}r\x1b\\", top, bottom);
             queue_always(handler, response.as_bytes());
         },

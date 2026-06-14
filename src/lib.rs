@@ -1,8 +1,3 @@
-//! Core library for the Zepix terminal emulator.
-//!
-//! This crate contains the main application logic, including the GUI,
-//! configuration management, and terminal emulation drivers.
-
 pub mod cmd {
     mod args;
     mod terminal;
@@ -192,12 +187,10 @@ mod utils {
 
 pub mod term {
     mod alt;
-    mod cell;
     mod charset;
     mod grid;
     mod keyboard;
     mod modes;
-    mod scrollback;
 
     pub mod pty {
         mod context;
@@ -210,9 +203,30 @@ pub mod term {
         pub use self::{context::*, handle::*, pool::*, request::*, shell::*, worker::*};
     }
 
+    pub mod scrollback {
+        mod buffer;
+        mod cell;
+        mod iterator;
+        mod page;
+        mod reflow;
+
+        pub use self::{buffer::*, cell::*, iterator::*, page::*, reflow::*};
+    }
+
     pub mod vte {
         pub mod apc;
-        pub mod csi;
+        pub mod csi {
+            pub mod cursor;
+            pub mod dispatch;
+            pub mod erase;
+            pub mod keyboard;
+            pub mod mode;
+            pub mod params;
+            pub mod sgr;
+            pub mod window;
+
+            pub use self::dispatch::{base64_decode, dispatch};
+        }
         pub mod dcs;
         pub mod esc;
         pub mod handler;
@@ -244,19 +258,18 @@ pub mod term {
         }
     }
 
-    pub use self::{alt::*, cell::*, charset::*, grid::*, keyboard::*, modes::*, scrollback::*};
+    pub use self::{alt::*, charset::*, grid::*, keyboard::*, modes::*};
 }
 
 pub use self::utils::*;
 
 #[cfg(test)]
 mod tests {
-    mod cell;
     mod click;
     mod color;
     mod manifest;
     mod pty;
     mod queue;
     mod ring;
-    mod scrollback;
+    mod vte;
 }

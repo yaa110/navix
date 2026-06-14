@@ -1,4 +1,10 @@
-use std::{collections::HashMap, ffi::CStr, path::Path};
+use std::{
+    collections::HashMap,
+    ffi::CStr,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use rustc_hash::FxHashSet;
 use zepix_pty::ShellIntegration;
@@ -11,11 +17,12 @@ pub struct Shell {
     pub args: Vec<String>,
     pub envs: Vec<(String, String)>,
     pub login: bool,
-    pub integration: &'static str,
+    /// Shell name ("bash", "zsh", "fish", etc.) used for integration setup.
+    pub shell_name: String,
 }
 
 impl Shell {
-    /// Cretaes a new instance of [`Shell`].
+    /// Creates a new instance of [`Shell`].
     pub fn new(
         command: &str,
         args: &[String],
@@ -27,19 +34,32 @@ impl Shell {
             return Err(anyhow::anyhow!("command not found: {command}"));
         }
 
+        let shell_name = Path::new(command)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("sh")
+            .to_owned();
+
+        let script = match integration {
+            ShellIntegrationName::Bash => ShellIntegration::bash_integration_script(),
+            ShellIntegrationName::Fish => ShellIntegration::fish_integration_script(),
+            ShellIntegrationName::Nushell => ShellIntegration::nushell_integration_script(),
+            ShellIntegrationName::Zsh => ShellIntegration::zsh_integration_script(),
+            ShellIntegrationName::Posix => ShellIntegration::posix_integration_script(),
+            ShellIntegrationName::None => "",
+        };
+
+        let mut env = Self::base_env(envs);
+        if !script.is_empty() {
+            Self::inject_integration_env(&shell_name, script, &mut env);
+        }
+
         Ok(Self {
             command: command.into(),
             args: args.to_vec(),
-            envs: Self::env(envs),
+            envs: env,
             login,
-            integration: match integration {
-                ShellIntegrationName::Bash => ShellIntegration::bash_integration_script(),
-                ShellIntegrationName::Fish => ShellIntegration::fish_integration_script(),
-                ShellIntegrationName::Nushell => ShellIntegration::nushell_integration_script(),
-                ShellIntegrationName::Zsh => ShellIntegration::zsh_integration_script(),
-                ShellIntegrationName::Posix => ShellIntegration::posix_integration_script(),
-                ShellIntegrationName::None => "",
-            },
+            shell_name,
         })
     }
 
@@ -73,7 +93,7 @@ impl Shell {
         "/bin/sh".to_owned()
     }
 
-    fn detect_integration(shell_path: &str) -> &'static str {
+    fn detect_integration_script(shell_path: &str) -> &'static str {
         let name = Path::new(shell_path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -87,12 +107,110 @@ impl Shell {
         }
     }
 
-    /// Builds the full environment variable list for a new PTY process.
+    /// Writes the integration script to a temp file and adds the appropriate
+    /// environment variable so the shell sources it during startup — before
+    /// the interactive prompt is shown.
+    ///
+    /// - **bash**: `BASH_ENV` points to the script file. Bash sources this
+    ///   for every non-interactive shell too, but the script guards itself
+    ///   with `[[ "$-" != *i* ]]`.
+    /// - **zsh**: `ZDOTDIR` points to a temp directory containing `.zshrc`.
+    ///   Zsh sources `$ZDOTDIR/.zshrc` instead of `~/.zshrc`, so we write a
+    ///   stub that sources the real `~/.zshrc` first, then the integration.
+    /// - **fish / others**: `ZEPIX_INTEGRATION_SCRIPT` is set so that
+    ///   fish's config.fish can pick it up via `source $ZEPIX_INTEGRATION_SCRIPT`.
+    ///   For POSIX shells, POSIX sh sources `ENV` if set.
+    fn inject_integration_env(
+        shell_name: &str,
+        script: &str,
+        env: &mut Vec<(String, String)>,
+    ) {
+        let pid = std::process::id();
+        let tmp = std::env::temp_dir();
+
+        match shell_name {
+            "bash" => {
+                // Write script to a temp file and point BASH_ENV at it.
+                // bash sources BASH_ENV before the interactive session starts.
+                let path: PathBuf = tmp.join(format!("zepix_bash_{pid}.sh"));
+                if let Ok(mut f) = fs::File::create(&path) {
+                    let _ = f.write_all(script.as_bytes());
+                    env.push(("BASH_ENV".into(), path.to_string_lossy().into_owned()));
+                } else {
+                    tracing::warn!("Failed to write bash integration script to temp file");
+                }
+            },
+            "zsh" => {
+                // zsh uses ZDOTDIR to find its rc files. Create a temp dir,
+                // write .zshrc that sources the user's real ~/.zshrc first,
+                // then the integration script.
+                let zdotdir: PathBuf = tmp.join(format!("zepix_zdotdir_{pid}"));
+                if fs::create_dir_all(&zdotdir).is_ok() {
+                    let script_path: PathBuf = zdotdir.join("zepix_integration.zsh");
+                    let zshrc_path: PathBuf = zdotdir.join(".zshrc");
+                    if let Ok(mut f) = fs::File::create(&script_path) {
+                        let _ = f.write_all(script.as_bytes());
+                    }
+                    // Source user's real ~/.zshrc first, then our integration.
+                    // Use ${ZDOTDIR_ORIG:-$HOME} so it's still correct if the
+                    // user had their own ZDOTDIR set.
+                    let zshrc_content = format!(
+                        "ZDOTDIR=\"${{ZDOTDIR_ORIG:-$HOME}}\"\n\
+                         [[ -f \"$ZDOTDIR/.zshrc\" ]] && source \"$ZDOTDIR/.zshrc\"\n\
+                         source \"{}\"\n",
+                        script_path.to_string_lossy()
+                    );
+                    if let Ok(mut f) = fs::File::create(&zshrc_path) {
+                        let _ = f.write_all(zshrc_content.as_bytes());
+                        // Save original ZDOTDIR so the stub can restore it
+                        let orig = std::env::var("ZDOTDIR")
+                            .unwrap_or_else(|_| std::env::var("HOME").unwrap_or_default());
+                        env.push(("ZDOTDIR_ORIG".into(), orig));
+                        env.push(("ZDOTDIR".into(), zdotdir.to_string_lossy().into_owned()));
+                    } else {
+                        tracing::warn!("Failed to write zsh integration .zshrc to temp dir");
+                    }
+                } else {
+                    tracing::warn!("Failed to create zsh integration temp dir");
+                }
+            },
+            "fish" => {
+                // Fish reads config.fish. We use a custom env var that fish's
+                // config.fish sources if present (requires user cooperation)
+                // OR write a vendor conf.d file into a temp config dir.
+                // Simplest cross-platform approach: write to a temp file and
+                // set ZEPIX_FISH_INTEGRATION_SCRIPT.
+                let path: PathBuf = tmp.join(format!("zepix_fish_{pid}.fish"));
+                if let Ok(mut f) = fs::File::create(&path) {
+                    let _ = f.write_all(script.as_bytes());
+                    env.push((
+                        "ZEPIX_FISH_INTEGRATION_SCRIPT".into(),
+                        path.to_string_lossy().into_owned(),
+                    ));
+                } else {
+                    tracing::warn!("Failed to write fish integration script to temp file");
+                }
+            },
+            _ => {
+                // POSIX sh: use the ENV variable (sourced by most POSIX shells
+                // for interactive sessions).
+                let path: PathBuf = tmp.join(format!("zepix_sh_{pid}.sh"));
+                if let Ok(mut f) = fs::File::create(&path) {
+                    let _ = f.write_all(script.as_bytes());
+                    env.push(("ENV".into(), path.to_string_lossy().into_owned()));
+                } else {
+                    tracing::warn!("Failed to write posix integration script to temp file");
+                }
+            },
+        }
+    }
+
+    /// Builds the base environment variable list for a new PTY process.
     ///
     /// Includes:
     /// - Protected environment variables from [`ShellIntegration::environment`].
     /// - User-defined environment variables.
-    fn env(envs: &HashMap<String, String>) -> Vec<(String, String)> {
+    fn base_env(envs: &HashMap<String, String>) -> Vec<(String, String)> {
         let mut env = Vec::new();
         let mut protected = FxHashSet::default();
 
@@ -115,11 +233,21 @@ impl Shell {
 impl Default for Shell {
     fn default() -> Self {
         let shell_path = Self::detect_shell();
+        let shell_name = Path::new(&shell_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("sh")
+            .to_owned();
+        let script = Self::detect_integration_script(&shell_path);
+        let mut envs = Self::base_env(&HashMap::new());
+        if !script.is_empty() {
+            Self::inject_integration_env(&shell_name, script, &mut envs);
+        }
         Self {
-            integration: Self::detect_integration(shell_path.as_str()),
+            shell_name,
             command: shell_path,
             args: Vec::new(),
-            envs: Self::env(&HashMap::new()),
+            envs,
             login: true,
         }
     }

@@ -14,6 +14,7 @@ use crate::{
         Context,
         render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
     },
+    term::pty::PtyHandle,
 };
 
 /// Main rendering engine utilizing WGPU.
@@ -24,6 +25,9 @@ pub struct Engine {
     pub surface: Surface<'static>,
     pub renderer: Renderer,
     pub pane_border_drag: Option<PaneBorderDrag>,
+    /// PTY for the floating pane. Created on first open, persisted across all
+    /// tab switches and open/close cycles until the application exits.
+    pub floating_pane_pty: Option<PtyHandle>,
 }
 
 impl Engine {
@@ -92,8 +96,8 @@ impl Engine {
             .map(|mut config| {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
-                config.present_mode = PresentMode::Fifo;
-                config.desired_maximum_frame_latency = 2;
+                config.present_mode = PresentMode::Immediate;
+                config.desired_maximum_frame_latency = 1;
                 config
             })
             .unwrap_or_else(|| wgpu::SurfaceConfiguration {
@@ -101,10 +105,10 @@ impl Engine {
                 format: surface_format,
                 width: ctx.screen.width,
                 height: ctx.screen.height,
-                present_mode: PresentMode::Fifo,
+                present_mode: PresentMode::Immediate,
                 alpha_mode,
                 view_formats: vec![],
-                desired_maximum_frame_latency: 2,
+                desired_maximum_frame_latency: 1,
             });
 
         let (device, queue) = adapter
@@ -127,6 +131,7 @@ impl Engine {
             queue,
             config,
             pane_border_drag: None,
+            floating_pane_pty: None,
         })
     }
 

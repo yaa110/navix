@@ -35,6 +35,13 @@ impl TextVertex {
 
         for run in buffer.layout_runs() {
             for layout_glyph in run.glyphs.iter() {
+                if layout_glyph.x.is_nan()
+                    || layout_glyph.y.is_nan()
+                    || layout_glyph.x.is_infinite()
+                    || layout_glyph.y.is_infinite()
+                {
+                    continue;
+                }
                 let physical_glyph = layout_glyph.physical(offset, 1.0);
                 let Some(glyph) = atlas.get(queue, font_system, physical_glyph.cache_key) else {
                     continue;

@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use crate::term::vte::{handler::TermHandler, state::SemanticZone, types::OscState};
 
 const OSC_BUFFER_MAX: usize = 16 * 1024 * 1024;
@@ -119,6 +121,14 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             } else {
                                 handler.clipboard.data = TermHandler::decode_base64(data);
                                 handler.clipboard.dirty = true;
+                                *handler.grid.state.scrollback.clipboard_data.lock().unwrap() =
+                                    handler.clipboard.data.clone();
+                                handler
+                                    .grid
+                                    .state
+                                    .scrollback
+                                    .clipboard_pending
+                                    .store(true, Ordering::Release);
                             }
                         },
                         "p" => {
@@ -172,32 +182,29 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             },
             133 => {
                 let semicolon = payload.find(';').unwrap_or(payload.len());
-                let sub = payload[..semicolon].parse::<u16>().unwrap_or(0);
-                let rest = if semicolon < payload.len() {
+                let sub = &payload[..semicolon];
+                let _rest = if semicolon < payload.len() {
                     &payload[semicolon + 1..]
                 } else {
                     ""
                 };
                 match sub {
-                    0xa => handler
+                    "A" => handler
                         .shell
                         .semantic_zones
-                        .push((handler.grid.cursor_row, SemanticZone::PromptStart)),
-                    0xb => handler
+                        .push((handler.grid.cursor.row, SemanticZone::PromptStart)),
+                    "B" => handler
                         .shell
                         .semantic_zones
-                        .push((handler.grid.cursor_row, SemanticZone::CommandStart)),
-                    0xc => handler
+                        .push((handler.grid.cursor.row, SemanticZone::CommandStart)),
+                    "C" => handler
                         .shell
                         .semantic_zones
-                        .push((handler.grid.cursor_row, SemanticZone::CommandExecuted)),
-                    0xd => handler
+                        .push((handler.grid.cursor.row, SemanticZone::CommandExecuted)),
+                    "D" => handler
                         .shell
                         .semantic_zones
-                        .push((handler.grid.cursor_row, SemanticZone::CommandFinished)),
-                    0 if !rest.is_empty() => {
-                        handler.window.title = rest.to_string();
-                    },
+                        .push((handler.grid.cursor.row, SemanticZone::CommandFinished)),
                     _ => {},
                 }
             },

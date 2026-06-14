@@ -17,7 +17,6 @@ pub const FLAG_FRAMED: u16 = 0x2000;
 pub const FLAG_ENCIRCLED: u16 = 0x4000;
 pub const FLAG_OVERLINED: u16 = 0x8000;
 
-/// Sentinel placed in the second column of a CJK/wide-character cell.
 pub const WIDE_CONT: char = '\u{FFFF}';
 
 const COLOR_PALETTE_OFFSET: u32 = 1;
@@ -42,7 +41,6 @@ pub fn color_palette_index(c: u32) -> u8 {
     (c - COLOR_PALETTE_OFFSET) as u8
 }
 
-/// Returns the number of columns a character occupies in a terminal.
 pub fn char_col_width(ch: char) -> usize {
     match ch.width() {
         Some(2) => 2,
@@ -50,19 +48,18 @@ pub fn char_col_width(ch: char) -> usize {
     }
 }
 
-/// Returns true for Arabic, Persian and related RTL Unicode blocks.
 pub fn is_rtl_char(ch: char) -> bool {
     matches!(
         ch as u32,
-        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF
+        // Hebrew
+        0x0590..=0x05FF |
+        // Arabic and Arabic Extended
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF |
+        // Arabic Presentation Forms-A and -B
+        0xFB50..=0xFDFF | 0xFE70..=0xFEFF
     )
 }
 
-/// A single character cell in the terminal grid.
-///
-/// Heavy / infrequently-needed data (underline colour, hyperlink id,
-/// grapheme-cluster suffix) is stored out-of-line via [`CellExtra`]
-/// and indexed with `extra_index`.  0 means “no extra data”.
 #[derive(Clone, Copy, Debug)]
 pub struct Cell {
     pub ch: char,
@@ -72,7 +69,6 @@ pub struct Cell {
     pub extra_index: u16,
 }
 
-/// Out-of-line heavy / rare per-cell data.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CellExtra {
     pub underline_color: u32,
@@ -82,7 +78,6 @@ pub struct CellExtra {
 }
 
 impl Cell {
-    /// Ensure the cell has an entry in the extra table, returning its index.
     fn ensure_extra_index(extra_table: &mut Vec<CellExtra>, cell: &mut Cell) -> u16 {
         if cell.extra_index == 0 {
             extra_table.push(CellExtra::default());
@@ -99,7 +94,6 @@ impl Cell {
         &mut extra_table[idx as usize - 1]
     }
 
-    /// Returns `Some(CellExtra)` if the cell has extra data.
     pub fn extra<'a>(extra_table: &'a [CellExtra], cell: &Cell) -> Option<&'a CellExtra> {
         if cell.extra_index == 0 {
             None

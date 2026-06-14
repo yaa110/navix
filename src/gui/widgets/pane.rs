@@ -10,10 +10,7 @@ use zepix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use crate::{
     gui::{Context, Screen, uniforms::TOOLBAR_HEIGHT},
     manifest::PaneEqualizeMode,
-    term::{
-        ScrollbackBuffer,
-        pty::{PtyHandle, Shell, ThreadPool},
-    },
+    term::pty::{PtyHandle, Shell, ThreadPool},
 };
 
 pub const PANE_BORDER_HIT_AREA: f32 = 5.0;
@@ -27,9 +24,9 @@ pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
 /// Minimum interval (ms) between resize updates for a single pane.
 /// Scales linearly with pane count up to [`RESIZE_THROTTLE_MAX_MS`].
-const RESIZE_THROTTLE_MIN_MS: u64 = 250;
+const RESIZE_THROTTLE_MIN_MS: u64 = 16; // 60 FPS live reflow!
 /// Maximum interval (ms) reached when pane count equals CPU core count.
-const RESIZE_THROTTLE_MAX_MS: u64 = 1000;
+const RESIZE_THROTTLE_MAX_MS: u64 = 100; // 10 FPS reflow limit under massive loads
 
 /// Represents a single terminal emulator instance.
 #[derive(Debug)]
@@ -43,6 +40,8 @@ pub struct PaneStack {
     pub bounds: Rect,
     pub panes: Vec<Pane>,
     pub active: usize,
+    pub pty_cols: u16,
+    pub pty_rows: u16,
 }
 
 /// Manages the layout and focus of all panes within a single tab.
@@ -61,6 +60,10 @@ pub struct PaneState {
     last_pty_resize: Instant,
     pending_resize: bool,
     padding: f32,
+    /// When true, `sync_rects` updates pane bounds visually but does NOT
+    /// send resize commands to the PTYs. Used during border drag to defer
+    /// the expensive scrollback reflow until drag end.
+    suppress_pty_resize: bool,
 }
 
 /// Outcome of a pane close operation.
@@ -107,7 +110,8 @@ impl PaneState {
             }) else {
                 continue;
             };
-            stacks.insert(id, PaneStack::new(rect, pty));
+            let (cols, rows) = calculate_pty_size(&rect, glyph_w, glyph_h, padding);
+            stacks.insert(id, PaneStack::new(rect, pty, cols, rows));
         }
 
         Self {
@@ -124,12 +128,25 @@ impl PaneState {
             last_pty_resize: Instant::now(),
             pending_resize: false,
             padding,
+            suppress_pty_resize: false,
         }
     }
 
     pub fn set_padding(&mut self, padding: f32) {
         self.padding = padding;
         self.sync_rects();
+    }
+
+    pub fn padding(&self) -> f32 {
+        self.padding
+    }
+
+    pub fn glyph_w(&self) -> f32 {
+        self.glyph_w
+    }
+
+    pub fn glyph_h(&self) -> f32 {
+        self.glyph_h
     }
 
     fn create_pty(
@@ -143,16 +160,11 @@ impl PaneState {
     ) -> anyhow::Result<PtyHandle> {
         let (cols, rows) = calculate_pty_size(rect, glyph_w, glyph_h, padding);
         pool.create_pty(
-            &shell.command,
-            &shell.args,
-            &shell.envs,
+            (&shell.command, &shell.args, &shell.envs),
             shell.login,
-            cols,
-            rows,
-            shell.integration,
+            (cols, rows),
             scrollback_size,
-            glyph_w,
-            glyph_h,
+            (glyph_w, glyph_h),
         )
     }
 
@@ -292,20 +304,43 @@ impl PaneState {
     }
 
     fn sync_rects(&mut self) {
+        self.sync_rects_inner(false);
+    }
+
+    /// Flush the final PTY resize unconditionally (used at drag end).
+    pub fn flush_pty_resize(&mut self) {
+        self.suppress_pty_resize = false;
+        self.sync_rects_inner(true);
+    }
+
+    /// Begin a border-drag: subsequent `sync_rects` calls update pane
+    /// bounds visually but suppress all PTY resize commands until
+    /// `flush_pty_resize` is called at drag end.
+    pub fn begin_border_drag(&mut self) {
+        self.suppress_pty_resize = true;
+    }
+
+    fn sync_rects_inner(&mut self, force_resize: bool) {
         let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
         self.stacks.retain(|id, _| valid_ids.contains(id));
+
+        // During a border drag we suppress PTY resize to avoid triggering an
+        // expensive scrollback reflow on every mouse-move event. The actual
+        // resize is deferred to `flush_pty_resize` (called at drag end).
+        let do_pty_resize = !self.suppress_pty_resize || force_resize;
+
         let throttle = Duration::from_millis(resize_throttle_ms(
             self.stacks.values().map(|s| s.panes.len()).sum(),
         ));
-        let can_resize = self.last_pty_resize.elapsed() >= throttle;
+        let can_resize = force_resize || self.last_pty_resize.elapsed() >= throttle;
         let mut had_size_change = false;
         self.bsp.iter().for_each(|(id, rect)| {
             if let Some(stack) = self.stacks.get_mut(&id) {
-                if stack.bounds.w != rect.w || stack.bounds.h != rect.h {
+                let (cols, rows) =
+                    calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+                if stack.pty_cols != cols || stack.pty_rows != rows {
                     had_size_change = true;
-                    if can_resize {
-                        let (cols, rows) =
-                            calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+                    if do_pty_resize && can_resize {
                         for pane in &mut stack.panes {
                             if let Some(pty) = &mut pane.pty
                                 && let Err(err) = self.pool.resize(pty, cols, rows)
@@ -313,14 +348,18 @@ impl PaneState {
                                 tracing::error!(error = %err, cols, rows, "failed to resize pty");
                             }
                         }
+                        stack.pty_cols = cols;
+                        stack.pty_rows = rows;
                     }
                 }
                 stack.bounds = rect;
             } else {
-                self.stacks.insert(id, PaneStack::empty(rect));
+                let (cols, rows) =
+                    calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+                self.stacks.insert(id, PaneStack::empty(rect, cols, rows));
             }
         });
-        if can_resize {
+        if do_pty_resize && can_resize {
             self.last_pty_resize = Instant::now();
             self.pending_resize = false;
         } else if had_size_change {
@@ -377,13 +416,28 @@ impl PaneState {
             stack.bounds = self.bsp.get_rect(first_id).unwrap_or_default();
             self.stacks.insert(first_id, stack);
         } else {
-            self.stacks.insert(
-                first_id,
-                PaneStack::empty(self.bsp.get_rect(first_id).unwrap_or_default()),
-            );
+            let rect = self.bsp.get_rect(first_id).unwrap_or_default();
+            let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+            self.stacks
+                .insert(first_id, PaneStack::empty(rect, cols, rows));
+        }
+
+        if let Some(stack) = self.stacks.get_mut(&first_id) {
+            let (cols, rows) =
+                calculate_pty_size(&stack.bounds, self.glyph_w, self.glyph_h, self.padding);
+            for pane in &mut stack.panes {
+                if let Some(pty) = &mut pane.pty
+                    && let Err(err) = self.pool.resize(pty, cols, rows)
+                {
+                    tracing::error!(error = %err, cols, rows, "failed to resize pty on split");
+                }
+            }
+            stack.pty_cols = cols;
+            stack.pty_rows = rows;
         }
 
         let rect = self.bsp.get_rect(new_id).unwrap_or_default();
+        let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
         let Ok(pty) = Self::create_pty(
             &self.pool,
             self.shell.as_ref(),
@@ -399,7 +453,8 @@ impl PaneState {
         }) else {
             return;
         };
-        self.stacks.insert(new_id, PaneStack::new(rect, pty));
+        self.stacks
+            .insert(new_id, PaneStack::new(rect, pty, cols, rows));
 
         self.focused = new_id;
         self.zoomed = None;
@@ -620,19 +675,23 @@ impl PaneState {
 }
 
 impl PaneStack {
-    fn new(bounds: Rect, pty: PtyHandle) -> Self {
+    fn new(bounds: Rect, pty: PtyHandle, pty_cols: u16, pty_rows: u16) -> Self {
         Self {
             bounds,
             panes: vec![Pane::new(Some(pty))],
             active: 0,
+            pty_cols,
+            pty_rows,
         }
     }
 
-    fn empty(bounds: Rect) -> Self {
+    fn empty(bounds: Rect, pty_cols: u16, pty_rows: u16) -> Self {
         Self {
             bounds,
             panes: vec![Pane::new(None)],
             active: 0,
+            pty_cols,
+            pty_rows,
         }
     }
 }
@@ -640,10 +699,6 @@ impl PaneStack {
 impl Pane {
     fn new(pty: Option<PtyHandle>) -> Self {
         Self { pty }
-    }
-
-    pub fn scrollback(&self) -> &Arc<ScrollbackBuffer> {
-        &unsafe { self.pty.as_ref().unwrap_unchecked() }.scrollback
     }
 }
 

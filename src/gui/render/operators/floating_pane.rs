@@ -1,8 +1,30 @@
 use crate::gui::{
     Context,
     render::{Engine, EventListener},
-    widgets::{FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, PaneState},
+    widgets::{
+        FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TOP_BAR_HEIGHT,
+        PaneState,
+    },
 };
+
+impl Engine {
+    /// Resizes the floating pane PTY to match new panel dimensions.
+    fn resize_floating_pane_pty(&self, ctx: &Context, fp_w: f32, fp_h: f32) {
+        let Some(pty) = &self.floating_pane_pty else {
+            return;
+        };
+        let padding = ctx.config.pane.padding;
+        let glyph_w = ctx.glyph_size.0.max(1.0);
+        let glyph_h = ctx.glyph_size.1.max(1.0);
+        let body_h = (fp_h - FLOATING_PANE_TOP_BAR_HEIGHT - 2.0 * padding).max(0.0);
+        let body_w = (fp_w - 2.0 * padding).max(0.0);
+        let cols = (body_w / glyph_w).max(2.0) as u16;
+        let rows = (body_h / glyph_h).max(1.0) as u16;
+        if let Err(err) = ctx.pty_pool.resize(pty, cols, rows) {
+            tracing::error!(error = %err, cols, rows, "failed to resize floating pane pty");
+        }
+    }
+}
 
 /// High-level operations for managing the floating pane.
 pub trait FloatingPaneOperator {
@@ -17,6 +39,8 @@ pub trait FloatingPaneOperator {
     fn floating_pane_is_visible(&self) -> bool;
     fn floating_pane_move(&mut self, ctx: &Context, dx: f32, dy: f32);
     fn floating_pane_open(&mut self, ctx: &Context);
+    /// Returns a reference to the floating pane's persistent PTY, if one has been created.
+    fn floating_pane_pty(&self) -> Option<&crate::term::pty::PtyHandle>;
     fn floating_pane_resize_begin(&mut self, logical_mouse_x: f32, logical_mouse_y: f32);
     fn floating_pane_resize_end(&mut self);
     fn floating_pane_resize_to(
@@ -32,14 +56,43 @@ pub trait FloatingPaneOperator {
 impl FloatingPaneOperator for Engine {
     fn floating_pane_open(&mut self, ctx: &Context) {
         let decorations = ctx.config.window.decorations_state();
+        let content_top = PaneState::top(decorations.toolbar, decorations.custom_buttons);
 
-        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
-        fp.toggle(
-            &ctx.screen,
-            PaneState::top(decorations.toolbar, decorations.custom_buttons),
-        );
+        {
+            let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+            fp.toggle(&ctx.screen, content_top);
+        }
+
+        // Create the floating pane PTY on first open; reuse across all subsequent opens.
+        if self.floating_pane_pty.is_none() {
+            let fp = &self.renderer.floating_pane.pipeline.bindings.floating_pane;
+            if fp.is_visible {
+                let padding = ctx.config.pane.padding;
+                let glyph_w = ctx.glyph_size.0.max(1.0);
+                let glyph_h = ctx.glyph_size.1.max(1.0);
+                let body_h = (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT - 2.0 * padding).max(0.0);
+                let body_w = (fp.width - 2.0 * padding).max(0.0);
+                let cols = (body_w / glyph_w).max(2.0) as u16;
+                let rows = (body_h / glyph_h).max(1.0) as u16;
+                let shell = ctx.shell.as_ref();
+                match ctx.pty_pool.create_pty(
+                    (&shell.command, &shell.args, &shell.envs),
+                    shell.login,
+                    (cols, rows),
+                    ctx.config.terminal.scrollback_size,
+                    (glyph_w, glyph_h),
+                ) {
+                    Ok(pty) => {
+                        self.floating_pane_pty = Some(pty);
+                    },
+                    Err(err) => {
+                        tracing::error!(error = %err, "failed to create floating pane pty");
+                    },
+                }
+            }
+        }
+
         self.renderer.floating_pane.update_buffer(&self.queue);
-
         self.renderer.render_floating_pane_text(ctx, &self.queue);
         self.renderer.on_escape(ctx, &self.device, &self.queue);
     }
@@ -115,6 +168,13 @@ impl FloatingPaneOperator for Engine {
         );
         fp.sync_uniform();
 
+        // Notify the floating pane PTY of the new terminal size.
+        let (fp_w, fp_h) = {
+            let fp = &self.renderer.floating_pane.pipeline.bindings.floating_pane;
+            (fp.width, fp.height)
+        };
+        self.resize_floating_pane_pty(ctx, fp_w, fp_h);
+
         self.renderer.floating_pane.update_buffer(&self.queue);
         self.renderer.render_floating_pane_text(ctx, &self.queue);
     }
@@ -170,6 +230,14 @@ impl FloatingPaneOperator for Engine {
             ctx.screen.logical_height(),
             PaneState::top(decorations.toolbar, decorations.custom_buttons),
         );
+
+        // Notify the floating pane PTY of the new terminal size.
+        let (fp_w, fp_h) = {
+            let fp = &self.renderer.floating_pane.pipeline.bindings.floating_pane;
+            (fp.width, fp.height)
+        };
+        self.resize_floating_pane_pty(ctx, fp_w, fp_h);
+
         self.renderer.floating_pane.update_buffer(&self.queue);
         self.renderer.render_floating_pane_text(ctx, &self.queue);
     }
@@ -221,5 +289,9 @@ impl FloatingPaneOperator for Engine {
         fp.hide();
         self.renderer.floating_pane.update_buffer(&self.queue);
         self.renderer.render_floating_pane_text(ctx, &self.queue);
+    }
+
+    fn floating_pane_pty(&self) -> Option<&crate::term::pty::PtyHandle> {
+        self.floating_pane_pty.as_ref()
     }
 }

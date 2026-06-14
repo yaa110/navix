@@ -21,7 +21,7 @@ spec:
     padding: 16
     equalize_mode: axis
   terminal:
-    font_size: 14.0
+    font_size: 15.0
     cursor:
       shape: beam
       blink: true

@@ -1,4 +1,4 @@
-use crate::term::ScrollbackBuffer;
+use crate::term::scrollback::ScrollbackBuffer;
 
 /// Outcome of checking dirty rows for a single frame.
 pub enum DirtyResult {
@@ -10,25 +10,39 @@ pub enum DirtyResult {
     Clean,
 }
 
-/// Tracks per-pane dirty state across frames.
+/// Tracks per-pane dirty state across frames
+///
+/// Uses the buffer's *epoch* (which increments on structural changes
+/// such as page creation or eviction) to detect when the renderer
+/// must do a full redraw instead of an incremental one.
 pub struct DirtyTracker {
     last_cols: usize,
-    last_head: usize,
+    last_epoch: u64,
     last_viewport_start: usize,
     last_len: usize,
+    last_cursor_gen: u64,
 }
 
 impl DirtyTracker {
     /// Creates a new instance of [`DirtyTracker`].
     pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Default for DirtyTracker {
+    fn default() -> Self {
         Self {
             last_cols: 0,
-            last_head: 0,
+            last_epoch: 0,
             last_viewport_start: usize::MAX,
             last_len: 0,
+            last_cursor_gen: u64::MAX,
         }
     }
+}
 
+impl DirtyTracker {
     pub fn check(
         &mut self,
         sb: &ScrollbackBuffer,
@@ -36,115 +50,36 @@ impl DirtyTracker {
         viewport_end: usize,
     ) -> DirtyResult {
         let cols = sb.cols();
-        let head = sb.head();
+        let epoch = sb.epoch();
         let len = sb.len();
         let end = viewport_end.min(len);
 
+        let cursor_gen = sb.cursor_gen.load(std::sync::atomic::Ordering::Acquire);
         let force_all = cols != self.last_cols
-            || head != self.last_head
+            || epoch != self.last_epoch
             || viewport_start != self.last_viewport_start
-            || len < self.last_len;
+            || len < self.last_len
+            || cursor_gen != self.last_cursor_gen;
 
         self.last_cols = cols;
-        self.last_head = head;
+        self.last_epoch = epoch;
         self.last_len = len;
         self.last_viewport_start = viewport_start;
+        self.last_cursor_gen = cursor_gen;
 
         if force_all {
             return DirtyResult::All;
         }
 
-        let capacity = sb.capacity();
-        let phys_start = (head + viewport_start) % capacity;
-        let phys_end = (head + end) % capacity;
-        let words = sb.dirty_rows_len();
-
-        let mut dirty = Vec::new();
-        if phys_start <= phys_end {
-            Self::scan_phys_range(
-                sb,
-                phys_start,
-                phys_end,
-                head,
-                capacity,
-                len,
-                viewport_start,
-                end,
-                words,
-                &mut dirty,
-            );
-        } else {
-            Self::scan_phys_range(
-                sb,
-                phys_start,
-                capacity,
-                head,
-                capacity,
-                len,
-                viewport_start,
-                end,
-                words,
-                &mut dirty,
-            );
-            if phys_end > 0 {
-                Self::scan_phys_range(
-                    sb,
-                    0,
-                    phys_end,
-                    head,
-                    capacity,
-                    len,
-                    viewport_start,
-                    end,
-                    words,
-                    &mut dirty,
-                );
-            }
+        if viewport_start >= end {
+            return DirtyResult::Clean;
         }
 
+        let dirty = sb.flush_dirty_range(viewport_start, end);
         if dirty.is_empty() {
             return DirtyResult::Clean;
         }
 
-        dirty.sort_unstable();
-        dirty.dedup();
         DirtyResult::Partial(dirty)
-    }
-
-    fn scan_phys_range(
-        sb: &ScrollbackBuffer,
-        phys_start: usize,
-        phys_end: usize,
-        head: usize,
-        capacity: usize,
-        len: usize,
-        vp_start: usize,
-        vp_end: usize,
-        num_words: usize,
-        out: &mut Vec<usize>,
-    ) {
-        let w0 = phys_start / 64;
-        let w1 = ((phys_end + 63) / 64).min(num_words);
-
-        for w in w0..w1 {
-            let bits = sb.flush_dirty_row(w);
-            if bits == 0 {
-                continue;
-            }
-            let base = w * 64;
-            let mut remaining = bits;
-            while remaining != 0 {
-                let bit = remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
-                let phys = base + bit;
-                if phys < phys_start || phys >= phys_end {
-                    continue;
-                }
-                let logical = (phys + capacity - head) % capacity;
-                if logical >= vp_start && logical < vp_end && logical < len {
-                    out.push(logical);
-                }
-            }
-        }
     }
 }

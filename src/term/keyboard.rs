@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use winit::keyboard::{KeyCode, ModifiersState};
 pub use zepix_vte::{CursorShape, KITTY_KEY_MAP, KittyFlags};
 use zepix_vte::{
-    KeyAction, KeyEncoderConfig, KittyKeyboard, ModifyOtherKeys, MouseMode,
+    KeyAction, KeyEncoderConfig, KittyKeyboard, ModifyOtherKeys, MouseEvent, MouseMode,
     encode_key as vte_encode_key, encode_mouse as vte_encode_mouse,
 };
 
@@ -26,7 +26,7 @@ fn winit_mods_to_mask(mods: ModifiersState) -> u8 {
 
 fn winit_key_to_kitty(key: KeyCode) -> u32 {
     match key {
-        KeyCode::Escape => 57344,
+        KeyCode::Escape => 27,
         KeyCode::Digit1 => 49,
         KeyCode::Digit2 => 50,
         KeyCode::Digit3 => 51,
@@ -39,8 +39,8 @@ fn winit_key_to_kitty(key: KeyCode) -> u32 {
         KeyCode::Digit0 => 48,
         KeyCode::Minus => 45,
         KeyCode::Equal => 61,
-        KeyCode::Backspace => 57347,
-        KeyCode::Tab => 57346,
+        KeyCode::Backspace => 127,
+        KeyCode::Tab => 9,
         KeyCode::KeyQ => 113,
         KeyCode::KeyW => 119,
         KeyCode::KeyE => 101,
@@ -53,7 +53,7 @@ fn winit_key_to_kitty(key: KeyCode) -> u32 {
         KeyCode::KeyP => 112,
         KeyCode::BracketLeft => 91,
         KeyCode::BracketRight => 93,
-        KeyCode::Enter | KeyCode::NumpadEnter => 57345,
+        KeyCode::Enter | KeyCode::NumpadEnter => 13,
         KeyCode::ControlLeft | KeyCode::ControlRight => 57418,
         KeyCode::KeyA => 97,
         KeyCode::KeyS => 115,
@@ -136,6 +136,7 @@ pub struct KeyboardEncoder {
     pub alt_sends_escape: bool,
     pub decbkm: bool,
     pub mouse_tracking_mode: u8,
+    pub mouse_encoding: u8,
     pub sgr_pixels_mode: bool,
     pub focus_tracking_mode: bool,
     pub bracketed_paste_mode: bool,
@@ -152,6 +153,7 @@ impl Default for KeyboardEncoder {
             alt_sends_escape: true,
             decbkm: false,
             mouse_tracking_mode: 0,
+            mouse_encoding: 0,
             sgr_pixels_mode: false,
             focus_tracking_mode: false,
             bracketed_paste_mode: false,
@@ -214,28 +216,35 @@ impl KeyboardEncoder {
         button: u8,
         press: bool,
         mods: u8,
-        cell_width: u16,
-        cell_height: u16,
+        cell_size: (u16, u16),
     ) -> Option<String> {
-        let mode = match self.mouse_tracking_mode {
-            1 => MouseMode::X10,
-            2 => MouseMode::Normal,
-            3 => MouseMode::Sgr,
-            4 => MouseMode::Urxvt,
-            _ => return None,
+        let mode = if self.mouse_encoding == 1 {
+            MouseMode::Utf8
+        } else if self.mouse_encoding == 2 {
+            MouseMode::Sgr
+        } else if self.mouse_encoding == 3 {
+            MouseMode::Urxvt
+        } else {
+            match self.mouse_tracking_mode {
+                1 => MouseMode::X10,
+                2..=4 => MouseMode::Normal,
+                _ => return None,
+            }
         };
         let mut buf = self.buf.borrow_mut();
         buf.clear();
         let _ = vte_encode_mouse(
-            col,
-            row,
-            button,
-            press,
-            mods,
+            MouseEvent {
+                col,
+                row,
+                button,
+                press,
+                modifiers: mods,
+            },
             mode,
             self.sgr_pixels_mode,
-            cell_width,
-            cell_height,
+            cell_size.0,
+            cell_size.1,
             &mut *buf,
         );
         if buf.is_empty() {
@@ -253,6 +262,69 @@ impl KeyboardEncoder {
             application_keypad: self.application_keypad,
             alt_sends_escape: self.alt_sends_escape,
             decbkm: self.decbkm,
+        }
+    }
+
+    pub fn pack(&self) -> u64 {
+        let mut packed: u64 = 0;
+        packed |= self.kitty.flags.to_bits() as u64;
+        let mok = match self.modify_other_keys {
+            ModifyOtherKeys::Off => 0,
+            ModifyOtherKeys::CursorKeys => 1,
+            ModifyOtherKeys::FunctionKeys => 2,
+            ModifyOtherKeys::OtherKeysNumeric => 3,
+            ModifyOtherKeys::OtherKeysAll => 4,
+        };
+        packed |= mok << 8;
+        packed |= (self.mouse_tracking_mode as u64) << 16;
+        packed |= (self.mouse_encoding as u64) << 31;
+        if self.application_cursor {
+            packed |= 1 << 24;
+        }
+        if self.application_keypad {
+            packed |= 1 << 25;
+        }
+        if self.alt_sends_escape {
+            packed |= 1 << 26;
+        }
+        if self.decbkm {
+            packed |= 1 << 27;
+        }
+        if self.sgr_pixels_mode {
+            packed |= 1 << 28;
+        }
+        if self.focus_tracking_mode {
+            packed |= 1 << 29;
+        }
+        if self.bracketed_paste_mode {
+            packed |= 1 << 30;
+        }
+        packed
+    }
+
+    pub fn unpack(packed: u64) -> Self {
+        let mut kitty = KittyKeyboard::default();
+        kitty.flags = KittyFlags::from_bits((packed & 0xff) as u8);
+
+        Self {
+            kitty,
+            modify_other_keys: match (packed >> 8) & 0xff {
+                1 => ModifyOtherKeys::CursorKeys,
+                2 => ModifyOtherKeys::FunctionKeys,
+                3 => ModifyOtherKeys::OtherKeysNumeric,
+                4 => ModifyOtherKeys::OtherKeysAll,
+                _ => ModifyOtherKeys::Off,
+            },
+            mouse_tracking_mode: ((packed >> 16) & 0xff) as u8,
+            mouse_encoding: ((packed >> 31) & 0xff) as u8,
+            application_cursor: (packed & (1 << 24)) != 0,
+            application_keypad: (packed & (1 << 25)) != 0,
+            alt_sends_escape: (packed & (1 << 26)) != 0,
+            decbkm: (packed & (1 << 27)) != 0,
+            sgr_pixels_mode: (packed & (1 << 28)) != 0,
+            focus_tracking_mode: (packed & (1 << 29)) != 0,
+            bracketed_paste_mode: (packed & (1 << 30)) != 0,
+            buf: std::cell::RefCell::new(String::with_capacity(64)),
         }
     }
 }

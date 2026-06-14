@@ -102,9 +102,11 @@ impl TabText {
                     queue,
                     font_system,
                     index,
-                    [tab_x, y, tab_w, TAB_HEIGHT * scale_factor],
-                    scale_factor,
-                    uniform.pinned_index_rgba,
+                    (
+                        [tab_x, y, tab_w, TAB_HEIGHT * scale_factor],
+                        scale_factor,
+                        uniform.pinned_index_rgba,
+                    ),
                 );
                 continue;
             }
@@ -194,9 +196,11 @@ impl TabText {
                     queue,
                     font_system,
                     drag_index,
-                    [drag_x, y, tab_w, TAB_HEIGHT * scale_factor],
-                    scale_factor,
-                    uniform.pinned_index_rgba,
+                    (
+                        [drag_x, y, tab_w, TAB_HEIGHT * scale_factor],
+                        scale_factor,
+                        uniform.pinned_index_rgba,
+                    ),
                 );
             } else {
                 let buf = self.cache.get_or_insert_ref(&tab.title, || {
@@ -248,10 +252,12 @@ impl TabText {
         queue: &Queue,
         font_system: &mut FontSystem,
         index: usize,
-        tab_bounds: [f32; 4],
-        scale_factor: f32,
-        color: [f32; 4],
+        layout: ([f32; 4], f32, [f32; 4]),
     ) {
+        let tab_bounds = layout.0;
+        let scale_factor = layout.1;
+        let color = layout.2;
+
         let (text, font, size) = if index < 9 {
             (
                 std::char::from_u32(0x2780 + index as u32)
@@ -281,6 +287,13 @@ impl TabText {
         for run in buf.layout_runs() {
             text_width = text_width.max(run.line_w);
             for layout_glyph in run.glyphs.iter() {
+                if layout_glyph.x.is_nan()
+                    || layout_glyph.y.is_nan()
+                    || layout_glyph.x.is_infinite()
+                    || layout_glyph.y.is_infinite()
+                {
+                    continue;
+                }
                 let physical_glyph = layout_glyph.physical((0.0, 0.0), 1.0);
                 let Some(glyph) = atlas.get(queue, font_system, physical_glyph.cache_key) else {
                     continue;

@@ -13,20 +13,21 @@ pub enum Mode {
     Utf8,
 }
 
+/// Represents a mouse event.
+#[derive(Clone, Copy, Debug)]
+pub struct MouseEvent {
+    pub col: u16,
+    pub row: u16,
+    pub button: u8,
+    pub press: bool,
+    pub modifiers: u8,
+}
+
 /// Encodes a mouse event into a terminal escape sequence.
 ///
 /// Writes the encoded bytes to `w`.
-///
-/// `button`: 0=left, 1=middle, 2=right, 3=release, 4/5=scroll up/down.
-/// `modifiers`: bitmask (shift=4, alt=8, ctrl=16).
-/// `sgr_pixels`: mode 1016, report pixel positions.
-/// `cell_width` / `cell_height`: character cell dimensions in pixels.
 pub fn encode<W: Write>(
-    col: u16,
-    row: u16,
-    button: u8,
-    press: bool,
-    modifiers: u8,
+    event: MouseEvent,
     mode: Mode,
     sgr_pixels: bool,
     cell_width: u16,
@@ -36,66 +37,70 @@ pub fn encode<W: Write>(
     match mode {
         Mode::Off => Ok(()),
         Mode::X10 => {
-            if !press {
+            if !event.press {
                 return Ok(());
             }
-            let cb = 32u8.wrapping_add(button).wrapping_add(modifiers);
+            let cb = 32u8
+                .wrapping_add(event.button)
+                .wrapping_add(event.modifiers);
             write!(
                 w,
                 "\x1b[M{}{}{}",
                 cb as char,
-                (col.wrapping_add(33)) as u8 as char,
-                (row.wrapping_add(33)) as u8 as char
+                (event.col.wrapping_add(33)) as u8 as char,
+                (event.row.wrapping_add(33)) as u8 as char
             )
         },
         Mode::Normal | Mode::ButtonEvent | Mode::AnyEvent => {
-            let cb = if press {
-                32u8.wrapping_add(button).wrapping_add(modifiers)
+            let cb = if event.press {
+                32u8.wrapping_add(event.button)
+                    .wrapping_add(event.modifiers)
             } else {
-                35u8.wrapping_add(modifiers)
+                35u8.wrapping_add(event.modifiers)
             };
             write!(
                 w,
                 "\x1b[M{}{}{}",
                 cb as char,
-                (col.wrapping_add(33)) as u8 as char,
-                (row.wrapping_add(33)) as u8 as char
+                (event.col.wrapping_add(33)) as u8 as char,
+                (event.row.wrapping_add(33)) as u8 as char
             )
         },
         Mode::Sgr => {
-            let action = encode_sgr_action(button, press);
-            let mods = modifiers as u32;
+            let action = encode_sgr_action(event.button, event.press);
+            let mods = event.modifiers as u32;
             write_sgr_event(
                 action,
-                col,
-                row,
+                event,
                 mods,
                 sgr_pixels,
                 cell_width,
                 cell_height,
                 w,
+                event.press,
             )
         },
         Mode::Urxvt => {
-            let cb = if press {
+            let cb = if event.press {
                 32u32
-                    .wrapping_add(button as u32)
-                    .wrapping_add(modifiers as u32)
+                    .wrapping_add(event.button as u32)
+                    .wrapping_add(event.modifiers as u32)
             } else {
-                35u32.wrapping_add(modifiers as u32)
+                35u32.wrapping_add(event.modifiers as u32)
             };
-            write!(w, "\x1b[{};{};{}M", cb, col + 1, row + 1)
+            write!(w, "\x1b[{};{};{}M", cb, event.col + 1, event.row + 1)
         },
         Mode::Utf8 => {
-            let cb = if press {
-                32u8.wrapping_add(button).wrapping_add(modifiers)
-            } else if !press && button == 0 {
-                35u8.wrapping_add(modifiers)
+            let cb = if event.press {
+                32u8.wrapping_add(event.button)
+                    .wrapping_add(event.modifiers)
+            } else if !event.press && event.button == 0 {
+                35u8.wrapping_add(event.modifiers)
             } else {
                 return Ok(());
             };
-            let col_enc = utf8_encode(col.wrapping_add(33) as u32);
-            let row_enc = utf8_encode(row.wrapping_add(33) as u32);
+            let col_enc = utf8_encode(event.col.wrapping_add(33) as u32);
+            let row_enc = utf8_encode(event.row.wrapping_add(33) as u32);
             write!(w, "\x1b[M{}", cb as char)?;
             for &b in &col_enc {
                 w.write_char(b as char)?;
@@ -137,19 +142,36 @@ fn encode_sgr_action(button: u8, press: bool) -> u32 {
 
 fn write_sgr_event<W: Write>(
     action: u32,
-    col: u16,
-    row: u16,
+    event: MouseEvent,
     mods: u32,
     sgr_pixels: bool,
     cell_width: u16,
     cell_height: u16,
     w: &mut W,
+    press: bool,
 ) -> core::fmt::Result {
+    // SGR (1006) mouse encoding uses uppercase 'M' for press, lowercase 'm' for release.
+    // Without this distinction, applications like htop treat every release as another
+    // press and never see the click as completed.
+    let terminator = if press { 'M' } else { 'm' };
+    // Encode modifier bits into the action value (bit 4 = shift, bit 8 = meta, bit 16 = ctrl).
+    let action_with_mods = action | mods;
     if sgr_pixels {
-        let px_col = (col as u32).saturating_mul(cell_width as u32);
-        let px_row = (row as u32).saturating_mul(cell_height as u32);
-        write!(w, "\x1b[<{};{};{};{}M", action, px_col, px_row, mods)
+        let px_col = (event.col as u32).saturating_mul(cell_width as u32);
+        let px_row = (event.row as u32).saturating_mul(cell_height as u32);
+        write!(
+            w,
+            "\x1b[<{};{};{}{}",
+            action_with_mods, px_col, px_row, terminator
+        )
     } else {
-        write!(w, "\x1b[<{};{};{}M", action, col, row)
+        write!(
+            w,
+            "\x1b[<{};{};{}{}",
+            action_with_mods,
+            event.col + 1,
+            event.row + 1,
+            terminator
+        )
     }
 }

@@ -88,6 +88,27 @@ pub fn encode<W: Write>(
         if alt && config.alt_sends_escape && !base.is_empty() {
             w.write_char('\x1b')?;
         }
+
+        // For printable keys with no ctrl/alt modifiers, prefer the OS-supplied
+        // `text` over the physical-key base encoding. This is critical for IME
+        // input (Persian, Arabic, CJK, etc.): the physical key maps to a Latin
+        // KeyCode, but the OS input method provides the correct Unicode characters
+        // in `text`. We only fall back to `base` when `text` is absent or empty.
+        //
+        // We skip this for alt+key and ctrl+key because those combinations are
+        // intentional terminal escapes (e.g. alt-f for word-forward), not IME.
+        // We also skip for multi-char text that starts with ESC — those are
+        // already-encoded escape sequences from the OS (e.g. function keys).
+        if !ctrl && !alt && !meta {
+            if let Some(t) = text
+                && !t.is_empty()
+                && !t.starts_with('\x1b')
+            {
+                // OS-supplied text wins (IME, dead-key composition, etc.)
+                return w.write_str(t);
+            }
+        }
+
         if !base.is_empty() {
             w.write_str(base)
         } else if let Some(t) = text {
@@ -238,16 +259,16 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
         57411 => "\x1bOj",
         57410 => "\x1bOo",
         57415 => "\x1bOX",
-        57346 => "\t",
-        57347 => {
+        9 | 57346 => "\t",
+        127 | 8 | 57347 => {
             if config.decbkm {
                 "\x7f"
             } else {
                 "\x08"
             }
         },
-        57345 => "\r",
-        57344 => "\x1b",
+        13 | 57345 => "\r",
+        27 | 57344 => "\x1b",
         _ => "",
     }
 }

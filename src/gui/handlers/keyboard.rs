@@ -51,24 +51,71 @@ impl KeyboardInputHandler {
         }
 
         if is_pressed {
-            let encoded = ctx.keyboard_encoder.encode_press(
-                key,
-                event.text.as_deref(),
-                ctx.key_modifiers,
-                event.repeat,
-            );
-            if !encoded.is_empty() {
-                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-                for pty in tab_bar.active_ptys() {
+            // Reset blink epoch so cursor is always visible right after a keystroke.
+            engine.renderer.term.reset_blink_epoch();
+
+            // If the floating pane is visible, route keyboard input to its PTY.
+            let fp_visible = engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane
+                .is_visible;
+            if fp_visible {
+                if let Some(fp_pty) = &engine.floating_pane_pty {
+                    let encoded = fp_pty.keyboard_encoder().encode_press(
+                        key,
+                        event.text.as_deref(),
+                        ctx.key_modifiers,
+                        event.repeat,
+                    );
+                    if !encoded.is_empty() {
+                        fp_pty.write(encoded.as_bytes());
+                    }
+                    ctx.window.request_redraw();
+                }
+                return;
+            }
+
+            let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+            for pty in tab_bar.active_ptys() {
+                let encoded = pty.keyboard_encoder().encode_press(
+                    key,
+                    event.text.as_deref(),
+                    ctx.key_modifiers,
+                    event.repeat,
+                );
+                if !encoded.is_empty() {
                     pty.write(encoded.as_bytes());
                 }
             }
             return;
         }
 
-        if let Some(encoded) = ctx.keyboard_encoder.encode_release(key, ctx.key_modifiers) {
-            let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-            for pty in tab_bar.active_ptys() {
+        // Release events: also check floating pane first.
+        let fp_visible = engine
+            .renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .is_visible;
+        if fp_visible {
+            if let Some(fp_pty) = &engine.floating_pane_pty {
+                if let Some(encoded) = fp_pty.keyboard_encoder().encode_release(key, ctx.key_modifiers) {
+                    fp_pty.write(encoded.as_bytes());
+                }
+            }
+            return;
+        }
+
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        for pty in tab_bar.active_ptys() {
+            if let Some(encoded) = pty
+                .keyboard_encoder()
+                .encode_release(key, ctx.key_modifiers)
+            {
                 pty.write(encoded.as_bytes());
             }
         }

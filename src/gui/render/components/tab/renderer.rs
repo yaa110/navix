@@ -155,15 +155,17 @@ impl TabRenderer {
         }
 
         let mut fade_vertices = Vec::with_capacity(2);
-        let is_dragging = tab_bar.is_dragging();
         let pinned_fixed = !tab_bar.pinned_scrolls();
-        let left_fade_x = if pinned_fixed && !is_dragging {
+        // Only show fade edges based on scroll position — not during drag.
+        // Drag starts on mouse press before any movement occurs, so using
+        // is_dragging() here would flash the edges on every mouse-down.
+        let left_fade_x = if pinned_fixed {
             tab_bar.bounds.x + tab_bar.pinned_region_width()
         } else {
             tab_bar.bounds.x
         };
 
-        if tab_bar.state.scroll_offset > 0.0 || is_dragging {
+        if tab_bar.state.scroll_offset > 0.0 {
             fade_vertices.push(TabVertex {
                 origin: [left_fade_x * scale_factor, y],
                 size: [TAB_FADE_WIDTH * scale_factor, h],
@@ -172,7 +174,7 @@ impl TabRenderer {
                 _padding: [0.0, 0.0],
             });
         }
-        if tab_bar.state.scroll_offset < tab_bar.max_scroll() || is_dragging {
+        if tab_bar.state.scroll_offset < tab_bar.max_scroll() {
             let right_x = tab_bar.bounds.x + tab_bar.bounds.width - TAB_FADE_WIDTH;
             fade_vertices.push(TabVertex {
                 origin: [right_x * scale_factor, y],

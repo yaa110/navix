@@ -1,11 +1,14 @@
 use std::{
-    sync::{Arc, OnceLock, atomic::AtomicU64},
+    sync::{Arc, RwLock, atomic::AtomicU64},
     thread::Thread,
 };
 
 use zepix_pty::PtyId;
 
-use crate::{collections::RingReadHalf, term::ScrollbackBuffer};
+use crate::{
+    collections::RingReadHalf,
+    term::scrollback::{CellExtra, ScrollbackBuffer},
+};
 
 /// Command sent from the GUI thread to a worker thread.
 #[derive(Debug)]
@@ -24,10 +27,12 @@ pub struct CreateRequestPayload {
     pub login: bool,
     pub cols: u16,
     pub rows: u16,
-    pub integration: Box<str>,
     pub reader: RingReadHalf,
     pub result: Arc<AtomicU64>,
-    pub scrollback: Arc<OnceLock<Arc<ScrollbackBuffer>>>,
+    pub scrollback_source: Arc<RwLock<Arc<ScrollbackBuffer>>>,
+    /// Shared extra table – the worker publishes its `CellExtra` entries here
+    /// after every VTE output batch so the renderer can resolve combining chars.
+    pub extra_table_source: Arc<RwLock<Vec<CellExtra>>>,
     pub scrollback_capacity: usize,
     pub cell_width: f32,
     pub cell_height: f32,

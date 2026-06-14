@@ -1,11 +1,13 @@
-use std::time::Instant;
+use std::{sync::atomic::Ordering, time::Instant};
 
+use winit::event_loop::ActiveEventLoop;
 use zepix_bsp_tree::{Direction, NodeId, Split};
 
 use crate::gui::{
     Context,
+    handlers::close_window,
     render::{Engine, EventListener},
-    widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult, resize_throttle_ms},
+    widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult},
 };
 
 /// State for an ongoing pane border drag interaction.
@@ -58,6 +60,7 @@ pub trait PaneOperator {
     ) -> PaneCloseResult;
     fn pane_swap(&mut self, ctx: &Context, direction: Direction) -> bool;
     fn pane_zoom(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool;
+    fn close_exited_panes(&mut self, ctx: &Context, event_loop: &dyn ActiveEventLoop) -> bool;
 }
 
 impl PaneOperator for Engine {
@@ -70,7 +73,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .pane_stack_activate(direction);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -84,7 +87,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .equalize_panes(ctx.config.pane.equalize_mode);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -98,7 +101,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .goto_pane(direction);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -112,7 +115,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .resize_pane(direction, ctx.config.pane.resize_step);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -126,7 +129,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .swap_pane(direction);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -140,7 +143,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .zoom_pane(mouse_pos);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -154,7 +157,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .pane_focus(id);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -181,7 +184,7 @@ impl PaneOperator for Engine {
             ) {
                 self.renderer.term.prune_dirty_tracker(pane);
             }
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         res
     }
@@ -212,7 +215,7 @@ impl PaneOperator for Engine {
             ) {
                 self.renderer.term.prune_dirty_tracker(pane);
             }
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         res
     }
@@ -226,7 +229,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .pane_stack_add(mouse_pos);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -240,7 +243,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .close_other_panes(mouse_pos);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -259,7 +262,7 @@ impl PaneOperator for Engine {
             .tab_bar
             .split(mouse_pos, split);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue);
+            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -271,8 +274,8 @@ impl PaneOperator for Engine {
         logical_mouse_x: f32,
         logical_mouse_y: f32,
     ) {
-        let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
-        if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get_mut(&tab_bar.state.selected) {
             let mut borders = Vec::new();
             if let Some(info) = pane_state.border_drag_info(split_id, split) {
                 borders.push(info);
@@ -291,6 +294,8 @@ impl PaneOperator for Engine {
             }
 
             if !borders.is_empty() {
+                // Suppress PTY resize during drag; flush once at drag end.
+                pane_state.begin_border_drag();
                 self.pane_border_drag = Some(PaneBorderDrag {
                     borders,
                     last_x: logical_mouse_x,
@@ -315,17 +320,7 @@ impl PaneOperator for Engine {
         if dx.abs() < 0.5 && dy.abs() < 0.5 {
             return false;
         }
-        let total_panes: usize = self
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .panes
-            .values()
-            .map(|ps| ps.total_panes())
-            .sum();
-        let throttle = std::time::Duration::from_millis(resize_throttle_ms(total_panes));
+        let throttle = std::time::Duration::from_millis(8); // 125 FPS smooth dragging
         if drag.last_render.elapsed() < throttle {
             return false;
         }
@@ -343,12 +338,17 @@ impl PaneOperator for Engine {
         drag.last_x = logical_mouse_x;
         drag.last_y = logical_mouse_y;
         drag.last_render = Instant::now();
-        self.renderer.render_panes(ctx, &self.device, &self.queue);
+        self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         true
     }
 
     fn pane_border_drag_end(&mut self) {
         self.pane_border_drag = None;
+        // Flush the deferred PTY resize now that drag has ended.
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get_mut(&tab_bar.state.selected) {
+            pane_state.flush_pty_resize();
+        }
     }
 
     fn pane_is_border_dragging(&self) -> bool {
@@ -376,7 +376,66 @@ impl PaneOperator for Engine {
             .bindings
             .tab_bar
             .broadcast_panes();
-        self.renderer.render_panes(ctx, &self.device, &self.queue);
+        self.renderer.render_panes(ctx, &self.device, &self.queue, None);
         self.renderer.on_escape(ctx, &self.device, &self.queue);
+    }
+
+    fn close_exited_panes(&mut self, ctx: &Context, event_loop: &dyn ActiveEventLoop) -> bool {
+        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        let mut closed_any = false;
+
+        // Collect all tabs and their pane stacks that need to be closed
+        let mut to_close = Vec::new(); // Vec<(TabId, NodeId)>
+
+        for (&tab_id, pane_state) in &bar.panes {
+            for (&node_id, stack) in &pane_state.stacks {
+                for pane in &stack.panes {
+                    if let Some(true) = pane.pty.as_ref().map(|pty| {
+                        pty.scrollback
+                            .read()
+                            .unwrap()
+                            .is_closed
+                            .load(Ordering::Acquire)
+                    }) {
+                        to_close.push((tab_id, node_id));
+                        break; // Out of panes loop for this stack
+                    }
+                }
+            }
+        }
+
+        // Close the identified pane stacks / tabs
+        for (tab_id, node_id) in to_close {
+            if bar.panes.contains_key(&tab_id) {
+                let mut close_tab = false;
+                if let Some(pane_state) = bar.panes.get_mut(&tab_id) {
+                    let close_res = pane_state.close_stack(Some(node_id));
+                    if matches!(close_res, PaneCloseResult::CloseTab) {
+                        close_tab = true;
+                    } else {
+                        closed_any = true;
+                    }
+                }
+
+                if close_tab {
+                    bar.close(tab_id);
+                    closed_any = true;
+                }
+            }
+        }
+
+        let is_empty = bar.is_empty();
+
+        if closed_any {
+            self.renderer.chrome.pipeline.bindings.update_tab_bar();
+            if is_empty {
+                close_window(ctx, event_loop);
+            } else {
+                self.renderer.render_tabs(ctx, &self.queue);
+                self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            }
+        }
+
+        closed_any
     }
 }

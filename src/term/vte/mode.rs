@@ -25,12 +25,12 @@ pub fn get_state(handler: &TermHandler, mode: u16) -> bool {
     match mode {
         9 => handler.mouse.tracking_mode == 1,
         47 | 1047 | 1048 | 1049 => handler.grid.is_alt,
-        1000 => handler.mouse.tracking_mode == 1,
-        1002 => handler.mouse.tracking_mode == 2,
-        1003 => handler.mouse.tracking_mode == 3,
+        1000 => handler.mouse.tracking_mode == 2,
+        1002 => handler.mouse.tracking_mode == 3,
+        1003 => handler.mouse.tracking_mode == 4,
         1005 => handler.mouse.encoding == 1,
-        1006 => handler.mouse.tracking_mode == 3,
-        1015 => handler.mouse.tracking_mode == 4,
+        1006 => handler.mouse.encoding == 2,
+        1015 => handler.mouse.encoding == 3,
         1007 | 1035 | 2027 => false,
         _ => false,
     }
@@ -57,21 +57,21 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
                 handler.grid.exit_alt()
             }
         },
-        1000 => handler.mouse.tracking_mode = if state { 1 } else { 0 },
-        1002 => handler.mouse.tracking_mode = if state { 2 } else { 0 },
+        1000 => handler.mouse.tracking_mode = if state { 2 } else { 0 },
+        1002 => handler.mouse.tracking_mode = if state { 3 } else { 0 },
         1003 => {
-            handler.mouse.tracking_mode = if state { 3 } else { 0 };
+            handler.mouse.tracking_mode = if state { 4 } else { 0 };
             if !state {
                 set_bit(handler, MODE_SGR_PIXELS, false);
             }
         },
         1005 => handler.mouse.encoding = if state { 1 } else { 0 },
         1006 => {
-            handler.mouse.tracking_mode = if state { 3 } else { 0 };
+            handler.mouse.encoding = if state { 2 } else { 0 };
             set_bit(handler, MODE_SGR_PIXELS, false);
         },
         1007 => {},
-        1015 => handler.mouse.tracking_mode = if state { 4 } else { 0 },
+        1015 => handler.mouse.encoding = if state { 3 } else { 0 },
         1035 => {},
         _ => {},
     }

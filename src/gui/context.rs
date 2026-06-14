@@ -73,8 +73,12 @@ impl Context {
             key_modifiers: ModifiersState::empty(),
             keyboard_encoder: KeyboardEncoder::default(),
             screen,
-            window,
-            pty_pool: Arc::new(ThreadPool::new(0, EventLoopConfig::default())?),
+            window: Arc::clone(&window),
+            pty_pool: Arc::new(ThreadPool::new(
+                0,
+                EventLoopConfig::default(),
+                Arc::clone(&window),
+            )?),
         })
     }
 

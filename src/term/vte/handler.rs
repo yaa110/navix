@@ -1,10 +1,10 @@
 use zepix_vte::Handler;
 
 use crate::term::{
-    cell::encode_rgb,
     charset::CharsetState,
     grid::TerminalGrid,
     keyboard::KeyboardEncoder,
+    scrollback,
     vte::{apc, csi, dcs, esc, mode, osc, print, reset, response, sgr, state::*, types::*},
 };
 
@@ -104,7 +104,7 @@ impl TermHandler {
 
     pub fn color_from_palette(&self, index: u8) -> u32 {
         let entry = &self.color.palette[index as usize];
-        encode_rgb(entry.r, entry.g, entry.b)
+        scrollback::encode_rgb(entry.r, entry.g, entry.b)
     }
 
     pub fn queue_response(&mut self, data: &[u8]) {
@@ -153,5 +153,22 @@ impl TermHandler {
 
     pub fn respond_decrqss(&mut self, kind: u16) {
         response::respond_decrqss(self, kind);
+    }
+
+    pub fn build_keyboard_encoder(&self) -> KeyboardEncoder {
+        KeyboardEncoder {
+            kitty: self.keyboard.kitty_keyboard.clone(),
+            modify_other_keys: self.keyboard.modify_other_keys,
+            application_cursor: self.modes & (MODE_APP_CURSOR | MODE_CURSOR_KEYS) != 0,
+            application_keypad: self.modes & MODE_APP_KEYPAD != 0,
+            alt_sends_escape: self.modes & MODE_ALT_SENDS_ESC != 0,
+            decbkm: self.modes & MODE_DECBKM != 0,
+            mouse_tracking_mode: self.mouse.tracking_mode,
+            mouse_encoding: self.mouse.encoding,
+            sgr_pixels_mode: self.modes & MODE_SGR_PIXELS != 0,
+            focus_tracking_mode: self.modes & MODE_FOCUS_TRACKING != 0,
+            bracketed_paste_mode: self.modes & MODE_BRACKETED_PASTE != 0,
+            ..KeyboardEncoder::default()
+        }
     }
 }

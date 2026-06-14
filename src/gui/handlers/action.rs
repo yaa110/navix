@@ -14,6 +14,7 @@ use crate::{
         widgets::{PaneCloseResult, TabId},
     },
     manifest::TabPosition,
+    term::pty::{Selection, SelectionMode},
 };
 
 /// Dispatches high-level application actions.
@@ -114,6 +115,87 @@ pub enum Action {
 }
 
 impl ActionHandler {
+    /// Extends selection extent by (dc, dr). If `up` is true, moves in negative direction.
+    fn extend_selection(ctx: &Context, engine: &Engine, dc: i64, dr: usize, up: bool) {
+        use std::sync::atomic::Ordering;
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let ptys = tab_bar.active_ptys();
+        let Some(pty) = ptys.first() else {
+            return;
+        };
+        let mut sel = pty.selection.get();
+        if !sel.active {
+            let sb = pty.scrollback.read().unwrap();
+            let total = sb.len();
+            let alt_rows = sb.alt_rows.load(Ordering::Acquire);
+            let viewport_start = total.saturating_sub(alt_rows);
+            sel = Selection {
+                active: true,
+                anchor_row: viewport_start,
+                anchor_col: 0,
+                extent_row: viewport_start,
+                extent_col: 0,
+                mode: SelectionMode::Char,
+            };
+        }
+        let sb = pty.scrollback.read().unwrap();
+        let cols = sb.cols() as i64;
+        let total = sb.len() as i64;
+        let mut er = sel.extent_row as i64;
+        let mut ec = sel.extent_col as i64;
+        if up {
+            er = er.saturating_sub(dr as i64);
+            if dr == 0 {
+                ec = ec.saturating_sub(dc);
+            }
+        } else {
+            er = (er + dr as i64).min(total.saturating_sub(1));
+            if dr == 0 {
+                ec = (ec + dc).min(cols.saturating_sub(1));
+            }
+        }
+        er = er.max(0).min(total.saturating_sub(1));
+        if ec < 0 {
+            ec = 0;
+        } else if ec >= cols {
+            ec = cols.saturating_sub(1);
+        }
+        sel.extent_row = er as usize;
+        sel.extent_col = ec as usize;
+        pty.selection.set(sel);
+        ctx.window.request_redraw();
+    }
+
+    /// Extends selection extent to start or end of current line.
+    fn extend_line_boundary(ctx: &Context, engine: &Engine, to_end: bool) {
+        use std::sync::atomic::Ordering;
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let ptys = tab_bar.active_ptys();
+        let Some(pty) = ptys.first() else {
+            return;
+        };
+        let mut sel = pty.selection.get();
+        if !sel.active {
+            let sb = pty.scrollback.read().unwrap();
+            let total = sb.len();
+            let alt_rows = sb.alt_rows.load(Ordering::Acquire);
+            let viewport_start = total.saturating_sub(alt_rows);
+            sel = Selection {
+                active: true,
+                anchor_row: viewport_start,
+                anchor_col: 0,
+                extent_row: viewport_start,
+                extent_col: 0,
+                mode: SelectionMode::Char,
+            };
+        }
+        let sb = pty.scrollback.read().unwrap();
+        let cols = sb.cols();
+        sel.extent_col = if to_end { cols.saturating_sub(1) } else { 0 };
+        pty.selection.set(sel);
+        ctx.window.request_redraw();
+    }
+
     /// Executes the specified action, updating the engine and context.
     ///
     /// Returns true if the action requires a screen redraw.
@@ -143,10 +225,26 @@ impl ActionHandler {
                 })
                 .unwrap_or(false),
             Action::CaptureScreenshot => false, // TODO
-            Action::Copy => false,              // TODO
-            Action::FontSizeDecrease => false,  // TODO
-            Action::FontSizeIncrease => false,  // TODO
-            Action::FontSizeReset => false,     // TODO
+            Action::Copy => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                let ptys = tab_bar.active_ptys();
+                let Some(pty) = ptys.first() else {
+                    return false;
+                };
+                let sel = pty.selection.get();
+                if !sel.active {
+                    return false;
+                }
+                let (sr, sc, er, ec) = sel.normalized();
+                let text = pty.scrollback.read().unwrap().selected_text(sr, sc, er, ec);
+                if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                    let _ = clipboard.set_text(text);
+                }
+                false
+            },
+            Action::FontSizeDecrease => false, // TODO
+            Action::FontSizeIncrease => false, // TODO
+            Action::FontSizeReset => false,    // TODO
             Action::PaneBroadcast => {
                 engine.pane_broadcast(ctx);
                 true
@@ -267,12 +365,12 @@ impl ActionHandler {
                     .unwrap_or_default();
                 if !clipboard_text.is_empty() {
                     let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-                    let data = if ctx.keyboard_encoder.bracketed_paste_mode {
-                        format!("\x1b[200~{}~\x1b[201~", clipboard_text)
-                    } else {
-                        clipboard_text
-                    };
                     for pty in tab_bar.active_ptys() {
+                        let data = if pty.keyboard_encoder().bracketed_paste_mode {
+                            format!("\x1b[200~{}~\x1b[201~", clipboard_text)
+                        } else {
+                            clipboard_text.clone()
+                        };
                         pty.write(data.as_bytes());
                     }
                 }
@@ -284,25 +382,173 @@ impl ActionHandler {
                 close_window(ctx, event_loop);
                 false
             },
-            Action::Reset => false,           // TODO
-            Action::Save => false,            // TODO
-            Action::ScrollBottom => false,    // TODO
-            Action::ScrollDown => false,      // TODO
-            Action::ScrollPageDown => false,  // TODO
-            Action::ScrollPageUp => false,    // TODO
-            Action::ScrollTop => false,       // TODO
-            Action::ScrollUp => false,        // TODO
-            Action::Search => false,          // TODO
-            Action::SelectAll => false,       // TODO
-            Action::SelectDown => false,      // TODO
-            Action::SelectLeft => false,      // TODO
-            Action::SelectLineEnd => false,   // TODO
-            Action::SelectLineStart => false, // TODO
-            Action::SelectPageDown => false,  // TODO
-            Action::SelectPageUp => false,    // TODO
-            Action::SelectRight => false,     // TODO
-            Action::SelectUp => false,        // TODO
-            Action::SettingsOpen => false,    // TODO
+            Action::Reset => false, // TODO
+            Action::Save => false,  // TODO
+            Action::ScrollBottom => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(pty) = tab_bar.active_ptys().first() {
+                    pty.scrollback
+                        .read()
+                        .unwrap()
+                        .reader
+                        .store(0, std::sync::atomic::Ordering::Release);
+                }
+                ctx.window.request_redraw();
+                true
+            },
+            Action::ScrollDown => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(pty) = tab_bar.active_ptys().first() {
+                    let sb = pty.scrollback.read().unwrap();
+                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+                    sb.reader
+                        .store((reader - 3).max(0), std::sync::atomic::Ordering::Release);
+                }
+                ctx.window.request_redraw();
+                true
+            },
+            Action::ScrollPageDown => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(pty) = tab_bar.active_ptys().first() {
+                    let sb = pty.scrollback.read().unwrap();
+                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
+                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+                    sb.reader.store(
+                        (reader - visible).max(0),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                }
+                ctx.window.request_redraw();
+                true
+            },
+            Action::ScrollPageUp => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(pty) = tab_bar.active_ptys().first() {
+                    let sb = pty.scrollback.read().unwrap();
+                    let total = sb.len() as i64;
+                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
+                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+                    let max_reader = (total - visible).max(0);
+                    sb.reader.store(
+                        (reader + visible).min(max_reader),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                }
+                ctx.window.request_redraw();
+                true
+            },
+            Action::ScrollTop => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(pty) = tab_bar.active_ptys().first() {
+                    let sb = pty.scrollback.read().unwrap();
+                    let total = sb.len() as i64;
+                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
+                    sb.reader.store(
+                        (total - visible).max(0),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                }
+                ctx.window.request_redraw();
+                true
+            },
+            Action::ScrollUp => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(pty) = tab_bar.active_ptys().first() {
+                    let sb = pty.scrollback.read().unwrap();
+                    let total = sb.len() as i64;
+                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
+                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+                    let max_reader = (total - visible).max(0);
+                    sb.reader.store(
+                        (reader + 3).min(max_reader),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                }
+                ctx.window.request_redraw();
+                true
+            },
+            Action::Search => false, // TODO
+            Action::SelectAll => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                let ptys = tab_bar.active_ptys();
+                let Some(pty) = ptys.first() else {
+                    return false;
+                };
+                let sb = pty.scrollback.read().unwrap();
+                let total = sb.len();
+                let alt_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                let start = total.saturating_sub(alt_rows);
+                let end = total.saturating_sub(1);
+                if end > start || (end == start && alt_rows > 0) {
+                    let cols = sb.cols();
+                    pty.selection.set(Selection {
+                        active: true,
+                        anchor_row: start,
+                        anchor_col: 0,
+                        extent_row: end,
+                        extent_col: cols.saturating_sub(1),
+                        mode: SelectionMode::Char,
+                    });
+                    ctx.window.request_redraw();
+                    return true;
+                }
+                false
+            },
+            Action::SelectDown => {
+                Self::extend_selection(ctx, engine, 0, 1, false);
+                true
+            },
+            Action::SelectLeft => {
+                Self::extend_selection(ctx, engine, -1, 0, true);
+                true
+            },
+            Action::SelectLineEnd => {
+                Self::extend_line_boundary(ctx, engine, true);
+                true
+            },
+            Action::SelectLineStart => {
+                Self::extend_line_boundary(ctx, engine, false);
+                true
+            },
+            Action::SelectPageDown => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                let ptys = tab_bar.active_ptys();
+                let Some(pty) = ptys.first() else {
+                    return false;
+                };
+                let alt_rows = pty
+                    .scrollback
+                    .read()
+                    .unwrap()
+                    .alt_rows
+                    .load(std::sync::atomic::Ordering::Acquire);
+                Self::extend_selection(ctx, engine, 0, alt_rows, false);
+                true
+            },
+            Action::SelectPageUp => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                let ptys = tab_bar.active_ptys();
+                let Some(pty) = ptys.first() else {
+                    return false;
+                };
+                let alt_rows = pty
+                    .scrollback
+                    .read()
+                    .unwrap()
+                    .alt_rows
+                    .load(std::sync::atomic::Ordering::Acquire);
+                Self::extend_selection(ctx, engine, 0, alt_rows, true);
+                true
+            },
+            Action::SelectRight => {
+                Self::extend_selection(ctx, engine, 1, 0, true);
+                true
+            },
+            Action::SelectUp => {
+                Self::extend_selection(ctx, engine, 0, 1, true);
+                true
+            },
+            Action::SettingsOpen => false, // TODO
             Action::TabClose(id) => {
                 let target = id.unwrap_or_else(|| engine.tab_selected_id());
                 if engine.tab_is_pinned(target) && id.is_none() {

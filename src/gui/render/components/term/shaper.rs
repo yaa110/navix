@@ -1,10 +1,15 @@
-use std::hash::{Hash, Hasher};
+use std::{
+    hash::{Hash, Hasher},
+    num::NonZeroUsize,
+};
 
-use cosmic_text::{Buffer, CacheKey, Metrics, Shaping};
+use cosmic_text::{Buffer, CacheKey, Family, Metrics, Shaping, Style, Weight};
+use lru::LruCache;
 use rustc_hash::{FxHashMap, FxHasher};
 use wgpu::Queue;
 
 use crate::{
+    color::Color,
     gui::{
         Context,
         render::components::term::{BgVertex, GlyphVertex},
@@ -12,48 +17,72 @@ use crate::{
     },
     manifest::Theme,
     term::{
-        self, Cell, FLAG_CURLY_UNDERLINE, FLAG_DASHED_UNDERLINE, FLAG_DOTTED_UNDERLINE,
-        FLAG_DOUBLE_UNDERLINE, FLAG_FRAMED, FLAG_OVERLINED, FLAG_STRIKETHROUGH, FLAG_UNDERLINE,
-        WIDE_CONT,
+        pty::Selection,
+        scrollback::{
+            self, Cell, CellExtra, FLAG_BOLD, FLAG_CURLY_UNDERLINE, FLAG_DASHED_UNDERLINE,
+            FLAG_DIM, FLAG_DOTTED_UNDERLINE, FLAG_DOUBLE_UNDERLINE, FLAG_FRAMED, FLAG_HIDDEN,
+            FLAG_INVERSE, FLAG_ITALIC, FLAG_OVERLINED, FLAG_STRIKETHROUGH, FLAG_UNDERLINE,
+            WIDE_CONT,
+        },
     },
 };
 
-#[derive(Default)]
 pub struct TermShaper {
-    cache: FxHashMap<u64, CachedGlyphs>,
+    cache: LruCache<u64, CachedGlyphs>,
 }
 
-/// Cached shaped glyph data for one text run.
+impl Default for TermShaper {
+    fn default() -> Self {
+        Self {
+            cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct CachedGlyphs {
-    glyphs: Vec<(f32, CacheKey, bool)>,
+    glyphs: Vec<(usize, f32, CacheKey, bool)>,
+    baseline_y: f32,
 }
 
 impl TermShaper {
-    /// Shapes a single terminal row into bg and glyph vertices.
-    ///
-    /// All positions are in physical pixels relative to the pane's content origin.
+    #[allow(clippy::too_many_arguments)]
     pub fn shape_row(
         &mut self,
         ctx: &Context,
         queue: &Queue,
         atlas: &mut Atlas,
         cells: &[Cell],
-        row_y: f32,
+        extra_table: &[CellExtra],
+        pos: (f32, f32),
         glyph_wh: (f32, f32),
-        visible_cols: usize,
-        pane_x: f32,
+        selection: Option<&Selection>,
+        // Logical (buffer-absolute) row index. Must correspond to the same row
+        // as `cells` so that `is_cell_selected` correctly matches against
+        // `Selection::anchor_row` / `extent_row` which are also logical.
+        logical_row: usize,
     ) -> (Vec<BgVertex>, Vec<GlyphVertex>) {
+        let (pane_x, row_y) = pos;
         let mut bg_vertices = Vec::new();
         let mut glyph_vertices = Vec::new();
 
-        let font = ctx.config.terminal.font_family.attrs();
+        let base_attrs = ctx.config.terminal.font_family.attrs();
         let theme = ctx.config.theme(ctx.is_dark);
         let mut font_system = ctx.config.terminal.font_family.font_system().borrow_mut();
 
-        let metrics = Metrics::new(glyph_wh.1, glyph_wh.1);
+        let scaled_font_size = ctx.font_size * ctx.screen.scale_factor;
+        if scaled_font_size <= 0.0
+            || scaled_font_size.is_nan()
+            || glyph_wh.0 <= 0.0
+            || glyph_wh.0.is_nan()
+            || glyph_wh.1 <= 0.0
+            || glyph_wh.1.is_nan()
+        {
+            return (Vec::new(), Vec::new());
+        }
+        let metrics = Metrics::new(scaled_font_size, glyph_wh.1);
         let total_cols = cells.len();
-        let end = visible_cols.min(total_cols);
+        let end = total_cols;
 
         let mut col = 0;
         while col < end {
@@ -63,7 +92,9 @@ impl TermShaper {
             }
 
             let span_start = col;
+            let mut any_selected = false;
             let anchor = &cells[col.min(total_cols.saturating_sub(1))];
+            let is_space = anchor.ch == ' ';
             while col < end && col < total_cols {
                 let c = &cells[col];
                 if c.ch == WIDE_CONT {
@@ -73,58 +104,219 @@ impl TermShaper {
                 if c.fg != anchor.fg || c.bg != anchor.bg || c.flags != anchor.flags {
                     break;
                 }
+                if (c.ch == ' ') != is_space {
+                    break;
+                }
+                // Split span at selection boundary so selected cells get their own bg
+                if selection.is_some_and(|sel| {
+                    Self::is_cell_selected(sel, logical_row, col)
+                        != Self::is_cell_selected(sel, logical_row, span_start)
+                }) {
+                    break;
+                }
+                if selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col)) {
+                    any_selected = true;
+                }
                 col += 1;
             }
             let span_end = col.min(total_cols);
             let span_cells = span_end - span_start;
 
-            let text = cells[span_start..span_end]
+            let is_inverse = anchor.flags & FLAG_INVERSE != 0;
+            let is_hidden = anchor.flags & FLAG_HIDDEN != 0;
+
+            let selected = any_selected;
+            let bg_color = if selected {
+                (&theme.surface.selection.background).into()
+            } else {
+                Self::resolve_color(theme, if is_inverse { anchor.fg } else { anchor.bg }, false)
+            };
+            let bg_x = (pane_x + span_start as f32 * glyph_wh.0).round();
+            let bg_y = row_y.round();
+            let bg_w =
+                ((pane_x + (span_start + span_cells) as f32 * glyph_wh.0).round() - bg_x).max(1.0);
+            let bg_h = ((row_y + glyph_wh.1).round() - bg_y).max(1.0);
+            bg_vertices.push(BgVertex {
+                origin: [bg_x, bg_y],
+                size: [bg_w, bg_h],
+                color: bg_color,
+            });
+
+            if is_hidden {
+                continue;
+            }
+
+            // Detect if this span is predominantly RTL (Arabic/Persian/Hebrew).
+            // We need this for two reasons:
+            //   (a) Use the perso-arabic family so the proper RTL font (Vazir
+            //       Code) is selected — cosmic-text's per-glyph fallback can
+            //       end up picking a system font that has only basic Arabic
+            //       glyphs and looks wrong.
+            //   (b) Mirror the byte→column mapping so the visual order on
+            //       screen matches RTL convention (logically-first char goes
+            //       to the rightmost visual column).
+            let span_is_rtl = {
+                let non_space_rtl = cells[span_start..span_end]
+                    .iter()
+                    .filter(|c| c.ch != WIDE_CONT && c.ch != ' ')
+                    .map(|c| c.ch)
+                    .filter(|&ch| crate::term::scrollback::is_rtl_char(ch))
+                    .count();
+                let non_space_total = cells[span_start..span_end]
+                    .iter()
+                    .filter(|c| c.ch != WIDE_CONT && c.ch != ' ')
+                    .count();
+                non_space_total > 0 && non_space_rtl * 2 >= non_space_total
+            };
+
+            // Build the text string for shaping in LOGICAL order.
+            //
+            // cosmic-text with Shaping::Advanced handles bidi (Unicode RTL)
+            // internally via unicode-bidi + HarfBuzz. We feed it the cells in
+            // logical (typing) order. Each returned glyph carries a `start`
+            // byte offset pointing back to its LOGICAL position in our input.
+            //
+            // For LTR spans, the byte→column map is identity (logical col ==
+            // visual col). For RTL spans we MIRROR the map: logical col i in
+            // a span of length N maps to visual col (N-1-i). This puts the
+            // logically-first character at the visual right of the span, as
+            // RTL convention requires (e.g. typing س, ل, ا, م displays as
+            // م ا ل س from left to right — read right-to-left as "سلام").
+            let span_slice = &cells[span_start..span_end];
+            let text: String = span_slice
                 .iter()
                 .filter(|c| c.ch != WIDE_CONT)
-                .map(|c| c.ch)
-                .collect::<String>();
+                .flat_map(|c| {
+                    let suffix_iter = if c.extra_index != 0 {
+                        let idx = c.extra_index as usize - 1;
+                        if let Some(extra) = extra_table.get(idx) {
+                            &extra.suffix[..extra.suffix_len as usize]
+                        } else {
+                            &[][..]
+                        }
+                    } else {
+                        &[][..]
+                    };
+                    std::iter::once(c.ch).chain(suffix_iter.iter().copied())
+                })
+                .collect();
             if text.is_empty() {
                 continue;
             }
 
-            bg_vertices.push(BgVertex {
-                origin: [pane_x + span_start as f32 * glyph_wh.0, row_y],
-                size: [span_cells as f32 * glyph_wh.0, glyph_wh.1],
-                color: Self::resolve_color(theme, anchor.bg, false),
-            });
-
-            let key = Self::hash_key(text.as_str(), anchor.flags, glyph_wh.1);
-            let cached = self.cache.entry(key).or_insert_with(|| {
-                let mut buf = Buffer::new(&mut *font_system, metrics);
-                buf.set_text(text.as_str(), &font, Shaping::Advanced, None);
-                buf.shape_until_scroll(&mut *font_system, false);
-
-                let mut glyphs = Vec::new();
-                for run in buf.layout_runs() {
-                    for glyph in run.glyphs.iter() {
-                        let phys = glyph.physical((0.0, 0.0), 1.0);
-                        glyphs.push((phys.x as f32, phys.cache_key, false));
+            // Build byte→column mapping. For RTL spans the column is mirrored
+            // so the logically-first cell ends up at the rightmost visual
+            // column.  Combining chars (suffix entries) inherit the same
+            // column as their base.
+            let mut byte_to_col = FxHashMap::default();
+            let mut current_byte = 0usize;
+            let span_n = span_cells; // total grid columns in this span
+            for (i, c) in span_slice.iter().enumerate() {
+                if c.ch != WIDE_CONT {
+                    let col_offset = if span_is_rtl {
+                        // Mirror within the span. Logical col i → visual col
+                        // (n - 1 - i). e.g. for span_n=4, i=0 → 3 (rightmost).
+                        span_n.saturating_sub(1).saturating_sub(i)
+                    } else {
+                        i
+                    };
+                    byte_to_col.insert(current_byte, col_offset);
+                    current_byte += c.ch.len_utf8();
+                    // Advance past any suffix bytes — they belong to the same column.
+                    if c.extra_index != 0 {
+                        let idx = c.extra_index as usize - 1;
+                        if let Some(extra) = extra_table.get(idx) {
+                            for &sc in &extra.suffix[..extra.suffix_len as usize] {
+                                current_byte += sc.len_utf8();
+                            }
+                        }
                     }
                 }
-                for (_, key, is_color) in glyphs.iter_mut() {
-                    if let Some(meta) = atlas.get(queue, &mut *font_system, *key) {
+            }
+
+            // Pick the right font family for the span.  RTL spans use the
+            // configured perso-arabic font (Vazir Code by default).  Without
+            // this, cosmic-text's per-glyph fallback can pick a system font
+            // (e.g. Menlo) that has minimal Arabic glyph quality.
+            let mut attrs = if span_is_rtl {
+                base_attrs.clone().family(Family::Name(
+                    ctx.config
+                        .terminal
+                        .font_family
+                        .perso_arabic
+                        .as_deref()
+                        .unwrap_or("Vazir Code FD-WOL"),
+                ))
+            } else {
+                base_attrs.clone()
+            };
+            if anchor.flags & FLAG_BOLD != 0 {
+                attrs = attrs.weight(Weight::BOLD);
+            } else if anchor.flags & FLAG_DIM != 0 {
+                attrs = attrs.weight(Weight::THIN);
+            }
+            if anchor.flags & FLAG_ITALIC != 0 {
+                attrs = attrs.style(Style::Italic);
+            }
+
+            let key = Self::hash_key(text.as_str(), anchor.flags, glyph_wh.1);
+            if !self.cache.contains(&key) {
+                let mut buf = Buffer::new(&mut font_system, metrics);
+                buf.set_text(text.as_str(), &attrs, Shaping::Advanced, None);
+                buf.shape_until_scroll(&mut font_system, false);
+
+                let mut glyphs = Vec::new();
+                let mut baseline_y = 0.0f32;
+                if let Some(run) = buf.layout_runs().next() {
+                    baseline_y = run.line_y;
+                    for glyph in run.glyphs.iter() {
+                        if glyph.x.is_nan()
+                            || glyph.y.is_nan()
+                            || glyph.x.is_infinite()
+                            || glyph.y.is_infinite()
+                        {
+                            tracing::warn!(
+                                "Skipping invalid layout glyph position: x={}, y={}, text={:?}",
+                                glyph.x,
+                                glyph.y,
+                                text
+                            );
+                            continue;
+                        }
+                        let phys = glyph.physical((0.0, 0.0), 1.0);
+                        let col_offset = *byte_to_col.get(&glyph.start).unwrap_or(&0);
+                        glyphs.push((col_offset, phys.x as f32, phys.cache_key, false));
+                    }
+                }
+                for (_, _, key, is_color) in glyphs.iter_mut() {
+                    if let Some(meta) = atlas.get(queue, &mut font_system, *key) {
                         *is_color = meta.is_color;
                     }
                 }
 
-                CachedGlyphs { glyphs }
-            });
+                self.cache.put(key, CachedGlyphs { glyphs, baseline_y });
+            }
+            let cached = self.cache.get(&key).unwrap();
 
-            let fg_color = Self::resolve_color(theme, anchor.fg, true);
-            let span_x = pane_x + span_start as f32 * glyph_wh.0;
-            for (rel_x, cache_key, is_color) in cached.glyphs.iter() {
-                let Some(meta) = atlas.get(queue, &mut *font_system, *cache_key) else {
+            let fg_color = if any_selected {
+                (&theme.surface.selection.foreground).into()
+            } else {
+                Self::resolve_color(theme, if is_inverse { anchor.bg } else { anchor.fg }, true)
+            };
+            let mut fg_color = fg_color;
+            if anchor.flags & FLAG_DIM != 0 {
+                fg_color[3] = 0.5;
+            }
+
+            for (cell_idx, _rel_x, cache_key, is_color) in cached.glyphs.iter() {
+                let Some(meta) = atlas.get(queue, &mut font_system, *cache_key) else {
                     continue;
                 };
+                let cell_x = pane_x + (span_start + cell_idx) as f32 * glyph_wh.0;
                 glyph_vertices.push(GlyphVertex {
                     origin: [
-                        span_x + rel_x + meta.offset[0] as f32,
-                        row_y - meta.offset[1] as f32,
+                        (cell_x + meta.offset[0] as f32).round(),
+                        (row_y + cached.baseline_y - meta.offset[1] as f32).round(),
                     ],
                     size: [meta.size[0] as f32, meta.size[1] as f32],
                     uv: meta.uv,
@@ -140,11 +332,9 @@ impl TermShaper {
             Self::decorations(
                 &mut bg_vertices,
                 &mut glyph_vertices,
-                cells,
+                &cells[span_start..span_end],
                 span_start,
-                span_end,
-                pane_x,
-                row_y,
+                (pane_x, row_y),
                 glyph_wh,
                 fg_color,
             );
@@ -157,54 +347,60 @@ impl TermShaper {
         bg_vertices: &mut Vec<BgVertex>,
         glyph_vertices: &mut Vec<GlyphVertex>,
         cells: &[Cell],
-        start: usize,
-        end: usize,
-        pane_x: f32,
-        row_y: f32,
+        span_start: usize,
+        pos: (f32, f32),
         glyph_wh: (f32, f32),
         color: [f32; 4],
     ) {
-        for i in start..end.min(cells.len()) {
-            let flags = cells[i].flags;
-            let x = pane_x + i as f32 * glyph_wh.0;
+        let (pane_x, row_y) = pos;
+        let row_y_rounded = row_y.round();
+        for (i, cell) in cells.iter().enumerate() {
+            let flags = cell.flags;
+            let x = (pane_x + (span_start + i) as f32 * glyph_wh.0).round();
+            let w = ((pane_x + (span_start + i + 1) as f32 * glyph_wh.0).round() - x).max(1.0);
 
             if flags & FLAG_UNDERLINE != 0 {
-                let t = (glyph_wh.1 * 0.08).max(1.0);
+                let t = (glyph_wh.1 * 0.08).round().max(1.0);
+                let offset_y = (glyph_wh.1 * 0.85).round();
                 bg_vertices.push(BgVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.85],
-                    size: [glyph_wh.0, t],
+                    origin: [x, row_y_rounded + offset_y],
+                    size: [w, t],
                     color,
                 });
             }
 
             if flags & FLAG_STRIKETHROUGH != 0 {
-                let t = (glyph_wh.1 * 0.08).max(1.0);
+                let t = (glyph_wh.1 * 0.08).round().max(1.0);
+                let offset_y = (glyph_wh.1 * 0.45).round();
                 bg_vertices.push(BgVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.45],
-                    size: [glyph_wh.0, t],
+                    origin: [x, row_y_rounded + offset_y],
+                    size: [w, t],
                     color,
                 });
             }
 
             if flags & FLAG_DOUBLE_UNDERLINE != 0 {
-                let t = (glyph_wh.1 * 0.06).max(1.0);
+                let t = (glyph_wh.1 * 0.06).round().max(1.0);
+                let offset_y1 = (glyph_wh.1 * 0.88).round();
+                let offset_y2 = (glyph_wh.1 * 0.78).round();
                 bg_vertices.push(BgVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.88],
-                    size: [glyph_wh.0, t],
+                    origin: [x, row_y_rounded + offset_y1],
+                    size: [w, t],
                     color,
                 });
                 bg_vertices.push(BgVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.78],
-                    size: [glyph_wh.0, t],
+                    origin: [x, row_y_rounded + offset_y2],
+                    size: [w, t],
                     color,
                 });
             }
 
             if flags & FLAG_CURLY_UNDERLINE != 0 {
-                let h = glyph_wh.1 * 0.25;
+                let h = (glyph_wh.1 * 0.25).round().max(1.0);
+                let offset_y = (glyph_wh.1 * 0.65).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.65],
-                    size: [glyph_wh.0, h],
+                    origin: [x, row_y_rounded + offset_y],
+                    size: [w, h],
                     uv: [0.0; 4],
                     color,
                     flags: [0.0, 2.0, 0.0, 0.0],
@@ -212,10 +408,11 @@ impl TermShaper {
             }
 
             if flags & FLAG_DOTTED_UNDERLINE != 0 {
-                let h = glyph_wh.1 * 0.12;
+                let h = (glyph_wh.1 * 0.12).round().max(1.0);
+                let offset_y = (glyph_wh.1 * 0.88).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.88],
-                    size: [glyph_wh.0, h],
+                    origin: [x, row_y_rounded + offset_y],
+                    size: [w, h],
                     uv: [0.0; 4],
                     color,
                     flags: [0.0, 3.0, 0.0, 0.0],
@@ -223,10 +420,11 @@ impl TermShaper {
             }
 
             if flags & FLAG_DASHED_UNDERLINE != 0 {
-                let h = glyph_wh.1 * 0.12;
+                let h = (glyph_wh.1 * 0.12).round().max(1.0);
+                let offset_y = (glyph_wh.1 * 0.88).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.88],
-                    size: [glyph_wh.0, h],
+                    origin: [x, row_y_rounded + offset_y],
+                    size: [w, h],
                     uv: [0.0; 4],
                     color,
                     flags: [0.0, 4.0, 0.0, 0.0],
@@ -234,40 +432,47 @@ impl TermShaper {
             }
 
             if flags & FLAG_OVERLINED != 0 {
-                let t = (glyph_wh.1 * 0.06).max(1.0);
+                let t = (glyph_wh.1 * 0.06).round().max(1.0);
+                let offset_y = (glyph_wh.1 * 0.05).round();
                 bg_vertices.push(BgVertex {
-                    origin: [x, row_y + glyph_wh.1 * 0.05],
-                    size: [glyph_wh.0, t],
+                    origin: [x, row_y_rounded + offset_y],
+                    size: [w, t],
                     color,
                 });
             }
 
             if flags & FLAG_FRAMED != 0 {
-                let t = (glyph_wh.1 * 0.06).max(1.0);
+                let t = (glyph_wh.1 * 0.06).round().max(1.0);
+                let h = glyph_wh.1.round().max(1.0);
                 bg_vertices.extend_from_slice(&[
                     BgVertex {
-                        origin: [x, row_y],
-                        size: [glyph_wh.0, t],
+                        origin: [x, row_y_rounded],
+                        size: [w, t],
                         color,
                     },
                     BgVertex {
-                        origin: [x, row_y + glyph_wh.1 - t],
-                        size: [glyph_wh.0, t],
+                        origin: [x, row_y_rounded + h - t],
+                        size: [w, t],
                         color,
                     },
                     BgVertex {
-                        origin: [x, row_y],
-                        size: [t, glyph_wh.1],
+                        origin: [x, row_y_rounded],
+                        size: [t, h],
                         color,
                     },
                     BgVertex {
-                        origin: [x + glyph_wh.0 - t, row_y],
-                        size: [t, glyph_wh.1],
+                        origin: [x + w - t, row_y_rounded],
+                        size: [t, h],
                         color,
                     },
                 ]);
             }
         }
+    }
+
+    /// Returns true if the cell at the given screen row and column is selected.
+    fn is_cell_selected(sel: &Selection, screen_row: usize, col: usize) -> bool {
+        sel.contains(screen_row, col)
     }
 
     fn hash_key(text: &str, flags: u16, glyph_h: f32) -> u64 {
@@ -279,7 +484,7 @@ impl TermShaper {
     }
 
     fn resolve_color(theme: &Theme, code: u32, is_fg: bool) -> [f32; 4] {
-        if term::color_is_default(code) {
+        if scrollback::color_is_default(code) {
             return if is_fg {
                 (&theme.surface.primary.foreground).into()
             } else {
@@ -287,7 +492,7 @@ impl TermShaper {
             };
         }
 
-        if term::color_is_palette(code) {
+        if scrollback::color_is_palette(code) {
             return theme
                 .palettes
                 .from_index(code - 1)
@@ -295,12 +500,13 @@ impl TermShaper {
                 .into();
         }
 
-        [
-            ((code >> 24) & 0xff) as f32 / 255.0,
-            ((code >> 16) & 0xff) as f32 / 255.0,
-            ((code >> 8) & 0xff) as f32 / 255.0,
+        Color::new(
+            ((code >> 24) & 0xff) as u8,
+            ((code >> 16) & 0xff) as u8,
+            ((code >> 8) & 0xff) as u8,
             1.0,
-        ]
+        )
+        .into()
     }
 
     pub fn clear(&mut self) {

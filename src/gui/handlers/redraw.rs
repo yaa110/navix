@@ -21,7 +21,47 @@ pub struct RedrawRequestedHandler;
 
 impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
-    pub fn handle(ctx: &Context, engine: &Engine) {
+    pub fn handle(ctx: &Context, engine: &mut Engine) {
+        // Drain any clipboard data written by OSC 52 from worker threads
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        for pty in tab_bar.active_ptys() {
+            pty.drain_clipboard();
+        }
+
+        // Build floating pane PTY render info if the pane is visible.
+        let fp_render = {
+            let fp = &engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane;
+            if fp.is_visible {
+                engine.floating_pane_pty.as_ref().map(|pty| {
+                    use crate::gui::widgets::FLOATING_PANE_TOP_BAR_HEIGHT;
+                    let padding = ctx.config.pane.padding;
+                    let body_x = fp.x;
+                    let body_y = fp.y + FLOATING_PANE_TOP_BAR_HEIGHT;
+                    let body_w = (fp.width - 2.0 * padding).max(0.0);
+                    let body_h =
+                        (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT - 2.0 * padding).max(0.0);
+                    (
+                        pty as &crate::term::pty::PtyHandle,
+                        body_x,
+                        body_y,
+                        body_w,
+                        body_h,
+                    )
+                })
+            } else {
+                None
+            }
+        };
+
+        engine
+            .renderer
+            .render_panes(ctx, &engine.device, &engine.queue, fp_render);
+
         let frame = match engine.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
@@ -57,6 +97,7 @@ impl RedrawRequestedHandler {
 
             pass.draw_term_bg(&term.pipeline, 0..term.bg_count as u32);
             pass.draw_term_glyph(&term.pipeline, 0..term.glyph_count as u32);
+            pass.draw_term_cursor(&term.pipeline, 0..term.cursor_count as u32);
         }
 
         {
@@ -159,5 +200,18 @@ impl RedrawRequestedHandler {
         engine.queue.submit(Some(encoder.finish()));
         ctx.window.pre_present_notify();
         frame.present();
+
+        // If any cursor has blinking enabled, schedule a redraw after the
+        // blink half-period so the cursor toggles even when no other content
+        // has changed. The worker thread would not otherwise wake us up.
+        if engine.renderer.term.has_blinking_cursor {
+            let window = ctx.window.clone();
+            // Match BLINK_HALF_PERIOD_MS in term/renderer.rs
+            let delay = std::time::Duration::from_millis(600);
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                window.request_redraw();
+            });
+        }
     }
 }

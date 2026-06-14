@@ -11,48 +11,94 @@ pub fn encode<W: Write>(
     config: &KeyEncoderConfig,
     w: &mut W,
 ) -> core::fmt::Result {
+    let shift = modifiers & 1 != 0;
+    let ctrl = modifiers & 4 != 0;
+    let alt = modifiers & 2 != 0;
+    let meta = modifiers & 8 != 0;
     let mods = modifiers.wrapping_add(1);
     let event = match action {
         KeyAction::Press | KeyAction::Repeat => 1u32,
         KeyAction::Release => 3u32,
     };
 
+    // Determine if this is a "special" key (function key, arrow, etc.) for
+    // which the kitty key map number is the canonical codepoint, OR a printable
+    // key for which we should use the OS-supplied text character.
+    //
+    // Kitty key map numbers are >= 57344 (the PUA range). Anything below is a
+    // direct printable Unicode codepoint. For printable keys, the *visible
+    // character* (after layout/shift/IME) is in `text`, not in `key_num` which
+    // only carries the unshifted physical-layer codepoint.
+    let is_special = key_num >= 57344 || key_num == 9 || key_num == 13 || key_num == 27 || key_num == 127 || key_num == 8;
+
+    // For printable keys with no ctrl/alt/meta, the OS character in `text`
+    // is the authoritative codepoint (handles Shift, IME, dead keys, layouts).
+    // - Shift+A → text="A" → codepoint 65 (not 97 from key_num)
+    // - Persian KeyA → text="ش" → codepoint 1588 (not 97)
+    let effective_cp = if !is_special && let Some(t) = text {
+        t.chars().next().map(|c| c as u32).unwrap_or(key_num)
+    } else if codepoint > 0 {
+        codepoint
+    } else {
+        key_num
+    };
+
     if key_num == 0 {
-        if let Some(t) = text {
-            let ctrl = modifiers & 4 != 0;
-            let alt = modifiers & 2 != 0;
-            let meta = modifiers & 8 != 0;
-            if !ctrl && !alt && !meta {
-                return w.write_str(t);
-            }
+        if let Some(t) = text
+            && !ctrl
+            && !alt
+            && !meta
+        {
+            return w.write_str(t);
         }
-        let cp = if codepoint > 0 {
-            codepoint
-        } else {
-            text.and_then(|s| s.chars().next())
-                .map(|c| c as u32)
-                .unwrap_or(0)
-        };
-        if cp == 0 {
+        if effective_cp == 0 {
             return Ok(());
         }
-        if config.kitty_flags.report_events {
-            write!(w, "\x1b[{};{}:{}u", cp, event, mods)
+        return if config.kitty_flags.report_events {
+            write!(w, "\x1b[{};{}:{}u", effective_cp, event, mods)
         } else {
-            write!(w, "\x1b[{}:{}u", cp, mods)
+            write!(w, "\x1b[{}:{}u", effective_cp, mods)
+        };
+    }
+
+    // For printable keys without modifiers (other than shift which is already
+    // reflected in `text`), we can write the raw character directly. This is
+    // what most apps actually want and what avoids the "Shift+A prints 'a'"
+    // and "Persian keys print latin" bugs.
+    //
+    // The disambiguate flag is meant to disambiguate between e.g. Ctrl-Tab and
+    // Tab, not to force CSI-u for plain printable input. Many shells only
+    // disambiguate non-printables.
+    if !is_special && !ctrl && !alt && !meta {
+        if let Some(t) = text
+            && !t.is_empty()
+            && !t.starts_with('\x1b')
+        {
+            return w.write_str(t);
         }
-    } else if config.kitty_flags.report_associated
+    }
+
+    // Shift alone for a printable letter is reflected in the text already
+    // (e.g. text="A"). Don't repeat it as a modifier in the kitty sequence,
+    // and use the shifted character as the codepoint.
+    let mods_for_seq = if !is_special && shift && !ctrl && !alt && !meta {
+        1u8 // 1 = no modifiers (kitty mods are +1)
+    } else {
+        mods
+    };
+
+    if config.kitty_flags.report_associated
         && let Some(t) = text
     {
         let cp = t.chars().next().map(|c| c as u32).unwrap_or(0);
         if config.kitty_flags.report_events {
-            write!(w, "\x1b[{};{};{}:{}u", key_num, cp, event, mods)
+            write!(w, "\x1b[{};{};{}:{}u", effective_cp, cp, event, mods_for_seq)
         } else {
-            write!(w, "\x1b[{};{}:{}u", key_num, cp, mods)
+            write!(w, "\x1b[{};{}:{}u", effective_cp, cp, mods_for_seq)
         }
     } else if config.kitty_flags.report_events {
-        write!(w, "\x1b[{};{}:{}u", key_num, event, mods)
+        write!(w, "\x1b[{};{}:{}u", effective_cp, event, mods_for_seq)
     } else {
-        write!(w, "\x1b[{}:{}u", key_num, mods)
+        write!(w, "\x1b[{}:{}u", effective_cp, mods_for_seq)
     }
 }

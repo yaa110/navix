@@ -275,7 +275,7 @@ impl Default for Config {
             },
             terminal: Terminal {
                 shell: None,
-                scrollback_size: 64 * 1024 * 1024,
+                scrollback_size: 2 * 1024 * 1024,
                 font_family: FontFamily::default(),
                 font_size: 14.0,
                 cursor: Cursor::default(),
@@ -345,21 +345,28 @@ impl Config {
 
 impl FontFamily {
     pub fn font_system(&self) -> &RefCell<FontSystem> {
-        unsafe { self.font_system.as_ref().unwrap_unchecked() }
+        self.font_system
+            .as_ref()
+            .expect("font_system not initialized. mutate() must be called first.")
     }
 
+    /// Returns the base attributes for the primary (latin) font.
+    ///
+    /// `Attrs::family()` REPLACES the family on each call rather than chaining.
+    /// So chaining multiple `.family(...)` calls would only set the last one.
+    ///
+    /// Instead, we set ONLY the primary (latin) family here. cosmic-text's
+    /// font-database performs automatic per-glyph fallback: when shaping a
+    /// character the primary font lacks (e.g. Persian, Arabic, CJK), it
+    /// searches all loaded fonts in the database for one that contains the
+    /// glyph and uses that. Both vazir-code (Persian/Arabic) and source-code-pro
+    /// (Latin) are loaded into the database in `Config::mutate()`, so Persian
+    /// text in a primarily-latin run will automatically use Vazir Code without
+    /// us needing to specify it here.
     pub fn attrs(&self) -> Attrs<'_> {
-        let mut attrs = Attrs::new()
-            .family(Family::Name(
-                self.latin.as_deref().unwrap_or("Source Code Pro"),
-            ))
-            .family(Family::Name(
-                self.perso_arabic.as_deref().unwrap_or("Vazir Code FD-WOL"),
-            ));
-        if let Some(font) = self.cjk.as_ref() {
-            attrs = attrs.family(Family::Name(font));
-        }
-        attrs.family(Family::Monospace)
+        Attrs::new().family(Family::Name(
+            self.latin.as_deref().unwrap_or("Source Code Pro"),
+        ))
     }
 }
 

@@ -28,14 +28,15 @@ pub struct App {
 
 impl ApplicationHandler for App {
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
-        let conf = Config::new(self.conf_path.as_str())
-            .map_err(|err| {
-                tracing::warn!(
-                    error = %err, path = self.conf_path.as_str(),
-                    "failed to read config, falling back to the default config"
-                );
-            })
-            .unwrap_or_default();
+        let conf = Config::new(self.conf_path.as_str()).unwrap_or_else(|err| {
+            tracing::warn!(
+                error = %err, path = self.conf_path.as_str(),
+                "failed to read config, falling back to the default config"
+            );
+            let mut default_conf = Config::default();
+            default_conf.mutate();
+            default_conf
+        });
 
         let ctx = Context::new(conf, event_loop)
             .map_err(|err| {
@@ -59,7 +60,7 @@ impl ApplicationHandler for App {
 
         engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
 
-        RedrawRequestedHandler::handle(self.as_ref(), self.as_ref());
+        RedrawRequestedHandler::handle(ctx, engine);
         ctx.window.set_visible(true);
     }
 
@@ -130,11 +131,18 @@ impl ApplicationHandler for App {
                 CloseRequestedHandler::handle(ctx, event_loop)
             },
             WindowEvent::RedrawRequested => {
-                {
-                    let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
-                    engine.process_pending_resizes();
+                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
+                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+
+                use crate::gui::render::operators::PaneOperator;
+                engine.close_exited_panes(ctx, event_loop);
+
+                if engine.renderer.chrome.pipeline.bindings.tab_bar.is_empty() {
+                    return;
                 }
-                RedrawRequestedHandler::handle(self.as_ref(), self.as_ref())
+
+                engine.process_pending_resizes();
+                RedrawRequestedHandler::handle(ctx, engine)
             },
             WindowEvent::SurfaceResized(size) => {
                 let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };

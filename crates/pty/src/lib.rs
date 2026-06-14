@@ -16,14 +16,17 @@
 //!   relies on the standard `waitpid` mechanism.
 
 mod bivec;
+mod config;
 mod device;
 mod driver;
 mod event_loop;
 mod handler;
 mod interest;
+mod outcome;
 mod preempt;
 mod reaper;
 mod result;
+mod ring_queue;
 
 pub mod integrations {
     pub mod bash;
@@ -45,8 +48,8 @@ pub mod drivers {
 }
 
 pub use self::{
-    device::*, driver::*, event_loop::*, handler::*, integrations::shell::*, interest::*,
-    reaper::*, result::*,
+    config::*, device::*, driver::*, event_loop::*, handler::*, integrations::shell::*,
+    interest::*, outcome::*, reaper::*, result::*,
 };
 
 #[cfg(test)]

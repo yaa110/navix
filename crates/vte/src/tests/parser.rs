@@ -132,3 +132,16 @@ fn test_control_chars() {
     let _ = parse(&state, b"\r\n", &mut handler);
     assert_eq!(handler.executed, vec![0x0d, 0x0a]);
 }
+
+#[test]
+fn test_utf8_followed_by_csi() {
+    let state = ParserState::new();
+    let mut handler = TestHandler::default();
+    // "سلام \x1b[31m"
+    let _ = parse(&state, "سلام \x1b[31m".as_bytes(), &mut handler);
+    // Should print "سلام " (s, l, a, m, space)
+    assert_eq!(handler.printed, vec!['س', 'ل', 'ا', 'م', ' ']);
+    // Should dispatch the CSI sequence [31] 'm'
+    assert_eq!(handler.csi.len(), 1);
+    assert_eq!(handler.csi[0], (vec![31], vec![], 'm'));
+}

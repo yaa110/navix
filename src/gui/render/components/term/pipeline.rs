@@ -32,6 +32,7 @@ pub struct Buffers {
     pub bg: Buffer,
     pub glyph: Buffer,
     pub composite: Buffer,
+    pub cursor: Buffer,
 }
 
 impl TermPipeline {
@@ -318,6 +319,12 @@ impl Buffers {
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            cursor: device.create_buffer(&BufferDescriptor {
+                label: Some("term.cursor.buffer"),
+                size: BgVertex::SIZE,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
         }
     }
 
@@ -327,6 +334,7 @@ impl Buffers {
         bg_count: usize,
         glyph_count: usize,
         composite_count: usize,
+        cursor_count: usize,
     ) {
         let bg_required = BgVertex::SIZE * bg_count as u64;
         if bg_required > self.bg.size() {
@@ -353,6 +361,16 @@ impl Buffers {
             self.composite = device.create_buffer(&BufferDescriptor {
                 label: Some("term.composite.buffer"),
                 size: composite_required,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+
+        let cursor_required = BgVertex::SIZE * cursor_count as u64;
+        if cursor_required > self.cursor.size() {
+            self.cursor = device.create_buffer(&BufferDescriptor {
+                label: Some("term.cursor.buffer"),
+                size: cursor_required,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });

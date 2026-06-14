@@ -15,9 +15,13 @@ impl FocusedHandler {
             }
         }
 
-        if ctx.keyboard_encoder.focus_tracking_mode {
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let has_focus_tracking = tab_bar
+            .active_ptys()
+            .iter()
+            .any(|p| p.keyboard_encoder().focus_tracking_mode);
+        if has_focus_tracking {
             let seq = if focused { b"\x1b[I" } else { b"\x1b[O" };
-            let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
             for pty in tab_bar.active_ptys() {
                 pty.write(seq);
             }

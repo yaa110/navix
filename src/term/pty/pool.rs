@@ -1,7 +1,8 @@
 use std::{
+    cell::Cell,
     sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -12,8 +13,10 @@ use zepix_pty::{EventLoopConfig, PtyId, Reaper};
 use crate::{
     collections::RingBuffer,
     term::{
-        ScrollbackBuffer,
-        pty::{CreateRequestPayload, PtyHandle, PtyRequest, ResizeRequestPayload, Worker},
+        pty::{
+            CreateRequestPayload, PtyHandle, PtyRequest, ResizeRequestPayload, Selection, Worker,
+        },
+        scrollback::{CellExtra, ScrollbackBuffer},
     },
 };
 
@@ -34,7 +37,6 @@ pub const PTY_CREATE_ERROR: u64 = u64::MAX - 1;
 #[derive(Debug)]
 pub struct ThreadPool {
     workers: Vec<Worker>,
-    next_worker_id: AtomicUsize,
     is_shutting_down: AtomicBool,
     pty_create_timeout: Duration,
 }
@@ -42,7 +44,11 @@ pub struct ThreadPool {
 impl ThreadPool {
     /// Creates a new thread pool with `num_threads` workers, each running an
     /// independent PTY event loop.
-    pub fn new(mut num_threads: usize, config: EventLoopConfig) -> anyhow::Result<Self> {
+    pub fn new(
+        mut num_threads: usize,
+        config: EventLoopConfig,
+        window: Arc<Box<dyn winit::window::Window>>,
+    ) -> anyhow::Result<Self> {
         let config = Arc::new(config);
         let reaper = Arc::new(Reaper::default());
         let next_pty_id = Arc::new(AtomicU64::new(0));
@@ -60,6 +66,7 @@ impl ThreadPool {
                 Arc::clone(&reaper),
                 Arc::clone(&config),
                 Arc::clone(&next_pty_id),
+                Arc::clone(&window),
             )?);
         }
 
@@ -73,7 +80,6 @@ impl ThreadPool {
 
         Ok(Self {
             workers,
-            next_worker_id: AtomicUsize::default(),
             is_shutting_down: AtomicBool::default(),
             pty_create_timeout: config.pty_create_timeout,
         })
@@ -83,22 +89,26 @@ impl ThreadPool {
     /// and blocks briefly until the PTY ID is available.
     pub fn create_pty(
         self: &Arc<Self>,
-        command: &str,
-        args: &[String],
-        envs: &[(String, String)],
+        exec: (&str, &[String], &[(String, String)]),
         login: bool,
-        cols: u16,
-        rows: u16,
-        integration: &str,
+        size: (u16, u16),
         scrollback_size: u64,
-        cell_width: f32,
-        cell_height: f32,
+        cell_size: (f32, f32),
     ) -> anyhow::Result<PtyHandle> {
-        let thread_index = self.next_worker_id.fetch_add(1, Ordering::Relaxed) % self.workers.len();
+        let (command, args, envs) = exec;
+        let (cols, rows) = size;
+        let (cell_width, cell_height) = cell_size;
+        let thread_index = self.select_least_loaded_worker();
         let worker = &self.workers[thread_index];
+        worker.pty_count.fetch_add(1, Ordering::Relaxed);
         let (reader, writer) = RingBuffer::new(BUFFER_SIZE).into_split();
         let result = Arc::new(AtomicU64::new(u64::MAX));
-        let scrollback = Arc::new(OnceLock::new());
+        let scrollback_source = Arc::new(RwLock::new(Arc::new(ScrollbackBuffer::new(
+            cols as usize,
+            rows as usize,
+            64,
+        ))));
+        let extra_table_source: Arc<RwLock<Vec<CellExtra>>> = Arc::new(RwLock::new(Vec::new()));
 
         let capacity = Self::scrollback_capacity(scrollback_size, cols as usize, rows as usize);
 
@@ -117,11 +127,11 @@ impl ThreadPool {
             login,
             cols,
             rows,
-            integration: integration.into(),
             reader,
             result: Arc::clone(&result),
             scrollback_capacity: capacity,
-            scrollback: Arc::clone(&scrollback),
+            scrollback_source: Arc::clone(&scrollback_source),
+            extra_table_source: Arc::clone(&extra_table_source),
             cell_width,
             cell_height,
             parked_thread: thread::current(),
@@ -146,8 +156,11 @@ impl ThreadPool {
                     thread_index,
                     waker: worker.waker(),
                     writer,
-                    scrollback: Arc::clone(unsafe { scrollback.get().unwrap_unchecked() }),
+                    scrollback: scrollback_source,
+                    extra_table: extra_table_source,
                     pool: Arc::clone(self),
+                    selection: Cell::new(Selection::new()),
+                    is_selecting: Cell::new(false),
                 });
             }
 
@@ -164,15 +177,19 @@ impl ThreadPool {
     /// never blocked, removes the PTY from tracking, and schedules a close
     /// on the worker thread so it can release the fd.
     pub fn close(&self, handle: &PtyHandle) -> anyhow::Result<()> {
-        if self.is_shutting_down.load(Ordering::Acquire) {
-            // Workers will tear down their PTYs on exit. Avoid pushing onto
-            // a queue we are about to drain.
+        // Bounds check: workers may have been drained during shutdown.
+        if handle.thread_index >= self.workers.len() {
             return Ok(());
         }
-
         let worker = &self.workers[handle.thread_index];
+        worker.pty_count.fetch_sub(1, Ordering::Relaxed);
         let req = PtyRequest::Close(handle.pty_id);
         if !worker.queue.push(req) {
+            if self.is_shutting_down.load(Ordering::Acquire) {
+                // Queue full during shutdown — skip; the worker's post-loop
+                // cleanup handles remaining contexts.
+                return Ok(());
+            }
             return Err(anyhow::anyhow!("queue is full"));
         }
         worker.notify();
@@ -203,6 +220,16 @@ impl ThreadPool {
             return rows;
         }
         (scrollback_size as usize / row_bytes).max(rows)
+    }
+
+    /// Selects the worker with the fewest currently assigned PTYs.
+    fn select_least_loaded_worker(&self) -> usize {
+        self.workers
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, w)| w.pty_count.load(Ordering::Relaxed))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
     }
 
     /// Signals all workers to shut down gracefully.

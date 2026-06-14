@@ -1,5 +1,4 @@
 use std::{
-    collections::VecDeque,
     io::Error as IoError,
     os::fd::RawFd,
     sync::{
@@ -15,78 +14,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::drivers::IoUringDriver;
 use crate::{
     Driver, Error, Interest, PtyHandler, PtyId, PtyState, Reaper, Result, bivec::BiVec, device,
-    drivers::MioDriver, preempt::PreemptSet,
+    drivers::MioDriver, preempt::PreemptSet, ring_queue::RingQueue,
 };
-
-/// Per-fd buffer of pending writes with a running byte count for limit enforcement.
-///
-/// When a write to a PTY blocks (EAGAIN) or the write budget is exceeded,
-/// the unwritten tail is pushed into the queue. The byte count is kept in
-/// sync with the total length of all buffered chunks so that the global
-/// [`EventLoopConfig::backpressure_limit`] can be checked in O(1).
-struct WriteQueue {
-    chunks: VecDeque<WriteChunk>,
-    total_bytes: usize,
-}
-
-struct WriteChunk {
-    buf: Vec<u8>,
-    offset: usize,
-}
-
-impl WriteQueue {
-    fn new() -> Self {
-        Self {
-            chunks: VecDeque::new(),
-            total_bytes: 0,
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.chunks.is_empty()
-    }
-
-    /// Attempt to buffer `data`. Returns `false` if doing so would exceed the backpressure limit.
-    fn push(&mut self, data: Vec<u8>, backpressure_limit: usize) -> bool {
-        if self.total_bytes + data.len() > backpressure_limit {
-            return false;
-        }
-        self.total_bytes += data.len();
-        self.chunks.push_back(WriteChunk {
-            buf: data,
-            offset: 0,
-        });
-        true
-    }
-
-    /// Fill up to 16 iovecs from the front of the queue. Returns the number filled.
-    fn prepare_iovecs(&self, iovs: &mut [libc::iovec; 16]) -> usize {
-        let count = self.chunks.len().min(16);
-        for (i, chunk) in self.chunks.iter().take(count).enumerate() {
-            let remaining = chunk.buf.len() - chunk.offset;
-            iovs[i] = libc::iovec {
-                iov_base: unsafe { chunk.buf.as_ptr().add(chunk.offset) as *mut libc::c_void },
-                iov_len: remaining,
-            };
-        }
-        count
-    }
-
-    /// Advance the write cursor by `written` bytes, popping fully-consumed chunks.
-    fn advance(&mut self, mut written: usize) {
-        self.total_bytes = self.total_bytes.saturating_sub(written);
-        while let Some(chunk) = self.chunks.front_mut() {
-            let remaining = chunk.buf.len() - chunk.offset;
-            if written >= remaining {
-                written -= remaining;
-                self.chunks.pop_front();
-            } else {
-                chunk.offset += written;
-                break;
-            }
-        }
-    }
-}
 
 /// Core event loop managing PTY devices and asynchronous I/O operations.
 pub struct EventLoop {
@@ -96,7 +25,7 @@ pub struct EventLoop {
     next_id: Arc<AtomicU64>,
     devices: BiVec<RawFd, PtyState>,
     pty_ids: BiVec<RawFd, PtyId>,
-    write_queues: FxHashMap<RawFd, WriteQueue>,
+    write_queues: FxHashMap<RawFd, RingQueue>,
     eof_fds: FxHashSet<RawFd>,
     preempted_reads: PreemptSet<RawFd>,
     preempted_writes: PreemptSet<RawFd>,
@@ -105,66 +34,13 @@ pub struct EventLoop {
     /// another thread. Tracked separately so we can drain it after every
     /// poll cycle (required for edge-triggered drivers like mio).
     waker_fd: Option<RawFd>,
+    pub poll_timeout_override: Option<Option<Duration>>,
 }
 
-/// Configuration options for the event loop.
-pub struct EventLoopConfig {
-    /// Max bytes a single `read_fd` call will pull from one PTY before
-    /// preempting. Caps memory churn from a single chatty pty.
-    pub read_budget: usize,
-    /// Max wall-clock time a single `read_fd` call may spend before
-    /// preempting. This is the dominant fairness lever: it bounds the
-    /// worst-case event-loop iteration time regardless of how slow the
-    /// VTE handler is, which in turn bounds shutdown latency. Roughly
-    /// `read_time_budget * active_pty_count` is the cap on how long the
-    /// worker can take to notice `should_exit`.
-    pub read_time_budget: Duration,
-    pub write_budget: usize,
-    pub backpressure_limit: usize,
-    pub max_events: usize,
-    /// Max blocking time for `driver.poll()` when there is no pending
-    /// preempted work. When work IS pending, the event loop polls with
-    /// a zero timeout regardless of this setting.
-    pub poll_timeout: Option<Duration>,
-    pub pty_create_timeout: Duration,
-}
-
-impl Default for EventLoopConfig {
-    fn default() -> Self {
-        Self {
-            read_budget: 256 * 1024,
-            read_time_budget: Duration::from_millis(2),
-            write_budget: 64 * 1024,
-            backpressure_limit: 16 * 1024 * 1024,
-            max_events: 1024,
-            poll_timeout: Some(Duration::from_millis(250)),
-            pty_create_timeout: Duration::from_secs(10),
-        }
-    }
-}
-
-/// Outcome of draining readable data from an fd.
-#[derive(PartialEq, Eq)]
-enum ReadOutcome {
-    /// No more data available — wait for the next driver event.
-    Idle,
-    /// EOF, read error, or handler backpressure — stop processing this fd.
-    Done,
-    /// Per-call read or time budget reached but more data may be
-    /// available — schedule via [`PreemptSet`] and retry next cycle.
-    Preempted,
-}
-
-/// Outcome of flushing the write queue for an fd.
-#[derive(PartialEq, Eq)]
-enum FlushOutcome {
-    /// Queue is empty — no more work.
-    Done,
-    /// Write would block — wait for driver to signal writability.
-    Waiting,
-    /// Budget exhausted or interrupted — retry next cycle via preemption.
-    Pending,
-}
+use crate::{
+    config::EventLoopConfig,
+    outcome::{FlushOutcome, ReadOutcome},
+};
 
 impl EventLoop {
     /// Creates a new event loop with the given configuration.
@@ -207,6 +83,7 @@ impl EventLoop {
             // kernel buffer can hand us tens of KB per syscall.
             read_buf: vec![0u8; 8 * 1024],
             waker_fd: None,
+            poll_timeout_override: None,
         })
     }
 
@@ -270,7 +147,9 @@ impl EventLoop {
         self.drain_preempted_reads(handler);
         self.drain_preempted_writes();
 
-        let timeout = if self.preempted_reads.is_empty() && self.preempted_writes.is_empty() {
+        let timeout = if let Some(over) = self.poll_timeout_override {
+            over
+        } else if self.preempted_reads.is_empty() && self.preempted_writes.is_empty() {
             self.config.poll_timeout
         } else {
             Some(Duration::ZERO)
@@ -376,7 +255,7 @@ impl EventLoop {
             .copied()?;
 
         if self.write_queues.contains_key(&fd) {
-            if !self.enqueue_write(fd, data.to_vec()) {
+            if !self.enqueue_write(fd, data) {
                 return Err(Error::Io(IoError::new(
                     std::io::ErrorKind::WouldBlock,
                     "write queue full",
@@ -395,7 +274,7 @@ impl EventLoop {
                     continue;
                 }
                 if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
-                    if !self.enqueue_write(fd, data[written..].to_vec()) {
+                    if !self.enqueue_write(fd, &data[written..]) {
                         return Err(Error::Io(IoError::new(
                             std::io::ErrorKind::WouldBlock,
                             "write queue full",
@@ -414,7 +293,7 @@ impl EventLoop {
             }
             written += n as usize;
             if written >= self.config.write_budget {
-                if self.enqueue_write(fd, data[written..].to_vec()) {
+                if self.enqueue_write(fd, &data[written..]) {
                     written = data.len();
                 }
                 break;
@@ -508,6 +387,7 @@ impl EventLoop {
 
             if n == 0 {
                 self.eof_fds.insert(fd);
+                handler.exit(id);
                 return ReadOutcome::Done;
             }
 
@@ -519,6 +399,8 @@ impl EventLoop {
                 if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
                     return ReadOutcome::Idle;
                 }
+                self.eof_fds.insert(fd);
+                handler.exit(id);
                 return ReadOutcome::Done;
             }
 
@@ -541,10 +423,10 @@ impl EventLoop {
         }
     }
 
-    fn enqueue_write(&mut self, fd: RawFd, data: Vec<u8>) -> bool {
+    fn enqueue_write(&mut self, fd: RawFd, data: &[u8]) -> bool {
         let queue = self.write_queues.entry(fd).or_insert_with(|| {
             let _ = self.driver.add(fd, Interest::READ | Interest::WRITE);
-            WriteQueue::new()
+            RingQueue::new()
         });
         queue.push(data, self.config.backpressure_limit)
     }

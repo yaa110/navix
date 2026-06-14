@@ -52,6 +52,41 @@ impl ParserContext {
         }
     }
 
+    fn try_fast_path<H: Handler>(&mut self, data: &[u8], handler: &mut H) -> Option<(usize, ())> {
+        if data.len() < 3 {
+            return None;
+        }
+
+        if data[0] == 0x1b && data[1] == b'[' {
+            match data[2] {
+                b'H' => {
+                    handler.csi_dispatch(&[], 0, &[], 'H');
+                    return Some((3, ()));
+                },
+                b'J' => {
+                    handler.csi_dispatch(&[], 0, &[], 'J');
+                    return Some((3, ()));
+                },
+                b'm' => {
+                    handler.csi_dispatch(&[], 0, &[], 'm');
+                    return Some((3, ()));
+                },
+                b'K' => {
+                    handler.csi_dispatch(&[], 0, &[], 'K');
+                    return Some((3, ()));
+                },
+                _ => {},
+            }
+
+            if data.len() >= 4 && data[3] == b'm' && data[2] == b'0' {
+                handler.csi_dispatch(&[0], 0, &[], 'm');
+                return Some((4, ()));
+            }
+        }
+
+        None
+    }
+
     fn clear(&mut self) {
         let pl = self.params_len;
         if pl > 0 {
@@ -68,6 +103,16 @@ impl ParserContext {
         let mut i = 0;
 
         while i < data.len() {
+            let opt_consumed = if self.state == State::Ground && self.utf8_len == 0 {
+                self.try_fast_path(&data[i..], handler)
+            } else {
+                None
+            };
+            if let Some((consumed, _action)) = opt_consumed {
+                i += consumed;
+                continue;
+            }
+
             let byte = data[i];
 
             if self.state == State::Ground {
@@ -98,10 +143,18 @@ impl ParserContext {
                 }
 
                 if byte >= 0xc2 && byte < 0xf5 {
-                    match str::from_utf8(&data[i..]) {
+                    let mut end = i;
+                    while end < data.len() {
+                        let b = data[end];
+                        if b < 0x20 || b == 0x7f {
+                            break;
+                        }
+                        end += 1;
+                    }
+                    match str::from_utf8(&data[i..end]) {
                         Ok(s) => {
                             handler.print_bulk(s);
-                            i += s.len();
+                            i = end;
                             continue;
                         },
                         Err(e) => {
@@ -172,11 +225,11 @@ impl ParserContext {
             return;
         }
 
-        let packed = unsafe {
-            crate::transitions::TRANSITIONS
-                .get_unchecked(self.state as usize)
-                .get_unchecked(byte as usize)
-        };
+        let packed = crate::transitions::TRANSITIONS
+            .get(self.state as usize)
+            .and_then(|row| row.get(byte as usize))
+            .copied()
+            .unwrap_or(0u16);
         let action = (packed >> 8) as u8;
         let next_state = (packed & 0xff) as u8;
         self.perform_action(action, byte, handler);
@@ -239,6 +292,8 @@ impl ParserContext {
                 } else {
                     let idx = self.params_len - 1;
                     let val = &mut self.params[idx];
+                    // saturating_mul / saturating_add clamp to u16::MAX on overflow, preventing
+                    // silent truncation of large CSI parameters.
                     *val = val.saturating_mul(10).saturating_add((byte - b'0') as u16);
                 }
             },

@@ -15,8 +15,8 @@ fn test_shell_default_creation() {
     );
     assert!(shell.login, "Default login should be true");
     assert!(
-        !shell.integration.is_empty(),
-        "Integration should not be empty"
+        !shell.shell_name.is_empty(),
+        "Shell name should not be empty"
     );
 }
 
