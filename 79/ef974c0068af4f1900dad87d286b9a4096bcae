@@ -1,0 +1,64 @@
+Cargo.lock
+  h_20fc4d483d1064 3506
+Cargo.toml
+  h_20fc4d483d1064 43
+PLAN.local.md
+  h_20fc4d483d1064 1-94
+crates/pty/src/integrations/shell.rs
+  h_20fc4d483d1064 49-55
+crates/pty/src/tests/shell.rs
+  h_20fc4d483d1064 19
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 11,118-217,314-325,327-334,344-357,369-374,380-410,548-594,678-703
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 35-88
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 18-19,25-27,30-34,63-106,109-127,141,150-152,164-165,300,305-308,490,496-499,507,513-515,524,526,563,652,663-665,823-824,827-828,832,835-836,838-844,846-849,857-867,869-877,883,886-887,890-892,894-920,931
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 200-289
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 56-57,131,226-228,230-274,276,359-381,400,543-565,582,711-713,722-729
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 20,45-46,88-89,114-115,127-128,131-132,147-185,192-193,216-219,223,262,287-303,306,316-321,323,325,329-335,344,346,357-358,361,373-374,383-389,507,512
+src/gui/render/engine.rs
+  h_20fc4d483d1064 20-28,40-42,113-115,118-132,156-157,198-206
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 370-392
+src/lib.rs
+  h_20fc4d483d1064 206-207
+src/manifest/config.rs
+  h_20fc4d483d1064 201
+src/term/bidi.rs
+  h_20fc4d483d1064 1-326
+src/term/grid.rs
+  h_20fc4d483d1064 413-426,428-445
+src/term/pty/handle.rs
+  h_20fc4d483d1064 130-132,199-208
+src/term/pty/pool.rs
+  h_20fc4d483d1064 164,217-242
+src/term/pty/request.rs
+  h_20fc4d483d1064 19-22
+src/term/pty/shell.rs
+  h_20fc4d483d1064 44,49,103,106,196-210
+src/term/pty/worker.rs
+  h_20fc4d483d1064 415-434,475-506
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 456,479-489,500,509-533
+src/term/scrollback/cell.rs
+  h_20fc4d483d1064 55-67
+src/term/vte/reset.rs
+  h_20fc4d483d1064 73-74,76-78
+src/tests/vte.rs
+  h_20fc4d483d1064 46-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "79ef974c0068af4f1900dad87d286b9a4096bcae",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
