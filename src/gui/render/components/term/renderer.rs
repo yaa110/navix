@@ -53,6 +53,8 @@ pub struct TermRenderer {
     /// Reference point for the blink phase. The cursor is visible when
     /// `blink_epoch.elapsed().as_millis() % (2 * HALF) < HALF`.
     blink_epoch: Instant,
+    /// Blink phase tick at last render; used to force redraw on phase changes.
+    last_blink_tick: u128,
     /// Tracks whether the floating pane PTY was rendered in the previous frame.
     /// When this transitions (None ↔ Some) or the floating-pane PTY changes,
     /// we must force a full rebuild — otherwise the accum texture and
@@ -126,6 +128,7 @@ impl TermRenderer {
             is_dirty: true,
             has_blinking_cursor: false,
             blink_epoch: Instant::now(),
+            last_blink_tick: 0,
             prev_had_floating: false,
             prev_floating_rect: (0.0, 0.0, 0.0, 0.0),
         }
@@ -220,17 +223,57 @@ impl TermRenderer {
         // Reset blink tracker — will be re-set if a blinking cursor is visible.
         self.has_blinking_cursor = false;
 
+        // Detect blinking cursors on clean path so idle terminals animate and
+        // the redraw scheduler keeps ticking (adversarial review fix).
+        let blink_tick = self.blink_epoch.elapsed().as_millis() / BLINK_HALF_PERIOD_MS;
         if !any_dirty && self.bg_count > 0 {
-            // Nothing changed — reuse existing accum content. Clear counts so the
-            // accum pass is a no-op (texture is preserved via LoadOp::Load). The
-            // composite pass will still blit the untouched accum to the screen.
-            self.accum_load_op = LoadOp::Load;
-            self.is_dirty = false;
-            self.bg_count = 0;
-            self.glyph_count = 0;
-            self.cursor_count = 0;
-            return;
+            let mut any_blinking = false;
+            if let Some((fp_pty, _, _, _, _)) = &floating_pty {
+                let c = fp_pty.cursor_state();
+                if c.visible {
+                    let blink = match c.shape {
+                        0 => ctx.config.terminal.cursor.blink,
+                        1 | 3 => (c.shape & 1) == 1,
+                        _ => (c.shape & 1) == 1,
+                    };
+                    any_blinking |= blink;
+                }
+            }
+            for stack in pane_state.stacks.values() {
+                if any_blinking { break; }
+                let Some(pane) = stack.panes.get(stack.active) else { continue };
+                let Some(pty) = pane.pty.as_ref() else { continue };
+                let c = pty.cursor_state();
+                if c.visible {
+                    let blink = match c.shape {
+                        0 => ctx.config.terminal.cursor.blink,
+                        1 | 3 => (c.shape & 1) == 1,
+                        _ => (c.shape & 1) == 1,
+                    };
+                    any_blinking |= blink;
+                }
+            }
+            if any_blinking {
+                self.has_blinking_cursor = true;
+                if blink_tick == self.last_blink_tick {
+                    self.accum_load_op = LoadOp::Load;
+                    self.is_dirty = false;
+                    self.bg_count = 0;
+                    self.glyph_count = 0;
+                    self.cursor_count = 0;
+                    return;
+                }
+                // phase changed; fall through to rebuild cursor
+            } else {
+                self.accum_load_op = LoadOp::Load;
+                self.is_dirty = false;
+                self.bg_count = 0;
+                self.glyph_count = 0;
+                self.cursor_count = 0;
+                return;
+            }
         }
+        self.last_blink_tick = blink_tick;
 
         self.vertices.clear();
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
@@ -313,18 +356,37 @@ impl TermRenderer {
                 self.vertices.glyph.extend(glyph);
             }
 
+            // Cursor rendering (compute visual column before returning snapshot buffers)
+            let cursor = pty.cursor_state();
+            let cursor_visual_col = if cursor.visible {
+                let cursor_screen_row = if is_alt {
+                    cursor.row
+                } else if cursor.row >= viewport_start {
+                    cursor.row - viewport_start
+                } else {
+                    visible_rows
+                };
+                if cursor_screen_row < visible_rows && cursor.col < cols {
+                    snapshot
+                        .get(cursor_screen_row)
+                        .and_then(|r| r.as_ref())
+                        .map(|cells| crate::term::bidi::logical_to_visual(cells, cursor.col))
+                        .unwrap_or(cursor.col)
+                } else {
+                    cursor.col
+                }
+            } else {
+                cursor.col
+            };
+
             // Return snapshot row buffers to the pool for reuse next frame.
             for row in snapshot {
                 if let Some(buf) = row {
                     self.row_pool.push(buf);
                 }
             }
-            // Cap the pool so it doesn't grow unboundedly (e.g. after a resize
-            // from a very tall terminal to a shorter one).
             self.row_pool.truncate(64);
 
-            // Cursor rendering
-            let cursor = pty.cursor_state();
             if cursor.visible {
                 let cursor_screen_row = if is_alt {
                     cursor.row
@@ -335,7 +397,7 @@ impl TermRenderer {
                 };
 
                 if cursor_screen_row < visible_rows && cursor.col < cols {
-                    let cursor_x = inner_x + cursor.col as f32 * glyph_wh.0;
+                    let cursor_x = inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
                     let cursor_y = inner_y + cursor_screen_row as f32 * glyph_wh.1;
                     let theme = ctx.config.theme(ctx.is_dark);
                     let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
@@ -478,6 +540,29 @@ impl TermRenderer {
                 self.vertices.glyph.extend(glyph);
             }
 
+            // Cursor for floating pane (compute visual column before returning snapshot)
+            let cursor = fp_pty.cursor_state();
+            let cursor_visual_col = if cursor.visible {
+                let cursor_screen_row = if is_alt {
+                    cursor.row
+                } else if cursor.row >= viewport_start {
+                    cursor.row - viewport_start
+                } else {
+                    visible_rows
+                };
+                if cursor_screen_row < visible_rows && cursor.col < cols {
+                    fp_snapshot
+                        .get(cursor_screen_row)
+                        .and_then(|r| r.as_ref())
+                        .map(|cells| crate::term::bidi::logical_to_visual(cells, cursor.col))
+                        .unwrap_or(cursor.col)
+                } else {
+                    cursor.col
+                }
+            } else {
+                cursor.col
+            };
+
             for row in fp_snapshot {
                 if let Some(buf) = row {
                     self.row_pool.push(buf);
@@ -485,8 +570,6 @@ impl TermRenderer {
             }
             self.row_pool.truncate(64);
 
-            // Cursor for floating pane
-            let cursor = fp_pty.cursor_state();
             if cursor.visible {
                 let cursor_screen_row = if is_alt {
                     cursor.row
@@ -496,7 +579,7 @@ impl TermRenderer {
                     visible_rows
                 };
                 if cursor_screen_row < visible_rows && cursor.col < cols {
-                    let cursor_x = inner_x + cursor.col as f32 * glyph_wh.0;
+                    let cursor_x = inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
                     let cursor_y = inner_y + cursor_screen_row as f32 * glyph_wh.1;
                     if cursor_y < (fp_body_y + fp_body_h) * scale_factor {
                         let theme = ctx.config.theme(ctx.is_dark);
@@ -625,8 +708,9 @@ impl TermRenderer {
     /// Remove dirty trackers for stacks that no longer exist.
     /// Called from PaneOperator when a pane split is closed.
     pub fn prune_dirty_tracker(&mut self, pane_state: &PaneState) {
-        self.dirty_trackers
-            .retain(|node_id, _| pane_state.stacks.contains_key(node_id));
+        self.dirty_trackers.retain(|node_id, _| {
+            *node_id == u64::MAX || pane_state.stacks.contains_key(node_id)
+        });
     }
 
     /// Reset the blink epoch so the cursor is always fully visible immediately
@@ -634,6 +718,14 @@ impl TermRenderer {
     /// interacts with the terminal.
     pub fn reset_blink_epoch(&mut self) {
         self.blink_epoch = Instant::now();
+    }
+
+    /// Clears caches after font/glyph metric changes.
+    pub fn clear_caches(&mut self) {
+        self.shaper.clear();
+        self.dirty_trackers.clear();
+        self.is_dirty = true;
+        self.row_pool.clear();
     }
 }
 

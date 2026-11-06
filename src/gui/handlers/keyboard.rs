@@ -32,6 +32,60 @@ impl KeyboardInputHandler {
         let PhysicalKey::Code(key) = event.physical_key else {
             return;
         };
+
+        // Search UI input capture (functional search: type, Enter/Shift+Enter next/prev, Esc close).
+        if is_pressed && engine.search.active && !Self::is_modifier(key) {
+            use winit::keyboard::{KeyCode, ModifiersState};
+            match key {
+                KeyCode::Escape => {
+                    engine.search.active = false;
+                    engine.search.query.clear();
+                    engine.search.matches.clear();
+                    engine.search.current = 0;
+                    // Clear highlight
+                    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                    for pty in tab_bar.active_ptys() {
+                        let mut sel = pty.selection.get();
+                        sel.active = false;
+                        pty.selection.set(sel);
+                    }
+                    ctx.window.request_redraw();
+                    return;
+                }
+                KeyCode::Backspace => {
+                    engine.search.query.pop();
+                    ActionHandler::update_search_matches(engine);
+                    ActionHandler::apply_search_match(ctx, engine);
+                    ctx.window.request_redraw();
+                    return;
+                }
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    if ctx.key_modifiers.contains(ModifiersState::SHIFT) {
+                        ActionHandler::search_prev(engine, ctx);
+                    } else if !engine.search.matches.is_empty() {
+                        engine.search.current = (engine.search.current + 1) % engine.search.matches.len();
+                        ActionHandler::apply_search_match(ctx, engine);
+                    }
+                    ctx.window.request_redraw();
+                    return;
+                }
+                _ => {
+                    if let Some(text) = event.text.as_deref() {
+                        // Ignore control chars except normal text input
+                        let filtered: String = text.chars().filter(|c| !c.is_control()).collect();
+                        if !filtered.is_empty() && !ctx.key_modifiers.intersects(ModifiersState::CONTROL | ModifiersState::SUPER | ModifiersState::ALT) {
+                            engine.search.query.push_str(&filtered);
+                            ActionHandler::update_search_matches(engine);
+                            ActionHandler::apply_search_match(ctx, engine);
+                            ctx.window.request_redraw();
+                            return;
+                        }
+                    }
+                }
+            }
+            // For other keys while search active, consume to avoid PTY input? fall through to action dispatch
+        }
+
         let binding = crate::manifest::KeyBinding {
             key,
             modifiers: ctx.key_modifiers,

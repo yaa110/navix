@@ -197,9 +197,96 @@ impl RedrawRequestedHandler {
             }
         }
 
-        engine.queue.submit(Some(encoder.finish()));
-        ctx.window.pre_present_notify();
-        frame.present();
+        let screenshot_path = engine.pending_screenshot.take();
+        if let Some(path) = screenshot_path {
+            let width = engine.config.width;
+            let height = engine.config.height;
+            let format = engine.config.format;
+            let can_copy = engine.config.usage.contains(wgpu::TextureUsages::COPY_SRC);
+            if can_copy && width > 0 && height > 0 {
+                let bytes_per_pixel = 4u32;
+                let unpadded_bytes_per_row = bytes_per_pixel * width;
+                let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+                let padded_bytes_per_row = (unpadded_bytes_per_row + align - 1) / align * align;
+                let buffer_size = (padded_bytes_per_row * height) as u64;
+                let buffer = engine.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("zepix_screenshot_readback"),
+                    size: buffer_size,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &frame.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buffer,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded_bytes_per_row),
+                            rows_per_image: Some(height),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                engine.queue.submit(Some(encoder.finish()));
+                let slice = buffer.slice(..);
+                let (tx, rx) = std::sync::mpsc::channel();
+                slice.map_async(wgpu::MapMode::Read, move |res| {
+                    let _ = tx.send(res);
+                });
+                let _ = engine.device.poll(wgpu::PollType::wait_indefinitely());
+                if rx.recv().ok().and_then(|r| r.ok()).is_some() {
+                    let data = slice.get_mapped_range();
+                    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+                    let is_bgra = matches!(
+                        format,
+                        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+                    );
+                    for row in 0..height as usize {
+                        let start = row * padded_bytes_per_row as usize;
+                        let row_data = &data[start..start + unpadded_bytes_per_row as usize];
+                        for px in row_data.chunks_exact(4) {
+                            if is_bgra {
+                                rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+                            } else {
+                                rgb.extend_from_slice(&[px[0], px[1], px[2]]);
+                            }
+                        }
+                    }
+                    drop(data);
+                    buffer.unmap();
+                    let header = format!("P6\n{} {}\n255\n", width, height);
+                    let mut out = header.into_bytes();
+                    out.extend_from_slice(&rgb);
+                    match std::fs::write(&path, out) {
+                        Ok(()) => tracing::info!(?path, "screenshot saved"),
+                        Err(err) => tracing::warn!(error = %err, ?path, "screenshot save failed"),
+                    }
+                } else {
+                    buffer.unmap();
+                    tracing::warn!(?path, "screenshot: map_async failed");
+                }
+                ctx.window.pre_present_notify();
+                frame.present();
+            } else {
+                tracing::warn!(?path, can_copy, "screenshot: surface COPY_SRC not available");
+                engine.queue.submit(Some(encoder.finish()));
+                ctx.window.pre_present_notify();
+                frame.present();
+            }
+        } else {
+            engine.queue.submit(Some(encoder.finish()));
+            ctx.window.pre_present_notify();
+            frame.present();
+        }
 
         // If any cursor has blinking enabled, schedule a redraw after the
         // blink half-period so the cursor toggles even when no other content

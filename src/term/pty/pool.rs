@@ -161,6 +161,7 @@ impl ThreadPool {
                     pool: Arc::clone(self),
                     selection: Cell::new(Selection::new()),
                     is_selecting: Cell::new(false),
+                    scroll_accum: Cell::new(0.0),
                 });
             }
 
@@ -209,6 +210,32 @@ impl ThreadPool {
             return Err(anyhow::anyhow!("queue is full"));
         }
 
+        worker.notify();
+        Ok(())
+    }
+
+    /// Schedules an emulator-side clear (screen + scrollback) on the worker thread.
+    pub fn clear(&self, handle: &PtyHandle) -> anyhow::Result<()> {
+        if handle.thread_index >= self.workers.len() {
+            return Ok(());
+        }
+        let worker = &self.workers[handle.thread_index];
+        if !worker.queue.push(PtyRequest::Clear(handle.pty_id)) {
+            return Err(anyhow::anyhow!("queue is full"));
+        }
+        worker.notify();
+        Ok(())
+    }
+
+    /// Schedules a hard terminal reset on the worker thread.
+    pub fn reset(&self, handle: &PtyHandle) -> anyhow::Result<()> {
+        if handle.thread_index >= self.workers.len() {
+            return Ok(());
+        }
+        let worker = &self.workers[handle.thread_index];
+        if !worker.queue.push(PtyRequest::Reset(handle.pty_id)) {
+            return Err(anyhow::anyhow!("queue is full"));
+        }
         worker.notify();
         Ok(())
     }

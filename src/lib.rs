@@ -203,6 +203,8 @@ pub mod term {
         pub use self::{context::*, handle::*, pool::*, request::*, shell::*, worker::*};
     }
 
+    pub mod bidi;
+
     pub mod scrollback {
         mod buffer;
         mod cell;

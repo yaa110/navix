@@ -46,6 +46,13 @@ impl ShellIntegration {
         posix::SCRIPT
     }
 
+    /// Returns Ash integration script.
+    ///
+    /// Ash is POSIX-compatible; reuse the POSIX integration script.
+    pub fn ash_integration_script() -> &'static str {
+        posix::SCRIPT
+    }
+
     /// Injects an initial payload into PTY after creation to clear the screen.
     pub fn inject_clear_screen(event_loop: &mut EventLoop, pty_id: PtyId) -> Result<()> {
         let payload = b"\x1b[2J\x1b[H";

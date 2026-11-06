@@ -453,6 +453,7 @@ impl ScrollbackBuffer {
         let mut inner = self.inner.lock().unwrap();
         inner.pages.clear();
         inner.total_rows = 0;
+        inner.first_row = 0;
     }
 
     pub fn logical_line_count(&self) -> usize {
@@ -476,6 +477,17 @@ impl ScrollbackBuffer {
         end_row: usize,
         end_col: usize,
     ) -> String {
+        self.selected_text_with_extras(start_row, start_col, end_row, end_col, &[])
+    }
+
+    pub fn selected_text_with_extras(
+        &self,
+        start_row: usize,
+        start_col: usize,
+        end_row: usize,
+        end_col: usize,
+        extras: &[super::cell::CellExtra],
+    ) -> String {
         let mut result = String::new();
         let mut buf = vec![Cell::BLANK; self.cols];
 
@@ -485,7 +497,7 @@ impl ScrollbackBuffer {
                 None => continue,
             };
             let (left, right) = if row == start_row && row == end_row {
-                (start_col.min(self.cols), end_col.min(self.cols))
+                (start_col.min(self.cols), end_col.min(self.cols).max(start_col.min(self.cols)))
             } else if row == start_row {
                 (start_col.min(self.cols), self.cols)
             } else if row == end_row {
@@ -494,13 +506,31 @@ impl ScrollbackBuffer {
                 (0, self.cols)
             };
 
-            let text: String = buf[left..right]
-                .iter()
-                .take_while(|c| c.ch != '\0')
-                .map(|c| if c.ch.is_control() { ' ' } else { c.ch })
-                .collect();
-
-            result.push_str(&text);
+            // Trim trailing blanks for this row segment, but preserve explicit spaces inside.
+            let segment = &buf[left.min(self.cols)..right.min(self.cols)];
+            let mut end_trim = segment.len();
+            while end_trim > 0 {
+                let c = segment[end_trim - 1];
+                if c.ch == ' ' || c.ch == '\0' || c.ch == super::cell::WIDE_CONT {
+                    end_trim -= 1;
+                } else {
+                    break;
+                }
+            }
+            for c in &segment[..end_trim] {
+                if c.ch == super::cell::WIDE_CONT || c.ch == '\0' {
+                    continue;
+                }
+                result.push(if c.ch.is_control() { ' ' } else { c.ch });
+                if c.extra_index != 0 {
+                    let idx = c.extra_index as usize - 1;
+                    if let Some(extra) = extras.get(idx) {
+                        for &sc in &extra.suffix[..extra.suffix_len as usize] {
+                            result.push(sc);
+                        }
+                    }
+                }
+            }
 
             if row < end_row && !wrapped {
                 result.push('\n');

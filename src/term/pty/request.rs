@@ -16,6 +16,10 @@ pub enum PtyRequest {
     Create(CreateRequestPayload),
     Close(PtyId),
     Resize(ResizeRequestPayload),
+    /// Clear visible screen and scrollback history (emulator action).
+    Clear(PtyId),
+    /// Hard reset terminal state (emulator action).
+    Reset(PtyId),
 }
 
 /// The payload for pty creation request.

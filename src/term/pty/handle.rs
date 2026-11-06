@@ -127,6 +127,9 @@ pub struct PtyHandle {
     pub(super) pool: Arc<ThreadPool>,
     pub selection: Cell<Selection>,
     pub is_selecting: Cell<bool>,
+    /// Fractional scroll accumulator (in rows) for smooth mouse wheel/touchpad scrolling.
+    /// GUI thread only.
+    pub scroll_accum: Cell<f32>,
 }
 
 impl PtyHandle {
@@ -192,6 +195,16 @@ impl PtyHandle {
             shape: ((packed >> 48) & 0x7) as u8,
             visible: (packed >> 51) & 1 != 0,
         }
+    }
+
+    /// Clears the visible screen and scrollback history (emulator-side).
+    pub fn clear(&self) {
+        let _ = self.pool.clear(self);
+    }
+
+    /// Performs a hard terminal reset (emulator-side).
+    pub fn reset_terminal(&self) {
+        let _ = self.pool.reset(self);
     }
 }
 

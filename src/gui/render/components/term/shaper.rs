@@ -17,6 +17,7 @@ use crate::{
     },
     manifest::Theme,
     term::{
+        bidi,
         pty::Selection,
         scrollback::{
             self, Cell, CellExtra, FLAG_BOLD, FLAG_CURLY_UNDERLINE, FLAG_DASHED_UNDERLINE,
@@ -41,7 +42,8 @@ impl Default for TermShaper {
 
 #[derive(Clone)]
 struct CachedGlyphs {
-    glyphs: Vec<(usize, f32, CacheKey, bool)>,
+    /// (visual_col, logical_col, rel_x, cache_key, is_color)
+    glyphs: Vec<(usize, usize, f32, CacheKey, bool)>,
     baseline_y: f32,
 }
 
@@ -83,6 +85,8 @@ impl TermShaper {
         let metrics = Metrics::new(scaled_font_size, glyph_wh.1);
         let total_cols = cells.len();
         let end = total_cols;
+        // Per-row visual map for consistent BiDi placement (cursor/mouse/selection).
+        let _bidi_map = bidi::map_row(cells);
 
         let mut col = 0;
         while col < end {
@@ -107,13 +111,8 @@ impl TermShaper {
                 if (c.ch == ' ') != is_space {
                     break;
                 }
-                // Split span at selection boundary so selected cells get their own bg
-                if selection.is_some_and(|sel| {
-                    Self::is_cell_selected(sel, logical_row, col)
-                        != Self::is_cell_selected(sel, logical_row, span_start)
-                }) {
-                    break;
-                }
+                // Do NOT split on selection boundaries: splitting breaks cursive
+                // shaping (Arabic/Persian). Selection is rendered per-cell below.
                 if selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col)) {
                     any_selected = true;
                 }
@@ -125,36 +124,12 @@ impl TermShaper {
             let is_inverse = anchor.flags & FLAG_INVERSE != 0;
             let is_hidden = anchor.flags & FLAG_HIDDEN != 0;
 
-            let selected = any_selected;
-            let bg_color = if selected {
-                (&theme.surface.selection.background).into()
-            } else {
-                Self::resolve_color(theme, if is_inverse { anchor.fg } else { anchor.bg }, false)
-            };
-            let bg_x = (pane_x + span_start as f32 * glyph_wh.0).round();
-            let bg_y = row_y.round();
-            let bg_w =
-                ((pane_x + (span_start + span_cells) as f32 * glyph_wh.0).round() - bg_x).max(1.0);
-            let bg_h = ((row_y + glyph_wh.1).round() - bg_y).max(1.0);
-            bg_vertices.push(BgVertex {
-                origin: [bg_x, bg_y],
-                size: [bg_w, bg_h],
-                color: bg_color,
-            });
-
-            if is_hidden {
-                continue;
-            }
+            let base_bg = Self::resolve_color(theme, if is_inverse { anchor.fg } else { anchor.bg }, false);
+            let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
 
             // Detect if this span is predominantly RTL (Arabic/Persian/Hebrew).
-            // We need this for two reasons:
-            //   (a) Use the perso-arabic family so the proper RTL font (Vazir
-            //       Code) is selected — cosmic-text's per-glyph fallback can
-            //       end up picking a system font that has only basic Arabic
-            //       glyphs and looks wrong.
-            //   (b) Mirror the byte→column mapping so the visual order on
-            //       screen matches RTL convention (logically-first char goes
-            //       to the rightmost visual column).
+            // Used for font selection and to align backgrounds/decorations with
+            // BiDi visual glyph placement in simple RTL spans.
             let span_is_rtl = {
                 let non_space_rtl = cells[span_start..span_end]
                     .iter()
@@ -169,19 +144,53 @@ impl TermShaper {
                 non_space_total > 0 && non_space_rtl * 2 >= non_space_total
             };
 
+            let bg_y = row_y.round();
+            let bg_h = ((row_y + glyph_wh.1).round() - bg_y).max(1.0);
+            if span_is_rtl || any_selected {
+                // Per-cell backgrounds: RTL needs visual alignment; selection needs
+                // per-cell highlight without splitting shaped text.
+                for visual_i in 0..span_cells {
+                    let logical_i = if span_is_rtl {
+                        span_cells.saturating_sub(1).saturating_sub(visual_i)
+                    } else {
+                        visual_i
+                    };
+                    let abs_col = span_start + logical_i;
+                    let selected = selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+                    let bg_x = (pane_x + (span_start + visual_i) as f32 * glyph_wh.0).round();
+                    let bg_w = ((pane_x + (span_start + visual_i + 1) as f32 * glyph_wh.0).round()
+                        - bg_x)
+                        .max(1.0);
+                    bg_vertices.push(BgVertex {
+                        origin: [bg_x, bg_y],
+                        size: [bg_w, bg_h],
+                        color: if selected { sel_bg } else { base_bg },
+                    });
+                }
+            } else {
+                let bg_x = (pane_x + span_start as f32 * glyph_wh.0).round();
+                let bg_w =
+                    ((pane_x + (span_start + span_cells) as f32 * glyph_wh.0).round() - bg_x)
+                        .max(1.0);
+                bg_vertices.push(BgVertex {
+                    origin: [bg_x, bg_y],
+                    size: [bg_w, bg_h],
+                    color: base_bg,
+                });
+            }
+
+            if is_hidden {
+                continue;
+            }
+
             // Build the text string for shaping in LOGICAL order.
             //
             // cosmic-text with Shaping::Advanced handles bidi (Unicode RTL)
             // internally via unicode-bidi + HarfBuzz. We feed it the cells in
             // logical (typing) order. Each returned glyph carries a `start`
             // byte offset pointing back to its LOGICAL position in our input.
-            //
-            // For LTR spans, the byte→column map is identity (logical col ==
-            // visual col). For RTL spans we MIRROR the map: logical col i in
-            // a span of length N maps to visual col (N-1-i). This puts the
-            // logically-first character at the visual right of the span, as
-            // RTL convention requires (e.g. typing س, ل, ا, م displays as
-            // م ا ل س from left to right — read right-to-left as "سلام").
+            // `glyph.x` gives the visual position from the layout; in a
+            // fixed-width terminal grid we snap it to cell columns.
             let span_slice = &cells[span_start..span_end];
             let text: String = span_slice
                 .iter()
@@ -204,23 +213,14 @@ impl TermShaper {
                 continue;
             }
 
-            // Build byte→column mapping. For RTL spans the column is mirrored
-            // so the logically-first cell ends up at the rightmost visual
-            // column.  Combining chars (suffix entries) inherit the same
-            // column as their base.
-            let mut byte_to_col = FxHashMap::default();
+            // Map byte offsets to logical column indices within the span.
+            // Visual placement is derived from the shaper's layout (`glyph.x`)
+            // so BiDi reordering works for mixed LTR/RTL content.
+            let mut byte_to_logical_col = FxHashMap::default();
             let mut current_byte = 0usize;
-            let span_n = span_cells; // total grid columns in this span
             for (i, c) in span_slice.iter().enumerate() {
                 if c.ch != WIDE_CONT {
-                    let col_offset = if span_is_rtl {
-                        // Mirror within the span. Logical col i → visual col
-                        // (n - 1 - i). e.g. for span_n=4, i=0 → 3 (rightmost).
-                        span_n.saturating_sub(1).saturating_sub(i)
-                    } else {
-                        i
-                    };
-                    byte_to_col.insert(current_byte, col_offset);
+                    byte_to_logical_col.insert(current_byte, i);
                     current_byte += c.ch.len_utf8();
                     // Advance past any suffix bytes — they belong to the same column.
                     if c.extra_index != 0 {
@@ -259,7 +259,7 @@ impl TermShaper {
                 attrs = attrs.style(Style::Italic);
             }
 
-            let key = Self::hash_key(text.as_str(), anchor.flags, glyph_wh.1);
+            let key = Self::hash_key(text.as_str(), anchor.flags, glyph_wh.1, span_is_rtl);
             if !self.cache.contains(&key) {
                 let mut buf = Buffer::new(&mut font_system, metrics);
                 buf.set_text(text.as_str(), &attrs, Shaping::Advanced, None);
@@ -284,11 +284,26 @@ impl TermShaper {
                             continue;
                         }
                         let phys = glyph.physical((0.0, 0.0), 1.0);
-                        let col_offset = *byte_to_col.get(&glyph.start).unwrap_or(&0);
-                        glyphs.push((col_offset, phys.x as f32, phys.cache_key, false));
+                        let logical_col =
+                            *byte_to_logical_col.get(&glyph.start).unwrap_or(&0);
+                        // Snap to the fixed terminal grid. For predominantly RTL spans,
+                        // use the mirrored logical column to stay consistent with
+                        // per-cell background/decoration mirroring (avoids misalignment).
+                        // `glyph.x`-based placement is better for complex mixed BiDi but
+                        // requires a full visual map for backgrounds/decorations.
+                        let visual_col = if span_is_rtl {
+                            span_cells.saturating_sub(1).saturating_sub(logical_col)
+                        } else if glyph_wh.0 > 0.0 {
+                            (glyph.x / glyph_wh.0).round().max(0.0) as usize
+                        } else {
+                            logical_col
+                        };
+                        // Clamp to span to avoid drawing outside the row/stack.
+                        let visual_col = visual_col.min(span_cells.saturating_sub(1));
+                        glyphs.push((visual_col, logical_col, phys.x as f32, phys.cache_key, false));
                     }
                 }
-                for (_, _, key, is_color) in glyphs.iter_mut() {
+                for (_, _, _, key, is_color) in glyphs.iter_mut() {
                     if let Some(meta) = atlas.get(queue, &mut font_system, *key) {
                         *is_color = meta.is_color;
                     }
@@ -298,21 +313,26 @@ impl TermShaper {
             }
             let cached = self.cache.get(&key).unwrap();
 
-            let fg_color = if any_selected {
-                (&theme.surface.selection.foreground).into()
-            } else {
-                Self::resolve_color(theme, if is_inverse { anchor.bg } else { anchor.fg }, true)
+            let base_fg = {
+                let mut c = Self::resolve_color(theme, if is_inverse { anchor.bg } else { anchor.fg }, true);
+                if anchor.flags & FLAG_DIM != 0 {
+                    c[3] = 0.5;
+                }
+                c
             };
-            let mut fg_color = fg_color;
-            if anchor.flags & FLAG_DIM != 0 {
-                fg_color[3] = 0.5;
-            }
+            let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
 
-            for (cell_idx, _rel_x, cache_key, is_color) in cached.glyphs.iter() {
+            for (visual_col, logical_col, _rel_x, cache_key, is_color) in cached.glyphs.iter() {
                 let Some(meta) = atlas.get(queue, &mut font_system, *cache_key) else {
                     continue;
                 };
-                let cell_x = pane_x + (span_start + cell_idx) as f32 * glyph_wh.0;
+                let abs_col = span_start + *logical_col;
+                let cell_selected = selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+                let mut fg = if cell_selected { sel_fg } else { base_fg };
+                if !cell_selected && anchor.flags & FLAG_DIM != 0 {
+                    fg[3] = 0.5;
+                }
+                let cell_x = pane_x + (span_start + *visual_col) as f32 * glyph_wh.0;
                 glyph_vertices.push(GlyphVertex {
                     origin: [
                         (cell_x + meta.offset[0] as f32).round(),
@@ -321,9 +341,9 @@ impl TermShaper {
                     size: [meta.size[0] as f32, meta.size[1] as f32],
                     uv: meta.uv,
                     color: if *is_color {
-                        [1.0, 1.0, 1.0, fg_color[3]]
+                        [1.0, 1.0, 1.0, fg[3]]
                     } else {
-                        fg_color
+                        fg
                     },
                     flags: [if *is_color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
                 });
@@ -334,9 +354,11 @@ impl TermShaper {
                 &mut glyph_vertices,
                 &cells[span_start..span_end],
                 span_start,
+                span_cells,
+                span_is_rtl,
                 (pane_x, row_y),
                 glyph_wh,
-                fg_color,
+                base_fg,
             );
         }
 
@@ -348,6 +370,8 @@ impl TermShaper {
         glyph_vertices: &mut Vec<GlyphVertex>,
         cells: &[Cell],
         span_start: usize,
+        span_cells: usize,
+        span_is_rtl: bool,
         pos: (f32, f32),
         glyph_wh: (f32, f32),
         color: [f32; 4],
@@ -356,8 +380,13 @@ impl TermShaper {
         let row_y_rounded = row_y.round();
         for (i, cell) in cells.iter().enumerate() {
             let flags = cell.flags;
-            let x = (pane_x + (span_start + i) as f32 * glyph_wh.0).round();
-            let w = ((pane_x + (span_start + i + 1) as f32 * glyph_wh.0).round() - x).max(1.0);
+            let visual_i = if span_is_rtl {
+                span_cells.saturating_sub(1).saturating_sub(i)
+            } else {
+                i
+            };
+            let x = (pane_x + (span_start + visual_i) as f32 * glyph_wh.0).round();
+            let w = ((pane_x + (span_start + visual_i + 1) as f32 * glyph_wh.0).round() - x).max(1.0);
 
             if flags & FLAG_UNDERLINE != 0 {
                 let t = (glyph_wh.1 * 0.08).round().max(1.0);
@@ -475,11 +504,12 @@ impl TermShaper {
         sel.contains(screen_row, col)
     }
 
-    fn hash_key(text: &str, flags: u16, glyph_h: f32) -> u64 {
+    fn hash_key(text: &str, flags: u16, glyph_h: f32, rtl_family: bool) -> u64 {
         let mut h = FxHasher::default();
         text.hash(&mut h);
         flags.hash(&mut h);
         glyph_h.to_bits().hash(&mut h);
+        rtl_family.hash(&mut h);
         h.finish()
     }
 

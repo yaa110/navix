@@ -8,7 +8,7 @@ use crate::{
         Context,
         handlers::{RedrawRequestedHandler, close_window},
         render::{
-            Engine,
+            Engine, EventListener,
             operators::{FloatingPaneOperator, PaneOperator, TabOperator},
         },
         widgets::{PaneCloseResult, TabId},
@@ -115,6 +115,106 @@ pub enum Action {
 }
 
 impl ActionHandler {
+    pub(crate) fn update_search_matches(engine: &mut Engine) {
+        use std::sync::atomic::Ordering;
+        engine.search.matches.clear();
+        engine.search.current = 0;
+        let query = engine.search.query.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        let needle: Vec<char> = query.to_lowercase().chars().collect();
+        if needle.is_empty() {
+            return;
+        }
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let Some(pty) = tab_bar.active_ptys().into_iter().next() else {
+            return;
+        };
+        let sb = pty.scrollback.read().unwrap();
+        let total = sb.len();
+        let cols = sb.cols();
+        let mut buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+        for row in 0..total {
+            if sb.read_row(row, &mut buf).is_none() {
+                continue;
+            }
+            // Build (char, col) mapping skipping WIDE_CONT/null.
+            let mut chars: Vec<(char, usize)> = Vec::with_capacity(cols);
+            for (col, c) in buf.iter().enumerate() {
+                if c.ch == crate::term::scrollback::WIDE_CONT || c.ch == '\0' {
+                    continue;
+                }
+                let ch = if c.ch.is_control() { ' ' } else { c.ch };
+                for lc in ch.to_lowercase() {
+                    chars.push((lc, col));
+                }
+            }
+            if chars.len() < needle.len() {
+                continue;
+            }
+            let mut i = 0usize;
+            while i + needle.len() <= chars.len() {
+                if chars[i..i + needle.len()].iter().map(|(c, _)| *c).eq(needle.iter().copied()) {
+                    let start_col = chars[i].1;
+                    let end_col = chars[i + needle.len() - 1].1.min(cols.saturating_sub(1));
+                    engine.search.matches.push((row, start_col, end_col));
+                    i += needle.len().max(1);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        let _ = Ordering::Relaxed;
+    }
+
+    pub(crate) fn apply_search_match(ctx: &Context, engine: &Engine) {
+        use std::sync::atomic::Ordering;
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let Some(pty) = tab_bar.active_ptys().into_iter().next() else {
+            return;
+        };
+        if engine.search.matches.is_empty() {
+            // Clear highlight
+            let mut sel = pty.selection.get();
+            sel.active = false;
+            pty.selection.set(sel);
+            return;
+        }
+        let idx = engine.search.current.min(engine.search.matches.len().saturating_sub(1));
+        let (row, start_col, end_col) = engine.search.matches[idx];
+        let (total, visible) = {
+            let sb = pty.scrollback.read().unwrap();
+            (sb.len(), sb.alt_rows.load(Ordering::Acquire))
+        };
+        let max_reader = total.saturating_sub(visible) as i64;
+        let target = total.saturating_sub(row).saturating_sub(visible / 2);
+        let reader = (target as i64).clamp(0, max_reader);
+        pty.scrollback.read().unwrap().reader.store(reader, Ordering::Release);
+        pty.selection.set(crate::term::pty::Selection {
+            active: true,
+            anchor_row: row,
+            anchor_col: start_col,
+            extent_row: row,
+            extent_col: end_col,
+            mode: crate::term::pty::SelectionMode::Char,
+        });
+        ctx.window.request_redraw();
+        tracing::info!(idx = idx + 1, total = engine.search.matches.len(), row, query = %engine.search.query, "search match");
+    }
+
+    pub(crate) fn search_prev(engine: &mut Engine, ctx: &Context) {
+        if engine.search.matches.is_empty() {
+            return;
+        }
+        if engine.search.current == 0 {
+            engine.search.current = engine.search.matches.len() - 1;
+        } else {
+            engine.search.current -= 1;
+        }
+        Self::apply_search_match(ctx, engine);
+    }
+
     /// Extends selection extent by (dc, dr). If `up` is true, moves in negative direction.
     fn extend_selection(ctx: &Context, engine: &Engine, dc: i64, dr: usize, up: bool) {
         use std::sync::atomic::Ordering;
@@ -211,10 +311,27 @@ impl ActionHandler {
         }
 
         match action {
-            Action::About => false,             // TODO
-            Action::KeyboardShortcuts => false, // TODO
+            Action::About => {
+                tracing::info!(
+                    name = env!("CARGO_PKG_NAME"),
+                    version = env!("CARGO_PKG_VERSION"),
+                    "about"
+                );
+                false
+            }
+            Action::KeyboardShortcuts => {
+                tracing::info!("keyboard shortcuts: see configured keybindings");
+                false
+            }
             Action::Escape => engine.escape(ctx),
-            Action::Clear => false, // TODO
+            Action::Clear => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                for pty in tab_bar.active_ptys() {
+                    pty.clear();
+                }
+                ctx.window.request_redraw();
+                true
+            },
             Action::ConfigReload => ctx
                 .reload_config(engine, conf_path)
                 .map_err(|err| {
@@ -224,7 +341,20 @@ impl ActionHandler {
                     );
                 })
                 .unwrap_or(false),
-            Action::CaptureScreenshot => false, // TODO
+            Action::CaptureScreenshot => {
+                let dir = std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("Downloads");
+                let _ = std::fs::create_dir_all(&dir);
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                engine.pending_screenshot = Some(dir.join(format!("zepix-screenshot-{ts}.ppm")));
+                ctx.window.request_redraw();
+                true
+            }
             Action::Copy => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 let ptys = tab_bar.active_ptys();
@@ -236,15 +366,48 @@ impl ActionHandler {
                     return false;
                 }
                 let (sr, sc, er, ec) = sel.normalized();
-                let text = pty.scrollback.read().unwrap().selected_text(sr, sc, er, ec);
+                let extras = pty.extra_table.read().unwrap().clone();
+                let text = pty
+                    .scrollback
+                    .read()
+                    .unwrap()
+                    .selected_text_with_extras(sr, sc, er, ec, &extras);
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
                     let _ = clipboard.set_text(text);
                 }
                 false
             },
-            Action::FontSizeDecrease => false, // TODO
-            Action::FontSizeIncrease => false, // TODO
-            Action::FontSizeReset => false,    // TODO
+            Action::FontSizeDecrease | Action::FontSizeIncrease | Action::FontSizeReset => {
+                let default_size = ctx.config.terminal.font_size;
+                let new_size = match action {
+                    Action::FontSizeDecrease => (ctx.font_size - 1.0).max(6.0),
+                    Action::FontSizeIncrease => (ctx.font_size + 1.0).min(72.0),
+                    Action::FontSizeReset => default_size,
+                    _ => ctx.font_size,
+                };
+                if (new_size - ctx.font_size).abs() <= f32::EPSILON {
+                    return false;
+                }
+                ctx.font_size = new_size;
+                let glyph_size = {
+                    let mut fs = ctx.config.terminal.font_family.font_system().borrow_mut();
+                    crate::manifest::Config::glyph_size(
+                        &mut fs,
+                        &ctx.config.terminal.font_family,
+                        new_size,
+                    )
+                };
+                ctx.glyph_size = glyph_size;
+                let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
+                for pane_state in tab_bar.panes.values_mut() {
+                    pane_state.set_glyph_metrics(glyph_size.0, glyph_size.1);
+                }
+                engine.renderer.term.clear_caches();
+                engine.renderer.text.on_config(ctx, &engine.device, &engine.queue);
+                engine.configure(ctx);
+                ctx.window.request_redraw();
+                true
+            }
             Action::PaneBroadcast => {
                 engine.pane_broadcast(ctx);
                 true
@@ -382,8 +545,53 @@ impl ActionHandler {
                 close_window(ctx, event_loop);
                 false
             },
-            Action::Reset => false, // TODO
-            Action::Save => false,  // TODO
+            Action::Reset => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                for pty in tab_bar.active_ptys() {
+                    pty.reset_terminal();
+                }
+                ctx.window.request_redraw();
+                true
+            },
+            Action::Save => {
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                let ptys = tab_bar.active_ptys();
+                let Some(pty) = ptys.first() else {
+                    return false;
+                };
+                let (total, text) = {
+                    let sb = pty.scrollback.read().unwrap();
+                    let total = sb.len();
+                    let extras = pty.extra_table.read().unwrap().clone();
+                    let text = sb.selected_text_with_extras(
+                        0,
+                        0,
+                        total.saturating_sub(1),
+                        sb.cols().saturating_sub(1),
+                        &extras,
+                    );
+                    (total, text)
+                };
+                if total == 0 {
+                    tracing::info!("save: scrollback is empty");
+                    return false;
+                }
+                let dir = std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("Downloads");
+                let _ = std::fs::create_dir_all(&dir);
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let path = dir.join(format!("zepix-scrollback-{ts}.txt"));
+                match std::fs::write(&path, text.as_bytes()) {
+                    Ok(()) => tracing::info!(path = %path.display(), bytes = text.len(), "saved scrollback"),
+                    Err(err) => tracing::error!(error = %err, path = %path.display(), "failed to save scrollback"),
+                }
+                false
+            },
             Action::ScrollBottom => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
@@ -467,7 +675,32 @@ impl ActionHandler {
                 ctx.window.request_redraw();
                 true
             },
-            Action::Search => false, // TODO
+            Action::Search => {
+                // Toggle/focus search UI. While active, keyboard input edits query;
+                // Enter finds next, Escape closes (handled in keyboard handler).
+                if engine.search.active {
+                    // Find next match
+                    if !engine.search.matches.is_empty() {
+                        engine.search.current = (engine.search.current + 1) % engine.search.matches.len();
+                        Self::apply_search_match(ctx, engine);
+                        return true;
+                    }
+                    return false;
+                }
+                engine.search.active = true;
+                if engine.search.query.is_empty() {
+                    // Pre-fill from clipboard if helpful
+                    let clip = arboard::Clipboard::new()
+                        .ok()
+                        .and_then(|mut c| c.get_text().ok())
+                        .unwrap_or_default();
+                    engine.search.query = clip.trim().chars().take(200).collect();
+                }
+                Self::update_search_matches(engine);
+                Self::apply_search_match(ctx, engine);
+                ctx.window.request_redraw();
+                true
+            },
             Action::SelectAll => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 let ptys = tab_bar.active_ptys();

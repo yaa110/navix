@@ -52,11 +52,19 @@ pub fn is_rtl_char(ch: char) -> bool {
     matches!(
         ch as u32,
         // Hebrew
-        0x0590..=0x05FF |
-        // Arabic and Arabic Extended
-        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF |
-        // Arabic Presentation Forms-A and -B
-        0xFB50..=0xFDFF | 0xFE70..=0xFEFF
+        0x0590..=0x05FF
+            // Arabic
+            | 0x0600..=0x06FF
+            // Syriac
+            | 0x0700..=0x074F
+            // Arabic Supplement
+            | 0x0750..=0x077F
+            // Thaana, NKo, Samaritan, Mandaic, Syriac Supplement, Arabic Extended-A
+            | 0x0780..=0x08FF
+            // Arabic Presentation Forms-A
+            | 0xFB1D..=0xFDFF
+            // Arabic Presentation Forms-B
+            | 0xFE70..=0xFEFF
     )
 }
 

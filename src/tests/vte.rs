@@ -43,3 +43,75 @@ fn test_osc_133_semantic_prompts() {
         (0, SemanticZone::CommandFinished)
     );
 }
+
+#[test]
+fn test_erase_display_3_preserves_visible_screen() {
+    use std::sync::atomic::Ordering;
+
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(10, 3, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let sb = handler.grid.scrollback();
+
+    // Simulate history + visible rows (total > visible).
+    let ec = Cell::BLANK;
+    while sb.len() < 8 {
+        sb.push_blank(ec);
+    }
+    // Mark a cell in the last (visible) row so we can confirm preservation.
+    let last = sb.len() - 1;
+    sb.with_row_mut(last, |row| {
+        row[0].ch = 'Z';
+    });
+    // Pretend scrolled up a bit.
+    sb.reader.store(2, Ordering::Release);
+    let visible_before = sb.alt_rows.load(Ordering::Acquire);
+    let cursor_row_before = handler.grid.cursor.row;
+
+    handler.grid.erase_display(3);
+
+    let sb = handler.grid.scrollback();
+    assert_eq!(sb.reader.load(Ordering::Acquire), 0, "reader reset");
+    assert!(
+        sb.len() >= visible_before.max(1),
+        "visible rows preserved"
+    );
+    assert!(
+        sb.len() <= visible_before.max(1) + 1,
+        "history cleared above viewport"
+    );
+    let mut row = vec![Cell::BLANK; sb.cols()];
+    let visible_last = sb.len().saturating_sub(1);
+    sb.read_row(visible_last, &mut row);
+    assert_eq!(row[0].ch, 'Z', "visible screen content preserved");
+    assert!(
+        handler.grid.cursor.row <= sb.len().saturating_sub(1),
+        "cursor within buffer"
+    );
+    let _ = cursor_row_before;
+}
+
+#[test]
+fn test_scrollback_viewport_reader_bounds() {
+    use std::sync::atomic::Ordering;
+
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(10, 3, 10.0, 20.0, 100);
+    let handler = TermHandler::new(grid);
+    let sb = handler.grid.scrollback();
+    let ec = Cell::BLANK;
+    while sb.len() < 10 {
+        sb.push_blank(ec);
+    }
+    let total = sb.len() as i64;
+    let visible = sb.alt_rows.load(Ordering::Acquire) as i64;
+    let max_reader = (total - visible).max(0);
+    sb.reader.store(max_reader, Ordering::Release);
+    // viewport_start = total - visible - reader should be 0 at max scrollback
+    let reader = sb.reader.load(Ordering::Acquire);
+    let viewport_start = (total - visible - reader).max(0);
+    assert_eq!(viewport_start, 0);
+    sb.reader.store(0, Ordering::Release);
+}

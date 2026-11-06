@@ -367,6 +367,29 @@ impl PaneState {
         }
     }
 
+    /// Updates glyph metrics (e.g. after font size change) and resizes PTYs.
+    pub fn set_glyph_metrics(&mut self, glyph_w: f32, glyph_h: f32) {
+        self.glyph_w = glyph_w;
+        self.glyph_h = glyph_h;
+        self.last_pty_resize = Instant::now();
+        self.pending_resize = false;
+        for stack in self.stacks.values_mut() {
+            let (cols, rows) =
+                calculate_pty_size(&stack.bounds, self.glyph_w, self.glyph_h, self.padding);
+            if stack.pty_cols != cols || stack.pty_rows != rows {
+                for pane in &mut stack.panes {
+                    if let Some(pty) = &mut pane.pty
+                        && let Err(err) = self.pool.resize(pty, cols, rows)
+                    {
+                        tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                    }
+                }
+                stack.pty_cols = cols;
+                stack.pty_rows = rows;
+            }
+        }
+    }
+
     /// Processes any PTY resize that was deferred during a resize burst.
     ///
     /// Call this periodically (e.g. before each frame) to ensure that a

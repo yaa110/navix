@@ -41,11 +41,12 @@ impl Shell {
             .to_owned();
 
         let script = match integration {
+            ShellIntegrationName::Ash => ShellIntegration::ash_integration_script(),
             ShellIntegrationName::Bash => ShellIntegration::bash_integration_script(),
             ShellIntegrationName::Fish => ShellIntegration::fish_integration_script(),
             ShellIntegrationName::Nushell => ShellIntegration::nushell_integration_script(),
-            ShellIntegrationName::Zsh => ShellIntegration::zsh_integration_script(),
             ShellIntegrationName::Posix => ShellIntegration::posix_integration_script(),
+            ShellIntegrationName::Zsh => ShellIntegration::zsh_integration_script(),
             ShellIntegrationName::None => "",
         };
 
@@ -99,9 +100,10 @@ impl Shell {
             .and_then(|n| n.to_str())
             .unwrap_or("sh");
         match name {
+            "ash" | "dash" | "sh" => ShellIntegration::posix_integration_script(),
             "bash" => ShellIntegration::bash_integration_script(),
             "fish" => ShellIntegration::fish_integration_script(),
-            "nushell" => ShellIntegration::nushell_integration_script(),
+            "nushell" | "nu" => ShellIntegration::nushell_integration_script(),
             "zsh" => ShellIntegration::zsh_integration_script(),
             _ => ShellIntegration::posix_integration_script(),
         }
@@ -189,6 +191,21 @@ impl Shell {
                     ));
                 } else {
                     tracing::warn!("Failed to write fish integration script to temp file");
+                }
+            },
+            "nushell" | "nu" => {
+                // Nushell does not source ENV/POSIX rc files. Write the integration
+                // script and expose its path so a user's config.nu can source it:
+                //   if ($env.ZEPIX_NUSHELL_INTEGRATION_SCRIPT? | is-not-empty) { source $env.ZEPIX_NUSHELL_INTEGRATION_SCRIPT }
+                let path: PathBuf = tmp.join(format!("zepix_nu_{pid}.nu"));
+                if let Ok(mut f) = fs::File::create(&path) {
+                    let _ = f.write_all(script.as_bytes());
+                    env.push((
+                        "ZEPIX_NUSHELL_INTEGRATION_SCRIPT".into(),
+                        path.to_string_lossy().into_owned(),
+                    ));
+                } else {
+                    tracing::warn!("Failed to write nushell integration script to temp file");
                 }
             },
             _ => {

@@ -410,7 +410,39 @@ impl TerminalGrid {
                 }
             },
             3 => {
+                // Clear scrollback history but preserve the visible screen.
+                let rows = self.state.rows;
+                let sb_len = self.state.scrollback.len();
+                let viewport_top = sb_len.saturating_sub(rows);
+                let cols = self.state.cols;
+                let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+                let mut saved: Vec<(Vec<crate::term::scrollback::Cell>, bool, u8)> = Vec::new();
+                for r in viewport_top..sb_len {
+                    if self.state.scrollback.read_row(r, &mut row_buf).is_some() {
+                        let wrapped = self.state.scrollback.is_wrapped(r);
+                        let line_type = self.state.scrollback.line_type(r);
+                        saved.push((row_buf.clone(), wrapped, line_type));
+                    }
+                }
                 self.state.scrollback.clear_history();
+                self.state.scrollback.reader.store(0, std::sync::atomic::Ordering::Release);
+                self.state.scrollback.alt_rows.store(rows, std::sync::atomic::Ordering::Release);
+                for (cells, wrapped, line_type) in &saved {
+                    let idx = self.state.scrollback.push_row(cells, *wrapped);
+                    self.state.scrollback.set_line_type(idx, *line_type);
+                }
+                // Ensure at least `rows` lines exist.
+                let ec = self.erase_cell();
+                while self.state.scrollback.len() < rows {
+                    self.state.scrollback.push_blank(ec);
+                }
+                let new_len = self.state.scrollback.len();
+                self.cursor.row = self.cursor.row.saturating_sub(viewport_top).min(new_len.saturating_sub(1));
+                self.state.viewport_top = new_len.saturating_sub(rows);
+                self.reset_dirty_cache();
+                for r in 0..new_len {
+                    self.mark_row_dirty(r);
+                }
             },
             _ => {},
         }

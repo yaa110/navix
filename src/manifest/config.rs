@@ -198,6 +198,7 @@ pub struct Shell {
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ShellIntegrationName {
+    Ash,
     Bash,
     Fish,
     Nushell,

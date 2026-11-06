@@ -16,6 +16,7 @@ fn test_environment() {
 
 #[test]
 fn test_scripts_not_empty() {
+    assert!(!ShellIntegration::ash_integration_script().is_empty());
     assert!(!ShellIntegration::bash_integration_script().is_empty());
     assert!(!ShellIntegration::zsh_integration_script().is_empty());
     assert!(!ShellIntegration::fish_integration_script().is_empty());

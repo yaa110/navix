@@ -412,6 +412,26 @@ impl Runner {
                 PtyRequest::Resize(payload) => {
                     pending_resizes.insert(payload.pty_id, payload);
                 },
+                PtyRequest::Clear(pty_id) => {
+                    if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                        ctx.handler.grid.erase_display(2);
+                        ctx.handler.grid.erase_display(3);
+                        ctx.handler.grid.scrollback().reader.store(0, Ordering::Release);
+                        *ctx.scrollback_source.write().unwrap() =
+                            Arc::clone(&ctx.handler.grid.scrollback());
+                        Self::publish_context_state(ctx);
+                        self.needs_redraw = true;
+                    }
+                },
+                PtyRequest::Reset(pty_id) => {
+                    if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                        crate::term::vte::reset::hard(&mut ctx.handler);
+                        *ctx.scrollback_source.write().unwrap() =
+                            Arc::clone(&ctx.handler.grid.scrollback());
+                        Self::publish_context_state(ctx);
+                        self.needs_redraw = true;
+                    }
+                },
             }
         }
 
@@ -447,6 +467,38 @@ impl Runner {
                 }
                 self.last_winsize_update.insert(pty_id, now);
                 self.pending_winsize_update.remove(&pty_id);
+            }
+        }
+    }
+}
+
+impl Runner {
+    fn publish_context_state(ctx: &mut PtyContext) {
+        ctx.handler.grid.sync_alt_to_scrollback();
+        ctx.handler.grid.scrollback().keyboard_state.store(
+            ctx.handler.build_keyboard_encoder().pack(),
+            Ordering::Release,
+        );
+
+        let (cursor_row, cursor_col) = if ctx.handler.grid.is_alt {
+            (
+                ctx.handler.grid.alt.state.cursor_row,
+                ctx.handler.grid.alt.state.cursor_col,
+            )
+        } else {
+            (ctx.handler.grid.cursor.row, ctx.handler.grid.cursor.col)
+        };
+        let cursor_packed = (cursor_row as u64 & 0xffffffff)
+            | ((cursor_col as u64 & 0xffff) << 32)
+            | ((ctx.handler.cursor.shape as u64 & 0x7) << 48)
+            | (if ctx.handler.cursor.visible { 1u64 << 51 } else { 0 });
+        let sb = ctx.handler.grid.scrollback();
+        sb.cursor_state.store(cursor_packed, Ordering::Release);
+        sb.cursor_gen.fetch_add(1, Ordering::Release);
+
+        if !ctx.handler.grid.extra_table.is_empty() {
+            if let Ok(mut shared) = ctx.extra_table_source.write() {
+                shared.clone_from(&ctx.handler.grid.extra_table);
             }
         }
     }

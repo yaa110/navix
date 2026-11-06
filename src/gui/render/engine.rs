@@ -17,6 +17,15 @@ use crate::{
     term::pty::PtyHandle,
 };
 
+/// Minimal search UI state (query + matches + viewport jump/highlight).
+#[derive(Debug, Clone, Default)]
+pub struct SearchState {
+    pub active: bool,
+    pub query: String,
+    pub matches: Vec<(usize, usize, usize)>, // (logical_row, start_col, end_col)
+    pub current: usize,
+}
+
 /// Main rendering engine utilizing WGPU.
 pub struct Engine {
     pub config: SurfaceConfiguration<Vec<TextureFormat>>,
@@ -28,6 +37,9 @@ pub struct Engine {
     /// PTY for the floating pane. Created on first open, persisted across all
     /// tab switches and open/close cycles until the application exits.
     pub floating_pane_pty: Option<PtyHandle>,
+    /// When set, the next presented frame is captured to this path (best-effort).
+    pub pending_screenshot: Option<std::path::PathBuf>,
+    pub search: SearchState,
 }
 
 impl Engine {
@@ -98,17 +110,26 @@ impl Engine {
                 config.format = surface_format;
                 config.present_mode = PresentMode::Immediate;
                 config.desired_maximum_frame_latency = 1;
+                if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+                    config.usage |= wgpu::TextureUsages::COPY_SRC;
+                }
                 config
             })
-            .unwrap_or_else(|| wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format: surface_format,
-                width: ctx.screen.width,
-                height: ctx.screen.height,
-                present_mode: PresentMode::Immediate,
-                alpha_mode,
-                view_formats: vec![],
-                desired_maximum_frame_latency: 1,
+            .unwrap_or_else(|| {
+                let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+                if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+                    usage |= wgpu::TextureUsages::COPY_SRC;
+                }
+                wgpu::SurfaceConfiguration {
+                    usage,
+                    format: surface_format,
+                    width: ctx.screen.width,
+                    height: ctx.screen.height,
+                    present_mode: PresentMode::Immediate,
+                    alpha_mode,
+                    view_formats: vec![],
+                    desired_maximum_frame_latency: 1,
+                }
             });
 
         let (device, queue) = adapter
@@ -132,6 +153,8 @@ impl Engine {
             config,
             pane_border_drag: None,
             floating_pane_pty: None,
+            pending_screenshot: None,
+            search: SearchState::default(),
         })
     }
 
@@ -172,7 +195,15 @@ impl Engine {
 
     /// Dispatches an escape command to the renderer components.
     pub fn escape(&mut self, ctx: &Context) -> bool {
-        self.renderer.on_escape(ctx, &self.device, &self.queue)
+        let mut dirty = false;
+        if self.search.active {
+            self.search.active = false;
+            self.search.query.clear();
+            self.search.matches.clear();
+            self.search.current = 0;
+            dirty = true;
+        }
+        dirty | self.renderer.on_escape(ctx, &self.device, &self.queue)
     }
 
     /// Processes any PTY resizes that were deferred during a resize burst.
