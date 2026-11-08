@@ -1,0 +1,19 @@
+src/gui/render/components/term/shaper.rs
+  s_5bed29e23cbebb::t_0c5e32b2674b63 91-96,135-141,280-330,332-340,357,362,372,375,382,384-395,397
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eb851ac950f8f2dc28e3ca40e8f62ac3b7bb5234",
+  "prompts": {},
+  "sessions": {
+    "s_5bed29e23cbebb": {
+      "agent_id": {
+        "tool": "gemini",
+        "id": "7c7eeb53-44ab-48b1-a1ac-3a51512e6929",
+        "model": "gemini-3.8-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
