@@ -30,7 +30,15 @@ impl Shell {
         login: bool,
         integration: ShellIntegrationName,
     ) -> anyhow::Result<Self> {
-        if !Path::new(&command).exists() {
+        let command_exists = if command.contains('/') {
+            Path::new(&command).exists()
+        } else {
+            std::env::var("PATH")
+                .unwrap_or_default()
+                .split(':')
+                .any(|dir| Path::new(dir).join(command).is_file())
+        };
+        if !command_exists {
             return Err(anyhow::anyhow!("command not found: {command}"));
         }
 
@@ -238,7 +246,7 @@ impl Shell {
     /// - Protected environment variables from [`ShellIntegration::environment`].
     /// - User-defined environment variables.
     fn base_env(envs: &HashMap<String, String>) -> Vec<(String, String)> {
-        let mut env = Vec::new();
+        let mut env: Vec<(String, String)> = std::env::vars().collect();
         let mut protected = FxHashSet::default();
 
         for (key, val) in
@@ -246,11 +254,20 @@ impl Shell {
                 .into_iter()
         {
             protected.insert(key.clone());
-            env.push((key, val));
+            // Replace or append protected values.
+            if let Some(existing) = env.iter_mut().find(|(k, _)| k == &key) {
+                existing.1 = val;
+            } else {
+                env.push((key, val));
+            }
         }
 
         for (key, val) in envs.iter().filter(|(k, _)| !protected.contains(*k)) {
-            env.push((key.clone(), val.clone()));
+            if let Some(existing) = env.iter_mut().find(|(k, _)| k == key) {
+                existing.1 = val.clone();
+            } else {
+                env.push((key.clone(), val.clone()));
+            }
         }
 
         env

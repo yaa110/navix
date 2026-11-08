@@ -129,11 +129,24 @@ pub(crate) fn forkpty(
                 libc::close(secondary);
             }
 
-            env.iter().for_each(|(k, v)| {
-                let key = CString::new(*k).unwrap_or_default();
-                let val = CString::new(*v).unwrap_or_default();
-                libc::setenv(key.as_ptr(), val.as_ptr(), 1);
-            });
+            // Resolve the executable path for execve.
+            let resolved = if command.contains('/') {
+                command.to_string()
+            } else {
+                std::env::var("PATH")
+                    .unwrap_or_default()
+                    .split(':')
+                    .filter_map(|dir| {
+                        let candidate = format!("{}/{}", dir, command);
+                        if std::path::Path::new(&candidate).is_file() {
+                            Some(candidate)
+                        } else {
+                            None
+                        }
+                    })
+                    .next()
+                    .unwrap_or_else(|| command.to_string())
+            };
 
             let shell_name = Path::new(command)
                 .file_name()
@@ -145,18 +158,29 @@ pub(crate) fn forkpty(
                 CString::new(shell_name)
             }
             .unwrap_or_default();
-            let argc = iter::once(arg0)
-                .chain(args.iter().map(|a| CString::new(*a).unwrap_or_default()))
-                .collect::<Vec<_>>();
+            let mut argc = vec![arg0];
+            for a in args {
+                argc.push(CString::new(*a).unwrap_or_default());
+            }
 
-            let cmd = CString::new(command).unwrap_or_default();
             let mut argv = Vec::with_capacity(argc.len() + 1);
             for s in &argc {
                 argv.push(s.as_ptr());
             }
             argv.push(ptr::null());
 
-            libc::execvp(cmd.as_ptr(), argv.as_ptr());
+            let envc: Vec<CString> = env
+                .iter()
+                .map(|(k, v)| CString::new(format!("{}={}", k, v)).unwrap_or_default())
+                .collect();
+            let mut envp = Vec::with_capacity(envc.len() + 1);
+            for s in &envc {
+                envp.push(s.as_ptr());
+            }
+            envp.push(ptr::null());
+
+            let cmd = CString::new(resolved).unwrap_or_default();
+            libc::execve(cmd.as_ptr(), argv.as_ptr(), envp.as_ptr());
             libc::_exit(libc::EXIT_FAILURE);
         },
         pid => Ok(PtyState {
