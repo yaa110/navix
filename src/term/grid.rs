@@ -27,6 +27,7 @@ pub struct TerminalGrid {
     pub use_margins: bool,
     pub margin_left: usize,
     pub margin_right: usize,
+    pub tab_stops: Vec<bool>,
     pub scroll_region_top: usize,
     pub scroll_region_bottom: usize,
     pub is_alt: bool,
@@ -58,6 +59,7 @@ impl TerminalGrid {
             use_margins: false,
             margin_left: 0,
             margin_right: cols.saturating_sub(1),
+            tab_stops: (0..cols).map(|c| c % 8 == 0 && c != 0).collect(),
             scroll_region_top: 0,
             scroll_region_bottom: rows.saturating_sub(1),
             is_alt: false,
@@ -302,25 +304,42 @@ impl TerminalGrid {
             self.cursor.col = self.alt.state.cursor_col;
         } else {
             let col = self.cursor.col;
+            let mut found = self.state.cols.saturating_sub(1);
             for c in (col + 1)..self.state.cols {
-                if c % 8 == 0 {
-                    self.cursor.col = c;
-                    return;
+                if self.tab_stops.get(c).copied().unwrap_or(false) {
+                    found = c;
+                    break;
                 }
             }
-            self.cursor.col = self.state.cols.saturating_sub(1);
+            self.cursor.col = found;
         }
     }
 
     pub fn tab_clear(&mut self, mode: u16) {
         if self.is_alt {
             self.alt.tab_clear(mode);
+        } else {
+            match mode {
+                0 => {
+                    if self.cursor.col < self.tab_stops.len() {
+                        self.tab_stops[self.cursor.col] = false;
+                    }
+                },
+                2 | 3 => {
+                    for stop in &mut self.tab_stops {
+                        *stop = false;
+                    }
+                },
+                _ => {},
+            }
         }
     }
 
     pub fn tab_set(&mut self) {
         if self.is_alt {
             self.alt.tab_set();
+        } else if self.cursor.col < self.tab_stops.len() {
+            self.tab_stops[self.cursor.col] = true;
         }
     }
 
@@ -332,14 +351,14 @@ impl TerminalGrid {
             if self.cursor.col == 0 {
                 return;
             }
-            let mut col = self.cursor.col;
-            loop {
-                col -= 1;
-                if col == 0 || col.is_multiple_of(8) {
-                    self.cursor.col = col;
-                    return;
+            let mut found = 0usize;
+            for c in (0..self.cursor.col).rev() {
+                if self.tab_stops.get(c).copied().unwrap_or(false) {
+                    found = c;
+                    break;
                 }
             }
+            self.cursor.col = found;
         }
     }
 
@@ -1004,6 +1023,7 @@ impl TerminalGrid {
         self.margin_left = 0;
         self.margin_right = new_cols.saturating_sub(1);
         self.use_margins = false;
+        self.tab_stops = (0..new_cols).map(|c| c % 8 == 0 && c != 0).collect();
     }
 
     pub fn sync_alt_to_scrollback(&self) {
