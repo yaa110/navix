@@ -1,0 +1,16 @@
+src/term/pty/shell.rs
+  h_20fc4d483d1064 33-41,249,257-262,266-270
+crates/pty/src/device.rs
+  h_20fc4d483d1064 132-149,161-164,172-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "54ca8c313eb1d2ea4801990587c462a7021422e6",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
