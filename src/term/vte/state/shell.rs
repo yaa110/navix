@@ -12,4 +12,5 @@ pub struct ShellState {
     pub semantic_zones: Vec<(usize, SemanticZone)>,
     pub working_dir: Option<String>,
     pub notifications: Vec<(String, String)>,
+    pub progress: Option<(u8, u8)>,
 }
