@@ -15,7 +15,7 @@ use crate::{
         },
         uniforms::TOOLBAR_HEIGHT,
         widgets::{
-            MenuCacheKey, MenuItem, FLOATING_PANE_TOP_BAR_HEIGHT, PANE_BORDER_HIT_AREA,
+            FLOATING_PANE_TOP_BAR_HEIGHT, MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA,
             SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS,
         },
     },
@@ -28,7 +28,8 @@ fn cell_under_cursor<'a>(
     logical_mouse_x: f32,
     logical_mouse_y: f32,
 ) -> Option<(&'a PtyHandle, usize, usize)> {
-    if let Some(hit) = floating_pane_cell_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)
+    if let Some(hit) =
+        floating_pane_cell_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)
     {
         return Some(hit);
     }
@@ -48,7 +49,7 @@ fn cell_under_cursor<'a>(
 }
 
 fn selection_cell_row(_engine: &Engine, pty: &PtyHandle, screen_row: usize) -> Option<usize> {
-    let sb = pty.scrollback.read().unwrap();
+    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
     let alt_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
     let total = sb.len();
     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
@@ -64,7 +65,11 @@ fn selection_cell_row(_engine: &Engine, pty: &PtyHandle, screen_row: usize) -> O
 /// Uses UAX#9-based BiDi mapping (`term::bidi`) for improved RTL/Persian/Arabic
 /// behavior. Full terminal BiDi semantics require the same map to drive
 /// shaping, cursor rendering, and mouse reporting end-to-end.
-fn visual_to_logical_col(sb: &crate::term::scrollback::ScrollbackBuffer, logical_row: usize, visual_col: usize) -> usize {
+fn visual_to_logical_col(
+    sb: &crate::term::scrollback::ScrollbackBuffer,
+    logical_row: usize,
+    visual_col: usize,
+) -> usize {
     let cols = sb.cols();
     let visual_col = visual_col.min(cols.saturating_sub(1));
     let mut row = vec![crate::term::scrollback::Cell::BLANK; cols];
@@ -122,7 +127,8 @@ fn pty_under_cursor<'a>(
     logical_mouse_x: f32,
     logical_mouse_y: f32,
 ) -> Option<(&'a PtyHandle, f32, f32)> {
-    if let Some(hit) = floating_pane_pty_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y) {
+    if let Some(hit) = floating_pane_pty_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)
+    {
         return Some(hit);
     }
     let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
@@ -302,7 +308,7 @@ impl PointerMovedHandler {
             && let Some(logical_row) = selection_cell_row(engine, pty, screen_row)
         {
             let mut sel = pty.selection.get();
-            let sb = pty.scrollback.read().unwrap();
+            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let cols = sb.cols();
             let visual_col = col.min(cols.saturating_sub(1));
             let new_col = visual_to_logical_col(&sb, logical_row, visual_col);
@@ -505,7 +511,7 @@ impl PointerButtonHandler {
             return;
         }
 
-        let sb = pty.scrollback.read().unwrap();
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let alt_rows = sb.alt_rows.load(Ordering::Acquire);
         let total = sb.len();
         let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
@@ -843,7 +849,7 @@ impl MouseWheelHandler {
                 } else {
                     (5u8, -raw_dy * 3.0)
                 };
-                let count = count_f.round().max(1.0).min(12.0) as usize;
+                let count = count_f.round().clamp(1.0, 12.0) as usize;
                 for _ in 0..count {
                     send_mouse_event(ctx, engine, x, y, btn, true, mods, 1);
                 }
@@ -859,13 +865,13 @@ impl MouseWheelHandler {
                     return;
                 }
                 let steps = match delta {
-                    MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().max(1.0).min(8.0) as usize,
+                    MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 8.0) as usize,
                     MouseScrollDelta::PixelDelta(_) => {
                         let accum = pty.scroll_accum.get() + raw_dy;
                         let whole = accum.trunc() as i32;
                         pty.scroll_accum.set(accum - whole as f32);
                         whole.unsigned_abs().min(8) as usize
-                    }
+                    },
                 };
                 for _ in 0..steps {
                     if raw_dy > 0.0 {
@@ -899,7 +905,7 @@ impl MouseWheelHandler {
                     return;
                 }
                 let (new_reader, changed) = {
-                    let sb = pty.scrollback.read().unwrap();
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
                     let total = sb.len() as i64;
                     let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;

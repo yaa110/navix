@@ -74,8 +74,14 @@ pub fn hard(h: &mut TermHandler) {
     let ec = h.grid.erase_cell();
     h.grid.scrollback().clear_history();
     h.grid.scrollback().push_blanks(rows.max(1), ec);
-    h.grid.scrollback().reader.store(0, std::sync::atomic::Ordering::Release);
-    h.grid.scrollback().alt_rows.store(rows, std::sync::atomic::Ordering::Release);
+    h.grid
+        .scrollback()
+        .reader
+        .store(0, std::sync::atomic::Ordering::Release);
+    h.grid
+        .scrollback()
+        .alt_rows
+        .store(rows, std::sync::atomic::Ordering::Release);
     h.grid.is_alt = false;
     h.grid.alt = AlternateScreen::new(h.grid.cols(), h.grid.rows());
     h.grid.enter_alt();

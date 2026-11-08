@@ -1,10 +1,17 @@
 #![allow(unused_variables, dead_code)]
 
-use std::str::FromStr;
+use std::{
+    str::FromStr,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use serde::{Deserialize, Deserializer, de::Error};
 
-pub static mut SRGB_SUPPORTED: bool = true;
+/// Whether the active render surface uses an sRGB format.
+///
+/// Written once during WGPU surface/engine initialization, read by color conversion
+/// and texture format selection. Uses atomics to avoid `static mut` UB.
+pub static SRGB_SUPPORTED: AtomicBool = AtomicBool::new(true);
 
 /// Represents a RGBA color with linear components.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +76,7 @@ impl<'de> Deserialize<'de> for Color {
 
 impl From<Color> for [f32; 4] {
     fn from(c: Color) -> Self {
-        if unsafe { SRGB_SUPPORTED } {
+        if SRGB_SUPPORTED.load(Ordering::Relaxed) {
             [
                 Color::srgb_to_linear_f32(c.red),
                 Color::srgb_to_linear_f32(c.green),
@@ -84,7 +91,7 @@ impl From<Color> for [f32; 4] {
 
 impl From<&Color> for [f32; 4] {
     fn from(c: &Color) -> Self {
-        if unsafe { SRGB_SUPPORTED } {
+        if SRGB_SUPPORTED.load(Ordering::Relaxed) {
             [
                 Color::srgb_to_linear_f32(c.red),
                 Color::srgb_to_linear_f32(c.green),

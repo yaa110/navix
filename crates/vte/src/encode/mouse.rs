@@ -140,6 +140,7 @@ fn encode_sgr_action(button: u8, press: bool) -> u32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_sgr_event<W: Write>(
     action: u32,
     event: MouseEvent,

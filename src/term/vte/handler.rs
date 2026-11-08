@@ -47,14 +47,15 @@ impl Handler for TermHandler {
         params: &[u16],
         subparams: u32,
         intermediates: &[u8],
+        ignore: bool,
         final_byte: char,
     ) {
         self.grid.clear_pending_wrap();
-        csi::dispatch(self, params, subparams, intermediates, final_byte);
+        csi::dispatch(self, params, subparams, intermediates, ignore, final_byte);
     }
-    fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: char) {
+    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, final_byte: char) {
         self.grid.clear_pending_wrap();
-        esc::dispatch(self, intermediates, final_byte);
+        esc::dispatch(self, intermediates, ignore, final_byte);
     }
     fn osc_start(&mut self) {
         self.grid.clear_pending_wrap();
@@ -66,9 +67,16 @@ impl Handler for TermHandler {
     fn osc_end(&mut self) {
         osc::dispatch_end(self);
     }
-    fn dcs_hook(&mut self, params: &[u16], subparams: u32, intermediates: &[u8], final_byte: char) {
+    fn dcs_hook(
+        &mut self,
+        params: &[u16],
+        subparams: u32,
+        intermediates: &[u8],
+        ignore: bool,
+        final_byte: char,
+    ) {
         self.grid.clear_pending_wrap();
-        dcs::dispatch_hook(self, params, subparams, intermediates, final_byte);
+        dcs::dispatch_hook(self, params, subparams, intermediates, ignore, final_byte);
     }
     fn dcs_put(&mut self, byte: u8) {
         dcs::dispatch_put(self, byte);

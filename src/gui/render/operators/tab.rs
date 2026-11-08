@@ -151,7 +151,8 @@ impl TabOperator for Engine {
         self.renderer.chrome.update_new_tab(&self.queue);
         self.tab_refresh_hover(ctx);
         self.renderer.render_tabs(ctx, &self.queue);
-        self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+        self.renderer
+            .render_panes(ctx, &self.device, &self.queue, None);
     }
 
     fn tab_create_new_button(&mut self, ctx: &Context) {
@@ -428,7 +429,8 @@ impl TabOperator for Engine {
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         self.tab_refresh_hover(ctx);
         self.renderer.render_tabs(ctx, &self.queue);
-        self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+        self.renderer
+            .render_panes(ctx, &self.device, &self.queue, None);
     }
 
     fn tab_refresh_hover(&mut self, ctx: &Context) {
@@ -455,7 +457,8 @@ impl TabOperator for Engine {
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.tab_refresh_hover(ctx);
         self.renderer.render_tabs(ctx, &self.queue);
-        self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+        self.renderer
+            .render_panes(ctx, &self.device, &self.queue, None);
         self.renderer
             .chrome
             .pipeline

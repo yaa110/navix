@@ -48,7 +48,7 @@ impl Reaper {
                 match err.raw_os_error().unwrap_or(0) {
                     // No tracked children: block until a new one is inserted.
                     libc::ECHILD => {
-                        let mut state = self.state.lock().unwrap();
+                        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         while state.is_empty() {
                             state = self.condvar.wait(state).unwrap();
                         }
@@ -63,13 +63,16 @@ impl Reaper {
                 continue;
             }
 
-            self.state.lock().unwrap().retain(|_, p| *p != pid);
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|_, p| *p != pid);
         }
     }
 
     /// Begins tracking a freshly-forked child PTY.
     pub fn insert(&self, id: PtyId, pid: Pid) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.insert(id, pid as libc::pid_t);
         self.condvar.notify_one();
     }
@@ -80,7 +83,13 @@ impl Reaper {
     /// grace period, then escalates to `SIGKILL` only if the process is
     /// still tracked. Returns immediately so the worker is never blocked.
     pub fn kill(self: &Arc<Self>, id: PtyId) {
-        let Some(pid) = self.state.lock().unwrap().get(&id).copied() else {
+        let Some(pid) = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&id)
+            .copied()
+        else {
             return;
         };
 
@@ -90,7 +99,12 @@ impl Reaper {
             .spawn(move || {
                 let _ = unsafe { libc::kill(-pid, libc::SIGHUP) };
                 thread::sleep(Duration::from_millis(150));
-                if reaper.state.lock().unwrap().contains_key(&id) {
+                if reaper
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains_key(&id)
+                {
                     let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
                 }
             });

@@ -7,25 +7,48 @@ pub trait Handler {
     /// Initiates an APC sequence.
     fn apc_start(&mut self);
     /// Dispatches a Control Sequence Introducer (CSI) command.
+    ///
+    /// `ignore` is set when the sequence exceeded parser limits (for example too
+    /// many parameters or intermediates) and should be treated as invalid.
     fn csi_dispatch(
         &mut self,
         params: &[u16],
         subparams: u32,
         intermediates: &[u8],
+        ignore: bool,
         final_byte: char,
     );
     /// Initiates a Device Control String (DCS) sequence.
-    fn dcs_hook(&mut self, params: &[u16], subparams: u32, intermediates: &[u8], final_byte: char);
+    ///
+    /// `ignore` is set when the sequence exceeded parser limits and should be
+    /// treated as invalid.
+    fn dcs_hook(
+        &mut self,
+        params: &[u16],
+        subparams: u32,
+        intermediates: &[u8],
+        ignore: bool,
+        final_byte: char,
+    );
     /// Processes a byte within a DCS sequence.
     fn dcs_put(&mut self, byte: u8);
     /// Finalizes a DCS sequence.
     fn dcs_unhook(&mut self);
     /// Dispatches an Escape (ESC) sequence.
-    fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: char);
+    ///
+    /// `ignore` is set when the sequence exceeded parser limits and should be
+    /// treated as invalid.
+    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, final_byte: char);
     /// Executes a C0 or C1 control character.
     fn execute(&mut self, byte: u8);
     /// Finalizes an Operating System Command (OSC) sequence.
     fn osc_end(&mut self);
+    /// Finalizes an OSC sequence, indicating whether it was terminated by BEL (0x07).
+    ///
+    /// Defaults to [`Handler::osc_end`] for compatibility.
+    fn osc_end_with(&mut self, _bell_terminated: bool) {
+        self.osc_end();
+    }
     /// Processes a byte within an OSC sequence.
     fn osc_put(&mut self, byte: u8);
     /// Initiates an OSC sequence.
@@ -59,6 +82,14 @@ pub trait Handler {
             self.print(b as char);
         }
     }
+
+    /// Whether parsing should stop early (e.g. after synchronized-update markers).
+    ///
+    /// Checked at safe boundaries by parser implementations that support early
+    /// termination. Default is `false`.
+    fn terminated(&self) -> bool {
+        false
+    }
 }
 
 pub struct NoopHandler;
@@ -72,6 +103,7 @@ impl Handler for NoopHandler {
         _params: &[u16],
         _subparams: u32,
         _intermediates: &[u8],
+        _ignore: bool,
         _final_byte: char,
     ) {
     }
@@ -80,12 +112,13 @@ impl Handler for NoopHandler {
         _params: &[u16],
         _subparams: u32,
         _intermediates: &[u8],
+        _ignore: bool,
         _final_byte: char,
     ) {
     }
     fn dcs_put(&mut self, _byte: u8) {}
     fn dcs_unhook(&mut self) {}
-    fn esc_dispatch(&mut self, _intermediates: &[u8], _final_byte: char) {}
+    fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _final_byte: char) {}
     fn execute(&mut self, _byte: u8) {}
     fn osc_end(&mut self) {}
     fn osc_put(&mut self, _byte: u8) {}

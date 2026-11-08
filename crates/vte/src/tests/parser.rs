@@ -29,12 +29,13 @@ impl Handler for TestHandler {
         params: &[u16],
         _subparams: u32,
         intermediates: &[u8],
+        _ignore: bool,
         final_byte: char,
     ) {
         self.csi
             .push((params.to_vec(), intermediates.to_vec(), final_byte));
     }
-    fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: char) {
+    fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, final_byte: char) {
         self.esc.push((intermediates.to_vec(), final_byte));
     }
     fn osc_start(&mut self) {
@@ -66,6 +67,7 @@ impl Handler for TestHandler {
         _params: &[u16],
         _subparams: u32,
         _intermediates: &[u8],
+        _ignore: bool,
         _final_byte: char,
     ) {
         self.dcs_active = true;

@@ -2,6 +2,9 @@ use crate::term::vte::{handler::TermHandler, types::KittyAction};
 
 const APC_STATED_CAP: usize = 1024;
 const APC_BUFFER_MAX: usize = 8 * 1024 * 1024;
+/// Upper bound on queued Kitty graphics actions to prevent unbounded memory growth
+/// from untrusted/streaming escape sequences. Oldest actions are dropped when exceeded.
+const KITTY_ACTIONS_MAX: usize = 4096;
 
 pub struct ApcState {
     pub buf: Vec<u8>,
@@ -122,45 +125,64 @@ fn handle_kitty_graphics(handler: &mut TermHandler) {
     match action {
         100 => {
             // Delete
-            handler.graphics.kitty_actions.push(KittyAction::Delete {
-                target: delete_target,
-                image_id,
-                image_number,
-                placement_id,
-            });
-        },
-        106 => {
-            // Query
-            handler.graphics.kitty_actions.push(KittyAction::Query);
-        },
-        _ => {
-            // Transmit/Display (action 100 with different sub-params)
-            if display_mode == 1 {
-                handler.graphics.kitty_actions.push(KittyAction::Display {
-                    image_id,
-                    placement_id,
-                    col: display_col,
-                    row: display_row,
-                    width: display_width,
-                    height: display_height,
-                });
-            } else if !payload_data.is_empty() {
-                handler.graphics.kitty_actions.push(KittyAction::Transmit {
+            push_kitty_action(
+                handler,
+                KittyAction::Delete {
+                    target: delete_target,
                     image_id,
                     image_number,
                     placement_id,
-                    format,
-                    size,
-                    movement,
-                    data: payload_data,
-                });
+                },
+            );
+        },
+        106 => {
+            // Query
+            push_kitty_action(handler, KittyAction::Query);
+        },
+        _ => {
+            // Transmit/Display
+            if display_mode == 1 {
+                push_kitty_action(
+                    handler,
+                    KittyAction::Display {
+                        image_id,
+                        placement_id,
+                        col: display_col,
+                        row: display_row,
+                        width: display_width,
+                        height: display_height,
+                    },
+                );
+            } else if !payload_data.is_empty() {
+                push_kitty_action(
+                    handler,
+                    KittyAction::Transmit {
+                        image_id,
+                        image_number,
+                        placement_id,
+                        format,
+                        size,
+                        movement,
+                        data: payload_data,
+                    },
+                );
             }
         },
     }
 }
 
 fn parse_u32(v: &[u8]) -> u32 {
-    v.iter().fold(0u32, |acc, &b| {
-        acc.wrapping_mul(10).wrapping_add((b - b'0') as u32)
+    v.iter().fold(0u32, |acc, &b| match b {
+        b'0'..=b'9' => acc.saturating_mul(10).saturating_add((b - b'0') as u32),
+        _ => acc,
     })
+}
+
+fn push_kitty_action(handler: &mut TermHandler, action: crate::term::vte::types::KittyAction) {
+    let actions = &mut handler.graphics.kitty_actions;
+    if actions.len() >= KITTY_ACTIONS_MAX {
+        let drop_n = actions.len() - KITTY_ACTIONS_MAX + 1;
+        actions.drain(0..drop_n);
+    }
+    actions.push(action);
 }

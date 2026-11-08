@@ -35,6 +35,7 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
         i += 1;
     }
     ground[0x90] = pack(Action::Clear, State::DcsEntry);
+    ground[0x98] = pack(Action::ApcStart, State::SosPmApcString);
     ground[0x9b] = pack(Action::Clear, State::CsiEntry);
     ground[0x9c] = pack(Action::Execute, State::Ground);
     ground[0x9d] = pack(Action::OscStart, State::OscString);
@@ -186,7 +187,7 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
         i += 1;
     }
     dcs_entry[0x3b] = pack(Action::Param, State::DcsParam);
-    dcs_entry[0x3a] = pack(Action::Ignore, State::DcsIgnore);
+    dcs_entry[0x3a] = pack(Action::Param, State::DcsParam);
     let mut i = 0x3cusize;
     while i <= 0x3f {
         dcs_entry[i] = pack(Action::Collect, State::DcsParam);
@@ -211,7 +212,7 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
         i += 1;
     }
     dcs_param[0x3b] = pack(Action::Param, State::DcsParam);
-    dcs_param[0x3a] = pack(Action::Ignore, State::DcsIgnore);
+    dcs_param[0x3a] = pack(Action::Param, State::DcsParam);
     let mut i = 0x3cusize;
     while i <= 0x3f {
         dcs_param[i] = pack(Action::Ignore, State::DcsIgnore);

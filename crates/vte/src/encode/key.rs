@@ -82,10 +82,8 @@ pub fn encode<W: Write>(
             57350 => 'D',
             _ => 'A',
         };
-        let mod_val = 1
-            + if ctrl { 4 } else { 0 }
-            + if alt { 2 } else { 0 }
-            + if meta { 8 } else { 0 };
+        let mod_val =
+            1 + if ctrl { 4 } else { 0 } + if alt { 2 } else { 0 } + if meta { 8 } else { 0 };
         return write!(w, "\x1b[1;{}{}", mod_val, final_byte);
     }
 
@@ -132,14 +130,15 @@ pub fn encode<W: Write>(
         // intentional terminal escapes (e.g. alt-f for word-forward), not IME.
         // We also skip for multi-char text that starts with ESC — those are
         // already-encoded escape sequences from the OS (e.g. function keys).
-        if !ctrl && !alt && !meta {
-            if let Some(t) = text
-                && !t.is_empty()
-                && !t.starts_with('\x1b')
-            {
-                // OS-supplied text wins (IME, dead-key composition, etc.)
-                return w.write_str(t);
-            }
+        if !ctrl
+            && !alt
+            && !meta
+            && let Some(t) = text
+            && !t.is_empty()
+            && !t.starts_with('\x1b')
+        {
+            // OS-supplied text wins (IME, dead-key composition, etc.)
+            return w.write_str(t);
         }
 
         if !base.is_empty() {

@@ -277,7 +277,11 @@ impl RedrawRequestedHandler {
                 ctx.window.pre_present_notify();
                 frame.present();
             } else {
-                tracing::warn!(?path, can_copy, "screenshot: surface COPY_SRC not available");
+                tracing::warn!(
+                    ?path,
+                    can_copy,
+                    "screenshot: surface COPY_SRC not available"
+                );
                 engine.queue.submit(Some(encoder.finish()));
                 ctx.window.pre_present_notify();
                 frame.present();

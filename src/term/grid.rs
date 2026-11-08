@@ -262,7 +262,8 @@ impl TerminalGrid {
         } else {
             let sb_rows = self.state.rows;
             let viewport_start = self.state.scrollback.len().saturating_sub(sb_rows);
-            let region_bottom = viewport_start + self.scroll_region_bottom.min(sb_rows.saturating_sub(1));
+            let region_bottom =
+                viewport_start + self.scroll_region_bottom.min(sb_rows.saturating_sub(1));
             self.cursor.col = 0;
             if self.cursor.row >= region_bottom {
                 let ec = self.erase_cell();
@@ -457,8 +458,14 @@ impl TerminalGrid {
                     }
                 }
                 self.state.scrollback.clear_history();
-                self.state.scrollback.reader.store(0, std::sync::atomic::Ordering::Release);
-                self.state.scrollback.alt_rows.store(rows, std::sync::atomic::Ordering::Release);
+                self.state
+                    .scrollback
+                    .reader
+                    .store(0, std::sync::atomic::Ordering::Release);
+                self.state
+                    .scrollback
+                    .alt_rows
+                    .store(rows, std::sync::atomic::Ordering::Release);
                 for (cells, wrapped, line_type) in &saved {
                     let idx = self.state.scrollback.push_row(cells, *wrapped);
                     self.state.scrollback.set_line_type(idx, *line_type);
@@ -469,7 +476,11 @@ impl TerminalGrid {
                     self.state.scrollback.push_blank(ec);
                 }
                 let new_len = self.state.scrollback.len();
-                self.cursor.row = self.cursor.row.saturating_sub(viewport_top).min(new_len.saturating_sub(1));
+                self.cursor.row = self
+                    .cursor
+                    .row
+                    .saturating_sub(viewport_top)
+                    .min(new_len.saturating_sub(1));
                 self.state.viewport_top = new_len.saturating_sub(rows);
                 self.reset_dirty_cache();
                 for r in 0..new_len {
@@ -507,7 +518,13 @@ impl TerminalGrid {
             return;
         }
         let ec = self.erase_cell();
-        self.state.scroll_buffer_down(n, &mut self.cursor, self.state.rows, self.scroll_region_top, ec);
+        self.state.scroll_buffer_down(
+            n,
+            &mut self.cursor,
+            self.state.rows,
+            self.scroll_region_top,
+            ec,
+        );
     }
 
     pub fn insert_lines(&mut self, n: usize) {

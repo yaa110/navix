@@ -79,7 +79,11 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     let mut parts = rest.split(';');
                     let state = parts.next().and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
                     let progress = parts.next().and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
-                    handler.shell.progress = if state == 0 { None } else { Some((state, progress)) };
+                    handler.shell.progress = if state == 0 {
+                        None
+                    } else {
+                        Some((state, progress))
+                    };
                 } else if let Some(semicolon) = payload.find(';') {
                     let kind = &payload[..semicolon];
                     let body = &payload[semicolon + 1..];
@@ -127,7 +131,13 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             } else {
                                 handler.clipboard.data = TermHandler::decode_base64(data);
                                 handler.clipboard.dirty = true;
-                                *handler.grid.state.scrollback.clipboard_data.lock().unwrap() =
+                                *handler
+                                    .grid
+                                    .state
+                                    .scrollback
+                                    .clipboard_data
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) =
                                     handler.clipboard.data.clone();
                                 handler
                                     .grid

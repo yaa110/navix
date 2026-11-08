@@ -8,7 +8,10 @@ use crate::term::{
     },
 };
 
-pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], final_byte: char) {
+pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, final_byte: char) {
+    if ignore {
+        return;
+    }
     if !intermediates.is_empty() {
         match intermediates[0] {
             b'(' | b')' | b'*' | b'+' => {

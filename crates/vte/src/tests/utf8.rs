@@ -18,10 +18,11 @@ impl Handler for Utf8Handler {
         _params: &[u16],
         _subparams: u32,
         _intermediates: &[u8],
+        _ignore: bool,
         _final_byte: char,
     ) {
     }
-    fn esc_dispatch(&mut self, _intermediates: &[u8], _final_byte: char) {}
+    fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _final_byte: char) {}
     fn osc_start(&mut self) {}
     fn osc_put(&mut self, _byte: u8) {}
     fn osc_end(&mut self) {}
@@ -30,6 +31,7 @@ impl Handler for Utf8Handler {
         _params: &[u16],
         _subparams: u32,
         _intermediates: &[u8],
+        _ignore: bool,
         _final_byte: char,
     ) {
     }

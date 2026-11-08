@@ -27,7 +27,28 @@ pub trait Spec: for<'a> Deserialize<'a> + Default {
     where
         P: AsRef<Path>,
     {
-        let content = fs::read_to_string(path)?;
+        const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+        let path = path.as_ref();
+        let meta = fs::metadata(path).map_err(|err| {
+            anyhow::anyhow!("failed to read manifest metadata {}: {err}", path.display())
+        })?;
+        if !meta.is_file() {
+            return Err(anyhow::anyhow!(
+                "manifest path must be a regular file: {}",
+                path.display()
+            ));
+        }
+        if meta.len() > MAX_MANIFEST_BYTES {
+            return Err(anyhow::anyhow!(
+                "manifest file is too large ({} bytes, max {}): {}",
+                meta.len(),
+                MAX_MANIFEST_BYTES,
+                path.display()
+            ));
+        }
+
+        let content = fs::read_to_string(path)
+            .map_err(|err| anyhow::anyhow!("failed to read manifest {}: {err}", path.display()))?;
         let mut manifest: Manifest<Self> = serde_saphyr::from_str_with_options(
             &content,
             serde_saphyr::options! {
@@ -35,13 +56,19 @@ pub trait Spec: for<'a> Deserialize<'a> + Default {
                 legacy_octal_numbers: false,
                 strict_booleans: true,
             },
-        )?;
+        )
+        .map_err(|err| anyhow::anyhow!("failed to parse manifest {}: {err}", path.display()))?;
 
         if manifest.kind == Self::kind() {
             manifest.spec.mutate();
             Ok(manifest.spec)
         } else {
-            Err(anyhow::anyhow!("kind must be {:?}", Self::kind()))
+            Err(anyhow::anyhow!(
+                "manifest kind mismatch in {}: expected {:?}, found {:?}",
+                path.display(),
+                Self::kind(),
+                manifest.kind
+            ))
         }
     }
 

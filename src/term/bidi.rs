@@ -105,13 +105,16 @@ fn span_aware_visual_to_logical(cells: &[Cell]) -> Vec<usize> {
         }
         let span_is_rtl = total > 0 && rtl * 2 >= total;
         let span_len = span_end.saturating_sub(span_start);
-        for v in span_start..span_end {
-            if span_is_rtl && span_len > 0 {
-                let off = v - span_start;
-                visual_to_logical[v] = span_start + (span_len - 1 - off);
+        for (off, slot) in visual_to_logical[span_start..span_end]
+            .iter_mut()
+            .enumerate()
+        {
+            let v = span_start + off;
+            *slot = if span_is_rtl && span_len > 0 {
+                span_start + (span_len - 1 - off)
             } else {
-                visual_to_logical[v] = v;
-            }
+                v
+            };
         }
     }
     visual_to_logical
@@ -127,7 +130,9 @@ pub fn visual_to_logical_col_span_aware(cells: &[Cell], visual_col: usize) -> us
         return 0;
     }
     let m = span_aware_visual_to_logical(cells);
-    m.get(visual_col.min(cols.saturating_sub(1))).copied().unwrap_or(visual_col)
+    m.get(visual_col.min(cols.saturating_sub(1)))
+        .copied()
+        .unwrap_or(visual_col)
 }
 
 /// Map a logical column to visual column using span-aware RTL mirroring.
@@ -195,10 +200,11 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     // Byte offset -> char index (for mapping visual run byte ranges).
     let mut byte_to_char: Vec<usize> = vec![0; text.len() + 1];
     for (ci, (bi, ch)) in text.char_indices().enumerate() {
-        for b in bi..bi + ch.len_utf8() {
-            byte_to_char[b] = ci;
+        let end = bi + ch.len_utf8();
+        for slot in &mut byte_to_char[bi..end] {
+            *slot = ci;
         }
-        byte_to_char[bi + ch.len_utf8()] = ci + 1;
+        byte_to_char[end] = ci + 1;
     }
     if let Some(last) = byte_to_char.last_mut() {
         *last = char_to_col.len();
@@ -246,12 +252,17 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
                 v += 1;
                 // If the logical cell is wide and has a WIDE_CONT continuation,
                 // preserve a placeholder visual slot for continuity.
-                if cells.get(logical_col).is_some_and(|c| crate::term::scrollback::char_col_width(c.ch) == 2)
+                if cells
+                    .get(logical_col)
+                    .is_some_and(|c| crate::term::scrollback::char_col_width(c.ch) == 2)
                     && logical_col + 1 < cols
-                    && cells.get(logical_col + 1).is_some_and(|c| c.ch == crate::term::scrollback::WIDE_CONT)
+                    && cells
+                        .get(logical_col + 1)
+                        .is_some_and(|c| c.ch == crate::term::scrollback::WIDE_CONT)
                     && v < cols
                 {
-                    visual_to_logical[v] = logical_col.saturating_add(1).min(cols.saturating_sub(1));
+                    visual_to_logical[v] =
+                        logical_col.saturating_add(1).min(cols.saturating_sub(1));
                     v += 1;
                 }
             }
@@ -279,9 +290,7 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     // Wide-char continuations that did not get their own visual slot reuse the
     // base cell's visual column instead of remaining identity-mapped.
     for (col, cell) in cells.iter().enumerate() {
-        if crate::term::scrollback::char_col_width(cell.ch) == 2
-            && col + 1 < cols
-            && !seen[col + 1]
+        if crate::term::scrollback::char_col_width(cell.ch) == 2 && col + 1 < cols && !seen[col + 1]
         {
             logical_to_visual[col + 1] = logical_to_visual[col];
         }
@@ -421,7 +430,12 @@ mod tests {
         let map = map_row(&cells);
         for logical in 0..cells.len() {
             let visual = map.logical_to_visual_col(logical);
-            assert!(visual < cells.len(), "logical {} -> visual {} out of range", logical, visual);
+            assert!(
+                visual < cells.len(),
+                "logical {} -> visual {} out of range",
+                logical,
+                visual
+            );
             assert_eq!(
                 map.visual_to_logical_col(visual),
                 logical,

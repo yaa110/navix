@@ -131,7 +131,7 @@ impl ActionHandler {
         let Some(pty) = tab_bar.active_ptys().into_iter().next() else {
             return;
         };
-        let sb = pty.scrollback.read().unwrap();
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let total = sb.len();
         let cols = sb.cols();
         let mut buf = vec![crate::term::scrollback::Cell::BLANK; cols];
@@ -155,7 +155,11 @@ impl ActionHandler {
             }
             let mut i = 0usize;
             while i + needle.len() <= chars.len() {
-                if chars[i..i + needle.len()].iter().map(|(c, _)| *c).eq(needle.iter().copied()) {
+                if chars[i..i + needle.len()]
+                    .iter()
+                    .map(|(c, _)| *c)
+                    .eq(needle.iter().copied())
+                {
                     let start_col = chars[i].1;
                     let end_col = chars[i + needle.len() - 1].1.min(cols.saturating_sub(1));
                     engine.search.matches.push((row, start_col, end_col));
@@ -181,16 +185,23 @@ impl ActionHandler {
             pty.selection.set(sel);
             return;
         }
-        let idx = engine.search.current.min(engine.search.matches.len().saturating_sub(1));
+        let idx = engine
+            .search
+            .current
+            .min(engine.search.matches.len().saturating_sub(1));
         let (row, start_col, end_col) = engine.search.matches[idx];
         let (total, visible) = {
-            let sb = pty.scrollback.read().unwrap();
+            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             (sb.len(), sb.alt_rows.load(Ordering::Acquire))
         };
         let max_reader = total.saturating_sub(visible) as i64;
         let target = total.saturating_sub(row).saturating_sub(visible / 2);
         let reader = (target as i64).clamp(0, max_reader);
-        pty.scrollback.read().unwrap().reader.store(reader, Ordering::Release);
+        pty.scrollback
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .reader
+            .store(reader, Ordering::Release);
         pty.selection.set(crate::term::pty::Selection {
             active: true,
             anchor_row: row,
@@ -225,7 +236,7 @@ impl ActionHandler {
         };
         let mut sel = pty.selection.get();
         if !sel.active {
-            let sb = pty.scrollback.read().unwrap();
+            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let total = sb.len();
             let alt_rows = sb.alt_rows.load(Ordering::Acquire);
             let viewport_start = total.saturating_sub(alt_rows);
@@ -238,7 +249,7 @@ impl ActionHandler {
                 mode: SelectionMode::Char,
             };
         }
-        let sb = pty.scrollback.read().unwrap();
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let cols = sb.cols() as i64;
         let total = sb.len() as i64;
         let mut er = sel.extent_row as i64;
@@ -276,7 +287,7 @@ impl ActionHandler {
         };
         let mut sel = pty.selection.get();
         if !sel.active {
-            let sb = pty.scrollback.read().unwrap();
+            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let total = sb.len();
             let alt_rows = sb.alt_rows.load(Ordering::Acquire);
             let viewport_start = total.saturating_sub(alt_rows);
@@ -289,7 +300,7 @@ impl ActionHandler {
                 mode: SelectionMode::Char,
             };
         }
-        let sb = pty.scrollback.read().unwrap();
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let cols = sb.cols();
         sel.extent_col = if to_end { cols.saturating_sub(1) } else { 0 };
         pty.selection.set(sel);
@@ -318,11 +329,11 @@ impl ActionHandler {
                     "about"
                 );
                 false
-            }
+            },
             Action::KeyboardShortcuts => {
                 tracing::info!("keyboard shortcuts: see configured keybindings");
                 false
-            }
+            },
             Action::Escape => engine.escape(ctx),
             Action::Clear => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
@@ -346,15 +357,21 @@ impl ActionHandler {
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(std::env::temp_dir)
                     .join("Downloads");
-                let _ = std::fs::create_dir_all(&dir);
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    tracing::error!(error = %err, path = %dir.display(), "failed to create screenshot directory");
+                    return false;
+                }
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                engine.pending_screenshot = Some(dir.join(format!("zepix-screenshot-{ts}.ppm")));
+                    .unwrap_or_default();
+                engine.pending_screenshot = Some(dir.join(format!(
+                    "zepix-screenshot-{}-{}.ppm",
+                    ts.as_secs(),
+                    ts.subsec_nanos()
+                )));
                 ctx.window.request_redraw();
                 true
-            }
+            },
             Action::Copy => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 let ptys = tab_bar.active_ptys();
@@ -366,7 +383,11 @@ impl ActionHandler {
                     return false;
                 }
                 let (sr, sc, er, ec) = sel.normalized();
-                let extras = pty.extra_table.read().unwrap().clone();
+                let extras = pty
+                    .extra_table
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let text = pty
                     .scrollback
                     .read()
@@ -406,11 +427,14 @@ impl ActionHandler {
                     engine.floating_pane_resize(ctx, 0.0, 0.0);
                 }
                 engine.renderer.term.clear_caches();
-                engine.renderer.text.on_config(ctx, &engine.device, &engine.queue);
+                engine
+                    .renderer
+                    .text
+                    .on_config(ctx, &engine.device, &engine.queue);
                 engine.configure(ctx);
                 ctx.window.request_redraw();
                 true
-            }
+            },
             Action::PaneBroadcast => {
                 engine.pane_broadcast(ctx);
                 true
@@ -563,9 +587,13 @@ impl ActionHandler {
                     return false;
                 };
                 let (total, text) = {
-                    let sb = pty.scrollback.read().unwrap();
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let total = sb.len();
-                    let extras = pty.extra_table.read().unwrap().clone();
+                    let extras = pty
+                        .extra_table
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
                     let text = sb.selected_text_with_extras(
                         0,
                         0,
@@ -583,15 +611,25 @@ impl ActionHandler {
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(std::env::temp_dir)
                     .join("Downloads");
-                let _ = std::fs::create_dir_all(&dir);
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    tracing::error!(error = %err, path = %dir.display(), "failed to create save directory");
+                    return false;
+                }
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let path = dir.join(format!("zepix-scrollback-{ts}.txt"));
+                    .unwrap_or_default();
+                let path = dir.join(format!(
+                    "zepix-scrollback-{}-{}.txt",
+                    ts.as_secs(),
+                    ts.subsec_nanos()
+                ));
                 match std::fs::write(&path, text.as_bytes()) {
-                    Ok(()) => tracing::info!(path = %path.display(), bytes = text.len(), "saved scrollback"),
-                    Err(err) => tracing::error!(error = %err, path = %path.display(), "failed to save scrollback"),
+                    Ok(()) => {
+                        tracing::info!(path = %path.display(), bytes = text.len(), "saved scrollback")
+                    },
+                    Err(err) => {
+                        tracing::error!(error = %err, path = %path.display(), "failed to save scrollback")
+                    },
                 }
                 false
             },
@@ -610,7 +648,7 @@ impl ActionHandler {
             Action::ScrollDown => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
-                    let sb = pty.scrollback.read().unwrap();
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
                     sb.reader
                         .store((reader - 3).max(0), std::sync::atomic::Ordering::Release);
@@ -621,7 +659,7 @@ impl ActionHandler {
             Action::ScrollPageDown => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
-                    let sb = pty.scrollback.read().unwrap();
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
                     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
                     sb.reader.store(
@@ -635,7 +673,7 @@ impl ActionHandler {
             Action::ScrollPageUp => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
-                    let sb = pty.scrollback.read().unwrap();
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let total = sb.len() as i64;
                     let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
                     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
@@ -651,7 +689,7 @@ impl ActionHandler {
             Action::ScrollTop => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
-                    let sb = pty.scrollback.read().unwrap();
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let total = sb.len() as i64;
                     let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
                     sb.reader.store(
@@ -665,7 +703,7 @@ impl ActionHandler {
             Action::ScrollUp => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
-                    let sb = pty.scrollback.read().unwrap();
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let total = sb.len() as i64;
                     let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
                     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
@@ -684,7 +722,8 @@ impl ActionHandler {
                 if engine.search.active {
                     // Find next match
                     if !engine.search.matches.is_empty() {
-                        engine.search.current = (engine.search.current + 1) % engine.search.matches.len();
+                        engine.search.current =
+                            (engine.search.current + 1) % engine.search.matches.len();
                         Self::apply_search_match(ctx, engine);
                         return true;
                     }
@@ -710,7 +749,7 @@ impl ActionHandler {
                 let Some(pty) = ptys.first() else {
                     return false;
                 };
-                let sb = pty.scrollback.read().unwrap();
+                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                 let total = sb.len();
                 let alt_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
                 let start = total.saturating_sub(alt_rows);

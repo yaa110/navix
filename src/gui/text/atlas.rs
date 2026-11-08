@@ -79,7 +79,7 @@ impl Atlas {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: if unsafe { SRGB_SUPPORTED } {
+                format: if SRGB_SUPPORTED.load(std::sync::atomic::Ordering::Acquire) {
                     TextureFormat::Rgba8UnormSrgb
                 } else {
                     TextureFormat::Rgba8Unorm

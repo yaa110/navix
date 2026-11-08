@@ -194,18 +194,25 @@ impl ScrollbackBuffer {
 
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
-        self.inner.lock().unwrap().len()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Opaque epoch – changes when pages are added/removed.  Callers use
     /// this to detect structural shifts (like the old circular-buffer
     /// head pointer).
     pub fn epoch(&self) -> u64 {
-        self.inner.lock().unwrap().pages.len() as u64
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pages
+            .len() as u64
     }
 
     pub fn max_rows(&self) -> usize {
-        self.inner.lock().unwrap().max_rows
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .max_rows
     }
 
     /// Alias kept for compatibility.
@@ -220,7 +227,7 @@ impl ScrollbackBuffer {
     }
 
     pub fn push_blank(&self, ec: Cell) -> usize {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.ensure_last_page(&mut inner);
         inner
             .pages
@@ -234,7 +241,7 @@ impl ScrollbackBuffer {
     }
 
     pub fn push_blank_wrapped(&self, ec: Cell) -> usize {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.ensure_last_page(&mut inner);
         inner
             .pages
@@ -248,7 +255,7 @@ impl ScrollbackBuffer {
     }
 
     pub fn push_row(&self, cells: &[Cell], wrapped: bool) -> usize {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.ensure_last_page(&mut inner);
         inner
             .pages
@@ -265,7 +272,7 @@ impl ScrollbackBuffer {
         if n == 0 {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..n {
             self.ensure_last_page(&mut inner);
             inner
@@ -279,14 +286,14 @@ impl ScrollbackBuffer {
     }
 
     pub fn set_wrapped(&self, logical: usize, wrapped: bool) {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
             page.set_wrapped(row, wrapped);
         }
     }
 
     pub fn is_wrapped(&self, logical: usize) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner
             .locate(logical)
             .map(|(_, p, r)| p.is_wrapped(r))
@@ -353,7 +360,7 @@ impl ScrollbackBuffer {
 
         // Main screen path
         let (page, row_in_page) = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;
             (Arc::clone(p), r)
         };
@@ -365,7 +372,7 @@ impl ScrollbackBuffer {
         F: FnMut(&[Cell]) -> R,
     {
         let (page, row_in_page) = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;
             (Arc::clone(p), r)
         };
@@ -377,7 +384,7 @@ impl ScrollbackBuffer {
         F: FnOnce(&mut [Cell]) -> R,
     {
         let (page, row_in_page) = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;
             (Arc::clone(p), r)
         };
@@ -389,7 +396,7 @@ impl ScrollbackBuffer {
     /// in the same page can read from the returned `Vec` lock-free.
     pub fn read_page_rows(&self, logical_row: usize) -> Option<PageRows> {
         let (page_arc, page_logical_start) = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let (page_idx, p, _r) = inner.locate(logical_row)?;
 
             let mut offset = inner.first_row;
@@ -425,7 +432,7 @@ impl ScrollbackBuffer {
     }
 
     pub fn line_type(&self, logical: usize) -> u8 {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner
             .locate(logical)
             .map(|(_, p, r)| p.line_type(r))
@@ -433,14 +440,14 @@ impl ScrollbackBuffer {
     }
 
     pub fn set_line_type(&self, logical: usize, line_type: u8) {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
             page.set_line_type(row, line_type);
         }
     }
 
     pub fn mark_row_dirty(&self, logical: usize) {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
             page.dirty.fetch_or(1u64 << row, Ordering::Release);
         }
@@ -449,11 +456,14 @@ impl ScrollbackBuffer {
     /// Atomically read and clear dirty bits for logical rows in
     /// `[start, end)` and return the (sorted) list of dirty logical rows.
     pub fn flush_dirty_range(&self, start: usize, end: usize) -> Vec<usize> {
-        self.inner.lock().unwrap().flush_dirty_range(start, end)
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flush_dirty_range(start, end)
     }
 
     pub fn clear_history(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.pages.clear();
         inner.total_rows = 0;
         inner.first_row = 0;
@@ -500,7 +510,10 @@ impl ScrollbackBuffer {
                 None => continue,
             };
             let (left, right) = if row == start_row && row == end_row {
-                (start_col.min(self.cols), end_col.min(self.cols).max(start_col.min(self.cols)))
+                (
+                    start_col.min(self.cols),
+                    end_col.min(self.cols).max(start_col.min(self.cols)),
+                )
             } else if row == start_row {
                 (start_col.min(self.cols), self.cols)
             } else if row == end_row {
@@ -548,7 +561,9 @@ impl ScrollbackBuffer {
             return None;
         }
         let start = row * self.cols;
-        let src = unsafe { std::slice::from_raw_parts(self.alt_cells[start].get() as *const Cell, self.cols) };
+        let src = unsafe {
+            std::slice::from_raw_parts(self.alt_cells[start].get() as *const Cell, self.cols)
+        };
         let copy = out.len().min(self.cols);
         out[..copy].copy_from_slice(&src[..copy]);
         Some(())

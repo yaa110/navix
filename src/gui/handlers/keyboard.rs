@@ -51,29 +51,36 @@ impl KeyboardInputHandler {
                     }
                     ctx.window.request_redraw();
                     return;
-                }
+                },
                 KeyCode::Backspace => {
                     engine.search.query.pop();
                     ActionHandler::update_search_matches(engine);
                     ActionHandler::apply_search_match(ctx, engine);
                     ctx.window.request_redraw();
                     return;
-                }
+                },
                 KeyCode::Enter | KeyCode::NumpadEnter => {
                     if ctx.key_modifiers.contains(ModifiersState::SHIFT) {
                         ActionHandler::search_prev(engine, ctx);
                     } else if !engine.search.matches.is_empty() {
-                        engine.search.current = (engine.search.current + 1) % engine.search.matches.len();
+                        engine.search.current =
+                            (engine.search.current + 1) % engine.search.matches.len();
                         ActionHandler::apply_search_match(ctx, engine);
                     }
                     ctx.window.request_redraw();
                     return;
-                }
+                },
                 _ => {
                     if let Some(text) = event.text.as_deref() {
                         // Ignore control chars except normal text input
                         let filtered: String = text.chars().filter(|c| !c.is_control()).collect();
-                        if !filtered.is_empty() && !ctx.key_modifiers.intersects(ModifiersState::CONTROL | ModifiersState::META | ModifiersState::ALT) {
+                        if !filtered.is_empty()
+                            && !ctx.key_modifiers.intersects(
+                                ModifiersState::CONTROL
+                                    | ModifiersState::META
+                                    | ModifiersState::ALT,
+                            )
+                        {
                             engine.search.query.push_str(&filtered);
                             ActionHandler::update_search_matches(engine);
                             ActionHandler::apply_search_match(ctx, engine);
@@ -81,7 +88,7 @@ impl KeyboardInputHandler {
                             return;
                         }
                     }
-                }
+                },
             }
             // For other keys while search active, consume to avoid PTY input? fall through to action dispatch
         }
@@ -157,9 +164,12 @@ impl KeyboardInputHandler {
             .is_visible;
         if fp_visible {
             if let Some(fp_pty) = &engine.floating_pane_pty
-                && let Some(encoded) = fp_pty.keyboard_encoder().encode_release(key, ctx.key_modifiers) {
-                    fp_pty.write(encoded.as_bytes());
-                }
+                && let Some(encoded) = fp_pty
+                    .keyboard_encoder()
+                    .encode_release(key, ctx.key_modifiers)
+            {
+                fp_pty.write(encoded.as_bytes());
+            }
             return;
         }
 

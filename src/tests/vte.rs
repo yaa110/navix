@@ -73,10 +73,7 @@ fn test_erase_display_3_preserves_visible_screen() {
 
     let sb = handler.grid.scrollback();
     assert_eq!(sb.reader.load(Ordering::Acquire), 0, "reader reset");
-    assert!(
-        sb.len() >= visible_before.max(1),
-        "visible rows preserved"
-    );
+    assert!(sb.len() >= visible_before.max(1), "visible rows preserved");
     assert!(
         sb.len() <= visible_before.max(1) + 1,
         "history cleared above viewport"

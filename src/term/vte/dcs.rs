@@ -7,8 +7,14 @@ pub fn dispatch_hook(
     _params: &[u16],
     _subparams: u32,
     intermediates: &[u8],
+    ignore: bool,
     final_byte: char,
 ) {
+    if ignore {
+        handler.parser.dcs_buf.clear();
+        handler.parser.dcs_intermediates_len = 0;
+        return;
+    }
     handler.parser.dcs_buf.clear();
     handler.parser.dcs_intermediates_len = intermediates.len().min(2) as u8;
     if handler.parser.dcs_intermediates_len > 0 {

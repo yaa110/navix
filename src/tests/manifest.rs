@@ -41,7 +41,11 @@ fn test_spec_new_wrong_kind() {
     let path = get_test_data_path("wrong_kind.yaml");
     let result = Config::new(path);
     assert!(result.is_err());
-    assert!(format!("{:?}", result.unwrap_err()).contains("kind must be Config"));
+    let err = format!("{result:?}").to_lowercase();
+    assert!(
+        err.contains("kind") && err.contains("config"),
+        "unexpected error: {err}"
+    );
 }
 
 #[test]

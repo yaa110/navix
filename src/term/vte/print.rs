@@ -267,15 +267,16 @@ pub fn dispatch_execute(handler: &mut TermHandler, byte: u8) {
         0x0e => handler.charset.shift_out(),
         0x0f => handler.charset.shift_in(),
         // C1 controls
-        0x84 => handler.grid.newline(),          // IND
-        0x85 => {                                // NEL
+        0x84 => handler.grid.newline(), // IND
+        0x85 => {
+            // NEL
             handler.grid.newline();
             handler.grid.carriage_return();
         },
-        0x88 => handler.grid.tab_set(),          // HTS
-        0x8d => handler.grid.move_cursor_up(1),  // RI
-        0x8e => handler.charset.shift_out(),     // SS2 (best-effort)
-        0x8f => handler.charset.shift_in(),      // SS3 (best-effort)
+        0x88 => handler.grid.tab_set(),         // HTS
+        0x8d => handler.grid.move_cursor_up(1), // RI
+        0x8e => handler.charset.shift_out(),    // SS2 (best-effort)
+        0x8f => handler.charset.shift_in(),     // SS3 (best-effort)
         _ => {},
     }
 }

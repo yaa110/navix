@@ -8,7 +8,10 @@ use zepix_pty::PtyId;
 
 use crate::{
     collections::RingWriteHalf,
-    term::{pty::ThreadPool, scrollback::{CellExtra, ScrollbackBuffer}},
+    term::{
+        pty::ThreadPool,
+        scrollback::{CellExtra, ScrollbackBuffer},
+    },
 };
 
 /// Selection state for a terminal pane.
@@ -117,7 +120,7 @@ pub struct PtyHandle {
     /// Shared scrollback buffer that the worker updates on resize.
     /// The worker holds the same `RwLock` in `PtyContext` and replaces
     /// the `Arc` inside whenever the grid is resized.  The GUI reads
-    /// the latest scrollback via `scrollback.read().unwrap()`.
+    /// the latest scrollback via `scrollback.read().unwrap_or_else(|e| e.into_inner())`.
     pub scrollback: Arc<RwLock<Arc<ScrollbackBuffer>>>,
     /// Shared copy of the grid's `extra_table` (combining char / underline
     /// colour data).  The worker publishes a snapshot here after every VTE
@@ -163,11 +166,15 @@ impl PtyHandle {
     /// and pushes it to the OS clipboard. Returns true if data was synced.
     pub fn drain_clipboard(&self) -> bool {
         use std::sync::atomic::Ordering;
-        let sb = self.scrollback.read().unwrap();
+        let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
         if !sb.clipboard_pending.load(Ordering::Acquire) {
             return false;
         }
-        let text = sb.clipboard_data.lock().unwrap().clone();
+        let text = sb
+            .clipboard_data
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         sb.clipboard_pending.store(false, Ordering::Release);
         drop(sb);
         if !text.is_empty()
@@ -179,7 +186,7 @@ impl PtyHandle {
     }
 
     pub fn keyboard_encoder(&self) -> crate::term::KeyboardEncoder {
-        let sb = self.scrollback.read().unwrap();
+        let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
         crate::term::KeyboardEncoder::unpack(
             sb.keyboard_state.load(std::sync::atomic::Ordering::Acquire),
         )
@@ -187,7 +194,7 @@ impl PtyHandle {
 
     /// Reads the latest cursor state published by the worker thread.
     pub fn cursor_state(&self) -> CursorRenderState {
-        let sb = self.scrollback.read().unwrap();
+        let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let packed = sb.cursor_state.load(std::sync::atomic::Ordering::Acquire);
         CursorRenderState {
             row: (packed & 0xffffffff) as usize,

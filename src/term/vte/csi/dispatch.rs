@@ -13,8 +13,12 @@ pub fn dispatch(
     params: &[u16],
     subparams: u32,
     intermediates: &[u8],
+    ignore: bool,
     final_byte: char,
 ) {
+    if ignore {
+        return;
+    }
     let p = CsiParams::new(params, subparams, intermediates, final_byte);
 
     match final_byte {

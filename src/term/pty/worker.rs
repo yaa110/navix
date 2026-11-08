@@ -364,7 +364,10 @@ impl Runner {
                                 payload.cell_height,
                                 payload.scrollback_capacity,
                             );
-                            *payload.scrollback_source.write().unwrap() =
+                            *payload
+                                .scrollback_source
+                                .write()
+                                .unwrap_or_else(|e| e.into_inner()) =
                                 Arc::clone(&grid.scrollback());
                             let handler = TermHandler::new(grid);
 
@@ -416,8 +419,14 @@ impl Runner {
                     if let Some(ctx) = self.contexts.get_mut(&pty_id) {
                         ctx.handler.grid.erase_display(2);
                         ctx.handler.grid.erase_display(3);
-                        ctx.handler.grid.scrollback().reader.store(0, Ordering::Release);
-                        *ctx.scrollback_source.write().unwrap() =
+                        ctx.handler
+                            .grid
+                            .scrollback()
+                            .reader
+                            .store(0, Ordering::Release);
+                        *ctx.scrollback_source
+                            .write()
+                            .unwrap_or_else(|e| e.into_inner()) =
                             Arc::clone(&ctx.handler.grid.scrollback());
                         Self::publish_context_state(ctx);
                         self.needs_redraw = true;
@@ -426,7 +435,9 @@ impl Runner {
                 PtyRequest::Reset(pty_id) => {
                     if let Some(ctx) = self.contexts.get_mut(&pty_id) {
                         crate::term::vte::reset::hard(&mut ctx.handler);
-                        *ctx.scrollback_source.write().unwrap() =
+                        *ctx.scrollback_source
+                            .write()
+                            .unwrap_or_else(|e| e.into_inner()) =
                             Arc::clone(&ctx.handler.grid.scrollback());
                         Self::publish_context_state(ctx);
                         self.needs_redraw = true;
@@ -442,7 +453,9 @@ impl Runner {
                 ctx.handler
                     .grid
                     .resize(payload.cols as usize, payload.rows as usize);
-                *ctx.scrollback_source.write().unwrap() =
+                *ctx.scrollback_source
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner()) =
                     Arc::clone(&ctx.handler.grid.scrollback());
                 Self::publish_context_state(ctx);
                 self.needs_redraw = true;
@@ -493,15 +506,20 @@ impl Runner {
         let cursor_packed = (cursor_row as u64 & 0xffffffff)
             | ((cursor_col as u64 & 0xffff) << 32)
             | ((ctx.handler.cursor.shape as u64 & 0x7) << 48)
-            | (if ctx.handler.cursor.visible { 1u64 << 51 } else { 0 });
+            | (if ctx.handler.cursor.visible {
+                1u64 << 51
+            } else {
+                0
+            });
         let sb = ctx.handler.grid.scrollback();
         sb.cursor_state.store(cursor_packed, Ordering::Release);
         sb.cursor_gen.fetch_add(1, Ordering::Release);
 
         if !ctx.handler.grid.extra_table.is_empty()
-            && let Ok(mut shared) = ctx.extra_table_source.write() {
-                shared.clone_from(&ctx.handler.grid.extra_table);
-            }
+            && let Ok(mut shared) = ctx.extra_table_source.write()
+        {
+            shared.clone_from(&ctx.handler.grid.extra_table);
+        }
     }
 }
 
@@ -541,9 +559,10 @@ impl PtyHandler for Runner {
             // the worker's private data.  Only update when the table is non-empty
             // to avoid unnecessary locking on terminals that never use combining chars.
             if !ctx.handler.grid.extra_table.is_empty()
-                && let Ok(mut shared) = ctx.extra_table_source.write() {
-                    shared.clone_from(&ctx.handler.grid.extra_table);
-                }
+                && let Ok(mut shared) = ctx.extra_table_source.write()
+            {
+                shared.clone_from(&ctx.handler.grid.extra_table);
+            }
 
             self.needs_redraw = true;
         }

@@ -58,6 +58,59 @@ pub(crate) fn forkpty(
     cols: u16,
     rows: u16,
 ) -> Result<PtyState> {
+    fn nul_err(field: &str) -> Error {
+        Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{field} contains an interior NUL byte"),
+        ))
+    }
+
+    // Resolve the executable path before forking so we can report errors cleanly.
+    let resolved = if command.contains('/') {
+        command.to_string()
+    } else {
+        std::env::var("PATH")
+            .unwrap_or_default()
+            .split(':')
+            .filter_map(|dir| {
+                let candidate = format!("{}/{}", dir, command);
+                if std::path::Path::new(&candidate).is_file() {
+                    Some(candidate)
+                } else {
+                    None
+                }
+            })
+            .next()
+            .unwrap_or_else(|| command.to_string())
+    };
+
+    let shell_name = Path::new(command)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(command);
+    let arg0 = if login {
+        CString::new(format!("-{}", shell_name))
+    } else {
+        CString::new(shell_name)
+    }
+    .map_err(|_| nul_err("shell name"))?;
+
+    let mut argc = vec![arg0];
+    for a in args {
+        argc.push(CString::new(*a).map_err(|_| nul_err("argument"))?);
+    }
+
+    let mut envc = Vec::with_capacity(env.len());
+    for (k, v) in env {
+        if k.contains('\0') || v.contains('\0') {
+            return Err(nul_err("environment variable"));
+        }
+        envc.push(
+            CString::new(format!("{}={}", k, v)).map_err(|_| nul_err("environment variable"))?,
+        );
+    }
+
+    let cmd = CString::new(resolved).map_err(|_| nul_err("command path"))?;
     let primary_fd = openpty()?;
     let buf = ptsname(primary_fd).inspect_err(|_err| {
         unsafe { libc::close(primary_fd) };
@@ -128,57 +181,21 @@ pub(crate) fn forkpty(
                 libc::close(secondary);
             }
 
-            // Resolve the executable path for execve.
-            let resolved = if command.contains('/') {
-                command.to_string()
-            } else {
-                std::env::var("PATH")
-                    .unwrap_or_default()
-                    .split(':')
-                    .filter_map(|dir| {
-                        let candidate = format!("{}/{}", dir, command);
-                        if std::path::Path::new(&candidate).is_file() {
-                            Some(candidate)
-                        } else {
-                            None
-                        }
-                    })
-                    .next()
-                    .unwrap_or_else(|| command.to_string())
-            };
-
-            let shell_name = Path::new(command)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(command);
-            let arg0 = if login {
-                CString::new(format!("-{}", shell_name))
-            } else {
-                CString::new(shell_name)
-            }
-            .unwrap_or_default();
-            let mut argc = vec![arg0];
-            for a in args {
-                argc.push(CString::new(*a).unwrap_or_default());
-            }
-
+            // CStrings were validated and prepared in the parent before fork.
+            // In the child we must only use async-signal-safe operations; the
+            // prepared data is immutable and safe to read here.
             let mut argv = Vec::with_capacity(argc.len() + 1);
             for s in &argc {
                 argv.push(s.as_ptr());
             }
             argv.push(ptr::null());
 
-            let envc: Vec<CString> = env
-                .iter()
-                .map(|(k, v)| CString::new(format!("{}={}", k, v)).unwrap_or_default())
-                .collect();
             let mut envp = Vec::with_capacity(envc.len() + 1);
             for s in &envc {
                 envp.push(s.as_ptr());
             }
             envp.push(ptr::null());
 
-            let cmd = CString::new(resolved).unwrap_or_default();
             libc::execve(cmd.as_ptr(), argv.as_ptr(), envp.as_ptr());
             libc::_exit(libc::EXIT_FAILURE);
         },

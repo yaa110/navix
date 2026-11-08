@@ -130,10 +130,15 @@ impl TermShaper {
             let is_inverse = anchor.flags & FLAG_INVERSE != 0;
             let is_hidden = anchor.flags & FLAG_HIDDEN != 0;
 
-            let base_bg = Self::resolve_color(theme, if is_inverse { anchor.fg } else { anchor.bg }, false);
+            let base_bg =
+                Self::resolve_color(theme, if is_inverse { anchor.fg } else { anchor.bg }, false);
             let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
             let base_fg = {
-                let mut c = Self::resolve_color(theme, if is_inverse { anchor.bg } else { anchor.fg }, true);
+                let mut c = Self::resolve_color(
+                    theme,
+                    if is_inverse { anchor.bg } else { anchor.fg },
+                    true,
+                );
                 if anchor.flags & FLAG_DIM != 0 {
                     c[3] = 0.5;
                 }
@@ -167,10 +172,11 @@ impl TermShaper {
             for i in 0..span_cells {
                 let v = bidi_map.logical_to_visual_col(span_start + i);
                 if let Some(prev) = prev_visual
-                    && v != prev.saturating_add(1) {
-                        contiguous = false;
-                        break;
-                    }
+                    && v != prev.saturating_add(1)
+                {
+                    contiguous = false;
+                    break;
+                }
                 prev_visual = Some(v);
             }
             if any_selected || !contiguous {
@@ -180,8 +186,8 @@ impl TermShaper {
                     let selected = selection
                         .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
                     let bg_x = (pane_x + visual_col as f32 * glyph_wh.0).round();
-                    let bg_w = ((pane_x + (visual_col + 1) as f32 * glyph_wh.0).round() - bg_x)
-                        .max(1.0);
+                    let bg_w =
+                        ((pane_x + (visual_col + 1) as f32 * glyph_wh.0).round() - bg_x).max(1.0);
                     bg_vertices.push(BgVertex {
                         origin: [bg_x, bg_y],
                         size: [bg_w, bg_h],
@@ -190,10 +196,11 @@ impl TermShaper {
                 }
             } else {
                 let first_visual = bidi_map.logical_to_visual_col(span_start);
-                let last_visual = bidi_map.logical_to_visual_col(span_start + span_cells.saturating_sub(1));
+                let last_visual =
+                    bidi_map.logical_to_visual_col(span_start + span_cells.saturating_sub(1));
                 let bg_x = (pane_x + first_visual as f32 * glyph_wh.0).round();
-                let bg_w = ((pane_x + (last_visual + 1) as f32 * glyph_wh.0).round() - bg_x)
-                    .max(1.0);
+                let bg_w =
+                    ((pane_x + (last_visual + 1) as f32 * glyph_wh.0).round() - bg_x).max(1.0);
                 bg_vertices.push(BgVertex {
                     origin: [bg_x, bg_y],
                     size: [bg_w, bg_h],
@@ -370,7 +377,9 @@ impl TermShaper {
                     }
                 }
                 if glyphs.is_empty() {
-                    tracing::debug!("Row-level shaping produced no glyphs; falling back to per-span shaping");
+                    tracing::debug!(
+                        "Row-level shaping produced no glyphs; falling back to per-span shaping"
+                    );
                     for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
                         if *end <= *start {
                             continue;
@@ -422,14 +431,11 @@ impl TermShaper {
                 let abs_col = *logical_col;
                 let visual_col = bidi_map.logical_to_visual_col(abs_col);
                 let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
-                let cell_selected = selection
-                    .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+                let cell_selected =
+                    selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
                 let is_inverse = cell.flags & FLAG_INVERSE != 0;
-                let mut base_fg = Self::resolve_color(
-                    theme,
-                    if is_inverse { cell.bg } else { cell.fg },
-                    true,
-                );
+                let mut base_fg =
+                    Self::resolve_color(theme, if is_inverse { cell.bg } else { cell.fg }, true);
                 if cell.flags & FLAG_DIM != 0 {
                     base_fg[3] = 0.5;
                 }
@@ -458,6 +464,7 @@ impl TermShaper {
         (bg_vertices, glyph_vertices)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decorations(
         bg_vertices: &mut Vec<BgVertex>,
         glyph_vertices: &mut Vec<GlyphVertex>,
@@ -595,7 +602,6 @@ impl TermShaper {
     fn is_cell_selected(sel: &Selection, screen_row: usize, col: usize) -> bool {
         sel.contains(screen_row, col)
     }
-
 
     fn resolve_color(theme: &Theme, code: u32, is_fg: bool) -> [f32; 4] {
         if scrollback::color_is_default(code) {

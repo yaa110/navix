@@ -319,12 +319,20 @@ impl GridState {
         }
     }
 
-    pub fn scroll_buffer_down(&self, n: usize, _cursor: &mut CursorState, sb_rows: usize, scroll_region_top: usize, ec: Cell) {
+    pub fn scroll_buffer_down(
+        &self,
+        n: usize,
+        _cursor: &mut CursorState,
+        sb_rows: usize,
+        scroll_region_top: usize,
+        ec: Cell,
+    ) {
         let count = n.max(1);
         let sb_len = self.scrollback.len();
         let viewport_start = sb_len.saturating_sub(sb_rows);
         let region_top = (viewport_start + scroll_region_top).min(sb_len.saturating_sub(1));
-        let region_bottom = (viewport_start + sb_rows.saturating_sub(1)).min(sb_len.saturating_sub(1));
+        let region_bottom =
+            (viewport_start + sb_rows.saturating_sub(1)).min(sb_len.saturating_sub(1));
         if region_top > region_bottom {
             return;
         }
@@ -346,14 +354,7 @@ impl GridState {
 
     /// Scrolls the active scroll region up by `n` lines (moves content up,
     /// blanks the bottom). Used by LF/IND at the bottom of a region.
-    pub fn scroll_region_up(
-        &self,
-        n: usize,
-        top: usize,
-        bottom: usize,
-        sb_rows: usize,
-        ec: Cell,
-    ) {
+    pub fn scroll_region_up(&self, n: usize, top: usize, bottom: usize, sb_rows: usize, ec: Cell) {
         let count = n.max(1);
         let sb_len = self.scrollback.len();
         let viewport_start = sb_len.saturating_sub(sb_rows);

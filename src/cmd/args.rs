@@ -28,6 +28,6 @@ impl Args {
                     .to_str()
                     .map(String::from)
             })
-            .unwrap_or_default()
+            .unwrap_or_else(|| format!("{}.yaml", env!("CARGO_PKG_NAME")))
     }
 }

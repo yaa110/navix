@@ -86,9 +86,10 @@ impl Engine {
         };
 
         // Configure color conversion based on whether the surface actually uses sRGB.
-        unsafe {
-            SRGB_SUPPORTED = surface_format.is_srgb();
-        }
+        SRGB_SUPPORTED.store(
+            surface_format.is_srgb(),
+            std::sync::atomic::Ordering::Release,
+        );
 
         let alpha_mode = caps
             .alpha_modes

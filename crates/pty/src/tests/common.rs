@@ -15,7 +15,7 @@ fn test_interest_contains() {
 
 #[test]
 fn test_error_display() {
-    let io_err = Error::Io(io::Error::new(io::ErrorKind::Other, "test"));
+    let io_err = Error::Io(io::Error::other("test"));
     assert!(format!("{}", io_err).contains("test"));
 
     let pty_err = Error::PtyNotFound(PtyId(123));

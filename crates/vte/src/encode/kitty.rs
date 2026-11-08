@@ -29,7 +29,12 @@ pub fn encode<W: Write>(
     // direct printable Unicode codepoint. For printable keys, the *visible
     // character* (after layout/shift/IME) is in `text`, not in `key_num` which
     // only carries the unshifted physical-layer codepoint.
-    let is_special = key_num >= 57344 || key_num == 9 || key_num == 13 || key_num == 27 || key_num == 127 || key_num == 8;
+    let is_special = key_num >= 57344
+        || key_num == 9
+        || key_num == 13
+        || key_num == 27
+        || key_num == 127
+        || key_num == 8;
 
     // For printable keys with no ctrl/alt/meta, the OS character in `text`
     // is the authoritative codepoint (handles Shift, IME, dead keys, layouts).
@@ -69,13 +74,15 @@ pub fn encode<W: Write>(
     // The disambiguate flag is meant to disambiguate between e.g. Ctrl-Tab and
     // Tab, not to force CSI-u for plain printable input. Many shells only
     // disambiguate non-printables.
-    if !is_special && !ctrl && !alt && !meta {
-        if let Some(t) = text
-            && !t.is_empty()
-            && !t.starts_with('\x1b')
-        {
-            return w.write_str(t);
-        }
+    if !is_special
+        && !ctrl
+        && !alt
+        && !meta
+        && let Some(t) = text
+        && !t.is_empty()
+        && !t.starts_with('\x1b')
+    {
+        return w.write_str(t);
     }
 
     // Shift alone for a printable letter is reflected in the text already
@@ -92,7 +99,11 @@ pub fn encode<W: Write>(
     {
         let cp = t.chars().next().map(|c| c as u32).unwrap_or(0);
         if config.kitty_flags.report_events {
-            write!(w, "\x1b[{};{};{}:{}u", effective_cp, cp, event, mods_for_seq)
+            write!(
+                w,
+                "\x1b[{};{};{}:{}u",
+                effective_cp, cp, event, mods_for_seq
+            )
         } else {
             write!(w, "\x1b[{};{}:{}u", effective_cp, cp, mods_for_seq)
         }

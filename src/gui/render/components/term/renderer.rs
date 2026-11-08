@@ -164,7 +164,7 @@ impl TermRenderer {
                 continue;
             };
 
-            let sb = pty.scrollback.read().unwrap();
+            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
             let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
@@ -185,7 +185,7 @@ impl TermRenderer {
             .map(|(_, x, y, w, h)| (x, y, w, h))
             .unwrap_or((0.0, 0.0, 0.0, 0.0));
         if let Some((fp_pty, _, _, _, _)) = &floating_pty {
-            let sb = fp_pty.scrollback.read().unwrap();
+            let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
             let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
@@ -206,7 +206,8 @@ impl TermRenderer {
         // pane content and the composite vertex from last frame keeps blitting
         // it to the screen, causing text to linger after close (or to render
         // in stale positions after a move/resize).
-        let floating_changed = fp_present != self.prev_had_floating || fp_rect != self.prev_floating_rect;
+        let floating_changed =
+            fp_present != self.prev_had_floating || fp_rect != self.prev_floating_rect;
         if floating_changed {
             any_dirty = true;
             // Also invalidate the floating-pane dirty tracker so it does a
@@ -244,9 +245,15 @@ impl TermRenderer {
                 }
             }
             for stack in pane_state.stacks.values() {
-                if any_blinking { break; }
-                let Some(pane) = stack.panes.get(stack.active) else { continue };
-                let Some(pty) = pane.pty.as_ref() else { continue };
+                if any_blinking {
+                    break;
+                }
+                let Some(pane) = stack.panes.get(stack.active) else {
+                    continue;
+                };
+                let Some(pty) = pane.pty.as_ref() else {
+                    continue;
+                };
                 let c = pty.cursor_state();
                 if c.visible {
                     let blink = match c.shape {
@@ -283,7 +290,7 @@ impl TermRenderer {
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
         self.is_dirty = true;
 
-        for (_node_id, stack) in &pane_state.stacks {
+        for stack in pane_state.stacks.values() {
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -294,7 +301,7 @@ impl TermRenderer {
             let inner_x = stack.bounds.x * scale_factor + padding;
             let inner_y = stack.bounds.y * scale_factor + padding;
 
-            let sb = pty.scrollback.read().unwrap();
+            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let cols = sb.cols();
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
@@ -334,8 +341,8 @@ impl TermRenderer {
                 .map(|g| g.clone())
                 .unwrap_or_default();
 
-            for screen_row in 0..visible_rows {
-                let Some(ref sliced_cells) = snapshot[screen_row] else {
+            for (screen_row, row_opt) in snapshot.iter().enumerate().take(visible_rows) {
+                let Some(sliced_cells) = row_opt else {
                     continue;
                 };
                 let row_y = inner_y + screen_row as f32 * glyph_wh.1;
@@ -399,7 +406,8 @@ impl TermRenderer {
                 };
 
                 if cursor_screen_row < visible_rows && cursor.col < cols {
-                    let cursor_x = inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
+                    let cursor_x =
+                        inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
                     let cursor_y = inner_y + cursor_screen_row as f32 * glyph_wh.1;
                     let theme = ctx.config.theme(ctx.is_dark);
                     let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
@@ -483,7 +491,7 @@ impl TermRenderer {
             let inner_x = fp_body_x * scale_factor + padding;
             let inner_y = fp_body_y * scale_factor + padding;
 
-            let sb = fp_pty.scrollback.read().unwrap();
+            let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let cols = sb.cols();
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
@@ -517,8 +525,8 @@ impl TermRenderer {
             let sel = fp_pty.selection.get();
             let sel_ref = if sel.active { Some(&sel) } else { None };
 
-            for screen_row in 0..visible_rows {
-                let Some(ref sliced_cells) = fp_snapshot[screen_row] else {
+            for (screen_row, row_opt) in fp_snapshot.iter().enumerate().take(visible_rows) {
+                let Some(sliced_cells) = row_opt else {
                     continue;
                 };
                 let row_y = inner_y + screen_row as f32 * glyph_wh.1;
@@ -579,7 +587,8 @@ impl TermRenderer {
                     visible_rows
                 };
                 if cursor_screen_row < visible_rows && cursor.col < cols {
-                    let cursor_x = inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
+                    let cursor_x =
+                        inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
                     let cursor_y = inner_y + cursor_screen_row as f32 * glyph_wh.1;
                     if cursor_y < (fp_body_y + fp_body_h) * scale_factor {
                         let theme = ctx.config.theme(ctx.is_dark);
@@ -708,9 +717,8 @@ impl TermRenderer {
     /// Remove dirty trackers for stacks that no longer exist.
     /// Called from PaneOperator when a pane split is closed.
     pub fn prune_dirty_tracker(&mut self, pane_state: &PaneState) {
-        self.dirty_trackers.retain(|node_id, _| {
-            *node_id == u64::MAX || pane_state.stacks.contains_key(node_id)
-        });
+        self.dirty_trackers
+            .retain(|node_id, _| *node_id == u64::MAX || pane_state.stacks.contains_key(node_id));
     }
 
     /// Reset the blink epoch so the cursor is always fully visible immediately

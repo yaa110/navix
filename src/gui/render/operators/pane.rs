@@ -73,7 +73,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .pane_stack_activate(direction);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -87,7 +88,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .equalize_panes(ctx.config.pane.equalize_mode);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -101,7 +103,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .goto_pane(direction);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -115,7 +118,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .resize_pane(direction, ctx.config.pane.resize_step);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -129,7 +133,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .swap_pane(direction);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -143,7 +148,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .zoom_pane(mouse_pos);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -157,7 +163,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .pane_focus(id);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -184,7 +191,8 @@ impl PaneOperator for Engine {
             ) {
                 self.renderer.term.prune_dirty_tracker(pane);
             }
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         res
     }
@@ -215,7 +223,8 @@ impl PaneOperator for Engine {
             ) {
                 self.renderer.term.prune_dirty_tracker(pane);
             }
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         res
     }
@@ -229,7 +238,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .pane_stack_add(mouse_pos);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -243,7 +253,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .close_other_panes(mouse_pos);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -262,7 +273,8 @@ impl PaneOperator for Engine {
             .tab_bar
             .split(mouse_pos, split);
         if dirty {
-            self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+            self.renderer
+                .render_panes(ctx, &self.device, &self.queue, None);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -338,7 +350,8 @@ impl PaneOperator for Engine {
         drag.last_x = logical_mouse_x;
         drag.last_y = logical_mouse_y;
         drag.last_render = Instant::now();
-        self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+        self.renderer
+            .render_panes(ctx, &self.device, &self.queue, None);
         true
     }
 
@@ -376,7 +389,8 @@ impl PaneOperator for Engine {
             .bindings
             .tab_bar
             .broadcast_panes();
-        self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+        self.renderer
+            .render_panes(ctx, &self.device, &self.queue, None);
         self.renderer.on_escape(ctx, &self.device, &self.queue);
     }
 
@@ -432,7 +446,8 @@ impl PaneOperator for Engine {
                 close_window(ctx, event_loop);
             } else {
                 self.renderer.render_tabs(ctx, &self.queue);
-                self.renderer.render_panes(ctx, &self.device, &self.queue, None);
+                self.renderer
+                    .render_panes(ctx, &self.device, &self.queue, None);
             }
         }
 

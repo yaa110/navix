@@ -15,6 +15,7 @@ pub struct ParserContext {
     subparams: u32,
     intermediates: [u8; MAX_INTERMEDIATES],
     intermediates_len: usize,
+    ignore: bool,
     utf8_buffer: [u8; 4],
     utf8_len: usize,
     utf8_needed: usize,
@@ -30,6 +31,7 @@ impl ParserContext {
             subparams: state.subparams,
             intermediates: state.intermediates,
             intermediates_len: state.intermediates_len,
+            ignore: state.ignore,
             utf8_buffer: state.utf8_buffer,
             utf8_len: state.utf8_len,
             utf8_needed: state.utf8_needed,
@@ -45,6 +47,7 @@ impl ParserContext {
             subparams: self.subparams,
             intermediates: self.intermediates,
             intermediates_len: self.intermediates_len,
+            ignore: self.ignore,
             utf8_buffer: self.utf8_buffer,
             utf8_len: self.utf8_len,
             utf8_needed: self.utf8_needed,
@@ -60,26 +63,26 @@ impl ParserContext {
         if data[0] == 0x1b && data[1] == b'[' {
             match data[2] {
                 b'H' => {
-                    handler.csi_dispatch(&[], 0, &[], 'H');
+                    handler.csi_dispatch(&[], 0, &[], false, 'H');
                     return Some((3, ()));
                 },
                 b'J' => {
-                    handler.csi_dispatch(&[], 0, &[], 'J');
+                    handler.csi_dispatch(&[], 0, &[], false, 'J');
                     return Some((3, ()));
                 },
                 b'm' => {
-                    handler.csi_dispatch(&[], 0, &[], 'm');
+                    handler.csi_dispatch(&[], 0, &[], false, 'm');
                     return Some((3, ()));
                 },
                 b'K' => {
-                    handler.csi_dispatch(&[], 0, &[], 'K');
+                    handler.csi_dispatch(&[], 0, &[], false, 'K');
                     return Some((3, ()));
                 },
                 _ => {},
             }
 
             if data.len() >= 4 && data[3] == b'm' && data[2] == b'0' {
-                handler.csi_dispatch(&[0], 0, &[], 'm');
+                handler.csi_dispatch(&[0], 0, &[], false, 'm');
                 return Some((4, ()));
             }
         }
@@ -91,11 +94,14 @@ impl ParserContext {
         let pl = self.params_len;
         if pl > 0 {
             self.params[..pl].fill(0);
+        }
+        if self.intermediates_len > 0 {
             self.intermediates[..self.intermediates_len].fill(0);
         }
         self.params_len = 0;
         self.subparams = 0;
         self.intermediates_len = 0;
+        self.ignore = false;
     }
 
     #[allow(clippy::manual_range_contains)]
@@ -131,7 +137,10 @@ impl ParserContext {
                         i += 1;
                         continue;
                     } else {
+                        handler.print(char::REPLACEMENT_CHARACTER);
                         self.utf8_len = 0;
+                        self.utf8_needed = 0;
+                        continue;
                     }
                 }
 
@@ -196,14 +205,18 @@ impl ParserContext {
 
     fn advance<H: Handler>(&mut self, byte: u8, handler: &mut H) {
         if byte == 0x1b || byte == 0x9c {
+            if self.utf8_len > 0 {
+                handler.print(char::REPLACEMENT_CHARACTER);
+                self.utf8_len = 0;
+                self.utf8_needed = 0;
+            }
             match self.state {
-                State::OscString => handler.osc_end(),
+                State::OscString => handler.osc_end_with(false),
                 State::DcsPassthrough => handler.dcs_unhook(),
                 State::SosPmApcString => self.end_string(handler),
                 _ => {},
             }
             self.clear();
-            self.utf8_len = 0;
             self.state = if byte == 0x1b {
                 State::Escape
             } else {
@@ -212,14 +225,18 @@ impl ParserContext {
             return;
         }
         if byte == 0x18 || byte == 0x1a {
+            if self.utf8_len > 0 {
+                handler.print(char::REPLACEMENT_CHARACTER);
+                self.utf8_len = 0;
+                self.utf8_needed = 0;
+            }
             match self.state {
-                State::OscString => handler.osc_end(),
+                State::OscString => handler.osc_end_with(false),
                 State::DcsPassthrough => handler.dcs_unhook(),
                 State::SosPmApcString => self.end_string(handler),
                 _ => {},
             }
             self.clear();
-            self.utf8_len = 0;
             handler.execute(byte);
             self.state = State::Ground;
             return;
@@ -232,8 +249,14 @@ impl ParserContext {
             .unwrap_or(0u16);
         let action = (packed >> 8) as u8;
         let next_state = (packed & 0xff) as u8;
+        let next = crate::transitions::u8_to_state(next_state);
+        if matches!(next, State::CsiIgnore | State::DcsIgnore)
+            && !matches!(self.state, State::CsiIgnore | State::DcsIgnore)
+        {
+            self.ignore = true;
+        }
         self.perform_action(action, byte, handler);
-        self.state = crate::transitions::u8_to_state(next_state);
+        self.state = next;
     }
 
     fn end_string<H: Handler>(&self, handler: &mut H) {
@@ -276,6 +299,8 @@ impl ParserContext {
                 if self.intermediates_len < MAX_INTERMEDIATES {
                     self.intermediates[self.intermediates_len] = byte;
                     self.intermediates_len += 1;
+                } else {
+                    self.ignore = true;
                 }
             },
             5 => {
@@ -288,42 +313,54 @@ impl ParserContext {
                             self.subparams |= 1 << self.params_len;
                         }
                         self.params_len += 1;
+                    } else {
+                        self.ignore = true;
                     }
-                } else {
+                } else if self.params_len > 0 && self.params_len <= MAX_PARAMS {
                     let idx = self.params_len - 1;
                     let val = &mut self.params[idx];
-                    // saturating_mul / saturating_add clamp to u16::MAX on overflow, preventing
-                    // silent truncation of large CSI parameters.
                     *val = val.saturating_mul(10).saturating_add((byte - b'0') as u16);
+                } else {
+                    self.ignore = true;
                 }
             },
             6 => {
-                handler.esc_dispatch(&self.intermediates[..self.intermediates_len], byte as char);
+                let ignore = self.ignore;
+                handler.esc_dispatch(
+                    &self.intermediates[..self.intermediates_len],
+                    ignore,
+                    byte as char,
+                );
             },
             7 => {
+                let ignore = self.ignore;
                 handler.csi_dispatch(
                     &self.params[..self.params_len],
                     self.subparams,
                     &self.intermediates[..self.intermediates_len],
+                    ignore,
                     byte as char,
                 );
             },
             8 => {
+                let ignore = self.ignore;
                 handler.dcs_hook(
                     &self.params[..self.params_len],
                     self.subparams,
                     &self.intermediates[..self.intermediates_len],
+                    ignore,
                     byte as char,
                 );
             },
             9 => handler.dcs_put(byte),
             10 => handler.osc_start(),
             11 => handler.osc_put(byte),
-            12 => handler.osc_end(),
+            12 => handler.osc_end_with(true),
             13 => self.start_string(byte, handler),
             14 => self.put_string(byte, handler),
             _ => {
                 self.utf8_len = 0;
+                self.utf8_needed = 0;
             },
         }
     }
@@ -344,19 +381,28 @@ impl ParserContext {
                 self.utf8_needed = 4;
                 self.utf8_buffer[0] = byte;
                 self.utf8_len = 1;
+            } else {
+                handler.print(char::REPLACEMENT_CHARACTER);
             }
-        } else {
+        } else if (byte & 0xc0) == 0x80 {
             self.utf8_buffer[self.utf8_len] = byte;
             self.utf8_len += 1;
             if self.utf8_len == self.utf8_needed {
-                if let Ok(s) = str::from_utf8(&self.utf8_buffer[..self.utf8_len])
-                    && let Some(c) = s.chars().next()
-                {
-                    handler.print(c);
+                if let Ok(s) = str::from_utf8(&self.utf8_buffer[..self.utf8_len]) {
+                    if let Some(c) = s.chars().next() {
+                        handler.print(c);
+                    }
+                } else {
+                    handler.print(char::REPLACEMENT_CHARACTER);
                 }
-
                 self.utf8_len = 0;
+                self.utf8_needed = 0;
             }
+        } else {
+            handler.print(char::REPLACEMENT_CHARACTER);
+            self.utf8_len = 0;
+            self.utf8_needed = 0;
+            self.handle_print(byte, handler);
         }
     }
 }
