@@ -280,10 +280,24 @@ impl TermRenderer {
         self.last_blink_tick = blink_tick;
 
         self.vertices.clear();
-        self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
+        let has_all_dirty = floating_changed
+            || pane_dirty.values().any(|d| matches!(d, DirtyResult::All));
+        self.accum_load_op = if has_all_dirty {
+            LoadOp::Clear(Color::TRANSPARENT)
+        } else {
+            LoadOp::Load
+        };
         self.is_dirty = true;
 
-        for stack in pane_state.stacks.values() {
+        for (node_id, stack) in &pane_state.stacks {
+            let dirty = pane_dirty.get(node_id).cloned().unwrap_or(DirtyResult::All);
+            if matches!(dirty, DirtyResult::Clean) {
+                continue;
+            }
+            let dirty_rows: Option<Vec<usize>> = match &dirty {
+                DirtyResult::Partial(rows) => Some(rows.clone()),
+                _ => None,
+            };
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -335,6 +349,12 @@ impl TermRenderer {
                 .unwrap_or_default();
 
             for screen_row in 0..visible_rows {
+                if let Some(ref rows) = dirty_rows {
+                    let logical = viewport_start + screen_row;
+                    if !rows.contains(&logical) {
+                        continue;
+                    }
+                }
                 let Some(ref sliced_cells) = snapshot[screen_row] else {
                     continue;
                 };
@@ -479,7 +499,9 @@ impl TermRenderer {
         }
 
         // Render floating pane PTY content into the accum texture.
-        if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty {
+        let fp_dirty = pane_dirty.get(&u64::MAX).cloned().unwrap_or(DirtyResult::All);
+        if !matches!(fp_dirty, DirtyResult::Clean)
+            && let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty {
             let inner_x = fp_body_x * scale_factor + padding;
             let inner_y = fp_body_y * scale_factor + padding;
 

@@ -35,7 +35,7 @@ impl Default for DirtyTracker {
     fn default() -> Self {
         Self {
             last_cols: 0,
-            last_epoch: 0,
+            last_epoch: u64::MAX,
             last_viewport_start: usize::MAX,
             last_len: 0,
             last_cursor_gen: u64::MAX,
