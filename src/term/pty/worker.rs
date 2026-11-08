@@ -444,6 +444,8 @@ impl Runner {
                     .resize(payload.cols as usize, payload.rows as usize);
                 *ctx.scrollback_source.write().unwrap() =
                     Arc::clone(&ctx.handler.grid.scrollback());
+                Self::publish_context_state(ctx);
+                self.needs_redraw = true;
             }
 
             // Throttle and Debounce OS PTY winsize updates
