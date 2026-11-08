@@ -1,0 +1,14 @@
+src/manifest/config.rs
+  h_20fc4d483d1064 44,81,123,211-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "440441b6850fc04f370d7b00dcc51324985dfb88",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
