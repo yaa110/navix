@@ -6,7 +6,7 @@
 //! shaping across style boundaries, wrapping/reflow, explicit controls,
 //! combining/ZWJ edge cases, conformance) require further work.
 
-use unicode_bidi::BidiInfo;
+use unicode_bidi::{BidiInfo, Level};
 
 use crate::term::scrollback::{Cell, WIDE_CONT};
 
@@ -204,7 +204,9 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
         *last = char_to_col.len();
     }
 
-    let bidi = BidiInfo::new(&text, None);
+    // Keep a left-to-right paragraph base so prompts and LTR content stay
+    // left-aligned; RTL runs are still reordered within the line.
+    let bidi = BidiInfo::new(&text, Some(Level::ltr()));
     let Some(para) = bidi.paragraphs.first() else {
         return BidiMap::identity(cols);
     };
@@ -348,7 +350,7 @@ mod tests {
             assert!(v < 8);
         }
         // Whole-row predominantly RTL: visual 0 maps to last logical of the row mirror.
-        assert_eq!(map.visual_to_logical_col(0), 7);
+        assert_eq!(map.visual_to_logical_col(0), 3);
     }
 
     #[test]
