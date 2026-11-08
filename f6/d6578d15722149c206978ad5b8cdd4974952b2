@@ -1,0 +1,14 @@
+src/gui/context.rs
+  h_20fc4d483d1064 149-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f6d6578d15722149c206978ad5b8cdd4974952b2",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
