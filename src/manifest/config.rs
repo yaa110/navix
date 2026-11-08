@@ -211,7 +211,11 @@ pub enum ShellIntegrationName {
 impl Default for Window {
     fn default() -> Self {
         Self {
-            decorations: Decorations::default(),
+            decorations: if cfg!(target_os = "linux") {
+                Decorations::Native
+            } else {
+                Decorations::Custom
+            },
             toolbar: true,
             maximized: true,
         }
@@ -294,7 +298,11 @@ impl Default for Config {
             appearance: Appearance::default(),
             scale_factor: 1.0,
             window: Window {
-                decorations: Decorations::default(),
+                decorations: if cfg!(target_os = "linux") {
+                    Decorations::Native
+                } else {
+                    Decorations::Custom
+                },
                 toolbar: true,
                 maximized: true,
             },
