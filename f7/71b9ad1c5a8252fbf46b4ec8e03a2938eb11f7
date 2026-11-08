@@ -1,0 +1,18 @@
+src/manifest/keymap.rs
+  h_20fc4d483d1064 303,307
+src/term/grid.rs
+  h_20fc4d483d1064 1038-1043
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 546-556
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f771b9ad1c5a8252fbf46b4ec8e03a2938eb11f7",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
