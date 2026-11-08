@@ -158,13 +158,16 @@ pub struct ScrollbackBuffer {
 
 impl ScrollbackBuffer {
     pub fn new(cols: usize, rows: usize, max_rows: usize) -> Self {
-        let alt_n = rows * cols;
+        // Allocate alt-screen storage for the full scrollback capacity so that
+        // vertical resizes cannot outrun the allocated buffers.
+        let alt_rows_cap = max_rows.max(rows).max(1);
+        let alt_n = alt_rows_cap * cols;
         let mut alt_v = Vec::with_capacity(alt_n);
         for _ in 0..alt_n {
             alt_v.push(std::cell::UnsafeCell::new(Cell::BLANK));
         }
-        let mut alt_s = Vec::with_capacity(rows);
-        for _ in 0..rows {
+        let mut alt_s = Vec::with_capacity(alt_rows_cap);
+        for _ in 0..alt_rows_cap {
             alt_s.push(AtomicU16::new(0));
         }
 
