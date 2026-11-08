@@ -146,10 +146,13 @@ impl Context {
 
     /// Measures monospace glyph size using the config's font system.
     fn measure_glyph(conf: &Config, font_size: f32) -> (f32, f32) {
-        let mut font_system = FontSystem::new();
-        let db = font_system.db_mut();
-        db.load_system_fonts();
-        Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
+        if let Ok(mut font_system) = conf.terminal.font_family.font_system().try_borrow_mut() {
+            Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
+        } else {
+            let mut font_system = FontSystem::new();
+            font_system.db_mut().load_system_fonts();
+            Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
+        }
     }
 }
 
