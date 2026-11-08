@@ -355,4 +355,15 @@ mod tests {
             assert!(l < 6);
         }
     }
+
+    #[test]
+    fn logical_visual_round_trip() {
+        let cells = row_from("abc سلام 123", 16);
+        let map = map_row(&cells);
+        for logical in 0..cells.len() {
+            let visual = map.logical_to_visual_col(logical);
+            assert!(visual < cells.len());
+            assert_eq!(map.visual_to_logical_col(visual), logical);
+        }
+    }
 }
