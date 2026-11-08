@@ -88,6 +88,12 @@ impl TermShaper {
         // Per-row visual map for consistent BiDi placement (cursor/mouse/selection).
         let bidi_map = bidi::map_row(cells);
 
+        // Accumulators for row-level rich-text shaping.
+        let mut global_text = String::new();
+        let mut global_byte_to_logical: FxHashMap<usize, usize> = FxHashMap::default();
+        let mut span_ranges: Vec<(usize, usize)> = Vec::new();
+        let mut span_attrs_list: Vec<cosmic_text::Attrs<'_>> = Vec::new();
+
         let mut col = 0;
         while col < end {
             if col < total_cols && cells[col].ch == WIDE_CONT {
@@ -126,6 +132,13 @@ impl TermShaper {
 
             let base_bg = Self::resolve_color(theme, if is_inverse { anchor.fg } else { anchor.bg }, false);
             let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
+            let base_fg = {
+                let mut c = Self::resolve_color(theme, if is_inverse { anchor.bg } else { anchor.fg }, true);
+                if anchor.flags & FLAG_DIM != 0 {
+                    c[3] = 0.5;
+                }
+                c
+            };
 
             // Detect if this span is predominantly RTL (Arabic/Persian/Hebrew).
             // Used for font selection and to align backgrounds/decorations with
@@ -264,10 +277,67 @@ impl TermShaper {
                 attrs = attrs.style(Style::Italic);
             }
 
-            let key = Self::hash_key(text.as_str(), anchor.flags, glyph_wh.1, span_is_rtl);
-            if !self.cache.contains(&key) {
+            // Collect this span for row-level rich-text shaping.
+            let span_start_byte = global_text.len();
+            global_text.push_str(&text);
+            let span_end_byte = global_text.len();
+            span_ranges.push((span_start_byte, span_end_byte));
+            span_attrs_list.push(attrs.clone());
+
+            // Map byte offsets (global) to absolute logical cell columns.
+            let mut current_byte = span_start_byte;
+            for (i, c) in span_slice.iter().enumerate() {
+                if c.ch != WIDE_CONT {
+                    global_byte_to_logical.insert(current_byte, span_start + i);
+                    current_byte += c.ch.len_utf8();
+                    // Advance past any suffix bytes — they belong to the same column.
+                    if c.extra_index != 0 {
+                        let idx = c.extra_index as usize - 1;
+                        if let Some(extra) = extra_table.get(idx) {
+                            for &sc in &extra.suffix[..extra.suffix_len as usize] {
+                                global_byte_to_logical.insert(current_byte, span_start + i);
+                                current_byte += sc.len_utf8();
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = byte_to_logical_col; // legacy per-span map no longer used
+
+            Self::decorations(
+                &mut bg_vertices,
+                &mut glyph_vertices,
+                &cells[span_start..span_end],
+                span_start,
+                &bidi_map,
+                (pane_x, row_y),
+                glyph_wh,
+                base_fg,
+            );
+        }
+
+        // Row-level rich-text shaping (preserves joining across style boundaries).
+        if !global_text.is_empty() {
+            let mut row_key_hasher = FxHasher::default();
+            global_text.hash(&mut row_key_hasher);
+            glyph_wh.1.to_bits().hash(&mut row_key_hasher);
+            for c in cells {
+                c.ch.hash(&mut row_key_hasher);
+                c.flags.hash(&mut row_key_hasher);
+            }
+            let row_key = row_key_hasher.finish();
+
+            if !self.cache.contains(&row_key) {
                 let mut buf = Buffer::new(&mut font_system, metrics);
-                buf.set_text(text.as_str(), &attrs, Shaping::Advanced, None);
+                let mut spans: Vec<(&str, cosmic_text::Attrs<'_>)> = Vec::new();
+                for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
+                    if *end > *start {
+                        spans.push((&global_text[*start..*end], attrs.clone()));
+                    }
+                }
+                if !spans.is_empty() {
+                    buf.set_rich_text(spans.into_iter(), &cosmic_text::Attrs::new(), Shaping::Advanced, None);
+                }
                 buf.shape_until_scroll(&mut font_system, false);
 
                 let mut glyphs = Vec::new();
@@ -284,20 +354,12 @@ impl TermShaper {
                                 "Skipping invalid layout glyph position: x={}, y={}, text={:?}",
                                 glyph.x,
                                 glyph.y,
-                                text
+                                global_text
                             );
                             continue;
                         }
                         let phys = glyph.physical((0.0, 0.0), 1.0);
-                        let logical_col =
-                            *byte_to_logical_col.get(&glyph.start).unwrap_or(&0);
-                        // Snap to the fixed terminal grid. For predominantly RTL spans,
-                        // use the mirrored logical column to stay consistent with
-                        // per-cell background/decoration mirroring (avoids misalignment).
-                        // `glyph.x`-based placement is better for complex mixed BiDi but
-                        // requires a full visual map for backgrounds/decorations.
-                        // Keep logical column; visual placement is derived later from
-                        // the shared BidiMap so BiDi context is consistent.
+                        let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
                         glyphs.push((logical_col, phys.cache_key, false));
                     }
                 }
@@ -307,28 +369,32 @@ impl TermShaper {
                     }
                 }
 
-                self.cache.put(key, CachedGlyphs { glyphs, baseline_y });
+                self.cache.put(row_key, CachedGlyphs { glyphs, baseline_y });
             }
-            let cached = self.cache.get(&key).unwrap();
 
-            let base_fg = {
-                let mut c = Self::resolve_color(theme, if is_inverse { anchor.bg } else { anchor.fg }, true);
-                if anchor.flags & FLAG_DIM != 0 {
-                    c[3] = 0.5;
-                }
-                c
-            };
+            let cached = self.cache.get(&row_key).unwrap();
             let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
 
             for (logical_col, cache_key, is_color) in cached.glyphs.iter() {
                 let Some(meta) = atlas.get(queue, &mut font_system, *cache_key) else {
                     continue;
                 };
-                let abs_col = span_start + *logical_col;
+                let abs_col = *logical_col;
                 let visual_col = bidi_map.logical_to_visual_col(abs_col);
-                let cell_selected = selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+                let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
+                let cell_selected = selection
+                    .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+                let is_inverse = cell.flags & FLAG_INVERSE != 0;
+                let mut base_fg = Self::resolve_color(
+                    theme,
+                    if is_inverse { cell.bg } else { cell.fg },
+                    true,
+                );
+                if cell.flags & FLAG_DIM != 0 {
+                    base_fg[3] = 0.5;
+                }
                 let mut fg = if cell_selected { sel_fg } else { base_fg };
-                if !cell_selected && anchor.flags & FLAG_DIM != 0 {
+                if !cell_selected && cell.flags & FLAG_DIM != 0 {
                     fg[3] = 0.5;
                 }
                 let cell_x = pane_x + visual_col as f32 * glyph_wh.0;
@@ -347,17 +413,6 @@ impl TermShaper {
                     flags: [if *is_color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
                 });
             }
-
-            Self::decorations(
-                &mut bg_vertices,
-                &mut glyph_vertices,
-                &cells[span_start..span_end],
-                span_start,
-                &bidi_map,
-                (pane_x, row_y),
-                glyph_wh,
-                base_fg,
-            );
         }
 
         (bg_vertices, glyph_vertices)
