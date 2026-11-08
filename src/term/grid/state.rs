@@ -289,7 +289,7 @@ impl GridState {
     pub fn scroll_buffer_up(
         &self,
         n: usize,
-        cursor: &mut CursorState,
+        _cursor: &mut CursorState,
         sb_rows: usize,
         scroll_region_bottom: usize,
         ec: Cell,
@@ -297,18 +297,51 @@ impl GridState {
         let count = n.max(1);
         let sb_len = self.scrollback.len();
         let viewport_start = sb_len.saturating_sub(sb_rows);
-        let region_bottom = viewport_start + scroll_region_bottom.min(sb_rows.saturating_sub(1));
-        if cursor.row >= region_bottom {
-            cursor.row = self.scrollback.len();
-            self.scrollback.push_blanks(count, ec);
-        } else {
-            cursor.row = (cursor.row + count).min(region_bottom);
+        let region_top = viewport_start;
+        let region_bottom = (viewport_start + scroll_region_bottom.min(sb_rows.saturating_sub(1)))
+            .min(sb_len.saturating_sub(1));
+        if region_top > region_bottom {
+            return;
+        }
+        let count = count.min(region_bottom.saturating_sub(region_top).saturating_add(1));
+        for r in region_top..=region_bottom.saturating_sub(count) {
+            let mut buf = vec![Cell::BLANK; self.cols];
+            let src = r + count;
+            let _ = self.scrollback.with_row(src, |s| {
+                buf.copy_from_slice(s);
+            });
+            let _ = self.scrollback.with_row_mut(r, |d| {
+                d.copy_from_slice(&buf);
+            });
+        }
+        for r in region_bottom.saturating_sub(count).saturating_add(1)..=region_bottom {
+            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
         }
     }
 
-    pub fn scroll_buffer_down(&self, n: usize, cursor: &mut CursorState) {
+    pub fn scroll_buffer_down(&self, n: usize, _cursor: &mut CursorState, sb_rows: usize, scroll_region_top: usize, ec: Cell) {
         let count = n.max(1);
-        cursor.row = cursor.row.saturating_sub(count);
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(sb_rows);
+        let region_top = (viewport_start + scroll_region_top).min(sb_len.saturating_sub(1));
+        let region_bottom = (viewport_start + sb_rows.saturating_sub(1)).min(sb_len.saturating_sub(1));
+        if region_top > region_bottom {
+            return;
+        }
+        let count = count.min(region_bottom.saturating_sub(region_top).saturating_add(1));
+        for r in (region_top + count..=region_bottom).rev() {
+            let mut buf = vec![Cell::BLANK; self.cols];
+            let src = r - count;
+            let _ = self.scrollback.with_row(src, |s| {
+                buf.copy_from_slice(s);
+            });
+            let _ = self.scrollback.with_row_mut(r, |d| {
+                d.copy_from_slice(&buf);
+            });
+        }
+        for r in region_top..region_top + count {
+            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
+        }
     }
 
     /// Scrolls the active scroll region up by `n` lines (moves content up,

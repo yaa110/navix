@@ -506,7 +506,8 @@ impl TerminalGrid {
             self.cursor.row = self.alt.state.cursor_row;
             return;
         }
-        self.state.scroll_buffer_down(n, &mut self.cursor);
+        let ec = self.erase_cell();
+        self.state.scroll_buffer_down(n, &mut self.cursor, self.state.rows, self.scroll_region_top, ec);
     }
 
     pub fn insert_lines(&mut self, n: usize) {
