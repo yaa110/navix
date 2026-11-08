@@ -1,6 +1,7 @@
 use crate::term::scrollback::ScrollbackBuffer;
 
 /// Outcome of checking dirty rows for a single frame.
+#[derive(Clone)]
 pub enum DirtyResult {
     /// Full viewport rebuild needed.
     All,
