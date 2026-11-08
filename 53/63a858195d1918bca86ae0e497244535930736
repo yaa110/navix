@@ -1,0 +1,14 @@
+src/gui/app.rs
+  h_20fc4d483d1064 58-59,76-77,93-94,103-104,119-120,130,134-135,148-149,156-157,162-163,168-169,190,196,202,208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5363a858195d1918bca86ae0e497244535930736",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
