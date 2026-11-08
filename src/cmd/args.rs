@@ -6,7 +6,6 @@ use directories::ProjectDirs;
 #[command(version, about, long_about = None)]
 pub struct Args {
     /// Path to the configuration file.
-    #[cfg(debug_assertions)]
     #[arg(short, long, value_name = "PATH", default_value_t = Self::default_config_path())]
     pub config: String,
 
