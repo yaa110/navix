@@ -246,9 +246,13 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
                 // adjacent in the grid are kept reasonable by later normalization.
                 visual_to_logical[v] = logical_col.min(cols.saturating_sub(1));
                 v += 1;
-                // If the logical cell is wide, it occupies 2 columns in the grid;
+                // If the logical cell is wide and has a WIDE_CONT continuation,
                 // preserve a placeholder visual slot for continuity.
-                if cells.get(logical_col).is_some_and(|c| crate::term::scrollback::char_col_width(c.ch) == 2) && v < cols {
+                if cells.get(logical_col).is_some_and(|c| crate::term::scrollback::char_col_width(c.ch) == 2)
+                    && logical_col + 1 < cols
+                    && cells.get(logical_col + 1).is_some_and(|c| c.ch == crate::term::scrollback::WIDE_CONT)
+                    && v < cols
+                {
                     visual_to_logical[v] = logical_col.saturating_add(1).min(cols.saturating_sub(1));
                     v += 1;
                 }
@@ -398,6 +402,34 @@ mod tests {
             let visual = map.logical_to_visual_col(logical);
             assert!(visual < cells.len());
             assert_eq!(map.visual_to_logical_col(visual), logical);
+        }
+    }
+
+    #[test]
+    fn wide_char_rtl_round_trip() {
+        use crate::term::scrollback::WIDE_CONT;
+        let mut cells = vec![Cell::BLANK; 10];
+        let text = "سلام字";
+        let mut i = 0;
+        for ch in text.chars() {
+            cells[i].ch = ch;
+            if crate::term::scrollback::char_col_width(ch) == 2 {
+                cells[i + 1].ch = WIDE_CONT;
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let map = map_row(&cells);
+        for logical in 0..cells.len() {
+            let visual = map.logical_to_visual_col(logical);
+            assert!(visual < cells.len(), "logical {} -> visual {} out of range", logical, visual);
+            assert_eq!(
+                map.visual_to_logical_col(visual),
+                logical,
+                "round trip failed for logical {}",
+                logical
+            );
         }
     }
 }
