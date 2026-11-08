@@ -41,7 +41,7 @@ pub struct ColorTheme {
 }
 
 /// Window-specific configuration.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug)]
 #[serde(default)]
 pub struct Window {
     pub decorations: Decorations,
@@ -78,7 +78,7 @@ pub enum TabPosition {
 }
 
 /// Pane-specific configuration.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug)]
 #[serde(default)]
 pub struct Pane {
     pub border: PaneBorderStyle,
@@ -120,7 +120,7 @@ pub struct DecorationsState {
 }
 
 /// Represents terminal related configs.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug)]
 #[serde(default)]
 pub struct Terminal {
     /// The shell command to execute for each pane.
@@ -206,6 +206,40 @@ pub enum ShellIntegrationName {
     Zsh,
     #[default]
     None,
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Self {
+            decorations: Decorations::default(),
+            toolbar: true,
+            maximized: true,
+        }
+    }
+}
+
+impl Default for Pane {
+    fn default() -> Self {
+        Self {
+            border: PaneBorderStyle::default(),
+            focused_color: Tint::default(),
+            resize_step: 16,
+            padding: 8.0,
+            equalize_mode: PaneEqualizeMode::default(),
+        }
+    }
+}
+
+impl Default for Terminal {
+    fn default() -> Self {
+        Self {
+            shell: None,
+            scrollback_size: 2 * 1024 * 1024,
+            font_family: FontFamily::default(),
+            font_size: 14.0,
+            cursor: Cursor::default(),
+        }
+    }
 }
 
 impl Window {
