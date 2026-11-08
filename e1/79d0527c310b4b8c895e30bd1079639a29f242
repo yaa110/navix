@@ -1,0 +1,14 @@
+crates/vte/src/encode/key.rs
+  h_20fc4d483d1064 75-77,85-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e179d0527c310b4b8c895e30bd1079639a29f242",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
