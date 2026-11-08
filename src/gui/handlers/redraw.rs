@@ -207,7 +207,7 @@ impl RedrawRequestedHandler {
                 let bytes_per_pixel = 4u32;
                 let unpadded_bytes_per_row = bytes_per_pixel * width;
                 let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-                let padded_bytes_per_row = (unpadded_bytes_per_row + align - 1) / align * align;
+                let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
                 let buffer_size = (padded_bytes_per_row * height) as u64;
                 let buffer = engine.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("zepix_screenshot_readback"),
@@ -253,7 +253,7 @@ impl RedrawRequestedHandler {
                     for row in 0..height as usize {
                         let start = row * padded_bytes_per_row as usize;
                         let row_data = &data[start..start + unpadded_bytes_per_row as usize];
-                        for px in row_data.chunks_exact(4) {
+                        for px in row_data.as_chunks::<4>().0 {
                             if is_bgra {
                                 rgb.extend_from_slice(&[px[2], px[1], px[0]]);
                             } else {

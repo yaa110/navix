@@ -326,9 +326,7 @@ impl TerminalGrid {
                     }
                 },
                 2 | 3 => {
-                    for stop in &mut self.tab_stops {
-                        *stop = false;
-                    }
+                    self.tab_stops.fill(false);
                 },
                 _ => {},
             }

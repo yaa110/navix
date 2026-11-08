@@ -166,12 +166,11 @@ impl TermShaper {
             let mut prev_visual: Option<usize> = None;
             for i in 0..span_cells {
                 let v = bidi_map.logical_to_visual_col(span_start + i);
-                if let Some(prev) = prev_visual {
-                    if v != prev.saturating_add(1) {
+                if let Some(prev) = prev_visual
+                    && v != prev.saturating_add(1) {
                         contiguous = false;
                         break;
                     }
-                }
                 prev_visual = Some(v);
             }
             if any_selected || !contiguous {
@@ -343,7 +342,7 @@ impl TermShaper {
                     }
                 }
                 if !spans.is_empty() {
-                    buf.set_rich_text(spans.into_iter(), &cosmic_text::Attrs::new(), Shaping::Advanced, None);
+                    buf.set_rich_text(spans, &cosmic_text::Attrs::new(), Shaping::Advanced, None);
                 }
                 buf.shape_until_scroll(&mut font_system, false);
 

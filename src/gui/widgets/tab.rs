@@ -140,7 +140,7 @@ impl TabBar {
         }
 
         let mut ptys = Vec::new();
-        for (_, stack) in pane_state.stacks.iter() {
+        for stack in pane_state.stacks.values() {
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -567,7 +567,7 @@ impl TabBar {
         let target_is_pinned = self.position(id).map(|i| i < pc).unwrap_or(false);
 
         let mut kept_pinned = 0usize;
-        let drained: Vec<Tab> = self.tabs.drain(..).collect();
+        let drained: Vec<Tab> = std::mem::take(&mut self.tabs);
         let mut next = Vec::with_capacity(drained.len());
         for (i, tab) in drained.into_iter().enumerate() {
             let pinned = i < pc;

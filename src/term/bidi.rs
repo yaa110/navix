@@ -297,7 +297,7 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
 use std::cell::RefCell;
 
 thread_local! {
-    static BIDI_MAP_CACHE: RefCell<Vec<(Vec<Cell>, BidiMap)>> = RefCell::new(Vec::new());
+    static BIDI_MAP_CACHE: RefCell<Vec<(Vec<Cell>, BidiMap)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Cached entry point for per-row BiDi mapping.

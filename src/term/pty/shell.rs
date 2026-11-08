@@ -66,12 +66,11 @@ impl Shell {
         // Bash only sources BASH_ENV for non-interactive shells. For interactive
         // sessions, load the integration script via --rcfile instead.
         let mut args = args.to_vec();
-        if shell_name == "bash" && !script.is_empty() {
-            if let Some((_, path)) = env.iter().find(|(k, _)| k == "BASH_ENV") {
+        if shell_name == "bash" && !script.is_empty()
+            && let Some((_, path)) = env.iter().find(|(k, _)| k == "BASH_ENV") {
                 args.push("--rcfile".into());
                 args.push(path.clone());
             }
-        }
 
         Ok(Self {
             command: command.into(),

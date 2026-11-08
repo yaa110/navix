@@ -153,7 +153,7 @@ impl Atlas {
             },
             SwashContent::SubpixelMask => {
                 let mut rgba = Vec::with_capacity((rasterized.data.len() / 3) * 4);
-                for chunk in rasterized.data.chunks_exact(3) {
+                for chunk in rasterized.data.as_chunks::<3>().0 {
                     let alpha = ((chunk[0] as u16 + chunk[1] as u16 + chunk[2] as u16) / 3) as u8;
                     rgba.extend_from_slice(&[255, 255, 255, alpha]);
                 }

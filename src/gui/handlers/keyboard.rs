@@ -156,11 +156,10 @@ impl KeyboardInputHandler {
             .floating_pane
             .is_visible;
         if fp_visible {
-            if let Some(fp_pty) = &engine.floating_pane_pty {
-                if let Some(encoded) = fp_pty.keyboard_encoder().encode_release(key, ctx.key_modifiers) {
+            if let Some(fp_pty) = &engine.floating_pane_pty
+                && let Some(encoded) = fp_pty.keyboard_encoder().encode_release(key, ctx.key_modifiers) {
                     fp_pty.write(encoded.as_bytes());
                 }
-            }
             return;
         }
 

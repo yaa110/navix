@@ -498,11 +498,10 @@ impl Runner {
         sb.cursor_state.store(cursor_packed, Ordering::Release);
         sb.cursor_gen.fetch_add(1, Ordering::Release);
 
-        if !ctx.handler.grid.extra_table.is_empty() {
-            if let Ok(mut shared) = ctx.extra_table_source.write() {
+        if !ctx.handler.grid.extra_table.is_empty()
+            && let Ok(mut shared) = ctx.extra_table_source.write() {
                 shared.clone_from(&ctx.handler.grid.extra_table);
             }
-        }
     }
 }
 
@@ -541,11 +540,10 @@ impl PtyHandler for Runner {
             // combining characters (diacritics, harakat, etc.) without touching
             // the worker's private data.  Only update when the table is non-empty
             // to avoid unnecessary locking on terminals that never use combining chars.
-            if !ctx.handler.grid.extra_table.is_empty() {
-                if let Ok(mut shared) = ctx.extra_table_source.write() {
+            if !ctx.handler.grid.extra_table.is_empty()
+                && let Ok(mut shared) = ctx.extra_table_source.write() {
                     shared.clone_from(&ctx.handler.grid.extra_table);
                 }
-            }
 
             self.needs_redraw = true;
         }

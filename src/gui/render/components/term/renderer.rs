@@ -283,7 +283,7 @@ impl TermRenderer {
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
         self.is_dirty = true;
 
-        for (_node_id, stack) in &pane_state.stacks {
+        for stack in pane_state.stacks.values() {
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -384,10 +384,8 @@ impl TermRenderer {
             };
 
             // Return snapshot row buffers to the pool for reuse next frame.
-            for row in snapshot {
-                if let Some(buf) = row {
-                    self.row_pool.push(buf);
-                }
+            for buf in snapshot.into_iter().flatten() {
+                self.row_pool.push(buf);
             }
             self.row_pool.truncate(64);
 
@@ -567,10 +565,8 @@ impl TermRenderer {
                 cursor.col
             };
 
-            for row in fp_snapshot {
-                if let Some(buf) = row {
-                    self.row_pool.push(buf);
-                }
+            for buf in fp_snapshot.into_iter().flatten() {
+                self.row_pool.push(buf);
             }
             self.row_pool.truncate(64);
 
