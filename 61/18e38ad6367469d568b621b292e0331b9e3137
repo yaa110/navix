@@ -1,0 +1,104 @@
+.github/workflows/ci.yml
+  h_20fc4d483d1064 1-40
+Cargo.toml
+  h_20fc4d483d1064 3
+README.md
+  h_20fc4d483d1064 1,3,5,7,9-116
+SECURITY.md
+  h_20fc4d483d1064 1-33
+crates/pty/src/device.rs
+  h_20fc4d483d1064 61-113,184-186
+crates/pty/src/reaper.rs
+  h_20fc4d483d1064 51,66-69,75,86-92,102-107
+crates/pty/src/tests/common.rs
+  h_20fc4d483d1064 18
+crates/vte/src/encode/key.rs
+  h_20fc4d483d1064 85-86,133-141
+crates/vte/src/encode/kitty.rs
+  h_20fc4d483d1064 32-37,77-85,102-106
+crates/vte/src/encode/mouse.rs
+  h_20fc4d483d1064 143
+crates/vte/src/handler.rs
+  h_20fc4d483d1064 10-12,18,22-32,38-41,46-51,85-92,106,115,121
+crates/vte/src/parser/context.rs
+  h_20fc4d483d1064 18,34,50,66,70,74,78,85,97-98,104,140,142-143,208-212,214,228-232,234,252-257,259,302-303,316-317,319,323-324,328-333,336,341,346,351,358,363,384-385,387,391-396,399,401-405
+crates/vte/src/parser/state.rs
+  h_20fc4d483d1064 28,45
+crates/vte/src/tests/parser.rs
+  h_20fc4d483d1064 32,38,70
+crates/vte/src/tests/utf8.rs
+  h_20fc4d483d1064 21,25,34
+crates/vte/src/transitions.rs
+  h_20fc4d483d1064 38,190,215
+src/cmd/args.rs
+  h_20fc4d483d1064 31
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 134,158-162,188-191,194,200-204,239,252,290,303,332,336,360-363,366-371,374,386-390,430-433,437,590,592-596,614-617,620-625,627-632,651,662,676,692,706,725-726,752
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 54,61,66-67,72,77-83,91,167-172
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 18,31-32,52,68-72,130-131,311,514,852,868,874,908
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 280-284
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 167,188,209-210,248-256,293,304,344-345,409-410,494,528-529,590-591,720-721
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 133-134,137-141,175-179,189-190,199-200,202-203,380-382,434-435,437-438,467
+src/gui/render/engine.rs
+  h_20fc4d483d1064 89-92
+src/gui/render/operators/pane.rs
+  h_20fc4d483d1064 76-77,91-92,106-107,121-122,136-137,151-152,166-167,194-195,226-227,241-242,256-257,276-277,353-354,392-393,449-450
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 154-155,432-433,460-461
+src/gui/text/atlas.rs
+  h_20fc4d483d1064 82
+src/manifest/spec.rs
+  h_20fc4d483d1064 30-51,59-60,66-71
+src/term/bidi.rs
+  h_20fc4d483d1064 108-114,116-117,133-135,203-205,207,255-257,259-261,264-265,293,433-438
+src/term/grid.rs
+  h_20fc4d483d1064 265-266,461-468,479-483,521-527
+src/term/grid/state.rs
+  h_20fc4d483d1064 322-329,334-335,357
+src/term/pty/handle.rs
+  h_20fc4d483d1064 11-14,123,169,173-177,189,197
+src/term/pty/shell.rs
+  h_20fc4d483d1064 69-75,144,146-161,168-173,180-201,206-209,213-215,218-221,228-230,233-236,242-247
+src/term/pty/worker.rs
+  h_20fc4d483d1064 367-370,422-429,438-440,456-458,509-513,519-522,562-565
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 197,204-208,212-215,230,244,258,275,289,296,363,375,387,399,435,443,450,459-462,466,513-516,564-566
+src/term/vte/apc.rs
+  h_20fc4d483d1064 5-7,128-136,140,143,145-155,157-168,175-177,180-188
+src/term/vte/csi/dispatch.rs
+  h_20fc4d483d1064 16,19-21
+src/term/vte/dcs.rs
+  h_20fc4d483d1064 10,13-17
+src/term/vte/esc.rs
+  h_20fc4d483d1064 11-14
+src/term/vte/handler.rs
+  h_20fc4d483d1064 50,54,56,58,70-77,79
+src/term/vte/osc.rs
+  h_20fc4d483d1064 82-86,134-140
+src/term/vte/print.rs
+  h_20fc4d483d1064 270-272,276-279
+src/term/vte/reset.rs
+  h_20fc4d483d1064 77-84
+src/tests/manifest.rs
+  h_20fc4d483d1064 44-48
+src/tests/vte.rs
+  h_20fc4d483d1064 76
+src/utils/color.rs
+  h_20fc4d483d1064 3-6,10-14,79,94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6118e38ad6367469d568b621b292e0331b9e3137",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
