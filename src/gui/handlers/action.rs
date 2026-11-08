@@ -402,6 +402,9 @@ impl ActionHandler {
                 for pane_state in tab_bar.panes.values_mut() {
                     pane_state.set_glyph_metrics(glyph_size.0, glyph_size.1);
                 }
+                if engine.floating_pane_is_visible() {
+                    engine.floating_pane_resize(ctx, 0.0, 0.0);
+                }
                 engine.renderer.term.clear_caches();
                 engine.renderer.text.on_config(ctx, &engine.device, &engine.queue);
                 engine.configure(ctx);
