@@ -44,6 +44,13 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
     }
 
     match mode {
+        1 => {
+            if state {
+                handler.modes |= crate::term::vte::types::MODE_APP_CURSOR;
+            } else {
+                handler.modes &= !crate::term::vte::types::MODE_APP_CURSOR;
+            }
+        },
         2 => {},
         3 => {},
         9 => {
