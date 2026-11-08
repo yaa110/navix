@@ -1,0 +1,14 @@
+src/term/bidi.rs
+  h_20fc4d483d1064 249,251-255,407-434
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ea702b33645d07d04fb319c7bb537f212ef56e13",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
