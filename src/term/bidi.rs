@@ -28,7 +28,7 @@ pub fn row_is_rtl_predominant(cells: &[Cell]) -> bool {
 }
 
 /// Per-row visual/logical mapping (best-effort, whole-row heuristic).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BidiMap {
     /// Visual column -> logical column (cell index in the row buffer).
     pub visual_to_logical: Vec<usize>,
@@ -272,6 +272,16 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
         if log < cols && !seen[log] {
             logical_to_visual[log] = vis;
             seen[log] = true;
+        }
+    }
+    // Wide-char continuations that did not get their own visual slot reuse the
+    // base cell's visual column instead of remaining identity-mapped.
+    for (col, cell) in cells.iter().enumerate() {
+        if crate::term::scrollback::char_col_width(cell.ch) == 2
+            && col + 1 < cols
+            && !seen[col + 1]
+        {
+            logical_to_visual[col + 1] = logical_to_visual[col];
         }
     }
 

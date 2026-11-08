@@ -323,6 +323,8 @@ impl TermShaper {
             glyph_wh.1.to_bits().hash(&mut row_key_hasher);
             for c in cells {
                 c.ch.hash(&mut row_key_hasher);
+                c.fg.hash(&mut row_key_hasher);
+                c.bg.hash(&mut row_key_hasher);
                 c.flags.hash(&mut row_key_hasher);
             }
             let row_key = row_key_hasher.finish();
@@ -361,6 +363,40 @@ impl TermShaper {
                         let phys = glyph.physical((0.0, 0.0), 1.0);
                         let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
                         glyphs.push((logical_col, phys.cache_key, false));
+                    }
+                }
+                if glyphs.is_empty() {
+                    tracing::debug!("Row-level shaping produced no glyphs; falling back to per-span shaping");
+                    for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
+                        if *end <= *start {
+                            continue;
+                        }
+                        let span_text = &global_text[*start..*end];
+                        if span_text.is_empty() {
+                            continue;
+                        }
+                        let mut span_buf = Buffer::new(&mut font_system, metrics);
+                        span_buf.set_text(span_text, attrs, Shaping::Advanced, None);
+                        span_buf.shape_until_scroll(&mut font_system, false);
+                        if let Some(run) = span_buf.layout_runs().next() {
+                            if baseline_y == 0.0 {
+                                baseline_y = run.line_y;
+                            }
+                            for glyph in run.glyphs.iter() {
+                                if glyph.x.is_nan()
+                                    || glyph.y.is_nan()
+                                    || glyph.x.is_infinite()
+                                    || glyph.y.is_infinite()
+                                {
+                                    continue;
+                                }
+                                let phys = glyph.physical((0.0, 0.0), 1.0);
+                                let logical_col = *global_byte_to_logical
+                                    .get(&(*start + glyph.start))
+                                    .unwrap_or(&0);
+                                glyphs.push((logical_col, phys.cache_key, false));
+                            }
+                        }
                     }
                 }
                 for (_, key, is_color) in glyphs.iter_mut() {
@@ -431,6 +467,9 @@ impl TermShaper {
         let (pane_x, row_y) = pos;
         let row_y_rounded = row_y.round();
         for (i, cell) in cells.iter().enumerate() {
+            if cell.ch == WIDE_CONT {
+                continue;
+            }
             let flags = cell.flags;
             let abs_col = span_start + i;
             let visual_col = bidi_map.logical_to_visual_col(abs_col);
@@ -553,14 +592,6 @@ impl TermShaper {
         sel.contains(screen_row, col)
     }
 
-    fn hash_key(text: &str, flags: u16, glyph_h: f32, rtl_family: bool) -> u64 {
-        let mut h = FxHasher::default();
-        text.hash(&mut h);
-        flags.hash(&mut h);
-        glyph_h.to_bits().hash(&mut h);
-        rtl_family.hash(&mut h);
-        h.finish()
-    }
 
     fn resolve_color(theme: &Theme, code: u32, is_fg: bool) -> [f32; 4] {
         if scrollback::color_is_default(code) {
