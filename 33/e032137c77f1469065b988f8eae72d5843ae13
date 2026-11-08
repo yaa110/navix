@@ -1,0 +1,14 @@
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 283,286,482
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "33e032137c77f1469065b988f8eae72d5843ae13",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
