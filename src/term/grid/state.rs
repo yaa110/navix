@@ -449,17 +449,29 @@ impl GridState {
         ec: Cell,
     ) {
         let count = n.max(1);
-        let top = scroll_region_top;
         let bottom = scroll_region_bottom.min(sb_rows.saturating_sub(1));
         let sb_len = self.scrollback.len();
         let viewport_start = sb_len.saturating_sub(sb_rows);
-        let region_top = (viewport_start + top).min(sb_len.saturating_sub(1));
+        let region_top = (viewport_start + scroll_region_top).min(sb_len.saturating_sub(1));
         let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
         if cursor.row < region_top || cursor.row > region_bottom {
             return;
         }
-        let shift_count = count.min(region_bottom.saturating_sub(cursor.row).wrapping_add(1));
-        self.scrollback.push_blanks(shift_count, ec);
+        let count = count.min(region_bottom.saturating_sub(cursor.row).saturating_add(1));
+        // Shift lines down within the region.
+        for r in (cursor.row + count..=region_bottom).rev() {
+            let mut buf = vec![Cell::BLANK; self.cols];
+            let src = r - count;
+            let _ = self.scrollback.with_row(src, |s| {
+                buf.copy_from_slice(s);
+            });
+            let _ = self.scrollback.with_row_mut(r, |d| {
+                d.copy_from_slice(&buf);
+            });
+        }
+        for r in cursor.row..cursor.row + count {
+            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
+        }
         cursor.col = 0;
     }
 
@@ -479,10 +491,20 @@ impl GridState {
         if cursor.row > region_bottom {
             return;
         }
-        let del_count = count.min(region_bottom.saturating_sub(cursor.row).wrapping_add(1));
-        let end = (cursor.row + del_count).min(sb_len);
-        for r in cursor.row..end {
-            self.scrollback.with_row_mut(r, |row| row.fill(ec));
+        let count = count.min(region_bottom.saturating_sub(cursor.row).saturating_add(1));
+        // Shift lines up within the region.
+        for r in cursor.row..=region_bottom.saturating_sub(count) {
+            let mut buf = vec![Cell::BLANK; self.cols];
+            let src = r + count;
+            let _ = self.scrollback.with_row(src, |s| {
+                buf.copy_from_slice(s);
+            });
+            let _ = self.scrollback.with_row_mut(r, |d| {
+                d.copy_from_slice(&buf);
+            });
+        }
+        for r in region_bottom.saturating_sub(count).saturating_add(1)..=region_bottom {
+            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
         }
         cursor.col = 0;
     }
