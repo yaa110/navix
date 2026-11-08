@@ -1,0 +1,16 @@
+src/term/grid.rs
+  h_20fc4d483d1064 509-510
+src/term/grid/state.rs
+  h_20fc4d483d1064 292,300-318,322,324-344
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d1168c7b34805bc589a169e71f464ed727501dae",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
