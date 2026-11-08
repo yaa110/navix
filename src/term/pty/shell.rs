@@ -55,9 +55,19 @@ impl Shell {
             Self::inject_integration_env(&shell_name, script, &mut env);
         }
 
+        // Bash only sources BASH_ENV for non-interactive shells. For interactive
+        // sessions, load the integration script via --rcfile instead.
+        let mut args = args.to_vec();
+        if shell_name == "bash" && !script.is_empty() {
+            if let Some((_, path)) = env.iter().find(|(k, _)| k == "BASH_ENV") {
+                args.push("--rcfile".into());
+                args.push(path.clone());
+            }
+        }
+
         Ok(Self {
             command: command.into(),
-            args: args.to_vec(),
+            args,
             envs: env,
             login,
             shell_name,

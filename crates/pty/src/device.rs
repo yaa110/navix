@@ -115,7 +115,7 @@ pub(crate) fn forkpty(
                 }
             }
 
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
                 if libc::ioctl(secondary, libc::TIOCSCTTY as _, 0) != 0 {
                     libc::_exit(1);
