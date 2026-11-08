@@ -193,16 +193,12 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     }
 
     // Byte offset -> char index (for mapping visual run byte ranges).
-    let mut byte_to_char: Vec<usize> = vec![0; text.len().saturating_add(1)];
+    let mut byte_to_char: Vec<usize> = vec![0; text.len() + 1];
     for (ci, (bi, ch)) in text.char_indices().enumerate() {
         for b in bi..bi + ch.len_utf8() {
-            if b < byte_to_char.len() {
-                byte_to_char[b] = ci;
-            }
+            byte_to_char[b] = ci;
         }
-        if bi + ch.len_utf8() <= byte_to_char.len() {
-            byte_to_char[bi + ch.len_utf8()] = ci.saturating_add(1).min(char_to_col.len());
-        }
+        byte_to_char[bi + ch.len_utf8()] = ci + 1;
     }
     if let Some(last) = byte_to_char.last_mut() {
         *last = char_to_col.len();
