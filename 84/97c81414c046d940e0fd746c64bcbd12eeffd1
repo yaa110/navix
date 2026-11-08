@@ -1,0 +1,16 @@
+src/term/vte/osc.rs
+  h_20fc4d483d1064 77-83
+src/term/vte/state/shell.rs
+  h_20fc4d483d1064 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8497c81414c046d940e0fd746c64bcbd12eeffd1",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
