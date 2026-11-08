@@ -162,13 +162,18 @@ impl TermShaper {
             // Determine whether the span occupies contiguous visual columns.
             // If so, a single background rect is sufficient; otherwise (BiDi
             // reordering or selection) draw per logical cell using BidiMap.
-            let visual_positions: Vec<usize> = (0..span_cells)
-                .map(|i| bidi_map.logical_to_visual_col(span_start + i))
-                .collect();
-            let contiguous = !visual_positions.is_empty()
-                && visual_positions
-                    .windows(2)
-                    .all(|w| w[1] == w[0].saturating_add(1));
+            let mut contiguous = span_cells > 0;
+            let mut prev_visual: Option<usize> = None;
+            for i in 0..span_cells {
+                let v = bidi_map.logical_to_visual_col(span_start + i);
+                if let Some(prev) = prev_visual {
+                    if v != prev.saturating_add(1) {
+                        contiguous = false;
+                        break;
+                    }
+                }
+                prev_visual = Some(v);
+            }
             if any_selected || !contiguous {
                 for logical_i in 0..span_cells {
                     let abs_col = span_start + logical_i;
@@ -185,8 +190,8 @@ impl TermShaper {
                     });
                 }
             } else {
-                let first_visual = visual_positions[0];
-                let last_visual = visual_positions[span_cells.saturating_sub(1)];
+                let first_visual = bidi_map.logical_to_visual_col(span_start);
+                let last_visual = bidi_map.logical_to_visual_col(span_start + span_cells.saturating_sub(1));
                 let bg_x = (pane_x + first_visual as f32 * glyph_wh.0).round();
                 let bg_w = ((pane_x + (last_visual + 1) as f32 * glyph_wh.0).round() - bg_x)
                     .max(1.0);
