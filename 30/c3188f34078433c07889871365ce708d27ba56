@@ -1,0 +1,14 @@
+src/term/vte/mode.rs
+  h_20fc4d483d1064 47-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "30c3188f34078433c07889871365ce708d27ba56",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
