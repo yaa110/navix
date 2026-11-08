@@ -1035,7 +1035,12 @@ impl TerminalGrid {
         let start_logical = sb_len.saturating_sub(rows);
         for r in 0..rows {
             let alt_row = self.alt.row(r);
-            self.state.scrollback.write_alt_row(r, alt_row);
+            // Only write rows that actually changed to reduce PTY/render churn.
+            let mut current = vec![Cell::BLANK; self.state.cols];
+            let _ = self.state.scrollback.read_alt_row(r, &mut current);
+            if current != alt_row {
+                self.state.scrollback.write_alt_row(r, alt_row);
+            }
             let logical = start_logical + r;
             if logical < sb_len {
                 self.mark_row_dirty(logical);

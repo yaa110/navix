@@ -543,6 +543,17 @@ impl ScrollbackBuffer {
         result
     }
 
+    pub fn read_alt_row(&self, row: usize, out: &mut [Cell]) -> Option<()> {
+        if row >= self.alt_state.len() {
+            return None;
+        }
+        let start = row * self.cols;
+        let src = unsafe { std::slice::from_raw_parts(self.alt_cells[start].get() as *const Cell, self.cols) };
+        let copy = out.len().min(self.cols);
+        out[..copy].copy_from_slice(&src[..copy]);
+        Some(())
+    }
+
     pub fn write_alt_row(&self, row: usize, src: &[Cell]) {
         const SEQ_MASK: u16 = 0x1fff;
         let seq = self.alt_state[row].load(Ordering::Relaxed) & SEQ_MASK;
