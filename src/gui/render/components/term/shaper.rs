@@ -42,8 +42,8 @@ impl Default for TermShaper {
 
 #[derive(Clone)]
 struct CachedGlyphs {
-    /// (visual_col, logical_col, rel_x, cache_key, is_color)
-    glyphs: Vec<(usize, usize, f32, CacheKey, bool)>,
+    /// (logical_col, cache_key, is_color)
+    glyphs: Vec<(usize, CacheKey, bool)>,
     baseline_y: f32,
 }
 
@@ -86,7 +86,7 @@ impl TermShaper {
         let total_cols = cells.len();
         let end = total_cols;
         // Per-row visual map for consistent BiDi placement (cursor/mouse/selection).
-        let _bidi_map = bidi::map_row(cells);
+        let bidi_map = bidi::map_row(cells);
 
         let mut col = 0;
         while col < end {
@@ -146,20 +146,24 @@ impl TermShaper {
 
             let bg_y = row_y.round();
             let bg_h = ((row_y + glyph_wh.1).round() - bg_y).max(1.0);
-            if span_is_rtl || any_selected {
-                // Per-cell backgrounds: RTL needs visual alignment; selection needs
-                // per-cell highlight without splitting shaped text.
-                for visual_i in 0..span_cells {
-                    let logical_i = if span_is_rtl {
-                        span_cells.saturating_sub(1).saturating_sub(visual_i)
-                    } else {
-                        visual_i
-                    };
+            // Determine whether the span occupies contiguous visual columns.
+            // If so, a single background rect is sufficient; otherwise (BiDi
+            // reordering or selection) draw per logical cell using BidiMap.
+            let visual_positions: Vec<usize> = (0..span_cells)
+                .map(|i| bidi_map.logical_to_visual_col(span_start + i))
+                .collect();
+            let contiguous = !visual_positions.is_empty()
+                && visual_positions
+                    .windows(2)
+                    .all(|w| w[1] == w[0].saturating_add(1));
+            if any_selected || !contiguous {
+                for logical_i in 0..span_cells {
                     let abs_col = span_start + logical_i;
-                    let selected = selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
-                    let bg_x = (pane_x + (span_start + visual_i) as f32 * glyph_wh.0).round();
-                    let bg_w = ((pane_x + (span_start + visual_i + 1) as f32 * glyph_wh.0).round()
-                        - bg_x)
+                    let visual_col = bidi_map.logical_to_visual_col(abs_col);
+                    let selected = selection
+                        .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+                    let bg_x = (pane_x + visual_col as f32 * glyph_wh.0).round();
+                    let bg_w = ((pane_x + (visual_col + 1) as f32 * glyph_wh.0).round() - bg_x)
                         .max(1.0);
                     bg_vertices.push(BgVertex {
                         origin: [bg_x, bg_y],
@@ -168,10 +172,11 @@ impl TermShaper {
                     });
                 }
             } else {
-                let bg_x = (pane_x + span_start as f32 * glyph_wh.0).round();
-                let bg_w =
-                    ((pane_x + (span_start + span_cells) as f32 * glyph_wh.0).round() - bg_x)
-                        .max(1.0);
+                let first_visual = visual_positions[0];
+                let last_visual = visual_positions[span_cells.saturating_sub(1)];
+                let bg_x = (pane_x + first_visual as f32 * glyph_wh.0).round();
+                let bg_w = ((pane_x + (last_visual + 1) as f32 * glyph_wh.0).round() - bg_x)
+                    .max(1.0);
                 bg_vertices.push(BgVertex {
                     origin: [bg_x, bg_y],
                     size: [bg_w, bg_h],
@@ -291,19 +296,12 @@ impl TermShaper {
                         // per-cell background/decoration mirroring (avoids misalignment).
                         // `glyph.x`-based placement is better for complex mixed BiDi but
                         // requires a full visual map for backgrounds/decorations.
-                        let visual_col = if span_is_rtl {
-                            span_cells.saturating_sub(1).saturating_sub(logical_col)
-                        } else if glyph_wh.0 > 0.0 {
-                            (glyph.x / glyph_wh.0).round().max(0.0) as usize
-                        } else {
-                            logical_col
-                        };
-                        // Clamp to span to avoid drawing outside the row/stack.
-                        let visual_col = visual_col.min(span_cells.saturating_sub(1));
-                        glyphs.push((visual_col, logical_col, phys.x as f32, phys.cache_key, false));
+                        // Keep logical column; visual placement is derived later from
+                        // the shared BidiMap so BiDi context is consistent.
+                        glyphs.push((logical_col, phys.cache_key, false));
                     }
                 }
-                for (_, _, _, key, is_color) in glyphs.iter_mut() {
+                for (_, key, is_color) in glyphs.iter_mut() {
                     if let Some(meta) = atlas.get(queue, &mut font_system, *key) {
                         *is_color = meta.is_color;
                     }
@@ -322,17 +320,18 @@ impl TermShaper {
             };
             let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
 
-            for (visual_col, logical_col, _rel_x, cache_key, is_color) in cached.glyphs.iter() {
+            for (logical_col, cache_key, is_color) in cached.glyphs.iter() {
                 let Some(meta) = atlas.get(queue, &mut font_system, *cache_key) else {
                     continue;
                 };
                 let abs_col = span_start + *logical_col;
+                let visual_col = bidi_map.logical_to_visual_col(abs_col);
                 let cell_selected = selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
                 let mut fg = if cell_selected { sel_fg } else { base_fg };
                 if !cell_selected && anchor.flags & FLAG_DIM != 0 {
                     fg[3] = 0.5;
                 }
-                let cell_x = pane_x + (span_start + *visual_col) as f32 * glyph_wh.0;
+                let cell_x = pane_x + visual_col as f32 * glyph_wh.0;
                 glyph_vertices.push(GlyphVertex {
                     origin: [
                         (cell_x + meta.offset[0] as f32).round(),
@@ -354,8 +353,7 @@ impl TermShaper {
                 &mut glyph_vertices,
                 &cells[span_start..span_end],
                 span_start,
-                span_cells,
-                span_is_rtl,
+                &bidi_map,
                 (pane_x, row_y),
                 glyph_wh,
                 base_fg,
@@ -370,8 +368,7 @@ impl TermShaper {
         glyph_vertices: &mut Vec<GlyphVertex>,
         cells: &[Cell],
         span_start: usize,
-        span_cells: usize,
-        span_is_rtl: bool,
+        bidi_map: &crate::term::bidi::BidiMap,
         pos: (f32, f32),
         glyph_wh: (f32, f32),
         color: [f32; 4],
@@ -380,13 +377,10 @@ impl TermShaper {
         let row_y_rounded = row_y.round();
         for (i, cell) in cells.iter().enumerate() {
             let flags = cell.flags;
-            let visual_i = if span_is_rtl {
-                span_cells.saturating_sub(1).saturating_sub(i)
-            } else {
-                i
-            };
-            let x = (pane_x + (span_start + visual_i) as f32 * glyph_wh.0).round();
-            let w = ((pane_x + (span_start + visual_i + 1) as f32 * glyph_wh.0).round() - x).max(1.0);
+            let abs_col = span_start + i;
+            let visual_col = bidi_map.logical_to_visual_col(abs_col);
+            let x = (pane_x + visual_col as f32 * glyph_wh.0).round();
+            let w = ((pane_x + (visual_col + 1) as f32 * glyph_wh.0).round() - x).max(1.0);
 
             if flags & FLAG_UNDERLINE != 0 {
                 let t = (glyph_wh.1 * 0.08).round().max(1.0);

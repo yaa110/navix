@@ -323,4 +323,36 @@ mod tests {
         // Span-aware mirrors RTL run within its span; LTR prefix stays identity.
         assert_eq!(visual_to_logical_col_span_aware(&cells, 0), 0);
     }
+
+    #[test]
+    fn mixed_bidi_mappings_in_range() {
+        let cells = row_from("abc 123 سلام", 20);
+        let map = map_row(&cells);
+        assert_eq!(map.visual_to_logical.len(), 20);
+        assert_eq!(map.logical_to_visual.len(), 20);
+        for &v in &map.visual_to_logical {
+            assert!(v < 20);
+        }
+        for &l in &map.logical_to_visual {
+            assert!(l < 20);
+        }
+        // Round trip for an in-range logical cell.
+        let visual = map.logical_to_visual_col(0);
+        assert_eq!(map.visual_to_logical_col(visual), 0);
+    }
+
+    #[test]
+    fn wide_char_mapping_stays_in_range() {
+        let mut cells = vec![Cell::BLANK; 6];
+        cells[0].ch = 'م'; // Arabic, width 1 in this model
+        cells[1].ch = '字'; // wide CJK
+        cells[2].ch = WIDE_CONT;
+        let map = map_row(&cells);
+        for &v in &map.visual_to_logical {
+            assert!(v < 6);
+        }
+        for &l in &map.logical_to_visual {
+            assert!(l < 6);
+        }
+    }
 }
