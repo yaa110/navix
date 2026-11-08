@@ -28,7 +28,7 @@ pub fn row_is_rtl_predominant(cells: &[Cell]) -> bool {
 }
 
 /// Per-row visual/logical mapping (best-effort, whole-row heuristic).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BidiMap {
     /// Visual column -> logical column (cell index in the row buffer).
     pub visual_to_logical: Vec<usize>,
@@ -166,7 +166,7 @@ pub fn logical_to_visual(cells: &[Cell], logical_col: usize) -> usize {
 /// preserved as identity placeholders. This is a strong foundation; full
 /// terminal BiDi semantics (explicit controls, logical cursor/editing model,
 /// style-boundary-safe shaping, wrapping/reflow, conformance) need more work.
-pub fn map_row(cells: &[Cell]) -> BidiMap {
+fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     let cols = cells.len();
     if cols == 0 {
         return BidiMap::identity(0);
@@ -246,9 +246,13 @@ pub fn map_row(cells: &[Cell]) -> BidiMap {
                 // adjacent in the grid are kept reasonable by later normalization.
                 visual_to_logical[v] = logical_col.min(cols.saturating_sub(1));
                 v += 1;
-                // If the logical cell is wide, it occupies 2 columns in the grid;
+                // If the logical cell is wide and has a WIDE_CONT continuation,
                 // preserve a placeholder visual slot for continuity.
-                if cells.get(logical_col).is_some_and(|c| crate::term::scrollback::char_col_width(c.ch) == 2) && v < cols {
+                if cells.get(logical_col).is_some_and(|c| crate::term::scrollback::char_col_width(c.ch) == 2)
+                    && logical_col + 1 < cols
+                    && cells.get(logical_col + 1).is_some_and(|c| c.ch == crate::term::scrollback::WIDE_CONT)
+                    && v < cols
+                {
                     visual_to_logical[v] = logical_col.saturating_add(1).min(cols.saturating_sub(1));
                     v += 1;
                 }
@@ -274,12 +278,46 @@ pub fn map_row(cells: &[Cell]) -> BidiMap {
             seen[log] = true;
         }
     }
+    // Wide-char continuations that did not get their own visual slot reuse the
+    // base cell's visual column instead of remaining identity-mapped.
+    for (col, cell) in cells.iter().enumerate() {
+        if crate::term::scrollback::char_col_width(cell.ch) == 2
+            && col + 1 < cols
+            && !seen[col + 1]
+        {
+            logical_to_visual[col + 1] = logical_to_visual[col];
+        }
+    }
 
     BidiMap {
         visual_to_logical,
         logical_to_visual,
         is_rtl: is_rtl_para,
     }
+}
+
+use std::cell::RefCell;
+
+thread_local! {
+    static BIDI_MAP_CACHE: RefCell<Vec<(Vec<Cell>, BidiMap)>> = RefCell::new(Vec::new());
+}
+
+/// Cached entry point for per-row BiDi mapping.
+pub fn map_row(cells: &[Cell]) -> BidiMap {
+    BIDI_MAP_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        for (key, value) in cache.iter() {
+            if key == cells {
+                return value.clone();
+            }
+        }
+        let value = map_row_uncached(cells);
+        if cache.len() >= 64 {
+            cache.remove(0);
+        }
+        cache.push((cells.to_vec(), value.clone()));
+        value
+    })
 }
 
 #[cfg(test)]
@@ -322,5 +360,76 @@ mod tests {
         let cells = row_from("abc سلام", 12);
         // Span-aware mirrors RTL run within its span; LTR prefix stays identity.
         assert_eq!(visual_to_logical_col_span_aware(&cells, 0), 0);
+    }
+
+    #[test]
+    fn mixed_bidi_mappings_in_range() {
+        let cells = row_from("abc 123 سلام", 20);
+        let map = map_row(&cells);
+        assert_eq!(map.visual_to_logical.len(), 20);
+        assert_eq!(map.logical_to_visual.len(), 20);
+        for &v in &map.visual_to_logical {
+            assert!(v < 20);
+        }
+        for &l in &map.logical_to_visual {
+            assert!(l < 20);
+        }
+        // Round trip for an in-range logical cell.
+        let visual = map.logical_to_visual_col(0);
+        assert_eq!(map.visual_to_logical_col(visual), 0);
+    }
+
+    #[test]
+    fn wide_char_mapping_stays_in_range() {
+        let mut cells = vec![Cell::BLANK; 6];
+        cells[0].ch = 'م'; // Arabic, width 1 in this model
+        cells[1].ch = '字'; // wide CJK
+        cells[2].ch = WIDE_CONT;
+        let map = map_row(&cells);
+        for &v in &map.visual_to_logical {
+            assert!(v < 6);
+        }
+        for &l in &map.logical_to_visual {
+            assert!(l < 6);
+        }
+    }
+
+    #[test]
+    fn logical_visual_round_trip() {
+        let cells = row_from("abc سلام 123", 16);
+        let map = map_row(&cells);
+        for logical in 0..cells.len() {
+            let visual = map.logical_to_visual_col(logical);
+            assert!(visual < cells.len());
+            assert_eq!(map.visual_to_logical_col(visual), logical);
+        }
+    }
+
+    #[test]
+    fn wide_char_rtl_round_trip() {
+        use crate::term::scrollback::WIDE_CONT;
+        let mut cells = vec![Cell::BLANK; 10];
+        let text = "سلام字";
+        let mut i = 0;
+        for ch in text.chars() {
+            cells[i].ch = ch;
+            if crate::term::scrollback::char_col_width(ch) == 2 {
+                cells[i + 1].ch = WIDE_CONT;
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let map = map_row(&cells);
+        for logical in 0..cells.len() {
+            let visual = map.logical_to_visual_col(logical);
+            assert!(visual < cells.len(), "logical {} -> visual {} out of range", logical, visual);
+            assert_eq!(
+                map.visual_to_logical_col(visual),
+                logical,
+                "round trip failed for logical {}",
+                logical
+            );
+        }
     }
 }

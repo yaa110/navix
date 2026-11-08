@@ -68,7 +68,7 @@ pub fn is_rtl_char(ch: char) -> bool {
     )
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
     pub fg: u32,
