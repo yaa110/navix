@@ -32,14 +32,30 @@ pub fn encode<W: Write>(
 
     let base = encode_canonical(kitty_key_number, config);
 
-    if base.is_empty()
-        && ctrl
-        && let Some(t) = text.and_then(|s| s.chars().next())
-    {
-        if t.is_ascii_alphabetic() {
-            return w.write_char((t.to_ascii_lowercase() as u8 - b'a' + 1) as char);
+    if base.is_empty() && ctrl {
+        // Ctrl+letter -> control character, even when the OS supplies a
+        // control character (or no text) instead of the letter.
+        let letter = if let Some(t) = text.and_then(|s| s.chars().next()) {
+            if t.is_ascii_alphabetic() {
+                Some(t.to_ascii_lowercase())
+            } else if (0x01..=0x1f).contains(&(t as u32)) {
+                // Already a control character; emit it directly.
+                return w.write_char(t);
+            } else {
+                None
+            }
+        } else {
+            // Fall back to the physical key's codepoint when it is a letter.
+            if (97..=122).contains(&kitty_key_number) {
+                Some(kitty_key_number as u8 as char)
+            } else {
+                None
+            }
+        };
+        if let Some(t) = letter {
+            return w.write_char((t as u8 - b'a' + 1) as char);
         }
-        if t.is_ascii() {
+        if let Some(t) = text.and_then(|s| s.chars().next()) {
             let c = t as u8;
             if (0x40..=0x5f).contains(&c) {
                 return w.write_char((c - 0x40) as char);
