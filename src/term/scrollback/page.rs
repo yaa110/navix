@@ -201,9 +201,18 @@ impl Page {
         if row >= self.row_count() {
             return None;
         }
+        let (seq, line_type, wrapped) = Self::unpack_state(self.state[row].load(Ordering::Relaxed));
+        self.state[row].store(seq.wrapping_add(1), Ordering::Release);
+
         let cells =
             unsafe { std::slice::from_raw_parts_mut(self.cells[row * self.cols].get(), self.cols) };
         let result = f(cells);
+
+        let final_seq = seq.wrapping_add(2) & SEQ_MASK;
+        self.state[row].store(
+            Self::pack_state(final_seq, line_type, wrapped),
+            Ordering::Release,
+        );
         self.dirty.fetch_or(1u64 << row, Ordering::Release);
         Some(result)
     }
