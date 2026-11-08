@@ -24,7 +24,7 @@ pub fn get_state(handler: &TermHandler, mode: u16) -> bool {
 
     match mode {
         9 => handler.mouse.tracking_mode == 1,
-        47 | 1047 | 1048 | 1049 => handler.grid.is_alt,
+        47 | 1047 | 1049 => handler.grid.is_alt,
         1000 => handler.mouse.tracking_mode == 2,
         1002 => handler.mouse.tracking_mode == 3,
         1003 => handler.mouse.tracking_mode == 4,
@@ -50,11 +50,18 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
             handler.mouse.tracking_mode = if state { 1 } else { 0 };
         },
         40 => {},
-        47 | 1047 | 1048 | 1049 => {
+        47 | 1047 | 1049 => {
             if state {
                 handler.grid.enter_alt()
             } else {
                 handler.grid.exit_alt()
+            }
+        },
+        1048 => {
+            if state {
+                handler.grid.save_cursor();
+            } else {
+                handler.grid.restore_cursor();
             }
         },
         1000 => handler.mouse.tracking_mode = if state { 2 } else { 0 },
