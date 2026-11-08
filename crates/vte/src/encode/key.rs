@@ -72,9 +72,9 @@ pub fn encode<W: Write>(
         _ => false,
     };
 
-    // Alt+arrow keys are sent as CSI modifier sequences so applications like
-    // Helix and Vim recognize them reliably.
-    if alt && is_cursor && !ctrl && !meta {
+    // Arrow keys with modifiers are sent as CSI modifier sequences so
+    // applications like Helix and Vim recognize them reliably.
+    if is_cursor && (ctrl || alt || meta) {
         let final_byte = match kitty_key_number {
             57352 => 'A',
             57353 => 'B',
@@ -82,7 +82,11 @@ pub fn encode<W: Write>(
             57350 => 'D',
             _ => 'A',
         };
-        return write!(w, "\x1b[1;3{}", final_byte);
+        let mod_val = 1
+            + if ctrl { 4 } else { 0 }
+            + if alt { 2 } else { 0 }
+            + if meta { 8 } else { 0 };
+        return write!(w, "\x1b[1;{}{}", mod_val, final_byte);
     }
 
     if meta {
