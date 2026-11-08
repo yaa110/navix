@@ -73,7 +73,7 @@ impl KeyboardInputHandler {
                     if let Some(text) = event.text.as_deref() {
                         // Ignore control chars except normal text input
                         let filtered: String = text.chars().filter(|c| !c.is_control()).collect();
-                        if !filtered.is_empty() && !ctx.key_modifiers.intersects(ModifiersState::CONTROL | ModifiersState::SUPER | ModifiersState::ALT) {
+                        if !filtered.is_empty() && !ctx.key_modifiers.intersects(ModifiersState::CONTROL | ModifiersState::META | ModifiersState::ALT) {
                             engine.search.query.push_str(&filtered);
                             ActionHandler::update_search_matches(engine);
                             ActionHandler::apply_search_match(ctx, engine);

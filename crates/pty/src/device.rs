@@ -1,7 +1,6 @@
 use std::{
     ffi::{CStr, CString},
     hash::{Hash, Hasher},
-    iter,
     os::fd::RawFd,
     path::Path,
     ptr,

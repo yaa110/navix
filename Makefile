@@ -4,7 +4,7 @@ build:
 
 .PHONY: run
 run:
-	@cargo run -- -c data/config.yaml
+	@cargo run --release -- -c data/config.yaml
 
 .PHONY: fmt
 fmt:
