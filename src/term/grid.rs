@@ -258,8 +258,23 @@ impl TerminalGrid {
             self.cursor.col = self.alt.state.cursor_col;
             self.cursor.row = self.alt.state.cursor_row;
         } else {
+            let sb_rows = self.state.rows;
+            let viewport_start = self.state.scrollback.len().saturating_sub(sb_rows);
+            let region_bottom = viewport_start + self.scroll_region_bottom.min(sb_rows.saturating_sub(1));
             self.cursor.col = 0;
-            self.cursor.row += 1;
+            if self.cursor.row >= region_bottom {
+                let ec = self.erase_cell();
+                self.state.scroll_region_up(
+                    1,
+                    self.scroll_region_top,
+                    self.scroll_region_bottom,
+                    sb_rows,
+                    ec,
+                );
+                self.cursor.row = region_bottom;
+            } else {
+                self.cursor.row += 1;
+            }
         }
     }
 

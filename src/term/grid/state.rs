@@ -311,6 +311,40 @@ impl GridState {
         cursor.row = cursor.row.saturating_sub(count);
     }
 
+    /// Scrolls the active scroll region up by `n` lines (moves content up,
+    /// blanks the bottom). Used by LF/IND at the bottom of a region.
+    pub fn scroll_region_up(
+        &self,
+        n: usize,
+        top: usize,
+        bottom: usize,
+        sb_rows: usize,
+        ec: Cell,
+    ) {
+        let count = n.max(1);
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(sb_rows);
+        let region_top = (viewport_start + top).min(sb_len.saturating_sub(1));
+        let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
+        if region_top > region_bottom {
+            return;
+        }
+        let count = count.min(region_bottom.saturating_sub(region_top).saturating_add(1));
+        for r in region_top..=region_bottom.saturating_sub(count) {
+            let mut buf = vec![Cell::BLANK; self.cols];
+            let src = r + count;
+            let _ = self.scrollback.with_row(src, |s| {
+                buf.copy_from_slice(s);
+            });
+            let _ = self.scrollback.with_row_mut(r, |d| {
+                d.copy_from_slice(&buf);
+            });
+        }
+        for r in (region_bottom + 1).saturating_sub(count)..=region_bottom {
+            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
+        }
+    }
+
     pub fn rect_fill(
         &self,
         ch: char,
