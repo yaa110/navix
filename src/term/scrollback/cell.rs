@@ -74,7 +74,7 @@ pub struct Cell {
     pub fg: u32,
     pub bg: u32,
     pub flags: u16,
-    pub extra_index: u16,
+    pub extra_index: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -86,10 +86,10 @@ pub struct CellExtra {
 }
 
 impl Cell {
-    fn ensure_extra_index(extra_table: &mut Vec<CellExtra>, cell: &mut Cell) -> u16 {
+    fn ensure_extra_index(extra_table: &mut Vec<CellExtra>, cell: &mut Cell) -> u32 {
         if cell.extra_index == 0 {
             extra_table.push(CellExtra::default());
-            cell.extra_index = extra_table.len() as u16;
+            cell.extra_index = extra_table.len() as u32;
         }
         cell.extra_index
     }
