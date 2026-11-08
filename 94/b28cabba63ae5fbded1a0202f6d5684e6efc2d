@@ -1,0 +1,32 @@
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 159-160
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 210,256
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 286,387-388,568-569
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 169-170,345
+src/gui/text/atlas.rs
+  h_20fc4d483d1064 156
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 143,570
+src/term/bidi.rs
+  h_20fc4d483d1064 300
+src/term/grid.rs
+  h_20fc4d483d1064 329
+src/term/pty/shell.rs
+  h_20fc4d483d1064 69-70
+src/term/pty/worker.rs
+  h_20fc4d483d1064 501-502,543-544
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "94b28cabba63ae5fbded1a0202f6d5684e6efc2d",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
