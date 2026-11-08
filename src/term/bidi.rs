@@ -166,7 +166,7 @@ pub fn logical_to_visual(cells: &[Cell], logical_col: usize) -> usize {
 /// preserved as identity placeholders. This is a strong foundation; full
 /// terminal BiDi semantics (explicit controls, logical cursor/editing model,
 /// style-boundary-safe shaping, wrapping/reflow, conformance) need more work.
-pub fn map_row(cells: &[Cell]) -> BidiMap {
+fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     let cols = cells.len();
     if cols == 0 {
         return BidiMap::identity(0);
@@ -280,6 +280,30 @@ pub fn map_row(cells: &[Cell]) -> BidiMap {
         logical_to_visual,
         is_rtl: is_rtl_para,
     }
+}
+
+use std::cell::RefCell;
+
+thread_local! {
+    static BIDI_MAP_CACHE: RefCell<Vec<(Vec<Cell>, BidiMap)>> = RefCell::new(Vec::new());
+}
+
+/// Cached entry point for per-row BiDi mapping.
+pub fn map_row(cells: &[Cell]) -> BidiMap {
+    BIDI_MAP_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        for (key, value) in cache.iter() {
+            if key == cells {
+                return value.clone();
+            }
+        }
+        let value = map_row_uncached(cells);
+        if cache.len() >= 64 {
+            cache.remove(0);
+        }
+        cache.push((cells.to_vec(), value.clone()));
+        value
+    })
 }
 
 #[cfg(test)]
