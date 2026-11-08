@@ -1,0 +1,16 @@
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 38
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 283-289,292-300,352-357,502-504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce0f068720e7ddc3160e6aefc40ecdc6b43eefac",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
