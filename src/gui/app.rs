@@ -55,8 +55,8 @@ impl ApplicationHandler for App {
         self.ctx = Some(ctx);
         self.engine = Some(engine);
 
-        let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
-        let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
+        let engine = self.engine.as_mut().expect("engine not initialized");
+        let ctx = self.ctx.as_ref().expect("context not initialized");
 
         engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
 
@@ -73,8 +73,8 @@ impl ApplicationHandler for App {
     ) {
         match event {
             WindowEvent::MouseWheel { delta, .. } => {
-                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_ref().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 let pos = engine
                     .renderer
                     .chrome
@@ -90,8 +90,8 @@ impl ApplicationHandler for App {
                 );
             },
             WindowEvent::PointerMoved { position, .. } => {
-                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 PointerMovedHandler::handle(ctx, engine, position);
             },
             WindowEvent::PointerButton {
@@ -100,8 +100,8 @@ impl ApplicationHandler for App {
                 position,
                 ..
             } => {
-                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 PointerButtonHandler::handle(
                     ctx,
                     engine,
@@ -116,8 +116,8 @@ impl ApplicationHandler for App {
                 ModifiersChangedHandler::handle(self.as_mut(), modifiers)
             },
             WindowEvent::KeyboardInput { event, .. } => {
-                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 KeyboardInputHandler::handle(
                     ctx,
                     engine,
@@ -127,12 +127,12 @@ impl ApplicationHandler for App {
                 )
             },
             WindowEvent::CloseRequested => {
-                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
+                let ctx = self.ctx.as_ref().expect("context not initialized");
                 CloseRequestedHandler::handle(ctx, event_loop)
             },
             WindowEvent::RedrawRequested => {
-                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_ref().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
 
                 use crate::gui::render::operators::PaneOperator;
                 engine.close_exited_panes(ctx, event_loop);
@@ -145,28 +145,28 @@ impl ApplicationHandler for App {
                 RedrawRequestedHandler::handle(ctx, engine)
             },
             WindowEvent::SurfaceResized(size) => {
-                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 SurfaceResizedHandler::handle(ctx, engine, size.width, size.height);
             },
             WindowEvent::ScaleFactorChanged {
                 scale_factor,
                 surface_size_writer,
             } => {
-                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 ScaleFactorChangedHandler::handle(ctx, engine, scale_factor, surface_size_writer)
             },
             WindowEvent::Occluded(occluded) => OccludedHandler::handle(self.as_ref(), occluded),
             WindowEvent::Focused(focused) => {
-                let ctx = unsafe { self.ctx.as_ref().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_ref().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 FocusedHandler::handle(ctx, engine, focused)
             },
             WindowEvent::ThemeChanged(theme) => {
                 tracing::debug!(?theme, "system theme changed");
-                let ctx = unsafe { self.ctx.as_mut().unwrap_unchecked() };
-                let engine = unsafe { self.engine.as_mut().unwrap_unchecked() };
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
                 ThemeChangedHandler::handle(ctx, engine, theme)
             },
             _ => (),
@@ -187,24 +187,24 @@ impl App {
 
 impl AsRef<Context> for App {
     fn as_ref(&self) -> &Context {
-        unsafe { self.ctx.as_ref().unwrap_unchecked() }
+        self.ctx.as_ref().expect("context not initialized")
     }
 }
 
 impl AsMut<Context> for App {
     fn as_mut(&mut self) -> &mut Context {
-        unsafe { self.ctx.as_mut().unwrap_unchecked() }
+        self.ctx.as_mut().expect("context not initialized")
     }
 }
 
 impl AsRef<Engine> for App {
     fn as_ref(&self) -> &Engine {
-        unsafe { self.engine.as_ref().unwrap_unchecked() }
+        self.engine.as_ref().expect("engine not initialized")
     }
 }
 
 impl AsMut<Engine> for App {
     fn as_mut(&mut self) -> &mut Engine {
-        unsafe { self.engine.as_mut().unwrap_unchecked() }
+        self.engine.as_mut().expect("engine not initialized")
     }
 }
