@@ -1,0 +1,18 @@
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 481-492
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 73-74,145,165-169,1227,1236-1239
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 33-35,42,47-59,108-121,253,366-415,516-555,798-831
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9df54a7a74f42aff840fcbe60834d4d6d7039f53",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
