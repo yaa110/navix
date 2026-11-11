@@ -1,0 +1,16 @@
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 1114
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 812
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a202be01b3873efe959a5660ff2423ccc18fb1c3",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
