@@ -1,0 +1,68 @@
+crates/vte/src/encode/key.rs
+  h_20fc4d483d1064 133-134,141-144,323-403
+crates/vte/src/encode/kitty.rs
+  h_20fc4d483d1064 63-65,67,99-125,127-128,130
+crates/vte/src/parser/context.rs
+  h_20fc4d483d1064 262-267,276-286,290-292
+crates/vte/src/transitions.rs
+  h_20fc4d483d1064 10,12-13,16,19-21,24,28,31,43-57,87,90-104,115,118-132,144,155,158-172,184,195,198-212,228,231-245,256,259-260,272,285-286,298,311-312,330-343,346-371,374,378,384,387-389,392,395,398,400
+src/gui/app.rs
+  h_20fc4d483d1064 144-151
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 12,14,242-243,277-298,357-373,394-401,410,797-799
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 10-14,40-79,136-137
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 18-19,51-114,116-120,122-164,166-188,428,431-437,769,939-955
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 25-33,178-180,213-219,280,320-442
+src/gui/render/components/chrome/renderer.rs
+  h_20fc4d483d1064 65-68,70,72
+src/gui/render/components/menu/text.rs
+  h_20fc4d483d1064 11,25,34-39,86-87,91,95-101,127-148,154,205-220
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 1-4,27-29,46-48,59-60,66,68-71,76-78,84-86
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 65-70,137-138,150,163-166,182-189,192,214-220,236,255-277,279-302,386-387,389-409,411-412,497,499-519,521-522,595-932,938-943,959-974,976-1067,1073-1077,1112
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 91-97,222-242,245-250,253-276,278-283,285-298,318-344,346,348-364,366-368,370-377,379-388,390-396,398-402,406-409,413-433,435-466,468-486,488,490-507
+src/gui/render/engine.rs
+  h_20fc4d483d1064 42-45,116-117,133,136,162,216-218
+src/gui/render/renderer.rs
+  h_20fc4d483d1064 50-52,114
+src/gui/widgets/menu.rs
+  h_20fc4d483d1064 27,37-39,56-57,69-71,87-88,92-109,115-120,122-123,130,142,154,157,172-174,187,193-198,206-216,224
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 398,405
+src/manifest/keymap.rs
+  h_20fc4d483d1064 256-349
+src/term/alt.rs
+  h_20fc4d483d1064 400-424
+src/term/bidi.rs
+  h_20fc4d483d1064 314-322
+src/term/grid.rs
+  h_20fc4d483d1064 631-632,647-651,660,672-678,682,693-694,898-903,906,911-921,923,934-959,964-973,975-976,979-980,982,985-986,989-994,996-1005,1007-1026,1028-1036,1054-1055,1059
+src/term/pty/handle.rs
+  h_20fc4d483d1064 27,102-103,206
+src/term/pty/worker.rs
+  h_20fc4d483d1064 513-522,525-528,543
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 20-22,32,39,49,71,75,92,209-212,233-251,263-266,280-283,297-300,318-319,432,436-440,445,447-449,454-457,459,511-513
+src/term/vte/mode.rs
+  h_20fc4d483d1064 100-108
+src/term/vte/state/cursor.rs
+  h_20fc4d483d1064 8-10,19
+src/tests/vte.rs
+  h_20fc4d483d1064 115-210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a0f3b0713f639f4048e1d768928457e7bf5bcd59",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
