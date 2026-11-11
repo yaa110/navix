@@ -245,6 +245,7 @@ impl ActionHandler {
                 if !query.is_empty()
                     && !label.to_lowercase().contains(&query)
                     && !keys.to_lowercase().contains(&query)
+                    && !category.to_lowercase().contains(&query)
                 {
                     continue;
                 }
