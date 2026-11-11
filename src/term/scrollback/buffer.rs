@@ -251,15 +251,23 @@ impl ScrollbackBuffer {
     /// At the very bottom (`reader == 0`) this is a no-op, which preserves the
     /// normal "follow the output" behaviour.
     fn anchor_reader_after_push(&self, pushed: usize) {
-        if pushed == 0 || self.reader.load(Ordering::Acquire) <= 0 {
+        if pushed == 0 {
             return;
         }
         let max_reader = self
             .len()
             .saturating_sub(self.alt_rows.load(Ordering::Acquire)) as i64;
-        let current = self.reader.load(Ordering::Acquire);
-        let next = current.saturating_add(pushed as i64).min(max_reader);
-        self.reader.store(next.max(0), Ordering::Release);
+        // Atomic update so a concurrent GUI scroll is never overwritten.
+        let _ = self
+            .reader
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                if current <= 0 {
+                    None
+                } else {
+                    let next = current.saturating_add(pushed as i64).min(max_reader);
+                    (next != current).then_some(next)
+                }
+            });
     }
 
     pub fn push_blank(&self, ec: Cell) -> usize {

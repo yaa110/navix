@@ -1238,18 +1238,19 @@ fn scroll_pty_wheel(
     }
     let changed = {
         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-        let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
         let total = sb.len() as i64;
         let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
         let max_reader = (total - visible).max(0);
-        let new_reader = (reader + whole).clamp(0, max_reader);
-        if new_reader != reader {
-            sb.reader
-                .store(new_reader, std::sync::atomic::Ordering::Release);
-            true
-        } else {
-            false
-        }
+        sb.reader
+            .try_update(
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+                |reader| {
+                    let next = (reader + whole).clamp(0, max_reader);
+                    (next != reader).then_some(next)
+                },
+            )
+            .is_ok()
     };
     if changed {
         ctx.window.request_redraw();
