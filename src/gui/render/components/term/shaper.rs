@@ -30,14 +30,31 @@ use crate::{
 
 pub struct TermShaper {
     cache: LruCache<u64, CachedGlyphs>,
+    /// Per-character glyph cache for simple LTR rows. Avoids re-shaping an
+    /// entire row just because one character changed.
+    cell_cache: LruCache<CellCacheKey, CachedCell>,
 }
 
 impl Default for TermShaper {
     fn default() -> Self {
         Self {
             cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
+            cell_cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct CellCacheKey {
+    ch: char,
+    flags: u16,
+}
+
+#[derive(Clone, Copy)]
+struct CachedCell {
+    cache_key: CacheKey,
+    is_color: bool,
+    baseline_y: f32,
 }
 
 #[derive(Clone)]
@@ -87,6 +104,20 @@ impl TermShaper {
         let end = total_cols;
         // Per-row visual map for consistent BiDi placement (cursor/mouse/selection).
         let bidi_map = bidi::map_row(cells);
+
+        // Simple LTR rows (no RTL shaping, no combining suffixes) can use the
+        // per-cell glyph cache instead of shaping the entire row. This makes
+        // typing O(changed cells) rather than O(row width).
+        let has_rtl = cells
+            .iter()
+            .any(|c| c.ch != WIDE_CONT && crate::term::scrollback::is_rtl_char(c.ch));
+        let has_suffix = cells.iter().any(|c| {
+            c.extra_index != 0
+                && extra_table
+                    .get(c.extra_index as usize - 1)
+                    .is_some_and(|extra| extra.suffix_len > 0)
+        });
+        let fast_cells = !has_rtl && !has_suffix;
 
         // Compute the row cache key up-front so clean rows can skip all text
         // building, byte-mapping, and attribute work below. Previously the
@@ -219,7 +250,7 @@ impl TermShaper {
                 continue;
             }
 
-            if !cache_hit {
+            if !cache_hit && !fast_cells {
                 // Build the text string for shaping in LOGICAL order.
                 //
                 // cosmic-text with Shaping::Advanced handles bidi (Unicode RTL)
@@ -317,6 +348,56 @@ impl TermShaper {
         // Row-level rich-text shaping (preserves joining across style boundaries).
         if cache_hit {
             let cached = self.cache.get(&row_key).expect("cache entry present");
+            Self::emit_cached_glyphs(
+                cached,
+                atlas,
+                queue,
+                &mut font_system,
+                cells,
+                &bidi_map,
+                pane_x,
+                row_y,
+                glyph_wh,
+                selection,
+                logical_row,
+                theme,
+                &mut glyph_vertices,
+            );
+        } else if fast_cells {
+            let mut glyphs = Vec::with_capacity(cells.len());
+            let mut baseline_y = 0.0f32;
+            for (col, cell) in cells.iter().enumerate() {
+                if cell.ch == WIDE_CONT
+                    || cell.ch == ' '
+                    || cell.ch == '\0'
+                    || cell.flags & FLAG_HIDDEN != 0
+                {
+                    continue;
+                }
+                let key = CellCacheKey {
+                    ch: cell.ch,
+                    flags: cell.flags,
+                };
+                if !self.cell_cache.contains(&key)
+                    && let Some(cached) = Self::shape_cell(
+                        &mut font_system,
+                        metrics,
+                        cell.ch,
+                        cell.flags,
+                        &base_attrs,
+                        queue,
+                        atlas,
+                    )
+                {
+                    self.cell_cache.put(key, cached);
+                }
+                if let Some(cached) = self.cell_cache.get(&key) {
+                    baseline_y = cached.baseline_y;
+                    glyphs.push((col, cached.cache_key, cached.is_color));
+                }
+            }
+            self.cache.put(row_key, CachedGlyphs { glyphs, baseline_y });
+            let cached = self.cache.get(&row_key).expect("just inserted");
             Self::emit_cached_glyphs(
                 cached,
                 atlas,
@@ -430,6 +511,46 @@ impl TermShaper {
         }
 
         (bg_vertices, glyph_vertices)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape_cell(
+        font_system: &mut cosmic_text::FontSystem,
+        metrics: Metrics,
+        ch: char,
+        flags: u16,
+        base_attrs: &cosmic_text::Attrs<'_>,
+        queue: &Queue,
+        atlas: &mut Atlas,
+    ) -> Option<CachedCell> {
+        let mut attrs = base_attrs.clone();
+        if flags & FLAG_BOLD != 0 {
+            attrs = attrs.weight(Weight::BOLD);
+        } else if flags & FLAG_DIM != 0 {
+            attrs = attrs.weight(Weight::THIN);
+        }
+        if flags & FLAG_ITALIC != 0 {
+            attrs = attrs.style(Style::Italic);
+        }
+
+        let mut text = String::with_capacity(4);
+        text.push(ch);
+        let mut buf = Buffer::new(font_system, metrics);
+        buf.set_text(&text, &attrs, Shaping::Advanced, None);
+        buf.shape_until_scroll(font_system, false);
+
+        let run = buf.layout_runs().next()?;
+        let glyph = run.glyphs.first()?;
+        if glyph.x.is_nan() || glyph.y.is_nan() || glyph.x.is_infinite() || glyph.y.is_infinite() {
+            return None;
+        }
+        let phys = glyph.physical((0.0, 0.0), 1.0);
+        let meta = atlas.get(queue, font_system, phys.cache_key)?;
+        Some(CachedCell {
+            cache_key: phys.cache_key,
+            is_color: meta.is_color,
+            baseline_y: run.line_y,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -674,5 +795,39 @@ impl TermShaper {
 
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.cell_cache.clear();
+    }
+
+    /// Warm the per-cell glyph cache for printable ASCII in the common
+    /// styles. This removes the first-use rasterization hitch when typing.
+    pub fn prewarm_ascii(&mut self, ctx: &Context, queue: &Queue, atlas: &mut Atlas, glyph_h: f32) {
+        let scaled = ctx.font_size * ctx.screen.scale_factor;
+        if scaled <= 0.0 || glyph_h <= 0.0 {
+            return;
+        }
+        let metrics = Metrics::new(scaled, glyph_h);
+        let base_attrs = ctx.config.terminal.font_family.attrs();
+        let mut font_system = ctx.config.terminal.font_family.font_system().borrow_mut();
+
+        for flags in [0, FLAG_BOLD, FLAG_ITALIC, FLAG_BOLD | FLAG_ITALIC, FLAG_DIM] {
+            for byte in 0x21u8..=0x7e {
+                let ch = byte as char;
+                let key = CellCacheKey { ch, flags };
+                if self.cell_cache.contains(&key) {
+                    continue;
+                }
+                if let Some(cached) = Self::shape_cell(
+                    &mut font_system,
+                    metrics,
+                    ch,
+                    flags,
+                    &base_attrs,
+                    queue,
+                    atlas,
+                ) {
+                    self.cell_cache.put(key, cached);
+                }
+            }
+        }
     }
 }

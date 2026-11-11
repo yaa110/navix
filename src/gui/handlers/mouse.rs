@@ -478,6 +478,18 @@ impl PointerMovedHandler {
         let logical_mouse_x = x / scale_factor;
         let logical_mouse_y = y / scale_factor;
 
+        // Terminal scrollbar dragging (do not forward motion to applications).
+        if let Some((tab, node)) = engine.term_scrollbar_drag {
+            if let Some((pty, _x, track_y, _w, track_h)) =
+                scrollbar_track_for(ctx, engine, tab, node)
+            {
+                set_scrollbar_reader(pty, logical_mouse_y, track_y, track_h);
+                ctx.window.request_redraw();
+            }
+            engine.update_mouse_position(ctx, x, y);
+            return;
+        }
+
         let mods = mouse_mods(ctx);
         send_mouse_event(
             ctx,
@@ -489,18 +501,6 @@ impl PointerMovedHandler {
             mods,
             4,
         );
-
-        // Terminal scrollbar dragging.
-        if let Some((tab, node)) = engine.term_scrollbar_drag {
-            if let Some((pty, _x, track_y, _w, track_h)) =
-                scrollbar_track_for(ctx, engine, tab, node)
-            {
-                set_scrollbar_reader(pty, logical_mouse_y, track_y, track_h);
-                ctx.window.request_redraw();
-            }
-            engine.update_mouse_position(ctx, x, y);
-            return;
-        }
 
         if engine.floating_pane_is_dragging() {
             engine.floating_pane_drag_to(ctx, x / scale_factor, y / scale_factor);

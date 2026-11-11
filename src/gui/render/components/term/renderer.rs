@@ -70,6 +70,8 @@ pub struct TermRenderer {
     /// Set when a caller knows the accumulation texture is stale (pane closed,
     /// screen/font changed, ...).
     force_rebuild: bool,
+    /// Whether printable ASCII glyphs have been pre-rasterized.
+    prewarmed: bool,
 }
 
 struct Vertices {
@@ -140,6 +142,7 @@ impl TermRenderer {
             prev_floating_rect: (0.0, 0.0, 0.0, 0.0),
             last_tab: None,
             force_rebuild: true,
+            prewarmed: false,
         }
     }
 
@@ -159,6 +162,11 @@ impl TermRenderer {
             ctx.glyph_size.0 * scale_factor,
             ctx.glyph_size.1 * scale_factor,
         );
+        if !self.prewarmed {
+            self.shaper
+                .prewarm_ascii(ctx, queue, &mut self.atlas, glyph_wh.1);
+            self.prewarmed = true;
+        }
         let accum_w = ctx.screen.width as f32;
         let accum_h = ctx.screen.height as f32;
 
@@ -1216,6 +1224,7 @@ fn cursor_vertices(
 impl EventListener for TermRenderer {
     fn on_config(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {
         self.shaper.clear();
+        self.prewarmed = false;
         self.force_rebuild = true;
     }
 
@@ -1224,6 +1233,10 @@ impl EventListener for TermRenderer {
     }
 
     fn on_screen(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+        // Glyph cache keys depend on the rasterized font size; invalidate them
+        // when the scale factor/screen changes.
+        self.shaper.clear();
+        self.prewarmed = false;
         let format = self.accum_texture.format();
         self.accum_texture = device.create_texture(&TextureDescriptor {
             label: Some("term.accum.texture"),
