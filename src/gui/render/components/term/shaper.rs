@@ -809,7 +809,7 @@ impl TermShaper {
         let base_attrs = ctx.config.terminal.font_family.attrs();
         let mut font_system = ctx.config.terminal.font_family.font_system().borrow_mut();
 
-        for flags in [0, FLAG_BOLD, FLAG_ITALIC, FLAG_BOLD | FLAG_ITALIC, FLAG_DIM] {
+        for flags in [0, FLAG_BOLD, FLAG_ITALIC, FLAG_BOLD | FLAG_ITALIC] {
             for byte in 0x21u8..=0x7e {
                 let ch = byte as char;
                 let key = CellCacheKey { ch, flags };

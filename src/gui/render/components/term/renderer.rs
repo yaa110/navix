@@ -1111,6 +1111,7 @@ impl TermRenderer {
         self.is_dirty = true;
         self.row_pool.clear();
         self.force_rebuild = true;
+        self.prewarmed = false;
     }
 }
 
