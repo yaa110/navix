@@ -9,9 +9,9 @@ use crate::{
         handlers::{RedrawRequestedHandler, close_window},
         render::{
             Engine, EventListener,
-            operators::{FloatingPaneOperator, PaneOperator, TabOperator},
+            operators::{FloatingPaneOperator, MenuOperator, PaneOperator, TabOperator},
         },
-        widgets::{PaneCloseResult, TabId},
+        widgets::{MenuCacheKey, MenuItem, PaneCloseResult, TabId},
     },
     manifest::TabPosition,
     term::pty::{Selection, SelectionMode},
@@ -239,7 +239,8 @@ impl ActionHandler {
             let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let total = sb.len();
             let alt_rows = sb.alt_rows.load(Ordering::Acquire);
-            let viewport_start = total.saturating_sub(alt_rows);
+            let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
+            let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
             sel = Selection {
                 active: true,
                 anchor_row: viewport_start,
@@ -273,6 +274,28 @@ impl ActionHandler {
         }
         sel.extent_row = er as usize;
         sel.extent_col = ec as usize;
+
+        // Keyboard selection must keep the extent visible: scroll the
+        // viewport when the selection reaches the top/bottom edge.
+        let visible = sb.alt_rows.load(Ordering::Acquire);
+        let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
+        let viewport_start = total
+            .saturating_sub(visible as i64)
+            .saturating_sub(reader as i64);
+        let viewport_end = viewport_start + visible as i64;
+        let max_reader = total.saturating_sub(visible as i64).max(0);
+        let new_reader = if er < viewport_start {
+            reader as i64 + (viewport_start - er)
+        } else if er >= viewport_end {
+            reader as i64 - (er - viewport_end + 1)
+        } else {
+            reader as i64
+        };
+        sb.reader.store(
+            new_reader.clamp(0, max_reader),
+            std::sync::atomic::Ordering::Release,
+        );
+
         pty.selection.set(sel);
         ctx.window.request_redraw();
     }
@@ -331,8 +354,23 @@ impl ActionHandler {
                 false
             },
             Action::KeyboardShortcuts => {
-                tracing::info!("keyboard shortcuts: see configured keybindings");
-                false
+                let entries = ctx.config.keymap.shortcuts();
+                if entries.is_empty() {
+                    return false;
+                }
+                let items: Vec<MenuItem> = entries
+                    .into_iter()
+                    .map(|(label, keys)| MenuItem::Shortcut { label, keys })
+                    .collect();
+                let width = 420.0_f32.min(ctx.screen.logical_width() - 32.0).max(260.0);
+                let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+                menu.set_items(MenuCacheKey::Shortcuts, items)
+                    .set_width(width);
+                let x = (ctx.screen.logical_width() - width) * 0.5;
+                let y = 72.0;
+                menu.show(ctx, x, y);
+                engine.menu_render(ctx);
+                true
             },
             Action::Escape => engine.escape(ctx),
             Action::Clear => {
@@ -353,10 +391,14 @@ impl ActionHandler {
                 })
                 .unwrap_or(false),
             Action::CaptureScreenshot => {
-                let dir = std::env::var_os("HOME")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join("Downloads");
+                let dir = directories::UserDirs::new()
+                    .and_then(|dirs| dirs.desktop_dir().map(std::path::Path::to_path_buf))
+                    .or_else(|| {
+                        std::env::var_os("HOME")
+                            .map(std::path::PathBuf::from)
+                            .map(|home| home.join("Desktop"))
+                    })
+                    .unwrap_or_else(std::env::temp_dir);
                 if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!(error = %err, path = %dir.display(), "failed to create screenshot directory");
                     return false;
@@ -365,7 +407,7 @@ impl ActionHandler {
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default();
                 engine.pending_screenshot = Some(dir.join(format!(
-                    "zepix-screenshot-{}-{}.ppm",
+                    "zepix-screenshot-{}-{}.png",
                     ts.as_secs(),
                     ts.subsec_nanos()
                 )));
@@ -752,8 +794,9 @@ impl ActionHandler {
                 let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                 let total = sb.len();
                 let alt_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let start = total.saturating_sub(alt_rows);
-                let end = total.saturating_sub(1);
+                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+                let start = total.saturating_sub(alt_rows).saturating_sub(reader);
+                let end = (start + alt_rows).min(total).saturating_sub(1);
                 if end > start || (end == start && alt_rows > 0) {
                     let cols = sb.cols();
                     pty.selection.set(Selection {

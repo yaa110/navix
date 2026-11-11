@@ -47,8 +47,9 @@ impl Renderer {
     }
 
     /// Processes any PTY resizes that were deferred during a resize burst.
-    pub fn process_pending_resizes(&mut self) {
-        self.chrome.process_pending_resizes();
+    /// Returns true when a resize is still pending.
+    pub fn process_pending_resizes(&mut self) -> bool {
+        self.chrome.process_pending_resizes()
     }
 
     /// Renders the menu and its associated text.
@@ -110,7 +111,7 @@ impl Renderer {
         self.text
             .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
         self.term
-            .render(ctx, device, queue, pane_state, floating_pty);
+            .render(ctx, device, queue, pane_state, floating_pty, selected);
         self.render_floating_pane_text(ctx, queue);
     }
 

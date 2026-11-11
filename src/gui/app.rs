@@ -141,7 +141,14 @@ impl ApplicationHandler for App {
                     return;
                 }
 
-                engine.process_pending_resizes();
+                let resize_pending = engine.process_pending_resizes();
+                if resize_pending {
+                    let window = ctx.window.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(16));
+                        window.request_redraw();
+                    });
+                }
                 RedrawRequestedHandler::handle(ctx, engine)
             },
             WindowEvent::SurfaceResized(size) => {

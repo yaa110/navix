@@ -60,9 +60,11 @@ pub fn encode<W: Write>(
             return Ok(());
         }
         return if config.kitty_flags.report_events {
-            write!(w, "\x1b[{};{}:{}u", effective_cp, event, mods)
+            write!(w, "\x1b[{};{}:{}u", effective_cp, mods, event)
+        } else if mods == 1 {
+            write!(w, "\x1b[{}u", effective_cp)
         } else {
-            write!(w, "\x1b[{}:{}u", effective_cp, mods)
+            write!(w, "\x1b[{};{}u", effective_cp, mods)
         };
     }
 
@@ -94,22 +96,36 @@ pub fn encode<W: Write>(
         mods
     };
 
-    if config.kitty_flags.report_associated
-        && let Some(t) = text
-    {
-        let cp = t.chars().next().map(|c| c as u32).unwrap_or(0);
-        if config.kitty_flags.report_events {
-            write!(
-                w,
-                "\x1b[{};{};{}:{}u",
-                effective_cp, cp, event, mods_for_seq
-            )
-        } else {
-            write!(w, "\x1b[{};{}:{}u", effective_cp, cp, mods_for_seq)
-        }
-    } else if config.kitty_flags.report_events {
-        write!(w, "\x1b[{};{}:{}u", effective_cp, event, mods_for_seq)
-    } else {
-        write!(w, "\x1b[{}:{}u", effective_cp, mods_for_seq)
+    // Kitty keyboard protocol: `CSI key-code[:alternates];modifiers:event;
+    // text-as-codepoints u`. We don't emit alternate key codes; text is only
+    // included when the app explicitly requested associated text.
+    let associated = config.kitty_flags.report_associated && text.is_some_and(|t| !t.is_empty());
+
+    match (config.kitty_flags.report_events, associated) {
+        (true, true) => {
+            write!(w, "\x1b[{};{}:{};", effective_cp, mods_for_seq, event)?;
+            write_text_codepoints(w, text.unwrap_or_default())?;
+            write!(w, "u")
+        },
+        (true, false) => write!(w, "\x1b[{};{}:{}u", effective_cp, mods_for_seq, event),
+        (false, true) => {
+            write!(w, "\x1b[{};{};", effective_cp, mods_for_seq)?;
+            write_text_codepoints(w, text.unwrap_or_default())?;
+            write!(w, "u")
+        },
+        (false, false) if mods_for_seq == 1 => write!(w, "\x1b[{}u", effective_cp),
+        (false, false) => write!(w, "\x1b[{};{}u", effective_cp, mods_for_seq),
     }
+}
+
+fn write_text_codepoints<W: Write>(w: &mut W, text: &str) -> core::fmt::Result {
+    let mut first = true;
+    for c in text.chars() {
+        if !first {
+            w.write_char(':')?;
+        }
+        first = false;
+        write!(w, "{}", c as u32)?;
+    }
+    Ok(())
 }

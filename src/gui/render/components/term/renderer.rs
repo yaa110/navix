@@ -53,8 +53,6 @@ pub struct TermRenderer {
     /// Reference point for the blink phase. The cursor is visible when
     /// `blink_epoch.elapsed().as_millis() % (2 * HALF) < HALF`.
     blink_epoch: Instant,
-    /// Blink phase tick at last render; used to force redraw on phase changes.
-    last_blink_tick: u128,
     /// Tracks whether the floating pane PTY was rendered in the previous frame.
     /// When this transitions (None ↔ Some) or the floating-pane PTY changes,
     /// we must force a full rebuild — otherwise the accum texture and
@@ -64,6 +62,12 @@ pub struct TermRenderer {
     /// Tracks the floating pane body rect of the previous frame so we can
     /// also detect move/resize and force a rebuild.
     prev_floating_rect: (f32, f32, f32, f32),
+    /// Selected tab rendered last frame. Tab switches must fully repaint the
+    /// accumulation texture because different tabs may reuse BSP node ids.
+    last_tab: Option<u64>,
+    /// Set when a caller knows the accumulation texture is stale (pane closed,
+    /// screen/font changed, ...).
+    force_rebuild: bool,
 }
 
 struct Vertices {
@@ -128,9 +132,10 @@ impl TermRenderer {
             is_dirty: true,
             has_blinking_cursor: false,
             blink_epoch: Instant::now(),
-            last_blink_tick: 0,
             prev_had_floating: false,
             prev_floating_rect: (0.0, 0.0, 0.0, 0.0),
+            last_tab: None,
+            force_rebuild: true,
         }
     }
 
@@ -142,6 +147,7 @@ impl TermRenderer {
         queue: &Queue,
         pane_state: &PaneState,
         floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        tab_id: u64,
     ) {
         let scale_factor = ctx.screen.scale_factor;
         let padding = ctx.config.pane.padding * scale_factor;
@@ -154,7 +160,10 @@ impl TermRenderer {
 
         // Check if anything is dirty. If every pane is clean, skip vertex building
         // and GPU uploads entirely — the accum texture still has the last rendered content.
-        let mut any_dirty = false;
+        let mut full_rebuild = self.force_rebuild || self.last_tab != Some(tab_id);
+        let mut any_dirty = full_rebuild;
+        self.force_rebuild = false;
+        self.last_tab = Some(tab_id);
         let mut pane_dirty: FxHashMap<u64, DirtyResult> = FxHashMap::default();
         for (node_id, stack) in &pane_state.stacks {
             let Some(pane) = stack.panes.get(stack.active) else {
@@ -170,9 +179,17 @@ impl TermRenderer {
             let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
             let viewport_end = viewport_start + visible_rows;
+            let inner_x = stack.bounds.x * scale_factor + padding;
+            let inner_y = stack.bounds.y * scale_factor + padding;
+            let origin = (
+                inner_x,
+                inner_y,
+                stack.bounds.w * scale_factor,
+                stack.bounds.h * scale_factor,
+            );
 
             let tracker = self.dirty_trackers.entry(*node_id).or_default();
-            let dirty = tracker.check(&sb, viewport_start, viewport_end);
+            let dirty = tracker.check(&sb, viewport_start, viewport_end, pty, origin);
             if !matches!(dirty, DirtyResult::Clean) {
                 any_dirty = true;
             }
@@ -194,7 +211,13 @@ impl TermRenderer {
             // Use a stable NodeId (sentinel u64::MAX) for the floating pane's dirty tracker.
             let fp_node_id: NodeId = u64::MAX;
             let tracker = self.dirty_trackers.entry(fp_node_id).or_default();
-            let dirty = tracker.check(&sb, viewport_start, viewport_end);
+            let dirty = tracker.check(
+                &sb,
+                viewport_start,
+                viewport_end,
+                fp_pty,
+                (0.0, 0.0, 0.0, 0.0),
+            );
             if !matches!(dirty, DirtyResult::Clean) {
                 any_dirty = true;
             }
@@ -210,6 +233,7 @@ impl TermRenderer {
             fp_present != self.prev_had_floating || fp_rect != self.prev_floating_rect;
         if floating_changed {
             any_dirty = true;
+            full_rebuild = true;
             // Also invalidate the floating-pane dirty tracker so it does a
             // full redraw next time the pane is opened (rather than thinking
             // the buffer is clean because nothing has changed since hide).
@@ -228,63 +252,55 @@ impl TermRenderer {
         // Reset blink tracker — will be re-set if a blinking cursor is visible.
         self.has_blinking_cursor = false;
 
-        // Detect blinking cursors on clean path so idle terminals animate and
-        // the redraw scheduler keeps ticking (adversarial review fix).
-        let blink_tick = self.blink_epoch.elapsed().as_millis() / BLINK_HALF_PERIOD_MS;
-        if !any_dirty && self.bg_count > 0 {
-            let mut any_blinking = false;
-            if let Some((fp_pty, _, _, _, _)) = &floating_pty {
-                let c = fp_pty.cursor_state();
-                if c.visible {
-                    let blink = match c.shape {
-                        0 => ctx.config.terminal.cursor.blink,
-                        1 | 3 => (c.shape & 1) == 1,
-                        _ => (c.shape & 1) == 1,
-                    };
-                    any_blinking |= blink;
-                }
+        // Clean path: keep the accumulated terminal text untouched and only
+        // refresh the cursor overlay. This is what makes cursor movement and
+        // blinking cheap (no full viewport reshape per keystroke/tick).
+        if !any_dirty && self.composite_count > 0 {
+            self.accum_load_op = LoadOp::Load;
+            self.is_dirty = false;
+            self.rebuild_cursor_only(
+                ctx,
+                pane_state,
+                floating_pty,
+                scale_factor,
+                padding,
+                glyph_wh,
+            );
+            if self.cursor_count > 0 {
+                self.pipeline
+                    .buffers
+                    .ensure_capacity(device, 0, 0, 0, self.cursor_count);
+                queue.write_buffer(
+                    &self.pipeline.buffers.cursor,
+                    0,
+                    bytemuck::cast_slice(&self.vertices.cursor),
+                );
             }
-            for stack in pane_state.stacks.values() {
-                if any_blinking {
-                    break;
-                }
-                let Some(pane) = stack.panes.get(stack.active) else {
-                    continue;
-                };
-                let Some(pty) = pane.pty.as_ref() else {
-                    continue;
-                };
-                let c = pty.cursor_state();
-                if c.visible {
-                    let blink = match c.shape {
-                        0 => ctx.config.terminal.cursor.blink,
-                        1 | 3 => (c.shape & 1) == 1,
-                        _ => (c.shape & 1) == 1,
-                    };
-                    any_blinking |= blink;
-                }
-            }
-            if any_blinking {
-                self.has_blinking_cursor = true;
-                if blink_tick == self.last_blink_tick {
-                    self.accum_load_op = LoadOp::Load;
-                    self.is_dirty = false;
-                    self.bg_count = 0;
-                    self.glyph_count = 0;
-                    self.cursor_count = 0;
-                    return;
-                }
-                // phase changed; fall through to rebuild cursor
-            } else {
-                self.accum_load_op = LoadOp::Load;
-                self.is_dirty = false;
-                self.bg_count = 0;
-                self.glyph_count = 0;
-                self.cursor_count = 0;
-                return;
-            }
+            return;
         }
-        self.last_blink_tick = blink_tick;
+
+        // Several panes only had individual dirty rows: repaint just those
+        // rows over the existing accumulation texture (opaque cell backgrounds
+        // cover the old glyphs). This keeps typing latency low.
+        let any_full = pane_dirty
+            .values()
+            .any(|dirty| matches!(dirty, DirtyResult::All));
+        if !full_rebuild && !any_full {
+            self.render_incremental(
+                ctx,
+                device,
+                queue,
+                pane_state,
+                floating_pty,
+                scale_factor,
+                padding,
+                glyph_wh,
+                &pane_dirty,
+                accum_w,
+                accum_h,
+            );
+            return;
+        }
 
         self.vertices.clear();
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
@@ -367,111 +383,39 @@ impl TermRenderer {
                 self.vertices.glyph.extend(glyph);
             }
 
-            // Cursor rendering (compute visual column before returning snapshot buffers)
+            // Cursor is rendered as an overlay (in the final compositing pass),
+            // so it can be refreshed without rebuilding the accumulated text.
             let cursor = pty.cursor_state();
-            let cursor_visual_col = if cursor.visible {
-                let cursor_screen_row = if is_alt {
-                    cursor.row
-                } else if cursor.row >= viewport_start {
-                    cursor.row - viewport_start
-                } else {
-                    visible_rows
-                };
-                if cursor_screen_row < visible_rows && cursor.col < cols {
-                    snapshot
-                        .get(cursor_screen_row)
-                        .and_then(|r| r.as_ref())
-                        .map(|cells| crate::term::bidi::logical_to_visual(cells, cursor.col))
-                        .unwrap_or(cursor.col)
-                } else {
-                    cursor.col
+            if let Some(screen_row) =
+                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
+            {
+                let cells = snapshot.get(screen_row).and_then(|r| r.as_ref());
+                let mut blinking = false;
+                let vertices = cursor_vertices(
+                    ctx,
+                    cursor,
+                    cells.map(|v| v.as_slice()),
+                    screen_row,
+                    cols,
+                    inner_x,
+                    inner_y,
+                    glyph_wh,
+                    scale_factor,
+                    blink_phase(self.blink_epoch),
+                    f32::INFINITY,
+                    &mut blinking,
+                );
+                if blinking {
+                    self.has_blinking_cursor = true;
                 }
-            } else {
-                cursor.col
-            };
+                self.vertices.cursor.extend(vertices);
+            }
 
             // Return snapshot row buffers to the pool for reuse next frame.
             for buf in snapshot.into_iter().flatten() {
                 self.row_pool.push(buf);
             }
             self.row_pool.truncate(64);
-
-            if cursor.visible {
-                let cursor_screen_row = if is_alt {
-                    cursor.row
-                } else if cursor.row >= viewport_start {
-                    cursor.row - viewport_start
-                } else {
-                    visible_rows // will be hidden by the check below
-                };
-
-                if cursor_screen_row < visible_rows && cursor.col < cols {
-                    let cursor_x =
-                        inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
-                    let cursor_y = inner_y + cursor_screen_row as f32 * glyph_wh.1;
-                    let theme = ctx.config.theme(ctx.is_dark);
-                    let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
-
-                    let (render_shape, blink) = match cursor.shape {
-                        0 => (
-                            ctx.config.terminal.cursor.shape,
-                            ctx.config.terminal.cursor.blink,
-                        ),
-                        1 | 2 => (crate::manifest::CursorShape::Block, cursor.shape & 1 == 1),
-                        3 | 4 => (
-                            crate::manifest::CursorShape::Underline,
-                            cursor.shape & 1 == 1,
-                        ),
-                        _ => (crate::manifest::CursorShape::Beam, cursor.shape & 1 == 1),
-                    };
-
-                    // Blink: compute current phase.
-                    // We use the blink_epoch as the reference point. The cursor
-                    // is visible for BLINK_HALF_PERIOD_MS then invisible for the
-                    // same duration, repeating. A new keystroke should reset the
-                    // epoch so the cursor is always visible immediately after input.
-                    let blink_visible = if blink {
-                        self.has_blinking_cursor = true;
-                        let phase_ms =
-                            self.blink_epoch.elapsed().as_millis() % (2 * BLINK_HALF_PERIOD_MS);
-                        phase_ms < BLINK_HALF_PERIOD_MS
-                    } else {
-                        true // Non-blinking cursor is always visible
-                    };
-
-                    if blink_visible {
-                        match render_shape {
-                            crate::manifest::CursorShape::Block => {
-                                self.vertices.cursor.push(BgVertex {
-                                    origin: [cursor_x, cursor_y],
-                                    size: [glyph_wh.0, glyph_wh.1],
-                                    color: cursor_color,
-                                });
-                            },
-                            crate::manifest::CursorShape::Beam => {
-                                let t = (ctx.config.terminal.cursor.thickness * scale_factor)
-                                    .round()
-                                    .max(1.0);
-                                self.vertices.cursor.push(BgVertex {
-                                    origin: [cursor_x, cursor_y],
-                                    size: [t, glyph_wh.1],
-                                    color: cursor_color,
-                                });
-                            },
-                            crate::manifest::CursorShape::Underline => {
-                                let t = (ctx.config.terminal.cursor.thickness * scale_factor)
-                                    .round()
-                                    .max(1.0);
-                                self.vertices.cursor.push(BgVertex {
-                                    origin: [cursor_x, cursor_y + glyph_wh.1 - t],
-                                    size: [glyph_wh.0, t],
-                                    color: cursor_color,
-                                });
-                            },
-                        }
-                    }
-                }
-            }
 
             let dst_x = (stack.bounds.x * scale_factor).round();
             let dst_y = (stack.bounds.y * scale_factor).round();
@@ -550,103 +494,37 @@ impl TermRenderer {
                 self.vertices.glyph.extend(glyph);
             }
 
-            // Cursor for floating pane (compute visual column before returning snapshot)
+            // Cursor for the floating pane (overlay pass, like regular panes).
             let cursor = fp_pty.cursor_state();
-            let cursor_visual_col = if cursor.visible {
-                let cursor_screen_row = if is_alt {
-                    cursor.row
-                } else if cursor.row >= viewport_start {
-                    cursor.row - viewport_start
-                } else {
-                    visible_rows
-                };
-                if cursor_screen_row < visible_rows && cursor.col < cols {
-                    fp_snapshot
-                        .get(cursor_screen_row)
-                        .and_then(|r| r.as_ref())
-                        .map(|cells| crate::term::bidi::logical_to_visual(cells, cursor.col))
-                        .unwrap_or(cursor.col)
-                } else {
-                    cursor.col
+            if let Some(screen_row) =
+                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
+            {
+                let cells = fp_snapshot.get(screen_row).and_then(|r| r.as_ref());
+                let mut blinking = false;
+                let vertices = cursor_vertices(
+                    ctx,
+                    cursor,
+                    cells.map(|v| v.as_slice()),
+                    screen_row,
+                    cols,
+                    inner_x,
+                    inner_y,
+                    glyph_wh,
+                    scale_factor,
+                    blink_phase(self.blink_epoch),
+                    (fp_body_y + fp_body_h) * scale_factor,
+                    &mut blinking,
+                );
+                if blinking {
+                    self.has_blinking_cursor = true;
                 }
-            } else {
-                cursor.col
-            };
+                self.vertices.cursor.extend(vertices);
+            }
 
             for buf in fp_snapshot.into_iter().flatten() {
                 self.row_pool.push(buf);
             }
             self.row_pool.truncate(64);
-
-            if cursor.visible {
-                let cursor_screen_row = if is_alt {
-                    cursor.row
-                } else if cursor.row >= viewport_start {
-                    cursor.row - viewport_start
-                } else {
-                    visible_rows
-                };
-                if cursor_screen_row < visible_rows && cursor.col < cols {
-                    let cursor_x =
-                        inner_x + cursor_visual_col.min(cols.saturating_sub(1)) as f32 * glyph_wh.0;
-                    let cursor_y = inner_y + cursor_screen_row as f32 * glyph_wh.1;
-                    if cursor_y < (fp_body_y + fp_body_h) * scale_factor {
-                        let theme = ctx.config.theme(ctx.is_dark);
-                        let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
-                        let (render_shape, blink) = match cursor.shape {
-                            0 => (
-                                ctx.config.terminal.cursor.shape,
-                                ctx.config.terminal.cursor.blink,
-                            ),
-                            1 | 2 => (crate::manifest::CursorShape::Block, cursor.shape & 1 == 1),
-                            3 | 4 => (
-                                crate::manifest::CursorShape::Underline,
-                                cursor.shape & 1 == 1,
-                            ),
-                            _ => (crate::manifest::CursorShape::Beam, cursor.shape & 1 == 1),
-                        };
-                        let blink_visible = if blink {
-                            self.has_blinking_cursor = true;
-                            let phase_ms =
-                                self.blink_epoch.elapsed().as_millis() % (2 * BLINK_HALF_PERIOD_MS);
-                            phase_ms < BLINK_HALF_PERIOD_MS
-                        } else {
-                            true
-                        };
-                        if blink_visible {
-                            match render_shape {
-                                crate::manifest::CursorShape::Block => {
-                                    self.vertices.cursor.push(BgVertex {
-                                        origin: [cursor_x, cursor_y],
-                                        size: [glyph_wh.0, glyph_wh.1],
-                                        color: cursor_color,
-                                    });
-                                },
-                                crate::manifest::CursorShape::Beam => {
-                                    let t = (ctx.config.terminal.cursor.thickness * scale_factor)
-                                        .round()
-                                        .max(1.0);
-                                    self.vertices.cursor.push(BgVertex {
-                                        origin: [cursor_x, cursor_y],
-                                        size: [t, glyph_wh.1],
-                                        color: cursor_color,
-                                    });
-                                },
-                                crate::manifest::CursorShape::Underline => {
-                                    let t = (ctx.config.terminal.cursor.thickness * scale_factor)
-                                        .round()
-                                        .max(1.0);
-                                    self.vertices.cursor.push(BgVertex {
-                                        origin: [cursor_x, cursor_y + glyph_wh.1 - t],
-                                        size: [glyph_wh.0, t],
-                                        color: cursor_color,
-                                    });
-                                },
-                            }
-                        }
-                    }
-                }
-            }
 
             // Composite the floating pane body area into the output.
             let dst_x = (fp_body_x * scale_factor).round();
@@ -714,11 +592,355 @@ impl TermRenderer {
         }
     }
 
+    /// Incremental frame: repaint only dirty rows over the existing
+    /// accumulation texture, then refresh the cursor overlay and composite
+    /// vertices. Clean rows/panes remain untouched in the accum texture.
+    #[allow(clippy::too_many_arguments)]
+    fn render_incremental(
+        &mut self,
+        ctx: &Context,
+        device: &Device,
+        queue: &Queue,
+        pane_state: &PaneState,
+        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        scale_factor: f32,
+        padding: f32,
+        glyph_wh: (f32, f32),
+        pane_dirty: &FxHashMap<u64, DirtyResult>,
+        accum_w: f32,
+        accum_h: f32,
+    ) {
+        self.vertices.clear();
+        self.accum_load_op = LoadOp::Load;
+        self.is_dirty = true;
+
+        for (node_id, stack) in &pane_state.stacks {
+            let Some(pane) = stack.panes.get(stack.active) else {
+                continue;
+            };
+            let Some(pty) = pane.pty.as_ref() else {
+                continue;
+            };
+            let inner_x = stack.bounds.x * scale_factor + padding;
+            let inner_y = stack.bounds.y * scale_factor + padding;
+
+            let (cols, visible_rows, viewport_start) = {
+                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
+                (sb.cols(), visible_rows, viewport_start)
+            };
+
+            if let Some(DirtyResult::Partial(rows)) = pane_dirty.get(node_id) {
+                let extra_table: Vec<CellExtra> = pty
+                    .extra_table
+                    .read()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let sel = pty.selection.get();
+                let sel_ref = if sel.active { Some(&sel) } else { None };
+
+                for &logical_row in rows {
+                    let Some(screen_row) = logical_row.checked_sub(viewport_start) else {
+                        continue;
+                    };
+                    if screen_row >= visible_rows {
+                        continue;
+                    }
+                    let mut row_buf = self
+                        .row_pool
+                        .pop()
+                        .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                    row_buf.resize(cols, Cell::BLANK);
+                    let loaded = {
+                        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        sb.read_row(logical_row, &mut row_buf).is_some()
+                    };
+                    if loaded {
+                        let row_y = inner_y + screen_row as f32 * glyph_wh.1;
+                        let (bg, glyph) = self.shaper.shape_row(
+                            ctx,
+                            queue,
+                            &mut self.atlas,
+                            &row_buf,
+                            &extra_table,
+                            (inner_x, row_y),
+                            glyph_wh,
+                            sel_ref,
+                            logical_row,
+                        );
+                        self.vertices.bg.extend(bg);
+                        self.vertices.glyph.extend(glyph);
+                    }
+                    self.row_pool.push(row_buf);
+                }
+                self.row_pool.truncate(64);
+            }
+
+            let dst_x = (stack.bounds.x * scale_factor).round();
+            let dst_y = (stack.bounds.y * scale_factor).round();
+            let dst_w = ((stack.bounds.x + stack.bounds.w) * scale_factor).round() - dst_x;
+            let dst_h = ((stack.bounds.y + stack.bounds.h) * scale_factor).round() - dst_y;
+            self.vertices.composite.push(CompositeVertex {
+                dst_origin: [dst_x, dst_y],
+                dst_size: [dst_w, dst_h],
+                src_uv_origin: [dst_x / accum_w, dst_y / accum_h],
+                src_uv_size: [dst_w / accum_w, dst_h / accum_h],
+            });
+        }
+
+        if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty {
+            let inner_x = fp_body_x * scale_factor + padding;
+            let inner_y = fp_body_y * scale_factor + padding;
+            let (cols, visible_rows, viewport_start) = {
+                let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
+                (sb.cols(), visible_rows, viewport_start)
+            };
+
+            if let Some(DirtyResult::Partial(rows)) = pane_dirty.get(&(u64::MAX as NodeId)) {
+                let extra_table: Vec<CellExtra> = fp_pty
+                    .extra_table
+                    .read()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let sel = fp_pty.selection.get();
+                let sel_ref = if sel.active { Some(&sel) } else { None };
+                for &logical_row in rows {
+                    let Some(screen_row) = logical_row.checked_sub(viewport_start) else {
+                        continue;
+                    };
+                    if screen_row >= visible_rows {
+                        continue;
+                    }
+                    let row_y = inner_y + screen_row as f32 * glyph_wh.1;
+                    if row_y + glyph_wh.1 > (fp_body_y + fp_body_h) * scale_factor {
+                        break;
+                    }
+                    let mut row_buf = self
+                        .row_pool
+                        .pop()
+                        .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                    row_buf.resize(cols, Cell::BLANK);
+                    let loaded = {
+                        let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        sb.read_row(logical_row, &mut row_buf).is_some()
+                    };
+                    if loaded {
+                        let (bg, glyph) = self.shaper.shape_row(
+                            ctx,
+                            queue,
+                            &mut self.atlas,
+                            &row_buf,
+                            &extra_table,
+                            (inner_x, row_y),
+                            glyph_wh,
+                            sel_ref,
+                            logical_row,
+                        );
+                        self.vertices.bg.extend(bg);
+                        self.vertices.glyph.extend(glyph);
+                    }
+                    self.row_pool.push(row_buf);
+                }
+                self.row_pool.truncate(64);
+            }
+
+            let dst_x = (fp_body_x * scale_factor).round();
+            let dst_y = (fp_body_y * scale_factor).round();
+            let dst_w = (fp_body_w * scale_factor).round();
+            let dst_h = (fp_body_h * scale_factor).round();
+            if dst_w > 0.0 && dst_h > 0.0 {
+                self.vertices.composite.push(CompositeVertex {
+                    dst_origin: [dst_x, dst_y],
+                    dst_size: [dst_w, dst_h],
+                    src_uv_origin: [dst_x / accum_w, dst_y / accum_h],
+                    src_uv_size: [dst_w / accum_w, dst_h / accum_h],
+                });
+            }
+        }
+
+        self.rebuild_cursor_only(
+            ctx,
+            pane_state,
+            floating_pty,
+            scale_factor,
+            padding,
+            glyph_wh,
+        );
+
+        self.bg_count = self.vertices.bg.len();
+        self.glyph_count = self.vertices.glyph.len();
+        self.composite_count = self.vertices.composite.len();
+
+        self.pipeline.buffers.ensure_capacity(
+            device,
+            self.bg_count,
+            self.glyph_count,
+            self.composite_count,
+            self.cursor_count,
+        );
+        if self.bg_count > 0 {
+            queue.write_buffer(
+                &self.pipeline.buffers.bg,
+                0,
+                bytemuck::cast_slice(&self.vertices.bg),
+            );
+        }
+        if self.glyph_count > 0 {
+            queue.write_buffer(
+                &self.pipeline.buffers.glyph,
+                0,
+                bytemuck::cast_slice(&self.vertices.glyph),
+            );
+        }
+        if self.composite_count > 0 {
+            queue.write_buffer(
+                &self.pipeline.buffers.composite,
+                0,
+                bytemuck::cast_slice(&self.vertices.composite),
+            );
+        }
+        if self.cursor_count > 0 {
+            queue.write_buffer(
+                &self.pipeline.buffers.cursor,
+                0,
+                bytemuck::cast_slice(&self.vertices.cursor),
+            );
+        }
+    }
+
+    /// Recompute only the cursor overlay for a frame where the terminal text
+    /// is clean. This avoids rebuilding/shaping every row just to move or blink
+    /// the cursor.
+    #[allow(clippy::too_many_arguments)]
+    fn rebuild_cursor_only(
+        &mut self,
+        ctx: &Context,
+        pane_state: &PaneState,
+        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        scale_factor: f32,
+        padding: f32,
+        glyph_wh: (f32, f32),
+    ) {
+        let phase = blink_phase(self.blink_epoch);
+        self.vertices.cursor.clear();
+        self.has_blinking_cursor = false;
+
+        for stack in pane_state.stacks.values() {
+            let Some(pane) = stack.panes.get(stack.active) else {
+                continue;
+            };
+            let Some(pty) = pane.pty.as_ref() else {
+                continue;
+            };
+            let inner_x = stack.bounds.x * scale_factor + padding;
+            let inner_y = stack.bounds.y * scale_factor + padding;
+            let (visible_rows, viewport_start, cols, is_alt) = {
+                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
+                let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+                (visible_rows, viewport_start, sb.cols(), is_alt)
+            };
+
+            let cursor = pty.cursor_state();
+            let Some(screen_row) = cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
+            else {
+                continue;
+            };
+
+            let mut row_buf = vec![Cell::BLANK; cols];
+            let cells = {
+                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                sb.read_row(viewport_start + screen_row, &mut row_buf)
+                    .is_some()
+                    .then_some(row_buf)
+            };
+            let mut blinking = false;
+            let vertices = cursor_vertices(
+                ctx,
+                cursor,
+                cells.as_deref(),
+                screen_row,
+                cols,
+                inner_x,
+                inner_y,
+                glyph_wh,
+                scale_factor,
+                phase,
+                f32::INFINITY,
+                &mut blinking,
+            );
+            if blinking {
+                self.has_blinking_cursor = true;
+            }
+            self.vertices.cursor.extend(vertices);
+        }
+
+        if let Some((fp_pty, fp_body_x, fp_body_y, _fp_body_w, fp_body_h)) = floating_pty {
+            let inner_x = fp_body_x * scale_factor + padding;
+            let inner_y = fp_body_y * scale_factor + padding;
+            let (visible_rows, viewport_start, cols, is_alt) = {
+                let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
+                let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+                (visible_rows, viewport_start, sb.cols(), is_alt)
+            };
+
+            let cursor = fp_pty.cursor_state();
+            if let Some(screen_row) =
+                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
+            {
+                let mut row_buf = vec![Cell::BLANK; cols];
+                let cells = {
+                    let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                    sb.read_row(viewport_start + screen_row, &mut row_buf)
+                        .is_some()
+                        .then_some(row_buf)
+                };
+                let mut blinking = false;
+                let vertices = cursor_vertices(
+                    ctx,
+                    cursor,
+                    cells.as_deref(),
+                    screen_row,
+                    cols,
+                    inner_x,
+                    inner_y,
+                    glyph_wh,
+                    scale_factor,
+                    phase,
+                    (fp_body_y + fp_body_h) * scale_factor,
+                    &mut blinking,
+                );
+                if blinking {
+                    self.has_blinking_cursor = true;
+                }
+                self.vertices.cursor.extend(vertices);
+            }
+        }
+
+        self.cursor_count = self.vertices.cursor.len();
+    }
+
     /// Remove dirty trackers for stacks that no longer exist.
     /// Called from PaneOperator when a pane split is closed.
     pub fn prune_dirty_tracker(&mut self, pane_state: &PaneState) {
         self.dirty_trackers
             .retain(|node_id, _| *node_id == u64::MAX || pane_state.stacks.contains_key(node_id));
+        self.force_rebuild = true;
+    }
+
+    /// Force the next render to rebuild the accumulation texture.
+    pub fn request_full_redraw(&mut self) {
+        self.force_rebuild = true;
     }
 
     /// Reset the blink epoch so the cursor is always fully visible immediately
@@ -734,12 +956,125 @@ impl TermRenderer {
         self.dirty_trackers.clear();
         self.is_dirty = true;
         self.row_pool.clear();
+        self.force_rebuild = true;
     }
+}
+
+fn blink_phase(epoch: Instant) -> u128 {
+    epoch.elapsed().as_millis() % (2 * BLINK_HALF_PERIOD_MS)
+}
+
+fn cursor_screen_row(
+    cursor: crate::term::pty::CursorRenderState,
+    is_alt: bool,
+    viewport_start: usize,
+    visible_rows: usize,
+) -> Option<usize> {
+    if !cursor.visible {
+        return None;
+    }
+    let row = if is_alt {
+        cursor.row
+    } else {
+        cursor.row.checked_sub(viewport_start)?
+    };
+    (row < visible_rows).then_some(row)
+}
+
+/// Build the cursor overlay quad for one pane.
+#[allow(clippy::too_many_arguments)]
+fn cursor_vertices(
+    ctx: &Context,
+    cursor: crate::term::pty::CursorRenderState,
+    cursor_cells: Option<&[Cell]>,
+    screen_row: usize,
+    cols: usize,
+    inner_x: f32,
+    inner_y: f32,
+    glyph_wh: (f32, f32),
+    scale_factor: f32,
+    phase_ms: u128,
+    clip_bottom: f32,
+    blinking: &mut bool,
+) -> Vec<BgVertex> {
+    if cursor.col >= cols {
+        return Vec::new();
+    }
+    let visual_col = cursor_cells
+        .map(|cells| crate::term::bidi::logical_to_visual(cells, cursor.col))
+        .unwrap_or(cursor.col)
+        .min(cols.saturating_sub(1));
+    let cursor_x = inner_x + visual_col as f32 * glyph_wh.0;
+    let cursor_y = inner_y + screen_row as f32 * glyph_wh.1;
+    if cursor_y >= clip_bottom {
+        return Vec::new();
+    }
+
+    let theme = ctx.config.theme(ctx.is_dark);
+    let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
+    let (render_shape, shape_blink) = match cursor.shape {
+        0 => (
+            ctx.config.terminal.cursor.shape,
+            ctx.config.terminal.cursor.blink,
+        ),
+        1 | 2 => (crate::manifest::CursorShape::Block, cursor.shape & 1 == 1),
+        3 | 4 => (
+            crate::manifest::CursorShape::Underline,
+            cursor.shape & 1 == 1,
+        ),
+        _ => (crate::manifest::CursorShape::Beam, cursor.shape & 1 == 1),
+    };
+    // DEC blink mode (CSI ?12) overrides the shape/config default when set.
+    let blink = cursor.blink.unwrap_or(shape_blink);
+
+    let blink_visible = if blink {
+        *blinking = true;
+        phase_ms < BLINK_HALF_PERIOD_MS
+    } else {
+        true
+    };
+    if !blink_visible {
+        return Vec::new();
+    }
+
+    let vertex = match render_shape {
+        crate::manifest::CursorShape::Block => BgVertex {
+            origin: [cursor_x, cursor_y],
+            size: [glyph_wh.0, glyph_wh.1],
+            color: cursor_color,
+        },
+        crate::manifest::CursorShape::Beam => {
+            let t = (ctx.config.terminal.cursor.thickness * scale_factor)
+                .round()
+                .max(1.0);
+            BgVertex {
+                origin: [cursor_x, cursor_y],
+                size: [t, glyph_wh.1],
+                color: cursor_color,
+            }
+        },
+        crate::manifest::CursorShape::Underline => {
+            let t = (ctx.config.terminal.cursor.thickness * scale_factor)
+                .round()
+                .max(1.0);
+            BgVertex {
+                origin: [cursor_x, cursor_y + glyph_wh.1 - t],
+                size: [glyph_wh.0, t],
+                color: cursor_color,
+            }
+        },
+    };
+    vec![vertex]
 }
 
 impl EventListener for TermRenderer {
     fn on_config(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {
         self.shaper.clear();
+        self.force_rebuild = true;
+    }
+
+    fn on_appearance(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {
+        self.force_rebuild = true;
     }
 
     fn on_screen(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
@@ -774,6 +1109,7 @@ impl EventListener for TermRenderer {
         // a full rebuild since the accum texture was just recreated.
         self.dirty_trackers.clear();
         self.is_dirty = true;
+        self.force_rebuild = true;
         self.bg_count = 0;
         self.glyph_count = 0;
         self.composite_count = 0;

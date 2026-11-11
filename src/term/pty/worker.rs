@@ -510,10 +510,22 @@ impl Runner {
                 1u64 << 51
             } else {
                 0
+            })
+            | (if ctx.handler.cursor.blink.is_some() {
+                1u64 << 52
+            } else {
+                0
+            })
+            | (if ctx.handler.cursor.blink == Some(true) {
+                1u64 << 53
+            } else {
+                0
             });
         let sb = ctx.handler.grid.scrollback();
-        sb.cursor_state.store(cursor_packed, Ordering::Release);
-        sb.cursor_gen.fetch_add(1, Ordering::Release);
+        let previous = sb.cursor_state.swap(cursor_packed, Ordering::Release);
+        if previous != cursor_packed {
+            sb.cursor_gen.fetch_add(1, Ordering::Release);
+        }
 
         if !ctx.handler.grid.extra_table.is_empty()
             && let Ok(mut shared) = ctx.extra_table_source.write()
@@ -528,42 +540,7 @@ impl PtyHandler for Runner {
         if let Some(ctx) = self.contexts.get_mut(&id) {
             ctx.handler.grid.reset_dirty_cache();
             ctx.parser_state = zepix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
-            ctx.handler.grid.sync_alt_to_scrollback();
-            ctx.handler.grid.scrollback().keyboard_state.store(
-                ctx.handler.build_keyboard_encoder().pack(),
-                Ordering::Release,
-            );
-
-            let (cursor_row, cursor_col) = if ctx.handler.grid.is_alt {
-                (
-                    ctx.handler.grid.alt.state.cursor_row,
-                    ctx.handler.grid.alt.state.cursor_col,
-                )
-            } else {
-                (ctx.handler.grid.cursor.row, ctx.handler.grid.cursor.col)
-            };
-            let cursor_packed = (cursor_row as u64 & 0xffffffff)
-                | ((cursor_col as u64 & 0xffff) << 32)
-                | ((ctx.handler.cursor.shape as u64 & 0x7) << 48)
-                | (if ctx.handler.cursor.visible {
-                    1u64 << 51
-                } else {
-                    0
-                });
-            let sb = ctx.handler.grid.scrollback();
-            sb.cursor_state.store(cursor_packed, Ordering::Release);
-            sb.cursor_gen.fetch_add(1, Ordering::Release);
-
-            // Publish the extra_table snapshot so the renderer can resolve
-            // combining characters (diacritics, harakat, etc.) without touching
-            // the worker's private data.  Only update when the table is non-empty
-            // to avoid unnecessary locking on terminals that never use combining chars.
-            if !ctx.handler.grid.extra_table.is_empty()
-                && let Ok(mut shared) = ctx.extra_table_source.write()
-            {
-                shared.clone_from(&ctx.handler.grid.extra_table);
-            }
-
+            Self::publish_context_state(ctx);
             self.needs_redraw = true;
         }
         true

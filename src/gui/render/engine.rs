@@ -39,6 +39,10 @@ pub struct Engine {
     pub floating_pane_pty: Option<PtyHandle>,
     /// When set, the next presented frame is captured to this path (best-effort).
     pub pending_screenshot: Option<std::path::PathBuf>,
+    /// Latest mouse position (logical) while a selection drag is in progress.
+    /// Used to continue auto-scrolling when the pointer is held at the
+    /// top/bottom edge without moving.
+    pub selection_drag_pos: Option<(f32, f32)>,
     pub search: SearchState,
 }
 
@@ -109,8 +113,8 @@ impl Engine {
             .map(|mut config| {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
-                config.present_mode = PresentMode::Immediate;
-                config.desired_maximum_frame_latency = 1;
+                config.present_mode = PresentMode::AutoVsync;
+                config.desired_maximum_frame_latency = 2;
                 if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
                     config.usage |= wgpu::TextureUsages::COPY_SRC;
                 }
@@ -126,10 +130,10 @@ impl Engine {
                     format: surface_format,
                     width: ctx.screen.width,
                     height: ctx.screen.height,
-                    present_mode: PresentMode::Immediate,
+                    present_mode: PresentMode::AutoVsync,
                     alpha_mode,
                     view_formats: vec![],
-                    desired_maximum_frame_latency: 1,
+                    desired_maximum_frame_latency: 2,
                 }
             });
 
@@ -155,6 +159,7 @@ impl Engine {
             pane_border_drag: None,
             floating_pane_pty: None,
             pending_screenshot: None,
+            selection_drag_pos: None,
             search: SearchState::default(),
         })
     }
@@ -208,7 +213,8 @@ impl Engine {
     }
 
     /// Processes any PTY resizes that were deferred during a resize burst.
-    pub fn process_pending_resizes(&mut self) {
-        self.renderer.process_pending_resizes();
+    /// Returns true when a resize is still pending.
+    pub fn process_pending_resizes(&mut self) -> bool {
+        self.renderer.process_pending_resizes()
     }
 }

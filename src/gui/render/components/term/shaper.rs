@@ -88,6 +88,13 @@ impl TermShaper {
         // Per-row visual map for consistent BiDi placement (cursor/mouse/selection).
         let bidi_map = bidi::map_row(cells);
 
+        // Compute the row cache key up-front so clean rows can skip all text
+        // building, byte-mapping, and attribute work below. Previously the
+        // entire row was rebuilt/allocated on every frame even on cache hits,
+        // which made scrolling and typing visibly janky.
+        let row_key = Self::row_cache_key(cells, extra_table, glyph_wh.1);
+        let cache_hit = self.cache.contains(&row_key);
+
         // Accumulators for row-level rich-text shaping.
         let mut global_text = String::new();
         let mut global_byte_to_logical: FxHashMap<usize, usize> = FxHashMap::default();
@@ -212,108 +219,88 @@ impl TermShaper {
                 continue;
             }
 
-            // Build the text string for shaping in LOGICAL order.
-            //
-            // cosmic-text with Shaping::Advanced handles bidi (Unicode RTL)
-            // internally via unicode-bidi + HarfBuzz. We feed it the cells in
-            // logical (typing) order. Each returned glyph carries a `start`
-            // byte offset pointing back to its LOGICAL position in our input.
-            // `glyph.x` gives the visual position from the layout; in a
-            // fixed-width terminal grid we snap it to cell columns.
-            let span_slice = &cells[span_start..span_end];
-            let text: String = span_slice
-                .iter()
-                .filter(|c| c.ch != WIDE_CONT)
-                .flat_map(|c| {
-                    let suffix_iter = if c.extra_index != 0 {
-                        let idx = c.extra_index as usize - 1;
-                        if let Some(extra) = extra_table.get(idx) {
-                            &extra.suffix[..extra.suffix_len as usize]
+            if !cache_hit {
+                // Build the text string for shaping in LOGICAL order.
+                //
+                // cosmic-text with Shaping::Advanced handles bidi (Unicode RTL)
+                // internally via unicode-bidi + HarfBuzz. We feed it the cells in
+                // logical (typing) order. Each returned glyph carries a `start`
+                // byte offset pointing back to its LOGICAL position in our input.
+                // `glyph.x` gives the visual position from the layout; in a
+                // fixed-width terminal grid we snap it to cell columns.
+                let span_slice = &cells[span_start..span_end];
+                let text: String = span_slice
+                    .iter()
+                    .filter(|c| c.ch != WIDE_CONT)
+                    .flat_map(|c| {
+                        let suffix_iter = if c.extra_index != 0 {
+                            let idx = c.extra_index as usize - 1;
+                            if let Some(extra) = extra_table.get(idx) {
+                                &extra.suffix[..extra.suffix_len as usize]
+                            } else {
+                                &[][..]
+                            }
                         } else {
                             &[][..]
-                        }
-                    } else {
-                        &[][..]
-                    };
-                    std::iter::once(c.ch).chain(suffix_iter.iter().copied())
-                })
-                .collect();
-            if text.is_empty() {
-                continue;
-            }
+                        };
+                        std::iter::once(c.ch).chain(suffix_iter.iter().copied())
+                    })
+                    .collect();
+                if text.is_empty() {
+                    continue;
+                }
 
-            // Map byte offsets to logical column indices within the span.
-            // Visual placement is derived from the shaper's layout (`glyph.x`)
-            // so BiDi reordering works for mixed LTR/RTL content.
-            let mut byte_to_logical_col = FxHashMap::default();
-            let mut current_byte = 0usize;
-            for (i, c) in span_slice.iter().enumerate() {
-                if c.ch != WIDE_CONT {
-                    byte_to_logical_col.insert(current_byte, i);
-                    current_byte += c.ch.len_utf8();
-                    // Advance past any suffix bytes — they belong to the same column.
-                    if c.extra_index != 0 {
-                        let idx = c.extra_index as usize - 1;
-                        if let Some(extra) = extra_table.get(idx) {
-                            for &sc in &extra.suffix[..extra.suffix_len as usize] {
-                                current_byte += sc.len_utf8();
+                // Pick the right font family for the span.  RTL spans use the
+                // configured perso-arabic font (Vazir Code by default).  Without
+                // this, cosmic-text's per-glyph fallback can pick a system font
+                // (e.g. Menlo) that has minimal Arabic glyph quality.
+                let mut attrs = if span_is_rtl {
+                    base_attrs.clone().family(Family::Name(
+                        ctx.config
+                            .terminal
+                            .font_family
+                            .perso_arabic
+                            .as_deref()
+                            .unwrap_or("Vazir Code FD-WOL"),
+                    ))
+                } else {
+                    base_attrs.clone()
+                };
+                if anchor.flags & FLAG_BOLD != 0 {
+                    attrs = attrs.weight(Weight::BOLD);
+                } else if anchor.flags & FLAG_DIM != 0 {
+                    attrs = attrs.weight(Weight::THIN);
+                }
+                if anchor.flags & FLAG_ITALIC != 0 {
+                    attrs = attrs.style(Style::Italic);
+                }
+
+                // Collect this span for row-level rich-text shaping.
+                let span_start_byte = global_text.len();
+                global_text.push_str(&text);
+                let span_end_byte = global_text.len();
+                span_ranges.push((span_start_byte, span_end_byte));
+                span_attrs_list.push(attrs.clone());
+
+                // Map byte offsets (global) to absolute logical cell columns.
+                let mut current_byte = span_start_byte;
+                for (i, c) in span_slice.iter().enumerate() {
+                    if c.ch != WIDE_CONT {
+                        global_byte_to_logical.insert(current_byte, span_start + i);
+                        current_byte += c.ch.len_utf8();
+                        // Advance past any suffix bytes — they belong to the same column.
+                        if c.extra_index != 0 {
+                            let idx = c.extra_index as usize - 1;
+                            if let Some(extra) = extra_table.get(idx) {
+                                for &sc in &extra.suffix[..extra.suffix_len as usize] {
+                                    global_byte_to_logical.insert(current_byte, span_start + i);
+                                    current_byte += sc.len_utf8();
+                                }
                             }
                         }
                     }
                 }
             }
-
-            // Pick the right font family for the span.  RTL spans use the
-            // configured perso-arabic font (Vazir Code by default).  Without
-            // this, cosmic-text's per-glyph fallback can pick a system font
-            // (e.g. Menlo) that has minimal Arabic glyph quality.
-            let mut attrs = if span_is_rtl {
-                base_attrs.clone().family(Family::Name(
-                    ctx.config
-                        .terminal
-                        .font_family
-                        .perso_arabic
-                        .as_deref()
-                        .unwrap_or("Vazir Code FD-WOL"),
-                ))
-            } else {
-                base_attrs.clone()
-            };
-            if anchor.flags & FLAG_BOLD != 0 {
-                attrs = attrs.weight(Weight::BOLD);
-            } else if anchor.flags & FLAG_DIM != 0 {
-                attrs = attrs.weight(Weight::THIN);
-            }
-            if anchor.flags & FLAG_ITALIC != 0 {
-                attrs = attrs.style(Style::Italic);
-            }
-
-            // Collect this span for row-level rich-text shaping.
-            let span_start_byte = global_text.len();
-            global_text.push_str(&text);
-            let span_end_byte = global_text.len();
-            span_ranges.push((span_start_byte, span_end_byte));
-            span_attrs_list.push(attrs.clone());
-
-            // Map byte offsets (global) to absolute logical cell columns.
-            let mut current_byte = span_start_byte;
-            for (i, c) in span_slice.iter().enumerate() {
-                if c.ch != WIDE_CONT {
-                    global_byte_to_logical.insert(current_byte, span_start + i);
-                    current_byte += c.ch.len_utf8();
-                    // Advance past any suffix bytes — they belong to the same column.
-                    if c.extra_index != 0 {
-                        let idx = c.extra_index as usize - 1;
-                        if let Some(extra) = extra_table.get(idx) {
-                            for &sc in &extra.suffix[..extra.suffix_len as usize] {
-                                global_byte_to_logical.insert(current_byte, span_start + i);
-                                current_byte += sc.len_utf8();
-                            }
-                        }
-                    }
-                }
-            }
-            let _ = byte_to_logical_col; // legacy per-span map no longer used
 
             Self::decorations(
                 &mut bg_vertices,
@@ -328,140 +315,196 @@ impl TermShaper {
         }
 
         // Row-level rich-text shaping (preserves joining across style boundaries).
-        if !global_text.is_empty() {
-            let mut row_key_hasher = FxHasher::default();
-            global_text.hash(&mut row_key_hasher);
-            glyph_wh.1.to_bits().hash(&mut row_key_hasher);
-            for c in cells {
-                c.ch.hash(&mut row_key_hasher);
-                c.fg.hash(&mut row_key_hasher);
-                c.bg.hash(&mut row_key_hasher);
-                c.flags.hash(&mut row_key_hasher);
+        if cache_hit {
+            let cached = self.cache.get(&row_key).expect("cache entry present");
+            Self::emit_cached_glyphs(
+                cached,
+                atlas,
+                queue,
+                &mut font_system,
+                cells,
+                &bidi_map,
+                pane_x,
+                row_y,
+                glyph_wh,
+                selection,
+                logical_row,
+                theme,
+                &mut glyph_vertices,
+            );
+        } else if !global_text.is_empty() {
+            let mut buf = Buffer::new(&mut font_system, metrics);
+            let mut spans: Vec<(&str, cosmic_text::Attrs<'_>)> = Vec::new();
+            for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
+                if *end > *start {
+                    spans.push((&global_text[*start..*end], attrs.clone()));
+                }
             }
-            let row_key = row_key_hasher.finish();
+            if !spans.is_empty() {
+                buf.set_rich_text(spans, &cosmic_text::Attrs::new(), Shaping::Advanced, None);
+            }
+            buf.shape_until_scroll(&mut font_system, false);
 
-            if !self.cache.contains(&row_key) {
-                let mut buf = Buffer::new(&mut font_system, metrics);
-                let mut spans: Vec<(&str, cosmic_text::Attrs<'_>)> = Vec::new();
+            let mut glyphs = Vec::new();
+            let mut baseline_y = 0.0f32;
+            if let Some(run) = buf.layout_runs().next() {
+                baseline_y = run.line_y;
+                for glyph in run.glyphs.iter() {
+                    if glyph.x.is_nan()
+                        || glyph.y.is_nan()
+                        || glyph.x.is_infinite()
+                        || glyph.y.is_infinite()
+                    {
+                        tracing::warn!(
+                            "Skipping invalid layout glyph position: x={}, y={}, text={:?}",
+                            glyph.x,
+                            glyph.y,
+                            global_text
+                        );
+                        continue;
+                    }
+                    let phys = glyph.physical((0.0, 0.0), 1.0);
+                    let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
+                    glyphs.push((logical_col, phys.cache_key, false));
+                }
+            }
+            if glyphs.is_empty() {
+                tracing::debug!(
+                    "Row-level shaping produced no glyphs; falling back to per-span shaping"
+                );
                 for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
-                    if *end > *start {
-                        spans.push((&global_text[*start..*end], attrs.clone()));
+                    if *end <= *start {
+                        continue;
                     }
-                }
-                if !spans.is_empty() {
-                    buf.set_rich_text(spans, &cosmic_text::Attrs::new(), Shaping::Advanced, None);
-                }
-                buf.shape_until_scroll(&mut font_system, false);
-
-                let mut glyphs = Vec::new();
-                let mut baseline_y = 0.0f32;
-                if let Some(run) = buf.layout_runs().next() {
-                    baseline_y = run.line_y;
-                    for glyph in run.glyphs.iter() {
-                        if glyph.x.is_nan()
-                            || glyph.y.is_nan()
-                            || glyph.x.is_infinite()
-                            || glyph.y.is_infinite()
-                        {
-                            tracing::warn!(
-                                "Skipping invalid layout glyph position: x={}, y={}, text={:?}",
-                                glyph.x,
-                                glyph.y,
-                                global_text
-                            );
-                            continue;
-                        }
-                        let phys = glyph.physical((0.0, 0.0), 1.0);
-                        let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
-                        glyphs.push((logical_col, phys.cache_key, false));
+                    let span_text = &global_text[*start..*end];
+                    if span_text.is_empty() {
+                        continue;
                     }
-                }
-                if glyphs.is_empty() {
-                    tracing::debug!(
-                        "Row-level shaping produced no glyphs; falling back to per-span shaping"
-                    );
-                    for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
-                        if *end <= *start {
-                            continue;
+                    let mut span_buf = Buffer::new(&mut font_system, metrics);
+                    span_buf.set_text(span_text, attrs, Shaping::Advanced, None);
+                    span_buf.shape_until_scroll(&mut font_system, false);
+                    if let Some(run) = span_buf.layout_runs().next() {
+                        if baseline_y == 0.0 {
+                            baseline_y = run.line_y;
                         }
-                        let span_text = &global_text[*start..*end];
-                        if span_text.is_empty() {
-                            continue;
-                        }
-                        let mut span_buf = Buffer::new(&mut font_system, metrics);
-                        span_buf.set_text(span_text, attrs, Shaping::Advanced, None);
-                        span_buf.shape_until_scroll(&mut font_system, false);
-                        if let Some(run) = span_buf.layout_runs().next() {
-                            if baseline_y == 0.0 {
-                                baseline_y = run.line_y;
+                        for glyph in run.glyphs.iter() {
+                            if glyph.x.is_nan()
+                                || glyph.y.is_nan()
+                                || glyph.x.is_infinite()
+                                || glyph.y.is_infinite()
+                            {
+                                continue;
                             }
-                            for glyph in run.glyphs.iter() {
-                                if glyph.x.is_nan()
-                                    || glyph.y.is_nan()
-                                    || glyph.x.is_infinite()
-                                    || glyph.y.is_infinite()
-                                {
-                                    continue;
-                                }
-                                let phys = glyph.physical((0.0, 0.0), 1.0);
-                                let logical_col = *global_byte_to_logical
-                                    .get(&(*start + glyph.start))
-                                    .unwrap_or(&0);
-                                glyphs.push((logical_col, phys.cache_key, false));
-                            }
+                            let phys = glyph.physical((0.0, 0.0), 1.0);
+                            let logical_col = *global_byte_to_logical
+                                .get(&(*start + glyph.start))
+                                .unwrap_or(&0);
+                            glyphs.push((logical_col, phys.cache_key, false));
                         }
                     }
                 }
-                for (_, key, is_color) in glyphs.iter_mut() {
-                    if let Some(meta) = atlas.get(queue, &mut font_system, *key) {
-                        *is_color = meta.is_color;
-                    }
+            }
+            for (_, key, is_color) in glyphs.iter_mut() {
+                if let Some(meta) = atlas.get(queue, &mut font_system, *key) {
+                    *is_color = meta.is_color;
                 }
-
-                self.cache.put(row_key, CachedGlyphs { glyphs, baseline_y });
             }
 
-            let cached = self.cache.get(&row_key).unwrap();
-            let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
-
-            for (logical_col, cache_key, is_color) in cached.glyphs.iter() {
-                let Some(meta) = atlas.get(queue, &mut font_system, *cache_key) else {
-                    continue;
-                };
-                let abs_col = *logical_col;
-                let visual_col = bidi_map.logical_to_visual_col(abs_col);
-                let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
-                let cell_selected =
-                    selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
-                let is_inverse = cell.flags & FLAG_INVERSE != 0;
-                let mut base_fg =
-                    Self::resolve_color(theme, if is_inverse { cell.bg } else { cell.fg }, true);
-                if cell.flags & FLAG_DIM != 0 {
-                    base_fg[3] = 0.5;
-                }
-                let mut fg = if cell_selected { sel_fg } else { base_fg };
-                if !cell_selected && cell.flags & FLAG_DIM != 0 {
-                    fg[3] = 0.5;
-                }
-                let cell_x = pane_x + visual_col as f32 * glyph_wh.0;
-                glyph_vertices.push(GlyphVertex {
-                    origin: [
-                        (cell_x + meta.offset[0] as f32).round(),
-                        (row_y + cached.baseline_y - meta.offset[1] as f32).round(),
-                    ],
-                    size: [meta.size[0] as f32, meta.size[1] as f32],
-                    uv: meta.uv,
-                    color: if *is_color {
-                        [1.0, 1.0, 1.0, fg[3]]
-                    } else {
-                        fg
-                    },
-                    flags: [if *is_color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-                });
-            }
+            self.cache.put(row_key, CachedGlyphs { glyphs, baseline_y });
+            let cached = self.cache.get(&row_key).expect("just inserted");
+            Self::emit_cached_glyphs(
+                cached,
+                atlas,
+                queue,
+                &mut font_system,
+                cells,
+                &bidi_map,
+                pane_x,
+                row_y,
+                glyph_wh,
+                selection,
+                logical_row,
+                theme,
+                &mut glyph_vertices,
+            );
         }
 
         (bg_vertices, glyph_vertices)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_cached_glyphs(
+        cached: &CachedGlyphs,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut cosmic_text::FontSystem,
+        cells: &[Cell],
+        bidi_map: &crate::term::bidi::BidiMap,
+        pane_x: f32,
+        row_y: f32,
+        glyph_wh: (f32, f32),
+        selection: Option<&Selection>,
+        logical_row: usize,
+        theme: &Theme,
+        out: &mut Vec<GlyphVertex>,
+    ) {
+        let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
+
+        for (logical_col, cache_key, is_color) in cached.glyphs.iter() {
+            let Some(meta) = atlas.get(queue, font_system, *cache_key) else {
+                continue;
+            };
+            let abs_col = *logical_col;
+            let visual_col = bidi_map.logical_to_visual_col(abs_col);
+            let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
+            let cell_selected =
+                selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+            let is_inverse = cell.flags & FLAG_INVERSE != 0;
+            let mut base_fg =
+                Self::resolve_color(theme, if is_inverse { cell.bg } else { cell.fg }, true);
+            if cell.flags & FLAG_DIM != 0 {
+                base_fg[3] = 0.5;
+            }
+            let mut fg = if cell_selected { sel_fg } else { base_fg };
+            if !cell_selected && cell.flags & FLAG_DIM != 0 {
+                fg[3] = 0.5;
+            }
+            let cell_x = pane_x + visual_col as f32 * glyph_wh.0;
+            out.push(GlyphVertex {
+                origin: [
+                    (cell_x + meta.offset[0] as f32).round(),
+                    (row_y + cached.baseline_y - meta.offset[1] as f32).round(),
+                ],
+                size: [meta.size[0] as f32, meta.size[1] as f32],
+                uv: meta.uv,
+                color: if *is_color {
+                    [1.0, 1.0, 1.0, fg[3]]
+                } else {
+                    fg
+                },
+                flags: [if *is_color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            });
+        }
+    }
+
+    /// Hash the inputs that determine shaped glyphs for a row.
+    fn row_cache_key(cells: &[Cell], extra_table: &[CellExtra], line_height: f32) -> u64 {
+        let mut hasher = FxHasher::default();
+        line_height.to_bits().hash(&mut hasher);
+        for c in cells {
+            c.ch.hash(&mut hasher);
+            c.fg.hash(&mut hasher);
+            c.bg.hash(&mut hasher);
+            c.flags.hash(&mut hasher);
+            if c.extra_index != 0
+                && let Some(extra) = extra_table.get(c.extra_index as usize - 1)
+            {
+                for &sc in &extra.suffix[..extra.suffix_len as usize] {
+                    sc.hash(&mut hasher);
+                }
+            }
+        }
+        hasher.finish()
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -24,7 +24,7 @@ pub enum SelectionMode {
     Line,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Selection {
     pub active: bool,
     pub anchor_row: usize,
@@ -99,6 +99,8 @@ pub struct CursorRenderState {
     pub col: usize,
     pub shape: u8,
     pub visible: bool,
+    /// Explicit application blink override (`CSI ?12`), if any.
+    pub blink: Option<bool>,
 }
 
 /// External thread's reference to a single pty.
@@ -201,6 +203,7 @@ impl PtyHandle {
             col: ((packed >> 32) & 0xffff) as usize,
             shape: ((packed >> 48) & 0x7) as u8,
             visible: (packed >> 51) & 1 != 0,
+            blink: ((packed >> 52) & 1 != 0).then_some((packed >> 53) & 1 != 0),
         }
     }
 

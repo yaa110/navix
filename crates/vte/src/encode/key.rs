@@ -130,14 +130,18 @@ pub fn encode<W: Write>(
         // intentional terminal escapes (e.g. alt-f for word-forward), not IME.
         // We also skip for multi-char text that starts with ESC — those are
         // already-encoded escape sequences from the OS (e.g. function keys).
-        if !ctrl
+        if base.is_empty()
+            && !ctrl
             && !alt
             && !meta
             && let Some(t) = text
             && !t.is_empty()
             && !t.starts_with('\x1b')
         {
-            // OS-supplied text wins (IME, dead-key composition, etc.)
+            // OS-supplied text wins for printable keys (IME, dead-key
+            // composition, etc.). Named/special keys have a canonical `base`
+            // encoding (arrows, Backspace/DECBKM, Enter, ...) which must take
+            // precedence: some platforms also report a `text` value for them.
             return w.write_str(t);
         }
 
@@ -315,4 +319,85 @@ fn encode_kitty<W: Write>(
     w: &mut W,
 ) -> core::fmt::Result {
     kitty::encode(key_num, text, codepoint, modifiers, action, config, w)
+}
+
+#[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
+mod tests {
+    use std::string::String;
+
+    use super::*;
+
+    fn encode_key(
+        key: u32,
+        text: Option<&str>,
+        mods: ModifierMask,
+        config: &KeyEncoderConfig,
+    ) -> String {
+        let mut out = String::new();
+        encode(key, text, 0, mods, KeyAction::Press, config, &mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn plain_arrows_use_csi() {
+        let config = KeyEncoderConfig::default();
+        assert_eq!(encode_key(57350, None, 0, &config), "\x1b[D");
+        assert_eq!(encode_key(57351, None, 0, &config), "\x1b[C");
+        assert_eq!(encode_key(57352, None, 0, &config), "\x1b[A");
+        assert_eq!(encode_key(57353, None, 0, &config), "\x1b[B");
+    }
+
+    #[test]
+    fn arrows_in_application_cursor_mode_use_ss3() {
+        let config = KeyEncoderConfig {
+            application_cursor: true,
+            ..KeyEncoderConfig::default()
+        };
+        assert_eq!(encode_key(57350, None, 0, &config), "\x1bOD");
+        assert_eq!(encode_key(57351, None, 0, &config), "\x1bOC");
+    }
+
+    #[test]
+    fn modified_arrows_use_csi_modifier() {
+        let config = KeyEncoderConfig::default();
+        // Ctrl = bit 2 (value 4) => modifier parameter 1 + 4 = 5.
+        assert_eq!(encode_key(57350, None, 4, &config), "\x1b[1;5D");
+        // Alt = bit 1 (value 2) => 3.
+        assert_eq!(encode_key(57351, None, 2, &config), "\x1b[1;3C");
+    }
+
+    #[test]
+    fn canonical_special_keys_win_over_os_text() {
+        let config = KeyEncoderConfig {
+            decbkm: true,
+            ..KeyEncoderConfig::default()
+        };
+        // macOS reports Backspace text as \x08 even when DECBKM asks for DEL.
+        assert_eq!(encode_key(127, Some("\x08"), 0, &config), "\x7f");
+        // Enter keeps its canonical CR.
+        assert_eq!(encode_key(13, Some("\r"), 0, &config), "\r");
+    }
+
+    #[test]
+    fn printable_keys_still_use_os_text_for_ime() {
+        let config = KeyEncoderConfig::default();
+        assert_eq!(encode_key(97, Some("ش"), 0, &config), "ش");
+        assert_eq!(encode_key(97, Some("A"), 0, &config), "A");
+    }
+
+    #[test]
+    fn kitty_protocol_encodes_arrows_correctly() {
+        let config = KeyEncoderConfig {
+            kitty_flags: crate::types::KittyFlags {
+                disambiguate: true,
+                ..Default::default()
+            },
+            ..KeyEncoderConfig::default()
+        };
+        assert_eq!(encode_key(57350, None, 0, &config), "\x1b[57350u");
+        assert_eq!(encode_key(57350, None, 4, &config), "\x1b[57350;5u");
+    }
 }

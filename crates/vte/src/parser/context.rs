@@ -55,41 +55,6 @@ impl ParserContext {
         }
     }
 
-    fn try_fast_path<H: Handler>(&mut self, data: &[u8], handler: &mut H) -> Option<(usize, ())> {
-        if data.len() < 3 {
-            return None;
-        }
-
-        if data[0] == 0x1b && data[1] == b'[' {
-            match data[2] {
-                b'H' => {
-                    handler.csi_dispatch(&[], 0, &[], false, 'H');
-                    return Some((3, ()));
-                },
-                b'J' => {
-                    handler.csi_dispatch(&[], 0, &[], false, 'J');
-                    return Some((3, ()));
-                },
-                b'm' => {
-                    handler.csi_dispatch(&[], 0, &[], false, 'm');
-                    return Some((3, ()));
-                },
-                b'K' => {
-                    handler.csi_dispatch(&[], 0, &[], false, 'K');
-                    return Some((3, ()));
-                },
-                _ => {},
-            }
-
-            if data.len() >= 4 && data[3] == b'm' && data[2] == b'0' {
-                handler.csi_dispatch(&[0], 0, &[], false, 'm');
-                return Some((4, ()));
-            }
-        }
-
-        None
-    }
-
     fn clear(&mut self) {
         let pl = self.params_len;
         if pl > 0 {
@@ -109,16 +74,6 @@ impl ParserContext {
         let mut i = 0;
 
         while i < data.len() {
-            let opt_consumed = if self.state == State::Ground && self.utf8_len == 0 {
-                self.try_fast_path(&data[i..], handler)
-            } else {
-                None
-            };
-            if let Some((consumed, _action)) = opt_consumed {
-                i += consumed;
-                continue;
-            }
-
             let byte = data[i];
 
             if self.state == State::Ground {
@@ -304,10 +259,12 @@ impl ParserContext {
                 }
             },
             5 => {
-                if self.params_len == 0 {
-                    self.params_len = 1;
-                }
-                if byte == b';' || byte == b':' {
+                if self.ignore {
+                    // ignore further bytes
+                } else if byte == b';' || byte == b':' {
+                    if self.params_len == 0 {
+                        self.params_len = 1;
+                    }
                     if self.params_len < MAX_PARAMS {
                         if byte == b':' {
                             self.subparams |= 1 << self.params_len;
@@ -316,11 +273,21 @@ impl ParserContext {
                     } else {
                         self.ignore = true;
                     }
-                } else if self.params_len > 0 && self.params_len <= MAX_PARAMS {
-                    let idx = self.params_len - 1;
-                    let val = &mut self.params[idx];
-                    *val = val.saturating_mul(10).saturating_add((byte - b'0') as u16);
+                } else if byte.is_ascii_digit() {
+                    if self.params_len == 0 {
+                        self.params_len = 1;
+                    }
+                    if self.params_len <= MAX_PARAMS {
+                        let idx = self.params_len - 1;
+                        let val = &mut self.params[idx];
+                        *val = val.saturating_mul(10).saturating_add((byte - b'0') as u16);
+                    } else {
+                        self.ignore = true;
+                    }
                 } else {
+                    self.ignore = true;
+                }
+                if self.params_len >= MAX_PARAMS && (byte == b';' || byte == b':') {
                     self.ignore = true;
                 }
             },

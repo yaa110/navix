@@ -7,7 +7,11 @@ use winit::{
 use crate::gui::{
     Context,
     handlers::ActionHandler,
-    render::{Engine, operators::TabOperator},
+    render::{
+        Engine,
+        operators::{MenuOperator, TabOperator},
+    },
+    widgets::MENU_ITEM_HEIGHT,
 };
 
 /// Responds to physical keyboard input.
@@ -33,7 +37,46 @@ impl KeyboardInputHandler {
             return;
         };
 
-        // Search UI input capture (functional search: type, Enter/Shift+Enter next/prev, Esc close).
+        // While a menu is open, arrow/Page/Home/End keys scroll it instead of
+        // being forwarded to the shell. (The shortcuts table can be long.)
+        if is_pressed
+            && !Self::is_modifier(key)
+            && engine.renderer.menu.pipeline.bindings.menu.is_visible
+        {
+            let moved = {
+                let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+                let page = menu.visible_height.max(MENU_ITEM_HEIGHT);
+                let delta = match key {
+                    KeyCode::ArrowUp => -MENU_ITEM_HEIGHT,
+                    KeyCode::ArrowDown => MENU_ITEM_HEIGHT,
+                    KeyCode::PageUp => -page,
+                    KeyCode::PageDown => page,
+                    KeyCode::Home => -menu.max_scroll(),
+                    KeyCode::End => menu.max_scroll(),
+                    _ => 0.0,
+                };
+                delta != 0.0 && menu.scroll_by(delta)
+            };
+            if moved {
+                engine.menu_render(ctx);
+                ctx.window.request_redraw();
+                return;
+            }
+            if matches!(
+                key,
+                KeyCode::ArrowUp
+                    | KeyCode::ArrowDown
+                    | KeyCode::PageUp
+                    | KeyCode::PageDown
+                    | KeyCode::Home
+                    | KeyCode::End
+            ) {
+                return;
+            }
+        }
+
+        // Search UI input capture (functional search: type, Enter/Shift+Enter next/prev, Esc
+        // close).
         if is_pressed && engine.search.active && !Self::is_modifier(key) {
             use winit::keyboard::{KeyCode, ModifiersState};
             match key {
@@ -90,7 +133,8 @@ impl KeyboardInputHandler {
                     }
                 },
             }
-            // For other keys while search active, consume to avoid PTY input? fall through to action dispatch
+            // For other keys while search active, consume to avoid PTY input? fall through to
+            // action dispatch
         }
 
         let binding = crate::manifest::KeyBinding {

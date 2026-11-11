@@ -253,6 +253,100 @@ impl KeyBinding {
             modifiers: ModifiersState::empty(),
         }
     }
+
+    /// Human-readable representation, e.g. `Ctrl+Shift+ArrowLeft`.
+    pub fn display(&self) -> String {
+        let mut out = String::new();
+        if self.modifiers.control_key() {
+            out.push_str("Ctrl+");
+        }
+        if self.modifiers.alt_key() {
+            out.push_str("Alt+");
+        }
+        if self.modifiers.shift_key() {
+            out.push_str("Shift+");
+        }
+        if self.modifiers.meta_key() {
+            out.push_str(if cfg!(target_os = "macos") {
+                "Cmd+"
+            } else {
+                "Meta+"
+            });
+        }
+        out.push_str(&Self::key_name(self.key));
+        out
+    }
+
+    fn key_name(key: KeyCode) -> String {
+        let debug = format!("{key:?}");
+        if let Some(rest) = debug.strip_prefix("Key") {
+            return rest.to_owned();
+        }
+        if let Some(rest) = debug.strip_prefix("Digit") {
+            return rest.to_owned();
+        }
+        match debug.as_str() {
+            "ArrowLeft" => "←".to_owned(),
+            "ArrowRight" => "→".to_owned(),
+            "ArrowUp" => "↑".to_owned(),
+            "ArrowDown" => "↓".to_owned(),
+            "Backquote" => "`".to_owned(),
+            "BracketLeft" => "[".to_owned(),
+            "BracketRight" => "]".to_owned(),
+            "Backslash" => "\\".to_owned(),
+            "Minus" => "-".to_owned(),
+            "Equal" => "=".to_owned(),
+            "Comma" => ",".to_owned(),
+            "Period" => ".".to_owned(),
+            "Slash" => "/".to_owned(),
+            "Semicolon" => ";".to_owned(),
+            "Quote" => "'".to_owned(),
+            "Escape" => "Esc".to_owned(),
+            "PageUp" => "PgUp".to_owned(),
+            "PageDown" => "PgDn".to_owned(),
+            "Space" => "Space".to_owned(),
+            "NumpadEnter" => "Enter".to_owned(),
+            other => other.to_owned(),
+        }
+    }
+}
+
+fn humanize_action(action: Action) -> String {
+    let debug = format!("{action:?}");
+    let base = debug.split('(').next().unwrap_or(debug.as_str());
+    let mut out = String::with_capacity(base.len() + 4);
+    let mut prev_was_lower_or_digit = false;
+    for ch in base.chars() {
+        if ch.is_ascii_uppercase() && prev_was_lower_or_digit {
+            out.push(' ');
+        }
+        out.push(ch);
+        prev_was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    }
+    out
+}
+
+impl Keymap {
+    /// Returns a sorted `(description, shortcut)` table for the shortcuts UI.
+    pub fn shortcuts(&self) -> Vec<(String, String)> {
+        let mut entries: Vec<(String, String)> = self
+            .bindings
+            .iter()
+            .filter_map(|(binding, action)| {
+                if matches!(
+                    action,
+                    Action::PrefixMode | Action::PrefixInvalidCombination
+                ) || matches!(binding.key, KeyCode::Unidentified)
+                {
+                    return None;
+                }
+                Some((humanize_action(*action), binding.display()))
+            })
+            .collect();
+        entries.sort_by_key(|(label, _)| label.to_lowercase());
+        entries.dedup_by(|a, b| a.0 == b.0);
+        entries
+    }
 }
 
 impl Action {

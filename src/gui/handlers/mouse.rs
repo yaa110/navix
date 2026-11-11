@@ -15,8 +15,8 @@ use crate::{
         },
         uniforms::TOOLBAR_HEIGHT,
         widgets::{
-            FLOATING_PANE_TOP_BAR_HEIGHT, MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA,
-            SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS,
+            FLOATING_PANE_TOP_BAR_HEIGHT, MENU_ITEM_HEIGHT, MenuCacheKey, MenuItem,
+            PANE_BORDER_HIT_AREA, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS,
         },
     },
     term::pty::PtyHandle,
@@ -48,17 +48,144 @@ fn cell_under_cursor<'a>(
     Some((pty, col, row))
 }
 
-fn selection_cell_row(_engine: &Engine, pty: &PtyHandle, screen_row: usize) -> Option<usize> {
-    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-    let alt_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-    let total = sb.len();
-    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
-    let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
-    if screen_row < alt_rows {
-        Some(viewport_start + screen_row)
-    } else {
-        None
+/// Returns the pane/PTY that currently owns a selection drag plus its inner
+/// geometry in logical pixels: `(pty, x, y, w, h, cell_w, cell_h)`.
+fn selection_geometry<'a>(
+    ctx: &Context,
+    engine: &'a Engine,
+) -> Option<(&'a PtyHandle, f32, f32, f32, f32, f32, f32)> {
+    // Floating pane selection takes priority while it is being dragged.
+    if let Some(fp_pty) = engine.floating_pane_pty()
+        && fp_pty.is_selecting.get()
+    {
+        let fp = &engine
+            .renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane;
+        if fp.is_visible {
+            let padding = ctx.config.pane.padding;
+            let x = fp.x + padding;
+            let y = fp.y + FLOATING_PANE_TOP_BAR_HEIGHT + padding;
+            let w = (fp.width - 2.0 * padding).max(1.0);
+            let h = (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT - 2.0 * padding).max(1.0);
+            return Some((
+                fp_pty,
+                x,
+                y,
+                w,
+                h,
+                ctx.glyph_size.0.max(1.0),
+                ctx.glyph_size.1.max(1.0),
+            ));
+        }
     }
+
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let pane_state = tab_bar.panes.get(&tab_bar.state.selected)?;
+    let stack = pane_state.stacks.get(&pane_state.focused)?;
+    let pane = stack.panes.get(stack.active)?;
+    let pty = pane.pty.as_ref()?;
+    if !pty.is_selecting.get() {
+        return None;
+    }
+    let padding = pane_state.padding();
+    Some((
+        pty,
+        stack.bounds.x + padding,
+        stack.bounds.y + padding,
+        (stack.bounds.w - 2.0 * padding).max(1.0),
+        (stack.bounds.h - 2.0 * padding).max(1.0),
+        pane_state.glyph_w().max(1.0),
+        pane_state.glyph_h().max(1.0),
+    ))
+}
+
+/// Extends the active selection to the cursor position, clamping to the pane
+/// and auto-scrolling when the pointer reaches the top/bottom edge (or leaves
+/// the pane vertically).
+fn extend_selection_drag(ctx: &Context, engine: &Engine, mouse_x: f32, mouse_y: f32) -> bool {
+    let Some((pty, inner_x, inner_y, _inner_w, inner_h, cell_w, cell_h)) =
+        selection_geometry(ctx, engine)
+    else {
+        return false;
+    };
+
+    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+    if visible == 0 {
+        return false;
+    }
+    let cols = sb.cols();
+    let total = sb.len();
+    let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0);
+    let max_reader = total.saturating_sub(visible) as i64;
+
+    // Scroll speed grows with how far the pointer is beyond the edge.
+    let mut new_reader = reader;
+    if !is_alt {
+        if mouse_y < inner_y + cell_h * 0.5 {
+            let distance = (inner_y - mouse_y).max(0.0);
+            let lines = ((distance / cell_h).ceil() as i64).clamp(1, 6);
+            new_reader = (reader + lines).min(max_reader);
+        } else if mouse_y > inner_y + inner_h - cell_h * 0.5 {
+            let distance = (mouse_y - (inner_y + inner_h)).max(0.0);
+            let lines = ((distance / cell_h).ceil() as i64).clamp(1, 6);
+            new_reader = (reader - lines).max(0);
+        }
+    }
+    let scrolled = new_reader != reader;
+    if scrolled {
+        sb.reader
+            .store(new_reader, std::sync::atomic::Ordering::Release);
+    }
+
+    let viewport_start = total
+        .saturating_sub(visible)
+        .saturating_sub(new_reader.max(0) as usize);
+    let screen_row =
+        (((mouse_y - inner_y) / cell_h).floor().max(0.0) as usize).min(visible.saturating_sub(1));
+    let visual_col =
+        (((mouse_x - inner_x) / cell_w).floor().max(0.0) as usize).min(cols.saturating_sub(1));
+    let logical_row = viewport_start + screen_row;
+    let logical_col = visual_to_logical_col(&sb, logical_row, visual_col);
+    drop(sb);
+
+    let mut sel = pty.selection.get();
+    let changed = sel.extent_row != logical_row || sel.extent_col != logical_col;
+    sel.extent_row = logical_row;
+    sel.extent_col = logical_col;
+    if !sel.active && (sel.extent_row != sel.anchor_row || sel.extent_col != sel.anchor_col) {
+        sel.active = true;
+    }
+    if changed || scrolled {
+        pty.selection.set(sel);
+    }
+
+    changed || scrolled
+}
+
+/// One auto-scroll tick for a held selection drag. Returns true when the
+/// viewport or selection changed (caller should schedule another tick).
+pub fn selection_autoscroll_tick(ctx: &Context, engine: &Engine) -> bool {
+    // Only continue while the left button is actually held down.
+    if engine
+        .renderer
+        .chrome
+        .pipeline
+        .bindings
+        .state
+        .left_is_pressed
+        <= 0.5
+    {
+        return false;
+    }
+    let Some((x, y)) = engine.selection_drag_pos else {
+        return false;
+    };
+    extend_selection_drag(ctx, engine, x, y)
 }
 
 /// Visual-to-logical column mapping for selection/hit-testing.
@@ -298,33 +425,16 @@ impl PointerMovedHandler {
             return;
         }
 
-        // Extend selection while mouse is held. Selection becomes "active"
+        // Extend selection while the mouse is held. Selection becomes "active"
         // (visible / copied on release) only once the mouse has moved to a
         // different cell than the anchor — a bare click without drag should
-        // NOT highlight anything.
-        if let Some((pty, col, screen_row)) =
-            cell_under_cursor(ctx, engine, x / scale_factor, y / scale_factor)
-            && pty.is_selecting.get()
-            && let Some(logical_row) = selection_cell_row(engine, pty, screen_row)
-        {
-            let mut sel = pty.selection.get();
-            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-            let cols = sb.cols();
-            let visual_col = col.min(cols.saturating_sub(1));
-            let new_col = visual_to_logical_col(&sb, logical_row, visual_col);
-            sel.extent_row = logical_row;
-            sel.extent_col = new_col;
-            // Activate as soon as the mouse moves to a different cell than
-            // the anchor.  Once active, stay active for the duration of the
-            // drag (even if the mouse moves back to the anchor cell).
-            if !sel.active && (sel.extent_row != sel.anchor_row || sel.extent_col != sel.anchor_col)
-            {
-                sel.active = true;
-            }
-            pty.selection.set(sel);
-            if sel.active {
-                ctx.window.request_redraw();
-            }
+        // NOT highlight anything. Dragging past the top/bottom edge scrolls
+        // the viewport (selecting beyond the visible area).
+        if selection_geometry(ctx, engine).is_some() {
+            engine.selection_drag_pos = Some((x / scale_factor, y / scale_factor));
+        }
+        if extend_selection_drag(ctx, engine, x / scale_factor, y / scale_factor) {
+            ctx.window.request_redraw();
         }
 
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
@@ -656,6 +766,7 @@ impl PointerButtonHandler {
         }
 
         // Clear mouse selection drag state on release (regular panes + floating pane)
+        engine.selection_drag_pos = None;
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
             for stack in pane_state.stacks.values() {
@@ -824,6 +935,23 @@ impl MouseWheelHandler {
         let scale_factor = ctx.screen.scale_factor;
         let x = position.x as f32 / scale_factor;
         let y = position.y as f32 / scale_factor;
+
+        // Menus (notably the scrollable shortcuts table) consume wheel input
+        // while the pointer is over them.
+        {
+            let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+            if menu.is_visible && menu.contains(x, y) {
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, dy) => dy * MENU_ITEM_HEIGHT,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / scale_factor,
+                };
+                if menu.scroll_by(-dy) {
+                    engine.menu_render(ctx);
+                    ctx.window.request_redraw();
+                }
+                return;
+            }
+        }
 
         let mods = mouse_mods(ctx);
         // Raw vertical direction/magnitude for mode decisions.

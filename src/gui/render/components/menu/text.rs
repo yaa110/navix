@@ -8,7 +8,7 @@ use crate::gui::{
     widgets::{
         MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT,
         MENU_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X,
-        MENU_WIDTH, Menu, MenuCacheKey, MenuItem,
+        Menu, MenuCacheKey, MenuItem,
     },
 };
 
@@ -22,12 +22,19 @@ pub struct MenuText {
 
 enum CachedShape {
     Action(Box<CachedAction>),
+    Shortcut(Box<CachedShortcut>),
     Splitter,
 }
 
 struct CachedAction {
     icon: TextBuffer,
     label: TextBuffer,
+}
+
+struct CachedShortcut {
+    label: TextBuffer,
+    keys: TextBuffer,
+    keys_width: f32,
 }
 
 impl MenuText {
@@ -76,14 +83,22 @@ impl MenuText {
         let menu_y = menu.y * scale_factor;
         let icon_x = menu_x + MENU_TEXT_PADDING_X * scale_factor;
         let label_x = menu_x + (MENU_GUTTER_WIDTH + MENU_TEXT_PADDING_X) * scale_factor;
+        let menu_top = menu_y;
+        let menu_bottom = menu_y + menu.visible_height * scale_factor;
 
         let vertices: Vec<TextVertex> = {
             let mut vertices = Vec::new();
-            let mut cursor_y = menu_y + MENU_PADDING * scale_factor;
+            let mut cursor_y = menu_y + MENU_PADDING * scale_factor - menu.scroll * scale_factor;
 
             for (item, shape) in menu.items.iter().zip(shape.iter()) {
                 let item_top = cursor_y;
-                cursor_y += item.height() * scale_factor;
+                let item_h = item.height() * scale_factor;
+                cursor_y += item_h;
+                // Only draw fully visible rows so text cannot spill outside
+                // the menu rectangle while scrolling.
+                if item_top < menu_top || item_top + item_h > menu_bottom {
+                    continue;
+                }
 
                 match (item, shape) {
                     (MenuItem::Action { .. }, CachedShape::Action(action)) => {
@@ -109,12 +124,34 @@ impl MenuText {
                             menu.uniform.text_rgba,
                         ));
                     },
+                    (MenuItem::Shortcut { .. }, CachedShape::Shortcut(shortcut)) => {
+                        let label_baseline = item_top
+                            + (MENU_ITEM_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
+                        let keys_x = menu_x + (menu.width - MENU_PADDING) * scale_factor
+                            - shortcut.keys_width;
+                        vertices.extend(TextVertex::new(
+                            &shortcut.label,
+                            atlas,
+                            queue,
+                            font_system,
+                            (label_x, label_baseline),
+                            menu.uniform.text_rgba,
+                        ));
+                        vertices.extend(TextVertex::new(
+                            &shortcut.keys,
+                            atlas,
+                            queue,
+                            font_system,
+                            (keys_x, label_baseline),
+                            menu.uniform.text_rgba,
+                        ));
+                    },
                     (MenuItem::Splitter, CachedShape::Splitter) => {
                         let line_offset =
                             (MENU_SPLITTER_HEIGHT - MENU_SPLITTER_LINE_THICKNESS) * 0.5;
                         let line_x = menu_x + MENU_PADDING * scale_factor;
                         let line_y = item_top + line_offset * scale_factor;
-                        let line_w = (MENU_WIDTH - MENU_PADDING * 2.0) * scale_factor;
+                        let line_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
                         let line_h = MENU_SPLITTER_LINE_THICKNESS * scale_factor;
                         Self::push_quad(
                             &mut vertices,
@@ -163,6 +200,22 @@ impl MenuText {
                             &FONT_UI,
                             MENU_FONT_SIZE * scale_factor,
                         ),
+                    }))
+                },
+                MenuItem::Shortcut { label, keys } => {
+                    let label_buf =
+                        Self::shape(font_system, label, &FONT_UI, MENU_FONT_SIZE * scale_factor);
+                    let keys_buf =
+                        Self::shape(font_system, keys, &FONT_UI, MENU_FONT_SIZE * scale_factor);
+                    let keys_width = keys_buf
+                        .layout_runs()
+                        .next()
+                        .map(|run| run.line_w)
+                        .unwrap_or(0.0);
+                    CachedShape::Shortcut(Box::new(CachedShortcut {
+                        label: label_buf,
+                        keys: keys_buf,
+                        keys_width,
                     }))
                 },
                 MenuItem::Splitter => CachedShape::Splitter,

@@ -397,9 +397,33 @@ impl AlternateScreen {
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let old_cols = self.cols;
+        let old_rows = self.rows;
+        if cols == old_cols && rows == old_rows {
+            return;
+        }
+
+        let mut cells = vec![Cell::BLANK; cols * rows].into_boxed_slice();
+        let copy_cols = old_cols.min(cols);
+        let copy_rows = old_rows.min(rows);
+        for r in 0..copy_rows {
+            let src_start = r * old_cols;
+            let dst_start = r * cols;
+            cells[dst_start..dst_start + copy_cols]
+                .copy_from_slice(&self.cells[src_start..src_start + copy_cols]);
+        }
+
+        let mut line_types = vec![LINE_NORMAL; rows].into_boxed_slice();
+        for (dst, src) in line_types
+            .iter_mut()
+            .zip(self.line_types.iter().take(copy_rows))
+        {
+            *dst = *src;
+        }
+
+        self.cells = cells;
+        self.line_types = line_types;
         self.cols = cols;
         self.rows = rows;
-        self.cells = vec![Cell::BLANK; cols * rows].into_boxed_slice();
         self.state.cursor_col = self.state.cursor_col.min(cols.saturating_sub(1));
         self.state.cursor_row = self.state.cursor_row.min(rows.saturating_sub(1));
         self.state.saved_col = self.state.saved_col.min(cols.saturating_sub(1));

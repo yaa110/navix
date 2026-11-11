@@ -1,4 +1,7 @@
-use crate::term::scrollback::ScrollbackBuffer;
+use crate::term::{
+    pty::{PtyHandle, Selection},
+    scrollback::ScrollbackBuffer,
+};
 
 /// Outcome of checking dirty rows for a single frame.
 #[derive(Clone)]
@@ -21,7 +24,9 @@ pub struct DirtyTracker {
     last_epoch: u64,
     last_viewport_start: usize,
     last_len: usize,
-    last_cursor_gen: u64,
+    last_selection: Option<Selection>,
+    last_pty_id: Option<u64>,
+    last_origin: Option<(f32, f32, f32, f32)>,
 }
 
 impl DirtyTracker {
@@ -38,7 +43,9 @@ impl Default for DirtyTracker {
             last_epoch: u64::MAX,
             last_viewport_start: usize::MAX,
             last_len: 0,
-            last_cursor_gen: u64::MAX,
+            last_selection: None,
+            last_pty_id: None,
+            last_origin: None,
         }
     }
 }
@@ -49,24 +56,34 @@ impl DirtyTracker {
         sb: &ScrollbackBuffer,
         viewport_start: usize,
         viewport_end: usize,
+        pty: &PtyHandle,
+        origin: (f32, f32, f32, f32),
     ) -> DirtyResult {
         let cols = sb.cols();
         let epoch = sb.epoch();
         let len = sb.len();
         let end = viewport_end.min(len);
+        let selection = pty.selection.get();
 
-        let cursor_gen = sb.cursor_gen.load(std::sync::atomic::Ordering::Acquire);
+        // Cursor movement is handled by the separate cursor overlay (drawn in
+        // the final compositing pass), so `cursor_gen` must NOT force a full
+        // text rebuild. Selection, pane identity and pane position do, because
+        // they change the accumulated text/background vertices.
         let force_all = cols != self.last_cols
             || epoch != self.last_epoch
             || viewport_start != self.last_viewport_start
             || len < self.last_len
-            || cursor_gen != self.last_cursor_gen;
+            || self.last_selection != Some(selection)
+            || self.last_pty_id != Some(pty.pty_id.0)
+            || self.last_origin != Some(origin);
 
         self.last_cols = cols;
         self.last_epoch = epoch;
         self.last_len = len;
         self.last_viewport_start = viewport_start;
-        self.last_cursor_gen = cursor_gen;
+        self.last_selection = Some(selection);
+        self.last_pty_id = Some(pty.pty_id.0);
+        self.last_origin = Some(origin);
 
         if force_all {
             return DirtyResult::All;

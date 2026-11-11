@@ -22,6 +22,15 @@ pub struct RedrawRequestedHandler;
 impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &mut Engine) {
+        // Continue auto-scrolling while a selection drag is held at an edge.
+        if crate::gui::handlers::selection_autoscroll_tick(ctx, engine) {
+            let window = ctx.window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                window.request_redraw();
+            });
+        }
+
         // Drain any clipboard data written by OSC 52 from worker threads
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         for pty in tab_bar.active_ptys() {
@@ -97,7 +106,6 @@ impl RedrawRequestedHandler {
 
             pass.draw_term_bg(&term.pipeline, 0..term.bg_count as u32);
             pass.draw_term_glyph(&term.pipeline, 0..term.glyph_count as u32);
-            pass.draw_term_cursor(&term.pipeline, 0..term.cursor_count as u32);
         }
 
         {
@@ -167,6 +175,9 @@ impl RedrawRequestedHandler {
             if term.composite_count > 0 {
                 pass.draw_term_composite(&term.pipeline, 0..term.composite_count as u32);
             }
+            // Cursor overlay is drawn after the terminal text composite so it
+            // can be refreshed without rebuilding the accumulated text.
+            pass.draw_term_cursor(&term.pipeline, 0..term.cursor_count as u32);
 
             pass.draw_pane(&engine.renderer.pane.pipeline, 0..pane_instances);
 
@@ -199,10 +210,13 @@ impl RedrawRequestedHandler {
 
         let screenshot_path = engine.pending_screenshot.take();
         if let Some(path) = screenshot_path {
-            let width = engine.config.width;
-            let height = engine.config.height;
-            let format = engine.config.format;
-            let can_copy = engine.config.usage.contains(wgpu::TextureUsages::COPY_SRC);
+            let width = frame.texture.width();
+            let height = frame.texture.height();
+            let format = frame.texture.format();
+            let can_copy = frame
+                .texture
+                .usage()
+                .contains(wgpu::TextureUsages::COPY_SRC);
             if can_copy && width > 0 && height > 0 {
                 let bytes_per_pixel = 4u32;
                 let unpadded_bytes_per_row = bytes_per_pixel * width;
@@ -263,10 +277,7 @@ impl RedrawRequestedHandler {
                     }
                     drop(data);
                     buffer.unmap();
-                    let header = format!("P6\n{} {}\n255\n", width, height);
-                    let mut out = header.into_bytes();
-                    out.extend_from_slice(&rgb);
-                    match std::fs::write(&path, out) {
+                    match write_png_rgb(&path, width, height, &rgb) {
                         Ok(()) => tracing::info!(?path, "screenshot saved"),
                         Err(err) => tracing::warn!(error = %err, ?path, "screenshot save failed"),
                     }
@@ -304,5 +315,128 @@ impl RedrawRequestedHandler {
                 window.request_redraw();
             });
         }
+    }
+}
+
+/// Write a 24-bit RGB PNG. Uses stored (uncompressed) deflate blocks so we do
+/// not need an extra compression dependency for the occasional screenshot.
+fn write_png_rgb(
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+) -> std::io::Result<()> {
+    let row_bytes = width as usize * 3;
+    if rgb.len() < row_bytes * height as usize {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "pixel buffer is too small",
+        ));
+    }
+
+    let mut out = Vec::with_capacity(rgb.len() + 1024);
+    out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit, truecolour, deflate, no filter, no interlace
+    png_chunk(&mut out, b"IHDR", &ihdr);
+
+    // Filter byte 0 in front of every scanline.
+    let mut raw = Vec::with_capacity((row_bytes + 1) * height as usize);
+    for row in 0..height as usize {
+        raw.push(0);
+        let start = row * row_bytes;
+        raw.extend_from_slice(&rgb[start..start + row_bytes]);
+    }
+
+    // zlib stream (CMF=0x78, FLG=0x01) with stored deflate blocks.
+    let mut zlib = Vec::with_capacity(raw.len() + raw.len() / 65535 * 5 + 16);
+    zlib.extend_from_slice(&[0x78, 0x01]);
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let len = (raw.len() - pos).min(65535);
+        let is_last = pos + len >= raw.len();
+        zlib.push(if is_last { 1 } else { 0 });
+        let n = len as u16;
+        zlib.extend_from_slice(&n.to_le_bytes());
+        zlib.extend_from_slice(&(!n).to_le_bytes());
+        zlib.extend_from_slice(&raw[pos..pos + len]);
+        pos += len;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    png_chunk(&mut out, b"IDAT", &zlib);
+    png_chunk(&mut out, b"IEND", &[]);
+
+    std::fs::write(path, out)
+}
+
+fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let crc = crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    const MOD: u32 = 65521;
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in data {
+        a = (a + byte as u32) % MOD;
+        b = (b + a) % MOD;
+    }
+    (b << 16) | a
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_writer_emits_valid_chunks() {
+        let path = std::env::temp_dir().join(format!("zepix-png-test-{}.png", std::process::id()));
+        let rgb = [255u8, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+        write_png_rgb(&path, 2, 2, &rgb).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(
+            &data[..8],
+            &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+        );
+
+        // Walk chunks and verify every CRC.
+        let mut pos = 8usize;
+        let mut saw_ihdr = false;
+        let mut saw_iend = false;
+        while pos + 12 <= data.len() {
+            let len = u32::from_be_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+            let kind = &data[pos + 4..pos + 8];
+            let body_end = pos + 8 + len;
+            let crc_expected = u32::from_be_bytes(data[body_end..body_end + 4].try_into().unwrap());
+            let crc_actual = crc32(&data[pos + 4..body_end]);
+            assert_eq!(crc_expected, crc_actual, "bad CRC for chunk");
+            saw_ihdr |= kind == b"IHDR";
+            saw_iend |= kind == b"IEND";
+            pos = body_end + 4;
+        }
+        assert!(saw_ihdr && saw_iend, "missing required chunks");
+        assert_eq!(pos, data.len(), "trailing data");
     }
 }

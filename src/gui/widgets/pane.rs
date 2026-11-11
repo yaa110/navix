@@ -395,13 +395,14 @@ impl PaneState {
     /// Call this periodically (e.g. before each frame) to ensure that a
     /// throttled resize is eventually applied once the throttle period
     /// has elapsed, even if no further resize events arrive.
-    pub fn process_pending_resize(&mut self) {
+    pub fn process_pending_resize(&mut self) -> bool {
         let throttle = Duration::from_millis(resize_throttle_ms(
             self.stacks.values().map(|s| s.panes.len()).sum(),
         ));
         if self.pending_resize && self.last_pty_resize.elapsed() >= throttle {
             self.sync_rects();
         }
+        self.pending_resize
     }
 
     /// Swaps the focused pane with an adjacent neighbor.

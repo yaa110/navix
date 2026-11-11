@@ -97,6 +97,15 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
             handler.grid.insert_mode = state;
             handler.grid.alt.state.insert_mode = state;
         },
+        12 => {
+            // ATT610 cursor blink control.
+            handler.cursor.blink = Some(state);
+        },
+        25 => {
+            // DECTCEM: show/hide cursor. The renderer reads
+            // `TermHandler::cursor.visible` when publishing cursor state.
+            handler.cursor.visible = state;
+        },
         7 => {
             handler.grid.auto_wrap = state;
             handler.grid.alt.state.auto_wrap = state;

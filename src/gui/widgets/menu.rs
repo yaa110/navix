@@ -24,6 +24,7 @@ pub enum MenuCacheKey {
     OverflowMenu,
     PinnedTabMenu,
     TabMenu,
+    Shortcuts,
     None,
 }
 
@@ -33,6 +34,9 @@ pub struct Menu {
     pub items: Vec<MenuItem>,
     pub cache_key: MenuCacheKey,
     height: f32,
+    pub visible_height: f32,
+    pub width: f32,
+    pub scroll: f32,
     pub is_visible: bool,
     pub x: f32,
     pub y: f32,
@@ -49,6 +53,8 @@ pub enum MenuItem {
         label: &'static str,
         icon: &'static str,
     },
+    /// A read-only row in the keyboard shortcuts table.
+    Shortcut { label: String, keys: String },
     /// Visual separator.
     Splitter,
 }
@@ -60,6 +66,9 @@ impl Menu {
             items: Vec::new(),
             cache_key: MenuCacheKey::None,
             height: 0.0,
+            visible_height: 0.0,
+            width: MENU_WIDTH,
+            scroll: 0.0,
             is_visible: false,
             x: 0.0,
             y: 0.0,
@@ -75,7 +84,27 @@ impl Menu {
             .iter()
             .fold(MENU_PADDING * 2.0, |acc, item| acc + item.height());
         self.items = items;
+        self.width = MENU_WIDTH;
+        self.scroll = 0.0;
         self
+    }
+
+    /// Sets a custom width (used by the shortcuts table).
+    pub fn set_width(&mut self, width: f32) -> &mut Self {
+        self.width = width.max(MENU_WIDTH);
+        self
+    }
+
+    /// Maximum scroll offset for the current menu.
+    pub fn max_scroll(&self) -> f32 {
+        (self.height - self.visible_height).max(0.0)
+    }
+
+    /// Scrolls the menu by `delta` logical pixels. Returns true if it moved.
+    pub fn scroll_by(&mut self, delta: f32) -> bool {
+        let old = self.scroll;
+        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll());
+        (self.scroll - old).abs() > f32::EPSILON
     }
 
     /// Displays the menu at the specified coordinates, clamping to screen bounds.
@@ -83,18 +112,22 @@ impl Menu {
         let w = ctx.screen.logical_width();
         let h = ctx.screen.logical_height();
 
-        if x + MENU_WIDTH > w {
-            x = (x - MENU_WIDTH).max(0.0);
+        let max_height = (h - 2.0 * MENU_PADDING).max(MENU_ITEM_HEIGHT);
+        self.visible_height = self.height.min(max_height);
+        self.scroll = self.scroll.min(self.max_scroll());
+
+        if x + self.width > w {
+            x = (x - self.width).max(0.0);
         }
-        if y + self.height > h {
-            y = (h - self.height - MENU_PADDING).max(0.0);
+        if y + self.visible_height > h {
+            y = (h - self.visible_height - MENU_PADDING).max(0.0);
         }
 
         self.x = x;
         self.y = y;
         self.is_visible = true;
         self.uniform.is_visible = 1.0;
-        self.uniform.bounds = [x, y, MENU_WIDTH, self.height];
+        self.uniform.bounds = [x, y, self.width, self.visible_height];
         self.uniform.hover_bounds = [0.0; 4];
 
         if !ctx.window.has_focus() {
@@ -106,6 +139,7 @@ impl Menu {
     pub fn hide(&mut self) {
         self.is_visible = false;
         self.uniform.is_visible = 0.0;
+        self.scroll = 0.0;
     }
 
     /// Updates the hover state based on mouse coordinates.
@@ -117,10 +151,10 @@ impl Menu {
                 MenuItem::Action { .. } => Some([
                     self.x + MENU_PADDING,
                     top,
-                    MENU_WIDTH - MENU_PADDING * 2.0,
+                    self.width - MENU_PADDING * 2.0,
                     bottom - top,
                 ]),
-                MenuItem::Splitter => None,
+                MenuItem::Shortcut { .. } | MenuItem::Splitter => None,
             });
         self.uniform.hover_bounds = self.hover_bounds.unwrap_or_default();
         self.hover_bounds != old
@@ -135,6 +169,9 @@ impl Menu {
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
             .map(|(item, _)| match item {
                 MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
+                // Shortcut rows are informational only; treat clicks as a
+                // non-action so the menu stays open.
+                MenuItem::Shortcut { .. } => HitObject::MenuSplitter,
                 MenuItem::Splitter => HitObject::MenuSplitter,
             })
             .unwrap_or(HitObject::MenuOutside)
@@ -147,13 +184,18 @@ impl Menu {
 
         self.items
             .iter()
-            .scan(self.y + MENU_PADDING, |offset, item| {
+            .scan(self.y + MENU_PADDING - self.scroll, |offset, item| {
                 let item_h = item.height();
                 let bounds = (*offset, *offset + item_h);
                 *offset += item_h;
                 Some((item, bounds))
             })
-            .find(|(_, (top, bottom))| mouse_y >= *top && mouse_y <= *bottom)
+            .find(|(_, (top, bottom))| {
+                mouse_y >= *top
+                    && mouse_y <= *bottom
+                    && *top >= self.y
+                    && *bottom <= self.y + self.visible_height
+            })
     }
 
     fn in_zone(&self, px: f32, py: f32) -> bool {
@@ -161,7 +203,17 @@ impl Menu {
             return false;
         }
 
-        px >= self.x && px <= self.x + MENU_WIDTH && py >= self.y && py <= self.y + self.height
+        px >= self.x
+            && px <= self.x + self.width
+            && py >= self.y
+            && py <= self.y + self.visible_height
+    }
+}
+
+impl Menu {
+    /// Returns true when the point is inside the visible menu rectangle.
+    pub fn contains(&self, px: f32, py: f32) -> bool {
+        self.in_zone(px, py)
     }
 }
 
@@ -169,7 +221,7 @@ impl MenuItem {
     /// Returns the logical height of the menu item.
     pub fn height(&self) -> f32 {
         match self {
-            MenuItem::Action { .. } => MENU_ITEM_HEIGHT,
+            MenuItem::Action { .. } | MenuItem::Shortcut { .. } => MENU_ITEM_HEIGHT,
             MenuItem::Splitter => MENU_SPLITTER_HEIGHT,
         }
     }

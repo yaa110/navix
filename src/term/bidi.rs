@@ -311,6 +311,15 @@ thread_local! {
 
 /// Cached entry point for per-row BiDi mapping.
 pub fn map_row(cells: &[Cell]) -> BidiMap {
+    // Fast path: pure-LTR rows (the overwhelmingly common case) need no
+    // UAX#9 pass, no row clone, and no cache lookup.
+    let has_rtl = cells
+        .iter()
+        .any(|c| c.ch != WIDE_CONT && crate::term::scrollback::is_rtl_char(c.ch));
+    if !has_rtl {
+        return BidiMap::identity(cells.len());
+    }
+
     BIDI_MAP_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         for (key, value) in cache.iter() {

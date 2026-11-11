@@ -5,7 +5,9 @@ pub struct CursorState {
     pub shape: CursorShape,
     pub color: Option<(u8, u8, u8)>,
     pub visible: bool,
-    pub blinking: bool,
+    /// `Some(true/false)` when the application explicitly set DEC blink mode
+    /// (ATT610 / `CSI ?12 h/l`), `None` to use the configured/shape default.
+    pub blink: Option<bool>,
 }
 
 impl Default for CursorState {
@@ -14,7 +16,7 @@ impl Default for CursorState {
             shape: CursorShape::Default,
             color: None,
             visible: true,
-            blinking: false,
+            blink: None,
         }
     }
 }

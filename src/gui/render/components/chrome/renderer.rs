@@ -62,10 +62,14 @@ impl ChromeRenderer {
     }
 
     /// Processes any PTY resizes that were deferred during a resize burst.
-    pub fn process_pending_resizes(&mut self) {
+    /// Returns true when at least one resize is still pending (the caller
+    /// should schedule another tick).
+    pub fn process_pending_resizes(&mut self) -> bool {
+        let mut pending = false;
         for pane_state in self.pipeline.bindings.tab_bar.panes.values_mut() {
-            pane_state.process_pending_resize();
+            pending |= pane_state.process_pending_resize();
         }
+        pending
     }
 
     /// Updates screen dimensions and re-syncs buffers.

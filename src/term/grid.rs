@@ -628,6 +628,8 @@ impl TerminalGrid {
 
         self.is_alt = true;
         self.state.scrollback.is_alt.store(true, Ordering::Release);
+        self.state.scrollback.reader.store(0, Ordering::Release);
+        self.state.viewport_top = 0;
         self.alt = AlternateScreen::new(self.state.cols, self.state.rows);
         self.cursor.col = 0;
         self.cursor.row = 0;
@@ -642,6 +644,11 @@ impl TerminalGrid {
 
         // If the normal scrollback's columns are out-of-sync, reflow it now!
         if self.state.scrollback.cols() != self.state.cols {
+            let old_reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
+            let old_len = self.state.scrollback.len();
+            let old_viewport_top = old_len
+                .saturating_sub(self.state.rows)
+                .saturating_sub(old_reader);
             let mut ctx = self.reflow_ctx.borrow_mut();
             let (new_sb, new_saved_main_row, new_saved_main_col, new_viewport_top) =
                 scrollback::reflow(
@@ -650,11 +657,10 @@ impl TerminalGrid {
                     self.state.rows,
                     self.saved_main_row,
                     self.saved_main_col,
-                    self.state.viewport_top,
+                    old_viewport_top,
                     &mut ctx,
                 );
 
-            let old_reader = self.state.scrollback.reader.load(Ordering::Acquire);
             let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
             self.state.scrollback = Arc::new(new_sb);
             self.state
@@ -663,10 +669,17 @@ impl TerminalGrid {
                 .store(old_kb_state, Ordering::Release);
             let new_len = self.state.scrollback.len();
             let max_reader = new_len.saturating_sub(self.state.rows) as i64;
+            let new_reader = if old_reader == 0 {
+                0
+            } else {
+                new_len
+                    .saturating_sub(self.state.rows)
+                    .saturating_sub(new_viewport_top) as i64
+            };
             self.state
                 .scrollback
                 .reader
-                .store(old_reader.min(max_reader), Ordering::Release);
+                .store(new_reader.clamp(0, max_reader), Ordering::Release);
 
             self.saved_main_row =
                 new_saved_main_row.min(self.state.scrollback.len().saturating_sub(1));
@@ -677,6 +690,8 @@ impl TerminalGrid {
 
         self.is_alt = false;
         self.state.scrollback.is_alt.store(false, Ordering::Release);
+        self.state.scrollback.reader.store(0, Ordering::Release);
+        self.state.viewport_top = 0;
         self.cursor.col = self.saved_main_col;
         self.cursor.row = self.saved_main_row;
         self.alt = AlternateScreen::new(self.state.cols, self.state.rows);
@@ -880,160 +895,147 @@ impl TerminalGrid {
 
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
         let mut ctx = self.reflow_ctx.borrow_mut();
+        let old_rows = self.state.rows;
+        let old_reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
+        let old_len = self.state.scrollback.len();
+        // The renderer scrolls with `reader` (distance from the bottom); keep
+        // reflow in sync with it instead of using the stale `viewport_top`.
+        let old_viewport_top = old_len.saturating_sub(old_rows).saturating_sub(old_reader);
 
         if new_cols == self.state.cols {
+            self.state.rows = new_rows;
             self.state
                 .scrollback
                 .alt_rows
                 .store(new_rows, Ordering::Release);
-            if !self.is_alt {
-                let old_reader = self.state.scrollback.reader.load(Ordering::Acquire);
-                let new_len = self.state.scrollback.len();
-                let max_reader = new_len.saturating_sub(new_rows) as i64;
-                self.state
-                    .scrollback
-                    .reader
-                    .store(old_reader.min(max_reader), Ordering::Release);
+            let max_reader = self.state.scrollback.len().saturating_sub(new_rows) as i64;
+            let reader = self
+                .state
+                .scrollback
+                .reader
+                .load(Ordering::Acquire)
+                .clamp(0, max_reader);
+            self.state
+                .scrollback
+                .reader
+                .store(reader, Ordering::Release);
 
-                self.state.rows = new_rows;
+            if !self.is_alt {
                 self.cursor.row = self
                     .cursor
                     .row
                     .min(self.state.scrollback.len().saturating_sub(1));
-                self.state.viewport_top = self
-                    .state
-                    .viewport_top
-                    .min(self.state.scrollback.len().saturating_sub(new_rows));
             } else {
-                let old_reader = self.state.scrollback.reader.load(Ordering::Acquire);
-                let new_len = self.state.scrollback.len();
-                let max_reader = new_len.saturating_sub(new_rows) as i64;
-                self.state
-                    .scrollback
-                    .reader
-                    .store(old_reader.min(max_reader), Ordering::Release);
-
-                self.state.rows = new_rows;
                 self.saved_main_row = self
                     .saved_main_row
                     .min(self.state.scrollback.len().saturating_sub(1));
-
-                if self.cursor.row >= new_rows {
-                    self.cursor.row = new_rows.saturating_sub(1);
-                }
-                self.sync_alt_to_scrollback();
             }
         } else if self.is_alt {
+            // Reflow the page-backed history. Alt-screen cells live in the
+            // separate fast alt buffer; preserve them via `alt.resize` below
+            // and re-publish them afterwards.
+            let (new_sb, new_saved_main_row, new_saved_main_col, _) = scrollback::reflow(
+                &self.state.scrollback,
+                new_cols,
+                new_rows,
+                self.saved_main_row,
+                self.saved_main_col,
+                old_viewport_top,
+                &mut ctx,
+            );
+
+            let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
+            self.state.scrollback = Arc::new(new_sb);
+            self.state
+                .scrollback
+                .keyboard_state
+                .store(old_kb_state, Ordering::Release);
+
+            self.state.cols = new_cols;
+            self.state.rows = new_rows;
+            self.saved_main_row =
+                new_saved_main_row.min(self.state.scrollback.len().saturating_sub(1));
+            self.saved_main_col = new_saved_main_col.min(new_cols.saturating_sub(1));
+            self.cursor.saved_col = self.cursor.saved_col.min(new_cols.saturating_sub(1));
             self.state
                 .scrollback
                 .alt_rows
                 .store(new_rows, Ordering::Release);
+        } else {
+            let (new_sb, new_cursor_row, new_cursor_col, new_viewport_top) = scrollback::reflow(
+                &self.state.scrollback,
+                new_cols,
+                new_rows,
+                self.cursor.row,
+                self.cursor.col,
+                old_viewport_top,
+                &mut ctx,
+            );
 
-            let old_reader = self.state.scrollback.reader.load(Ordering::Acquire);
+            let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
+            self.state.scrollback = Arc::new(new_sb);
+            self.state
+                .scrollback
+                .keyboard_state
+                .store(old_kb_state, Ordering::Release);
+
             let new_len = self.state.scrollback.len();
+            self.state.cols = new_cols;
+            self.state.rows = new_rows;
+            self.cursor.row = new_cursor_row.min(new_len.saturating_sub(1));
+            self.cursor.col = new_cursor_col.min(new_cols.saturating_sub(1));
+            self.cursor.saved_col = self.cursor.saved_col.min(new_cols.saturating_sub(1));
+
+            // Preserve the scroll position across reflow. If the user was at
+            // the bottom, stay at the bottom; otherwise translate the old
+            // viewport row into the new wrapped grid.
             let max_reader = new_len.saturating_sub(new_rows) as i64;
+            let new_reader = if old_reader == 0 {
+                0
+            } else {
+                new_len
+                    .saturating_sub(new_rows)
+                    .saturating_sub(new_viewport_top) as i64
+            };
             self.state
                 .scrollback
                 .reader
-                .store(old_reader.min(max_reader), Ordering::Release);
+                .store(new_reader.clamp(0, max_reader), Ordering::Release);
+            self.state.viewport_top = new_viewport_top.min(new_len.saturating_sub(new_rows));
+        }
 
-            self.state.cols = new_cols;
-            self.state.rows = new_rows;
-            self.saved_main_row = self
-                .saved_main_row
-                .min(self.state.scrollback.len().saturating_sub(1));
-            self.saved_main_col = self.saved_main_col.min(new_cols.saturating_sub(1));
-            self.cursor.saved_col = self.cursor.saved_col.min(new_cols.saturating_sub(1));
+        // Apply the row/column count to the alternate grid while preserving
+        // its contents (previously this blanked the alt screen).
+        drop(ctx);
+        self.alt.resize(new_cols, new_rows);
+        self.state
+            .scrollback
+            .alt_rows
+            .store(new_rows, Ordering::Release);
 
-            self.cursor.col = self.cursor.col.min(new_cols.saturating_sub(1));
-            if self.cursor.row >= new_rows {
-                self.cursor.row = new_rows.saturating_sub(1);
+        // Keep the published/published cursor in sync with the active screen
+        // and update the shared alt buffer used by the renderer.
+        if self.is_alt {
+            self.cursor.row = self.alt.state.cursor_row;
+            self.cursor.col = self.alt.state.cursor_col;
+            // The renderer iterates `alt_rows` logical rows; make sure the
+            // page-backed buffer has at least that many rows.
+            let len = self.state.scrollback.len();
+            if len < new_rows {
+                let ec = self.erase_cell();
+                self.state.scrollback.push_blanks(new_rows - len, ec);
             }
             self.sync_alt_to_scrollback();
         } else {
-            if !self.is_alt {
-                let (new_sb, new_cursor_row, new_cursor_col, new_viewport_top) = scrollback::reflow(
-                    &self.state.scrollback,
-                    new_cols,
-                    new_rows,
-                    self.cursor.row,
-                    self.cursor.col,
-                    self.state.viewport_top,
-                    &mut ctx,
-                );
-
-                let old_reader = self.state.scrollback.reader.load(Ordering::Acquire);
-                let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
-                self.state.scrollback = Arc::new(new_sb);
-                self.state
-                    .scrollback
-                    .keyboard_state
-                    .store(old_kb_state, Ordering::Release);
-                let new_len = self.state.scrollback.len();
-                let max_reader = new_len.saturating_sub(new_rows) as i64;
-                self.state
-                    .scrollback
-                    .reader
-                    .store(old_reader.min(max_reader), Ordering::Release);
-
-                self.state.cols = new_cols;
-                self.state.rows = new_rows;
-                self.cursor.row = new_cursor_row.min(self.state.scrollback.len().saturating_sub(1));
-                self.cursor.col = new_cursor_col.min(new_cols.saturating_sub(1));
-                self.cursor.saved_col = self.cursor.saved_col.min(new_cols.saturating_sub(1));
-
-                if old_reader == 0 {
-                    self.state.viewport_top = self.state.scrollback.len().saturating_sub(new_rows);
-                } else {
-                    self.state.viewport_top =
-                        new_viewport_top.min(self.state.scrollback.len().saturating_sub(new_rows));
-                }
-            } else {
-                let (new_sb, new_saved_main_row, new_saved_main_col, _) = scrollback::reflow(
-                    &self.state.scrollback,
-                    new_cols,
-                    new_rows,
-                    self.saved_main_row,
-                    self.saved_main_col,
-                    self.state.viewport_top,
-                    &mut ctx,
-                );
-
-                let old_reader = self.state.scrollback.reader.load(Ordering::Acquire);
-                let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
-                self.state.scrollback = Arc::new(new_sb);
-                self.state.scrollback.is_alt.store(true, Ordering::Release);
-                self.state
-                    .scrollback
-                    .keyboard_state
-                    .store(old_kb_state, Ordering::Release);
-                let new_len = self.state.scrollback.len();
-                let max_reader = new_len.saturating_sub(new_rows) as i64;
-                self.state
-                    .scrollback
-                    .reader
-                    .store(old_reader.min(max_reader), Ordering::Release);
-
-                self.state.cols = new_cols;
-                self.state.rows = new_rows;
-                self.saved_main_row =
-                    new_saved_main_row.min(self.state.scrollback.len().saturating_sub(1));
-                self.saved_main_col = new_saved_main_col.min(new_cols.saturating_sub(1));
-                self.cursor.saved_col = self.cursor.saved_col.min(new_cols.saturating_sub(1));
-
-                self.cursor.col = self.cursor.col.min(new_cols.saturating_sub(1));
-                if self.cursor.row >= new_rows {
-                    self.cursor.row = new_rows.saturating_sub(1);
-                }
-                self.state
-                    .scrollback
-                    .alt_rows
-                    .store(new_rows, Ordering::Release);
-                self.sync_alt_to_scrollback();
-            }
+            let reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
+            self.state.viewport_top = self
+                .state
+                .scrollback
+                .len()
+                .saturating_sub(new_rows)
+                .saturating_sub(reader);
         }
 
-        self.alt.resize(new_cols, new_rows);
         self.scroll_region_top = 0;
         self.scroll_region_bottom = new_rows.saturating_sub(1);
         self.margin_left = 0;
@@ -1049,10 +1051,12 @@ impl TerminalGrid {
         let rows = self.state.rows;
         let sb_len = self.state.scrollback.len();
         let start_logical = sb_len.saturating_sub(rows);
+        // Reuse one row buffer instead of allocating per row per PTY chunk.
+        let mut current = vec![Cell::BLANK; self.state.cols];
         for r in 0..rows {
             let alt_row = self.alt.row(r);
             // Only write rows that actually changed to reduce PTY/render churn.
-            let mut current = vec![Cell::BLANK; self.state.cols];
+            current.fill(Cell::BLANK);
             let _ = self.state.scrollback.read_alt_row(r, &mut current);
             if current != alt_row {
                 self.state.scrollback.write_alt_row(r, alt_row);

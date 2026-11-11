@@ -17,6 +17,9 @@ struct PageList {
     total_rows: usize,
     /// Absolute row index of the first *valid* (non-evicted) row.
     first_row: usize,
+    /// Absolute row index of the first row in the front page. Pages are only
+    /// dropped whole, so this stays aligned with `pages.front()`.
+    first_page_abs_start: usize,
     max_rows: usize,
 }
 
@@ -26,13 +29,14 @@ impl PageList {
             pages: VecDeque::new(),
             total_rows: 0,
             first_row: 0,
+            first_page_abs_start: 0,
             max_rows,
         }
     }
 
     /// Number of currently-valid (non-evicted) rows.
     fn len(&self) -> usize {
-        self.total_rows - self.first_row
+        self.total_rows.saturating_sub(self.first_row)
     }
 
     /// Convert a 0-based *logical* row (relative to `first_row`) into
@@ -42,7 +46,7 @@ impl PageList {
             return None;
         }
         let absolute = self.first_row + logical;
-        let mut offset = 0usize;
+        let mut offset = self.first_page_abs_start;
         for (i, page) in self.pages.iter().enumerate() {
             if absolute < offset + page.row_count() {
                 return Some((i, page, absolute - offset));
@@ -64,10 +68,11 @@ impl PageList {
         self.first_row = new_first;
 
         // Drop pages whose rows are entirely before new_first.
-        let mut offset = 0usize;
+        let mut offset = self.first_page_abs_start;
         while let Some(page) = self.pages.front() {
             if offset + page.row_count() <= new_first {
                 offset += page.row_count();
+                self.first_page_abs_start = offset;
                 self.pages.pop_front();
             } else {
                 break;
@@ -84,7 +89,7 @@ impl PageList {
         let abs_start = self.first_row + logical_start;
         let abs_end = self.first_row + end;
 
-        let mut offset = 0usize;
+        let mut offset = self.first_page_abs_start;
         let mut result = Vec::new();
 
         for page in self.pages.iter() {
@@ -201,11 +206,10 @@ impl ScrollbackBuffer {
     /// this to detect structural shifts (like the old circular-buffer
     /// head pointer).
     pub fn epoch(&self) -> u64 {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pages
-            .len() as u64
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // Include both page count (growth) and first_row (eviction) so a
+        // full-page eviction that keeps the page count constant is detected.
+        (inner.first_row as u64) ^ ((inner.pages.len() as u64) << 48)
     }
 
     pub fn max_rows(&self) -> usize {
@@ -226,6 +230,25 @@ impl ScrollbackBuffer {
         }
     }
 
+    /// Keep the viewport anchored to the same historical content when rows are
+    /// appended while the user has scrolled back into the scrollback.
+    ///
+    /// `reader` counts rows from the bottom. Appending a row moves the bottom
+    /// down by one, so adding one to `reader` keeps `viewport_start` fixed.
+    /// At the very bottom (`reader == 0`) this is a no-op, which preserves the
+    /// normal "follow the output" behaviour.
+    fn anchor_reader_after_push(&self, pushed: usize) {
+        if pushed == 0 || self.reader.load(Ordering::Acquire) <= 0 {
+            return;
+        }
+        let max_reader = self
+            .len()
+            .saturating_sub(self.alt_rows.load(Ordering::Acquire)) as i64;
+        let current = self.reader.load(Ordering::Acquire);
+        let next = current.saturating_add(pushed as i64).min(max_reader);
+        self.reader.store(next.max(0), Ordering::Release);
+    }
+
     pub fn push_blank(&self, ec: Cell) -> usize {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.ensure_last_page(&mut inner);
@@ -237,7 +260,10 @@ impl ScrollbackBuffer {
         let abs_row = inner.total_rows;
         inner.total_rows += 1;
         inner.evict();
-        abs_row - inner.first_row
+        let logical = abs_row.saturating_sub(inner.first_row);
+        drop(inner);
+        self.anchor_reader_after_push(1);
+        logical
     }
 
     pub fn push_blank_wrapped(&self, ec: Cell) -> usize {
@@ -251,7 +277,10 @@ impl ScrollbackBuffer {
         let abs_row = inner.total_rows;
         inner.total_rows += 1;
         inner.evict();
-        abs_row - inner.first_row
+        let logical = abs_row.saturating_sub(inner.first_row);
+        drop(inner);
+        self.anchor_reader_after_push(1);
+        logical
     }
 
     pub fn push_row(&self, cells: &[Cell], wrapped: bool) -> usize {
@@ -265,7 +294,10 @@ impl ScrollbackBuffer {
         let abs_row = inner.total_rows;
         inner.total_rows += 1;
         inner.evict();
-        abs_row - inner.first_row
+        let logical = abs_row.saturating_sub(inner.first_row);
+        drop(inner);
+        self.anchor_reader_after_push(1);
+        logical
     }
 
     pub fn push_blanks(&self, n: usize, ec: Cell) {
@@ -283,6 +315,8 @@ impl ScrollbackBuffer {
             inner.total_rows += 1;
         }
         inner.evict();
+        drop(inner);
+        self.anchor_reader_after_push(n);
     }
 
     pub fn set_wrapped(&self, logical: usize, wrapped: bool) {
@@ -395,27 +429,34 @@ impl ScrollbackBuffer {
     /// buffer using a **single** Mutex lock.  Subsequent accesses to rows
     /// in the same page can read from the returned `Vec` lock-free.
     pub fn read_page_rows(&self, logical_row: usize) -> Option<PageRows> {
-        let (page_arc, page_logical_start) = {
+        let (page_arc, page_logical_start, skip_rows) = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let (page_idx, p, _r) = inner.locate(logical_row)?;
 
-            let mut offset = inner.first_row;
+            // Absolute row index of the first row in this page. Reflow operates
+            // in logical coordinates, so convert it. Pages may begin before
+            // `first_row` (partial eviction), in which case the leading rows are
+            // stale and must be skipped.
+            let mut absolute_start = inner.first_page_abs_start;
             for (i, _) in inner.pages.iter().enumerate() {
                 if i == page_idx {
                     break;
                 }
-                offset += inner.pages[i].row_count();
+                absolute_start += inner.pages[i].row_count();
             }
-            (Arc::clone(p), offset)
+            let skip = inner.first_row.saturating_sub(absolute_start);
+            let logical_start = absolute_start.saturating_sub(inner.first_row);
+            (Arc::clone(p), logical_start, skip)
         };
 
         let n = page_arc.row_count();
         let cols = page_arc.cols;
-        let mut cells = Vec::with_capacity(n);
-        let mut wrapped = Vec::with_capacity(n);
-        let mut line_types = Vec::with_capacity(n);
+        let start = skip_rows.min(n);
+        let mut cells = Vec::with_capacity(n.saturating_sub(start));
+        let mut wrapped = Vec::with_capacity(n.saturating_sub(start));
+        let mut line_types = Vec::with_capacity(n.saturating_sub(start));
 
-        for r in 0..n {
+        for r in start..n {
             let mut row_cells = vec![Cell::BLANK; cols];
             page_arc.read_row(r, &mut row_cells);
             cells.push(row_cells);
@@ -467,6 +508,9 @@ impl ScrollbackBuffer {
         inner.pages.clear();
         inner.total_rows = 0;
         inner.first_row = 0;
+        inner.first_page_abs_start = 0;
+        drop(inner);
+        self.reader.store(0, Ordering::Release);
     }
 
     pub fn logical_line_count(&self) -> usize {

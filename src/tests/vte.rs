@@ -112,3 +112,99 @@ fn test_scrollback_viewport_reader_bounds() {
     assert_eq!(viewport_start, 0);
     sb.reader.store(0, Ordering::Release);
 }
+
+#[test]
+fn test_scrollback_stays_anchored_when_output_arrives_while_scrolled_back() {
+    use std::sync::atomic::Ordering;
+
+    use crate::term::scrollback::{Cell, ScrollbackBuffer};
+
+    let sb = ScrollbackBuffer::new(4, 2, 100);
+    for _ in 0..10 {
+        sb.push_blank(Cell::BLANK);
+    }
+    sb.reader.store(3, Ordering::Release);
+    let before_start = sb.len() - 2 - 3;
+
+    for _ in 0..2 {
+        sb.push_blank(Cell::BLANK);
+    }
+
+    assert_eq!(sb.reader.load(Ordering::Acquire), 5);
+    let after_start = sb.len() - 2 - 5;
+    assert_eq!(
+        before_start, after_start,
+        "viewport content must stay fixed"
+    );
+}
+
+#[test]
+fn test_read_page_rows_start_is_logical_after_eviction() {
+    use crate::term::scrollback::{Cell, ScrollbackBuffer};
+
+    // Capacity of 10 rows, then push 25 -> partial eviction inside the page.
+    let sb = ScrollbackBuffer::new(4, 2, 10);
+    for i in 0..25usize {
+        let mut row = vec![Cell::BLANK; 4];
+        row[0].ch = char::from(b'a' + (i % 26) as u8);
+        sb.push_row(&row, false);
+    }
+
+    let page = sb.read_page_rows(0).expect("page");
+    assert_eq!(page.start, 0, "page start must be a logical index");
+    assert_eq!(page.cells.len(), sb.len());
+    // Oldest surviving row is row 15 ('p').
+    assert_eq!(page.cells[0][0].ch, 'p');
+}
+
+#[test]
+fn test_read_rows_after_full_page_eviction() {
+    use crate::term::scrollback::{Cell, ScrollbackBuffer};
+
+    // Capacity < several pages so whole pages get dropped.
+    let sb = ScrollbackBuffer::new(4, 2, 80);
+    for i in 0..200usize {
+        let mut row = vec![Cell::BLANK; 4];
+        row[0].ch = char::from(b'a' + (i % 26) as u8);
+        sb.push_row(&row, false);
+    }
+
+    assert_eq!(sb.len(), 80);
+    let mut row = vec![Cell::BLANK; 4];
+    sb.read_row(0, &mut row).expect("oldest valid row");
+    assert_eq!(row[0].ch, char::from(b'a' + (120 % 26) as u8));
+    sb.read_row(79, &mut row).expect("newest row");
+    assert_eq!(row[0].ch, char::from(b'a' + (199 % 26) as u8));
+}
+
+#[test]
+fn test_dectcem_toggles_published_cursor_visibility() {
+    let grid = TerminalGrid::new(10, 3, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    assert!(handler.cursor.visible);
+    state = zepix_vte::parse(&state, b"\x1b[?25l", &mut handler);
+    assert!(!handler.cursor.visible, "DECTCEM hide must be honored");
+    let _ = zepix_vte::parse(&state, b"\x1b[?25h", &mut handler);
+    assert!(handler.cursor.visible, "DECTCEM show must be honored");
+}
+
+#[test]
+fn test_alt_screen_resize_preserves_content() {
+    let grid = TerminalGrid::new(10, 4, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // Enter alt screen, then write a marker in the top-left cell.
+    state = zepix_vte::parse(&state, b"\x1b[?1049h", &mut handler);
+    let _ = zepix_vte::parse(&state, b"\x1b[HX", &mut handler);
+    assert_eq!(handler.grid.get_cell(0, 0).ch, 'X');
+
+    handler.grid.resize(10, 6);
+    assert_eq!(
+        handler.grid.get_cell(0, 0).ch,
+        'X',
+        "alt-screen content must survive a resize"
+    );
+}
