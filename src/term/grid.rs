@@ -894,6 +894,8 @@ impl TerminalGrid {
     }
 
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
+        let new_cols = new_cols.max(1);
+        let new_rows = new_rows.max(1);
         let mut ctx = self.reflow_ctx.borrow_mut();
         let old_rows = self.state.rows;
         let old_reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
