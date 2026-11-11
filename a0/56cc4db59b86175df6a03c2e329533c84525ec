@@ -1,0 +1,44 @@
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 117-226,228-287,527-533,535-540,542,544-546
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 14,40-90
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 20,192-323,493-504,690-696,712,810-818,931,1121-1133,1135,1156-1258
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 213-236,250,252,287-294,296-305,322-323
+src/gui/render/components/menu/text.rs
+  h_20fc4d483d1064 9-11,20,25,78-81,84,154-165,238-243
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 21-23,115-117,548-556,829-953,1068-1075,1239-1241
+src/gui/render/engine.rs
+  h_20fc4d483d1064 29-36,54-56,128,147,174-175
+src/gui/render/operators/pane.rs
+  h_20fc4d483d1064 309-310
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 424-425
+src/gui/widgets/menu.rs
+  h_20fc4d483d1064 11,44-45,59-60,80,95,164,181,232
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 25-30,33,35,331,350
+src/manifest/keymap.rs
+  h_20fc4d483d1064 315-317,327,329
+src/term/pty/worker.rs
+  h_20fc4d483d1064 233,247,263,313,320-322,460-463,467-471
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 141-143,149-159,468-476,483
+src/term/scrollback/reflow.rs
+  h_20fc4d483d1064 8-10,21,31,52-53,74-75,77,80-81,83,92-93,103,108,117-121,167,170-186
+src/tests/vte.rs
+  h_20fc4d483d1064 155,157,180-219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a056cc4db59b86175df6a03c2e329533c84525ec",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
