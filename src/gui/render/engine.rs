@@ -26,6 +26,14 @@ pub struct SearchState {
     pub current: usize,
 }
 
+/// Keyboard shortcuts browser state.
+#[derive(Debug, Clone, Default)]
+pub struct ShortcutsState {
+    /// (category, label, shortcut)
+    pub entries: Vec<(String, String, String)>,
+    pub query: String,
+}
+
 /// Main rendering engine utilizing WGPU.
 pub struct Engine {
     pub config: SurfaceConfiguration<Vec<TextureFormat>>,
@@ -43,6 +51,9 @@ pub struct Engine {
     /// Used to continue auto-scrolling when the pointer is held at the
     /// top/bottom edge without moving.
     pub selection_drag_pos: Option<(f32, f32)>,
+    /// Active terminal scrollbar drag: `(tab_id, node_id)`.
+    pub term_scrollbar_drag: Option<(u64, u64)>,
+    pub shortcuts: ShortcutsState,
     pub search: SearchState,
 }
 
@@ -114,7 +125,7 @@ impl Engine {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
                 config.present_mode = PresentMode::AutoVsync;
-                config.desired_maximum_frame_latency = 2;
+                config.desired_maximum_frame_latency = 1;
                 if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
                     config.usage |= wgpu::TextureUsages::COPY_SRC;
                 }
@@ -133,7 +144,7 @@ impl Engine {
                     present_mode: PresentMode::AutoVsync,
                     alpha_mode,
                     view_formats: vec![],
-                    desired_maximum_frame_latency: 2,
+                    desired_maximum_frame_latency: 1,
                 }
             });
 
@@ -160,6 +171,8 @@ impl Engine {
             floating_pane_pty: None,
             pending_screenshot: None,
             selection_drag_pos: None,
+            term_scrollbar_drag: None,
+            shortcuts: ShortcutsState::default(),
             search: SearchState::default(),
         })
     }

@@ -114,7 +114,177 @@ pub enum Action {
     PrefixInvalidCombination,
 }
 
+impl Action {
+    /// Group used by the keyboard-shortcuts browser.
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::TabClose(_)
+            | Self::TabCloseOthers(_)
+            | Self::TabGoto1
+            | Self::TabGoto2
+            | Self::TabGoto3
+            | Self::TabGoto4
+            | Self::TabGoto5
+            | Self::TabGoto6
+            | Self::TabGoto7
+            | Self::TabGoto8
+            | Self::TabGoto9
+            | Self::TabGotoFirst
+            | Self::TabGotoLast
+            | Self::TabGotoNext
+            | Self::TabGotoPrevious
+            | Self::TabNew(_)
+            | Self::TabPin(_) => "Tabs",
+            Self::PaneBroadcast
+            | Self::PaneClose(_)
+            | Self::PaneCloseOthers(_)
+            | Self::PaneCloseStack(_)
+            | Self::PaneGotoDown
+            | Self::PaneGotoLeft
+            | Self::PaneGotoRight
+            | Self::PaneGotoUp
+            | Self::PaneOpenFloating
+            | Self::PaneSplitHorizontal(_)
+            | Self::PaneSplitVertical(_)
+            | Self::PaneResizeDown
+            | Self::PaneResizeEqualize
+            | Self::PaneResizeLeft
+            | Self::PaneResizeRight
+            | Self::PaneResizeUp
+            | Self::PaneStackAdd(_)
+            | Self::PaneStackGotoNext
+            | Self::PaneStackGotoPrevious
+            | Self::PaneSwapDown
+            | Self::PaneSwapLeft
+            | Self::PaneSwapRight
+            | Self::PaneSwapUp
+            | Self::PaneZoom(_) => "Panes",
+            Self::SelectAll
+            | Self::SelectDown
+            | Self::SelectLeft
+            | Self::SelectLineEnd
+            | Self::SelectLineStart
+            | Self::SelectPageDown
+            | Self::SelectPageUp
+            | Self::SelectRight
+            | Self::SelectUp => "Selection",
+            Self::ScrollTop
+            | Self::ScrollBottom
+            | Self::ScrollPageUp
+            | Self::ScrollPageDown
+            | Self::ScrollUp
+            | Self::ScrollDown => "Scrolling",
+            Self::FontSizeDecrease
+            | Self::FontSizeIncrease
+            | Self::FontSizeReset
+            | Self::Clear
+            | Self::Copy
+            | Self::Paste
+            | Self::Search
+            | Self::Save
+            | Self::Reset
+            | Self::CaptureScreenshot
+            | Self::Escape => "Terminal",
+            Self::WindowFullscreen | Self::WindowMaximize | Self::WindowMinimize => "Window",
+            _ => "Application",
+        }
+    }
+
+    /// Display order of categories in the shortcuts browser.
+    pub fn category_rank(self) -> u8 {
+        match self.category() {
+            "Tabs" => 0,
+            "Panes" => 1,
+            "Selection" => 2,
+            "Scrolling" => 3,
+            "Terminal" => 4,
+            "Window" => 5,
+            _ => 6,
+        }
+    }
+
+    /// Human-readable action name (arguments stripped).
+    pub fn label(self) -> String {
+        let debug = format!("{self:?}");
+        let base = debug.split('(').next().unwrap_or(debug.as_str());
+        let mut out = String::with_capacity(base.len() + 4);
+        let mut prev_alpha = false;
+        let mut prev_digit = false;
+        for ch in base.chars() {
+            if (ch.is_ascii_uppercase() && (prev_alpha || prev_digit))
+                || (ch.is_ascii_digit() && prev_alpha)
+            {
+                out.push(' ');
+            }
+            out.push(ch);
+            prev_alpha = ch.is_ascii_lowercase();
+            prev_digit = ch.is_ascii_digit();
+        }
+        out
+    }
+}
+
 impl ActionHandler {
+    /// Rebuild the shortcuts browser menu from `engine.shortcuts` and the
+    /// current filter query.
+    pub(crate) fn refresh_shortcuts_menu(ctx: &Context, engine: &mut Engine) {
+        let query = engine.shortcuts.query.trim().to_lowercase();
+        let items: Vec<MenuItem> = {
+            let mut items = Vec::new();
+            let search_label = if engine.shortcuts.query.is_empty() {
+                "Search shortcuts…".to_string()
+            } else {
+                format!("Search: {}", engine.shortcuts.query)
+            };
+            items.push(MenuItem::Header { text: search_label });
+            items.push(MenuItem::Splitter);
+
+            let mut current_group = String::new();
+            let mut matched = 0usize;
+            for (category, label, keys) in &engine.shortcuts.entries {
+                if !query.is_empty()
+                    && !label.to_lowercase().contains(&query)
+                    && !keys.to_lowercase().contains(&query)
+                {
+                    continue;
+                }
+                if *category != current_group {
+                    if matched > 0 {
+                        items.push(MenuItem::Splitter);
+                    }
+                    items.push(MenuItem::Header {
+                        text: category.to_uppercase(),
+                    });
+                    current_group = category.clone();
+                }
+                items.push(MenuItem::Shortcut {
+                    label: label.clone(),
+                    keys: keys.clone(),
+                });
+                matched += 1;
+            }
+            if matched == 0 {
+                items.push(MenuItem::Header {
+                    text: "No matching shortcuts".to_string(),
+                });
+            }
+            items
+        };
+
+        let width = 460.0_f32.min(ctx.screen.logical_width() - 32.0).max(300.0);
+        let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+        let (x, y) = if menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts {
+            (menu.x, menu.y)
+        } else {
+            ((ctx.screen.logical_width() - width) * 0.5, 72.0)
+        };
+        menu.set_items(MenuCacheKey::Shortcuts, items)
+            .set_width(width);
+        menu.show(ctx, x, y);
+        engine.menu_render(ctx);
+        ctx.window.request_redraw();
+    }
+
     pub(crate) fn update_search_matches(engine: &mut Engine) {
         use std::sync::atomic::Ordering;
         engine.search.matches.clear();
@@ -354,22 +524,26 @@ impl ActionHandler {
                 false
             },
             Action::KeyboardShortcuts => {
-                let entries = ctx.config.keymap.shortcuts();
-                if entries.is_empty() {
-                    return false;
+                let already_open = {
+                    let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                    menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts
+                };
+                if already_open {
+                    engine.escape(ctx);
+                    return true;
                 }
-                let items: Vec<MenuItem> = entries
+
+                let mut shortcuts = ctx.config.keymap.shortcuts();
+                shortcuts.sort_by_key(|(action, _)| {
+                    (action.category_rank(), action.label().to_lowercase())
+                });
+                let entries: Vec<(String, String, String)> = shortcuts
                     .into_iter()
-                    .map(|(label, keys)| MenuItem::Shortcut { label, keys })
+                    .map(|(action, keys)| (action.category().to_string(), action.label(), keys))
                     .collect();
-                let width = 420.0_f32.min(ctx.screen.logical_width() - 32.0).max(260.0);
-                let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
-                menu.set_items(MenuCacheKey::Shortcuts, items)
-                    .set_width(width);
-                let x = (ctx.screen.logical_width() - width) * 0.5;
-                let y = 72.0;
-                menu.show(ctx, x, y);
-                engine.menu_render(ctx);
+                engine.shortcuts.entries = entries;
+                engine.shortcuts.query.clear();
+                Self::refresh_shortcuts_menu(ctx, engine);
                 true
             },
             Action::Escape => engine.escape(ctx),

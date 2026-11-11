@@ -11,7 +11,7 @@ use crate::gui::{
         Engine,
         operators::{MenuOperator, TabOperator},
     },
-    widgets::MENU_ITEM_HEIGHT,
+    widgets::{MENU_ITEM_HEIGHT, MenuCacheKey},
 };
 
 /// Responds to physical keyboard input.
@@ -36,6 +36,57 @@ impl KeyboardInputHandler {
         let PhysicalKey::Code(key) = event.physical_key else {
             return;
         };
+
+        // Searchable keyboard-shortcuts browser.
+        if is_pressed && !Self::is_modifier(key) {
+            let shortcuts_open = {
+                let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts
+            };
+            if shortcuts_open {
+                match key {
+                    KeyCode::Escape | KeyCode::F1 => {
+                        engine.escape(ctx);
+                        ctx.window.request_redraw();
+                        return;
+                    },
+                    KeyCode::Backspace => {
+                        engine.shortcuts.query.pop();
+                        ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                        return;
+                    },
+                    KeyCode::Enter | KeyCode::NumpadEnter => {
+                        return;
+                    },
+                    // Let the generic menu-scroll block below handle these.
+                    KeyCode::ArrowUp
+                    | KeyCode::ArrowDown
+                    | KeyCode::PageUp
+                    | KeyCode::PageDown
+                    | KeyCode::Home
+                    | KeyCode::End => {},
+                    _ => {
+                        if let Some(text) = event.text.as_deref() {
+                            let filtered: String =
+                                text.chars().filter(|c| !c.is_control()).collect();
+                            if !filtered.is_empty()
+                                && !ctx.key_modifiers.intersects(
+                                    winit::keyboard::ModifiersState::CONTROL
+                                        | winit::keyboard::ModifiersState::META
+                                        | winit::keyboard::ModifiersState::ALT,
+                                )
+                            {
+                                engine.shortcuts.query.push_str(&filtered);
+                                ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                                return;
+                            }
+                        }
+                        // Consume other keys while browsing shortcuts.
+                        return;
+                    },
+                }
+            }
+        }
 
         // While a menu is open, arrow/Page/Home/End keys scroll it instead of
         // being forwarded to the shell. (The shortcuts table can be long.)

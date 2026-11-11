@@ -8,6 +8,7 @@ use crate::gui::{
 pub const MENU_WIDTH: f32 = 200.0;
 pub const MENU_PADDING: f32 = 8.0;
 pub const MENU_ITEM_HEIGHT: f32 = 24.0;
+pub const MENU_HEADER_HEIGHT: f32 = 20.0;
 pub const MENU_GUTTER_WIDTH: f32 = 24.0;
 pub const MENU_TEXT_PADDING_X: f32 = 16.0;
 pub const MENU_SPLITTER_HEIGHT: f32 = 9.0;
@@ -40,6 +41,8 @@ pub struct Menu {
     pub is_visible: bool,
     pub x: f32,
     pub y: f32,
+    /// Incremented whenever `items` is replaced; invalidates text caches.
+    pub generation: u64,
     hover_bounds: Option<[f32; 4]>,
     pub uniform: MenuUniform,
 }
@@ -53,6 +56,8 @@ pub enum MenuItem {
         label: &'static str,
         icon: &'static str,
     },
+    /// A read-only section header (used by the shortcuts table).
+    Header { text: String },
     /// A read-only row in the keyboard shortcuts table.
     Shortcut { label: String, keys: String },
     /// Visual separator.
@@ -72,6 +77,7 @@ impl Menu {
             is_visible: false,
             x: 0.0,
             y: 0.0,
+            generation: 0,
             hover_bounds: None,
             uniform: MenuUniform::new(is_dark),
         }
@@ -86,6 +92,7 @@ impl Menu {
         self.items = items;
         self.width = MENU_WIDTH;
         self.scroll = 0.0;
+        self.generation = self.generation.wrapping_add(1);
         self
     }
 
@@ -154,7 +161,7 @@ impl Menu {
                     self.width - MENU_PADDING * 2.0,
                     bottom - top,
                 ]),
-                MenuItem::Shortcut { .. } | MenuItem::Splitter => None,
+                MenuItem::Shortcut { .. } | MenuItem::Header { .. } | MenuItem::Splitter => None,
             });
         self.uniform.hover_bounds = self.hover_bounds.unwrap_or_default();
         self.hover_bounds != old
@@ -171,7 +178,7 @@ impl Menu {
                 MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
                 // Shortcut rows are informational only; treat clicks as a
                 // non-action so the menu stays open.
-                MenuItem::Shortcut { .. } => HitObject::MenuSplitter,
+                MenuItem::Shortcut { .. } | MenuItem::Header { .. } => HitObject::MenuSplitter,
                 MenuItem::Splitter => HitObject::MenuSplitter,
             })
             .unwrap_or(HitObject::MenuOutside)
@@ -222,6 +229,7 @@ impl MenuItem {
     pub fn height(&self) -> f32 {
         match self {
             MenuItem::Action { .. } | MenuItem::Shortcut { .. } => MENU_ITEM_HEIGHT,
+            MenuItem::Header { .. } => MENU_HEADER_HEIGHT,
             MenuItem::Splitter => MENU_SPLITTER_HEIGHT,
         }
     }

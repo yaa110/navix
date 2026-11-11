@@ -152,9 +152,9 @@ fn test_read_page_rows_start_is_logical_after_eviction() {
 
     let page = sb.read_page_rows(0).expect("page");
     assert_eq!(page.start, 0, "page start must be a logical index");
-    assert_eq!(page.cells.len(), sb.len());
+    assert_eq!(page.row_count(), sb.len());
     // Oldest surviving row is row 15 ('p').
-    assert_eq!(page.cells[0][0].ch, 'p');
+    assert_eq!(page.cells[0].ch, 'p');
 }
 
 #[test]
@@ -175,6 +175,46 @@ fn test_read_rows_after_full_page_eviction() {
     assert_eq!(row[0].ch, char::from(b'a' + (120 % 26) as u8));
     sb.read_row(79, &mut row).expect("newest row");
     assert_eq!(row[0].ch, char::from(b'a' + (199 % 26) as u8));
+}
+
+#[test]
+fn test_reflow_ascii_wraps_correctly() {
+    use crate::term::scrollback::{Cell, ReflowContext, ScrollbackBuffer, reflow};
+
+    let sb = ScrollbackBuffer::new(10, 2, 100);
+    let text: Vec<char> = "abcdefghijklmnopqrstuvwxyz".chars().collect();
+    for (index, chunk) in text.chunks(10).enumerate() {
+        let mut row = vec![Cell::BLANK; 10];
+        for (i, ch) in chunk.iter().enumerate() {
+            row[i].ch = *ch;
+        }
+        // A row is marked wrapped when it continues the previous logical line.
+        sb.push_row(&row, index > 0);
+    }
+
+    let mut ctx = ReflowContext::new(256);
+    let (new, _, _, _) = reflow(&sb, 5, 2, 0, 0, 0, &mut ctx);
+
+    assert_eq!(new.len(), 6, "26 ASCII cells at 5 columns = 6 rows");
+    assert!(
+        !new.is_wrapped(0),
+        "first row of a logical line is not wrapped"
+    );
+    for i in 1..6 {
+        assert!(new.is_wrapped(i), "continuation row {i} must be wrapped");
+    }
+
+    let mut collected = String::new();
+    let mut row = vec![Cell::BLANK; 5];
+    for i in 0..new.len() {
+        new.read_row(i, &mut row).unwrap();
+        for cell in &row {
+            if cell.ch != ' ' {
+                collected.push(cell.ch);
+            }
+        }
+    }
+    assert_eq!(collected, "abcdefghijklmnopqrstuvwxyz");
 }
 
 #[test]

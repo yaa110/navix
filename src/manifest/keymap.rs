@@ -311,26 +311,10 @@ impl KeyBinding {
     }
 }
 
-fn humanize_action(action: Action) -> String {
-    let debug = format!("{action:?}");
-    let base = debug.split('(').next().unwrap_or(debug.as_str());
-    let mut out = String::with_capacity(base.len() + 4);
-    let mut prev_was_lower_or_digit = false;
-    for ch in base.chars() {
-        if ch.is_ascii_uppercase() && prev_was_lower_or_digit {
-            out.push(' ');
-        }
-        out.push(ch);
-        prev_was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
-    }
-    out
-}
-
 impl Keymap {
-    /// Returns a sorted `(description, shortcut)` table for the shortcuts UI.
-    pub fn shortcuts(&self) -> Vec<(String, String)> {
-        let mut entries: Vec<(String, String)> = self
-            .bindings
+    /// Returns `(action, shortcut)` pairs for the shortcuts UI.
+    pub fn shortcuts(&self) -> Vec<(Action, String)> {
+        self.bindings
             .iter()
             .filter_map(|(binding, action)| {
                 if matches!(
@@ -340,12 +324,9 @@ impl Keymap {
                 {
                     return None;
                 }
-                Some((humanize_action(*action), binding.display()))
+                Some((*action, binding.display()))
             })
-            .collect();
-        entries.sort_by_key(|(label, _)| label.to_lowercase());
-        entries.dedup_by(|a, b| a.0 == b.0);
-        entries
+            .collect()
     }
 }
 

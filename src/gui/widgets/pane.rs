@@ -22,11 +22,17 @@ pub const PANE_TITLE_FONT_SIZE: f32 = 12.0;
 pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
+/// Terminal scrollback scrollbar width (logical pixels).
+pub const TERM_SCROLLBAR_WIDTH: f32 = 6.0;
+/// Inset from the pane's right edge (logical pixels).
+pub const TERM_SCROLLBAR_MARGIN: f32 = 3.0;
+/// Minimum thumb length (logical pixels).
+pub const TERM_SCROLLBAR_MIN_THUMB: f32 = 24.0;
 /// Minimum interval (ms) between resize updates for a single pane.
 /// Scales linearly with pane count up to [`RESIZE_THROTTLE_MAX_MS`].
-const RESIZE_THROTTLE_MIN_MS: u64 = 16; // 60 FPS live reflow!
+const RESIZE_THROTTLE_MIN_MS: u64 = 8; // 120 FPS live reflow!
 /// Maximum interval (ms) reached when pane count equals CPU core count.
-const RESIZE_THROTTLE_MAX_MS: u64 = 100; // 10 FPS reflow limit under massive loads
+const RESIZE_THROTTLE_MAX_MS: u64 = 50; // 20 FPS reflow limit under massive loads
 
 /// Represents a single terminal emulator instance.
 #[derive(Debug)]
@@ -60,10 +66,6 @@ pub struct PaneState {
     last_pty_resize: Instant,
     pending_resize: bool,
     padding: f32,
-    /// When true, `sync_rects` updates pane bounds visually but does NOT
-    /// send resize commands to the PTYs. Used during border drag to defer
-    /// the expensive scrollback reflow until drag end.
-    suppress_pty_resize: bool,
 }
 
 /// Outcome of a pane close operation.
@@ -128,7 +130,6 @@ impl PaneState {
             last_pty_resize: Instant::now(),
             pending_resize: false,
             padding,
-            suppress_pty_resize: false,
         }
     }
 
@@ -309,25 +310,12 @@ impl PaneState {
 
     /// Flush the final PTY resize unconditionally (used at drag end).
     pub fn flush_pty_resize(&mut self) {
-        self.suppress_pty_resize = false;
         self.sync_rects_inner(true);
-    }
-
-    /// Begin a border-drag: subsequent `sync_rects` calls update pane
-    /// bounds visually but suppress all PTY resize commands until
-    /// `flush_pty_resize` is called at drag end.
-    pub fn begin_border_drag(&mut self) {
-        self.suppress_pty_resize = true;
     }
 
     fn sync_rects_inner(&mut self, force_resize: bool) {
         let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
         self.stacks.retain(|id, _| valid_ids.contains(id));
-
-        // During a border drag we suppress PTY resize to avoid triggering an
-        // expensive scrollback reflow on every mouse-move event. The actual
-        // resize is deferred to `flush_pty_resize` (called at drag end).
-        let do_pty_resize = !self.suppress_pty_resize || force_resize;
 
         let throttle = Duration::from_millis(resize_throttle_ms(
             self.stacks.values().map(|s| s.panes.len()).sum(),
@@ -340,7 +328,7 @@ impl PaneState {
                     calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
                 if stack.pty_cols != cols || stack.pty_rows != rows {
                     had_size_change = true;
-                    if do_pty_resize && can_resize {
+                    if can_resize {
                         for pane in &mut stack.panes {
                             if let Some(pty) = &mut pane.pty
                                 && let Err(err) = self.pool.resize(pty, cols, rows)
@@ -359,7 +347,7 @@ impl PaneState {
                 self.stacks.insert(id, PaneStack::empty(rect, cols, rows));
             }
         });
-        if do_pty_resize && can_resize {
+        if can_resize {
             self.last_pty_resize = Instant::now();
             self.pending_resize = false;
         } else if had_size_change {

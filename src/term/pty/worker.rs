@@ -55,7 +55,6 @@ struct Runner {
     last_redraw_request: Instant,
     last_winsize_update: FxHashMap<PtyId, Instant>,
     pending_winsize_update: FxHashMap<PtyId, (u16, u16)>,
-    last_resize_request_time: FxHashMap<PtyId, Instant>,
 }
 
 impl Worker {
@@ -204,7 +203,6 @@ impl Runner {
             last_redraw_request: Instant::now() - Duration::from_secs(1),
             last_winsize_update: FxHashMap::default(),
             pending_winsize_update: FxHashMap::default(),
-            last_resize_request_time: FxHashMap::default(),
         }
     }
 
@@ -232,7 +230,7 @@ impl Runner {
             // Set up poll timeout override to throttle redraw requests without blocking PTY reads
             if self.needs_redraw || !self.pending_winsize_update.is_empty() {
                 let elapsed = self.last_redraw_request.elapsed();
-                let throttle_interval = Duration::from_millis(8); // ~125 FPS
+                let throttle_interval = Duration::from_millis(1); // request a frame ASAP; winit coalesces with vsync
                 if self.needs_redraw {
                     if elapsed >= throttle_interval {
                         self.window.request_redraw();
@@ -246,7 +244,7 @@ impl Runner {
 
                 // If we have a pending winsize update, wake up promptly to flush it
                 if !self.pending_winsize_update.is_empty() {
-                    let remaining = Duration::from_millis(16);
+                    let remaining = Duration::from_millis(8);
                     if let Some(Some(ref mut current_override)) = event_loop.poll_timeout_override {
                         *current_override = (*current_override).min(remaining);
                     } else {
@@ -262,7 +260,7 @@ impl Runner {
             }
             event_loop.poll_timeout_override = None;
 
-            if self.needs_redraw && self.last_redraw_request.elapsed() >= Duration::from_millis(8) {
+            if self.needs_redraw && self.last_redraw_request.elapsed() >= Duration::from_millis(1) {
                 self.window.request_redraw();
                 self.last_redraw_request = Instant::now();
                 self.needs_redraw = false;
@@ -312,18 +310,16 @@ impl Runner {
     }
 
     fn flush_pending_winsize_updates(&mut self, event_loop: &mut EventLoop) {
+        const WINSIZE_INTERVAL: Duration = Duration::from_millis(8);
         let now = Instant::now();
-        let debounce_duration = Duration::from_millis(200); // 200ms of quiet time
 
         let to_update: Vec<(PtyId, u16, u16)> = self
             .pending_winsize_update
             .iter()
             .filter(|(pty_id, _)| {
-                if let Some(last_req_time) = self.last_resize_request_time.get(pty_id) {
-                    now.duration_since(*last_req_time) >= debounce_duration
-                } else {
-                    true
-                }
+                self.last_winsize_update
+                    .get(pty_id)
+                    .is_none_or(|last| now.duration_since(*last) >= WINSIZE_INTERVAL)
             })
             .map(|(&pty_id, &(cols, rows))| (pty_id, cols, rows))
             .collect();
@@ -461,22 +457,18 @@ impl Runner {
                 self.needs_redraw = true;
             }
 
-            // Throttle and Debounce OS PTY winsize updates
+            // Live resize: send SIGWINCH/winsize updates at ~120 Hz instead of
+            // waiting for the drag to settle. The grid reflow itself has
+            // already been applied above.
+            const WINSIZE_INTERVAL: Duration = Duration::from_millis(8);
             let now = Instant::now();
-            let last_req = self.last_resize_request_time.get(&pty_id).copied();
-
-            self.last_resize_request_time.insert(pty_id, now);
             self.pending_winsize_update
                 .insert(pty_id, (payload.cols, payload.rows));
-
-            // If the last request was more than 500ms ago, execute immediately.
-            // Otherwise, we debounce it until dragging settles down (200ms of quiet time).
-            let is_rapid_fire = match last_req {
-                None => false,
-                Some(inst) => now.duration_since(inst) < Duration::from_millis(500),
-            };
-
-            if !is_rapid_fire {
+            let should_send = self
+                .last_winsize_update
+                .get(&pty_id)
+                .is_none_or(|last| now.duration_since(*last) >= WINSIZE_INTERVAL);
+            if should_send {
                 if let Err(err) = event_loop.resize(pty_id, payload.cols, payload.rows) {
                     tracing::error!(id = pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
                 }

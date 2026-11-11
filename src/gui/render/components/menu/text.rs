@@ -6,9 +6,9 @@ use crate::gui::{
     FONT_ICON, FONT_UI,
     text::{Atlas, TextVertex},
     widgets::{
-        MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT,
-        MENU_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X,
-        Menu, MenuCacheKey, MenuItem,
+        MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT,
+        MENU_LABEL_CAP_HEIGHT, MENU_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS,
+        MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem,
     },
 };
 
@@ -17,11 +17,12 @@ pub struct MenuText {
     pub buffer: Buffer,
     pub count: u32,
     cached_scale_factor: f32,
-    cache: FxHashMap<MenuCacheKey, Vec<CachedShape>>,
+    cache: FxHashMap<(MenuCacheKey, u64), Vec<CachedShape>>,
 }
 
 enum CachedShape {
     Action(Box<CachedAction>),
+    Header(TextBuffer),
     Shortcut(Box<CachedShortcut>),
     Splitter,
 }
@@ -74,9 +75,13 @@ impl MenuText {
             self.count = 0;
             return;
         }
+        let cache_key = (menu.cache_key, menu.generation);
+        if self.cache.len() > 8 && !self.cache.contains_key(&cache_key) {
+            self.cache.clear();
+        }
         let shape = self
             .cache
-            .entry(menu.cache_key)
+            .entry(cache_key)
             .or_insert_with(|| Self::build_cache(font_system, menu, scale_factor));
 
         let menu_x = menu.x * scale_factor;
@@ -143,6 +148,18 @@ impl MenuText {
                             queue,
                             font_system,
                             (keys_x, label_baseline),
+                            menu.uniform.text_rgba,
+                        ));
+                    },
+                    (MenuItem::Header { .. }, CachedShape::Header(header)) => {
+                        let baseline = item_top
+                            + (MENU_HEADER_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
+                        vertices.extend(TextVertex::new(
+                            header,
+                            atlas,
+                            queue,
+                            font_system,
+                            (icon_x, baseline),
                             menu.uniform.text_rgba,
                         ));
                     },
@@ -218,6 +235,12 @@ impl MenuText {
                         keys_width,
                     }))
                 },
+                MenuItem::Header { text } => CachedShape::Header(Self::shape(
+                    font_system,
+                    text,
+                    &FONT_UI,
+                    (MENU_FONT_SIZE - 1.0).max(8.0) * scale_factor,
+                )),
                 MenuItem::Splitter => CachedShape::Splitter,
             })
             .collect()

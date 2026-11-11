@@ -138,10 +138,23 @@ impl PageList {
 }
 
 pub struct PageRows {
-    pub cells: Vec<Vec<Cell>>,
+    /// Flat row-major cells (`rows * cols`).
+    pub cells: Vec<Cell>,
+    pub cols: usize,
     pub wrapped: Vec<bool>,
     pub line_types: Vec<u8>,
     pub start: usize,
+}
+
+impl PageRows {
+    pub fn row_count(&self) -> usize {
+        self.cells.len().checked_div(self.cols).unwrap_or(0)
+    }
+
+    pub fn row(&self, index: usize) -> &[Cell] {
+        let start = index * self.cols;
+        &self.cells[start..start + self.cols]
+    }
 }
 
 pub struct ScrollbackBuffer {
@@ -452,20 +465,22 @@ impl ScrollbackBuffer {
         let n = page_arc.row_count();
         let cols = page_arc.cols;
         let start = skip_rows.min(n);
-        let mut cells = Vec::with_capacity(n.saturating_sub(start));
-        let mut wrapped = Vec::with_capacity(n.saturating_sub(start));
-        let mut line_types = Vec::with_capacity(n.saturating_sub(start));
+        let rows = n.saturating_sub(start);
+        let mut cells = Vec::with_capacity(rows * cols);
+        cells.resize(rows * cols, Cell::BLANK);
+        let mut wrapped = Vec::with_capacity(rows);
+        let mut line_types = Vec::with_capacity(rows);
 
-        for r in start..n {
-            let mut row_cells = vec![Cell::BLANK; cols];
-            page_arc.read_row(r, &mut row_cells);
-            cells.push(row_cells);
+        for (idx, r) in (start..n).enumerate() {
+            let off = idx * cols;
+            page_arc.read_row(r, &mut cells[off..off + cols]);
             wrapped.push(page_arc.is_wrapped(r));
             line_types.push(page_arc.line_type(r));
         }
 
         Some(PageRows {
             cells,
+            cols,
             wrapped,
             line_types,
             start: page_logical_start,

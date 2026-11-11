@@ -306,8 +306,8 @@ impl PaneOperator for Engine {
             }
 
             if !borders.is_empty() {
-                // Suppress PTY resize during drag; flush once at drag end.
-                pane_state.begin_border_drag();
+                // Live reflow while dragging: `sync_rects` throttles PTY
+                // resizes, but does not suppress them until drag end.
                 self.pane_border_drag = Some(PaneBorderDrag {
                     borders,
                     last_x: logical_mouse_x,

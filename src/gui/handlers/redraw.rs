@@ -210,14 +210,30 @@ impl RedrawRequestedHandler {
 
         let screenshot_path = engine.pending_screenshot.take();
         if let Some(path) = screenshot_path {
-            let width = frame.texture.width();
-            let height = frame.texture.height();
-            let format = frame.texture.format();
-            let can_copy = frame
-                .texture
-                .usage()
-                .contains(wgpu::TextureUsages::COPY_SRC);
-            if can_copy && width > 0 && height > 0 {
+            // Capture the terminal accumulation texture rather than the final
+            // surface so the screenshot contains only terminal content (no
+            // toolbar, tab bar, pane borders, menus, or window chrome).
+            let accum_texture = engine.renderer.term.accum_texture.clone();
+            let full_w = accum_texture.width();
+            let full_h = accum_texture.height();
+            let scale = ctx.screen.scale_factor;
+            let decorations = ctx.config.window.decorations_state();
+            let top_logical = crate::gui::widgets::PaneState::top(
+                decorations.toolbar,
+                decorations.custom_buttons,
+            );
+            let top = ((top_logical * scale).round() as u32).min(full_h.saturating_sub(1));
+            let width = full_w;
+            let height = full_h.saturating_sub(top);
+            let format = accum_texture.format();
+            let bg = &ctx.config.theme(ctx.is_dark).surface.primary.background;
+            let bg_rgb = [
+                (bg.red * 255.0).round().clamp(0.0, 255.0) as u8,
+                (bg.green * 255.0).round().clamp(0.0, 255.0) as u8,
+                (bg.blue * 255.0).round().clamp(0.0, 255.0) as u8,
+            ];
+
+            if width > 0 && height > 0 {
                 let bytes_per_pixel = 4u32;
                 let unpadded_bytes_per_row = bytes_per_pixel * width;
                 let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -231,9 +247,9 @@ impl RedrawRequestedHandler {
                 });
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
-                        texture: &frame.texture,
+                        texture: &accum_texture,
                         mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
+                        origin: wgpu::Origin3d { x: 0, y: top, z: 0 },
                         aspect: wgpu::TextureAspect::All,
                     },
                     wgpu::TexelCopyBufferInfo {
@@ -268,10 +284,25 @@ impl RedrawRequestedHandler {
                         let start = row * padded_bytes_per_row as usize;
                         let row_data = &data[start..start + unpadded_bytes_per_row as usize];
                         for px in row_data.as_chunks::<4>().0 {
-                            if is_bgra {
-                                rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+                            let (r, g, b) = if is_bgra {
+                                (px[2], px[1], px[0])
                             } else {
-                                rgb.extend_from_slice(&[px[0], px[1], px[2]]);
+                                (px[0], px[1], px[2])
+                            };
+                            let a = px[3] as u32;
+                            if a == 255 {
+                                rgb.extend_from_slice(&[r, g, b]);
+                            } else {
+                                // Premultiplied over the theme background.
+                                let inv = 255 - a;
+                                let blend = |c: u8, bg: u8| {
+                                    (c as u32 + bg as u32 * inv / 255).min(255) as u8
+                                };
+                                rgb.extend_from_slice(&[
+                                    blend(r, bg_rgb[0]),
+                                    blend(g, bg_rgb[1]),
+                                    blend(b, bg_rgb[2]),
+                                ]);
                             }
                         }
                     }
@@ -285,18 +316,11 @@ impl RedrawRequestedHandler {
                     buffer.unmap();
                     tracing::warn!(?path, "screenshot: map_async failed");
                 }
-                ctx.window.pre_present_notify();
-                frame.present();
             } else {
-                tracing::warn!(
-                    ?path,
-                    can_copy,
-                    "screenshot: surface COPY_SRC not available"
-                );
                 engine.queue.submit(Some(encoder.finish()));
-                ctx.window.pre_present_notify();
-                frame.present();
             }
+            ctx.window.pre_present_notify();
+            frame.present();
         } else {
             engine.queue.submit(Some(encoder.finish()));
             ctx.window.pre_present_notify();

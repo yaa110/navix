@@ -17,6 +17,7 @@ use crate::{
         widgets::{
             FLOATING_PANE_TOP_BAR_HEIGHT, MENU_ITEM_HEIGHT, MenuCacheKey, MenuItem,
             PANE_BORDER_HIT_AREA, SCROLLBAR_WHEEL_STEP, TABS_LEFT_INSET_SHOW_BUTTONS,
+            TERM_SCROLLBAR_MARGIN, TERM_SCROLLBAR_WIDTH,
         },
     },
     term::pty::PtyHandle,
@@ -188,6 +189,138 @@ pub fn selection_autoscroll_tick(ctx: &Context, engine: &Engine) -> bool {
     extend_selection_drag(ctx, engine, x, y)
 }
 
+/// Returns the terminal scrollbar track for a pane:
+/// `(pty, track_x, track_y, track_w, track_h)` in logical pixels.
+fn scrollbar_track_for<'a>(
+    ctx: &Context,
+    engine: &'a Engine,
+    tab: u64,
+    node: u64,
+) -> Option<(&'a PtyHandle, f32, f32, f32, f32)> {
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let pane_state = tab_bar.panes.get(&tab)?;
+
+    let (pty, inner_x, inner_y, _inner_w, inner_h, glyph_w, glyph_h) = if node == u64::MAX {
+        let fp = &engine
+            .renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane;
+        if !fp.is_visible {
+            return None;
+        }
+        let pty = engine.floating_pane_pty()?;
+        let padding = ctx.config.pane.padding;
+        (
+            pty,
+            fp.x + padding,
+            fp.y + FLOATING_PANE_TOP_BAR_HEIGHT + padding,
+            (fp.width - 2.0 * padding).max(1.0),
+            (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT - 2.0 * padding).max(1.0),
+            ctx.glyph_size.0,
+            ctx.glyph_size.1,
+        )
+    } else {
+        let stack = pane_state.stacks.get(&node)?;
+        let pane = stack.panes.get(stack.active)?;
+        let pty = pane.pty.as_ref()?;
+        let padding = pane_state.padding();
+        (
+            pty,
+            stack.bounds.x + padding,
+            stack.bounds.y + padding,
+            (stack.bounds.w - 2.0 * padding).max(1.0),
+            (stack.bounds.h - 2.0 * padding).max(1.0),
+            pane_state.glyph_w(),
+            pane_state.glyph_h(),
+        )
+    };
+
+    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+    let cols = sb.cols();
+    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+    let total = sb.len();
+    let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+    if is_alt || total <= visible {
+        return None;
+    }
+
+    let track_x = inner_x + cols as f32 * glyph_w - TERM_SCROLLBAR_WIDTH - TERM_SCROLLBAR_MARGIN;
+    let track_h = (visible as f32 * glyph_h).min(inner_h).max(1.0);
+    Some((pty, track_x, inner_y, TERM_SCROLLBAR_WIDTH, track_h))
+}
+
+/// Hit-test the terminal scrollbar. Returns `(tab_id, node_id, pty, y, h)`.
+fn scrollbar_hit<'a>(
+    ctx: &Context,
+    engine: &'a Engine,
+    mouse_x: f32,
+    mouse_y: f32,
+) -> Option<(u64, u64, &'a PtyHandle, f32, f32)> {
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let tab = tab_bar.state.selected;
+
+    // Floating pane first.
+    let fp = &engine
+        .renderer
+        .floating_pane
+        .pipeline
+        .bindings
+        .floating_pane;
+    if fp.is_visible {
+        if matches!(
+            fp.hit_test(mouse_x, mouse_y, ctx.screen.scale_factor),
+            HitObject::FloatingPaneBody
+        ) && let Some((_, x, y, w, h)) = scrollbar_track_for(ctx, engine, tab, u64::MAX)
+            && mouse_x >= x - 2.0
+            && mouse_x <= x + w + 2.0
+            && mouse_y >= y
+            && mouse_y <= y + h
+            && let Some(pty) = engine.floating_pane_pty()
+        {
+            return Some((tab, u64::MAX, pty, y, h));
+        }
+        // Anywhere else on the floating pane (top bar, close button, resize
+        // corner) must not fall through to the pane underneath.
+        if mouse_x >= fp.x
+            && mouse_x <= fp.x + fp.width
+            && mouse_y >= fp.y
+            && mouse_y <= fp.y + fp.height
+        {
+            return None;
+        }
+    }
+
+    let pane_state = tab_bar.panes.get(&tab)?;
+    let node = pane_state
+        .find(mouse_x, mouse_y)
+        .unwrap_or(pane_state.focused);
+    let (pty, x, y, w, h) = scrollbar_track_for(ctx, engine, tab, node)?;
+    if mouse_x >= x - 2.0 && mouse_x <= x + w + 2.0 && mouse_y >= y && mouse_y <= y + h {
+        Some((tab, node, pty, y, h))
+    } else {
+        None
+    }
+}
+
+fn set_scrollbar_reader(pty: &PtyHandle, mouse_y: f32, track_y: f32, track_h: f32) {
+    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+    let total = sb.len();
+    let max_reader = total.saturating_sub(visible) as i64;
+    if max_reader <= 0 {
+        return;
+    }
+    let progress = ((mouse_y - track_y) / track_h.max(1.0)).clamp(0.0, 1.0);
+    let reader = ((1.0 - progress) * max_reader as f32).round() as i64;
+    sb.reader.store(
+        reader.clamp(0, max_reader),
+        std::sync::atomic::Ordering::Release,
+    );
+    pty.scroll_accum.set(0.0);
+}
+
 /// Visual-to-logical column mapping for selection/hit-testing.
 /// Uses UAX#9-based BiDi mapping (`term::bidi`) for improved RTL/Persian/Arabic
 /// behavior. Full terminal BiDi semantics require the same map to drive
@@ -356,6 +489,18 @@ impl PointerMovedHandler {
             mods,
             4,
         );
+
+        // Terminal scrollbar dragging.
+        if let Some((tab, node)) = engine.term_scrollbar_drag {
+            if let Some((pty, _x, track_y, _w, track_h)) =
+                scrollbar_track_for(ctx, engine, tab, node)
+            {
+                set_scrollbar_reader(pty, logical_mouse_y, track_y, track_h);
+                ctx.window.request_redraw();
+            }
+            engine.update_mouse_position(ctx, x, y);
+            return;
+        }
 
         if engine.floating_pane_is_dragging() {
             engine.floating_pane_drag_to(ctx, x / scale_factor, y / scale_factor);
@@ -542,6 +687,13 @@ impl PointerButtonHandler {
         let logical_mouse_x = x / scale_factor;
         let logical_mouse_y = y / scale_factor;
 
+        // Do not forward clicks/releases that belong to our scrollbar overlay.
+        let suppress_pty_mouse = (!is_pressed && engine.term_scrollbar_drag.is_some())
+            || (is_pressed
+                && matches!(button, ButtonSource::Mouse(MouseButton::Left))
+                && !engine.renderer.menu.pipeline.bindings.menu.is_visible
+                && scrollbar_hit(ctx, engine, logical_mouse_x, logical_mouse_y).is_some());
+
         {
             let mods = mouse_mods(ctx);
             let (btn, scroll) = mouse_button_kind(&button);
@@ -557,7 +709,7 @@ impl PointerButtonHandler {
                     mods,
                     1,
                 );
-            } else {
+            } else if !suppress_pty_mouse {
                 send_mouse_event(
                     ctx,
                     engine,
@@ -654,6 +806,15 @@ impl PointerButtonHandler {
 
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
+
+        // Terminal scrollbar takes precedence over text selection.
+        if let Some((tab, node, pty, track_y, track_h)) =
+            scrollbar_hit(ctx, engine, logical_mouse_x, logical_mouse_y)
+        {
+            set_scrollbar_reader(pty, logical_mouse_y, track_y, track_h);
+            engine.term_scrollbar_drag = Some((tab, node));
+            return true;
+        }
 
         {
             let fp = &engine
@@ -767,6 +928,7 @@ impl PointerButtonHandler {
 
         // Clear mouse selection drag state on release (regular panes + floating pane)
         engine.selection_drag_pos = None;
+        engine.term_scrollbar_drag = None;
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
             for stack in pane_state.stacks.values() {
@@ -954,106 +1116,23 @@ impl MouseWheelHandler {
         }
 
         let mods = mouse_mods(ctx);
-        // Raw vertical direction/magnitude for mode decisions.
-        let raw_dy = match delta {
-            MouseScrollDelta::LineDelta(_, dy) => dy,
-            MouseScrollDelta::PixelDelta(p) => {
-                let scale = (ctx.glyph_size.1 * scale_factor).max(1.0);
-                p.y as f32 / scale
-            },
-        };
 
         if let Some((pty, _, _)) = pty_under_cursor(ctx, engine, x, y) {
-            let encoder = pty.keyboard_encoder();
-            if encoder.mouse_tracking_mode > 0 {
-                // Mouse tracking on: send wheel as mouse event(s) based on magnitude.
-                if raw_dy.abs() <= f32::EPSILON {
-                    return;
-                }
-                // Avoid flooding PTY/apps under inertial trackpad scrolling.
-                pty.scroll_accum.set(0.0);
-                let (btn, count_f) = if raw_dy > 0.0 {
-                    (4u8, raw_dy * 3.0)
-                } else {
-                    (5u8, -raw_dy * 3.0)
-                };
-                let count = count_f.round().clamp(1.0, 12.0) as usize;
-                for _ in 0..count {
-                    send_mouse_event(ctx, engine, x, y, btn, true, mods, 1);
-                }
-            } else if pty
-                .scrollback
-                .read()
-                .unwrap()
-                .is_alt
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
-                // Alt screen, no mouse tracking: send navigation keys.
-                if raw_dy.abs() <= f32::EPSILON {
-                    return;
-                }
-                let steps = match delta {
-                    MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 8.0) as usize,
-                    MouseScrollDelta::PixelDelta(_) => {
-                        let accum = pty.scroll_accum.get() + raw_dy;
-                        let whole = accum.trunc() as i32;
-                        pty.scroll_accum.set(accum - whole as f32);
-                        whole.unsigned_abs().min(8) as usize
-                    },
-                };
-                for _ in 0..steps {
-                    if raw_dy > 0.0 {
-                        if mods & 8 != 0 {
-                            pty.write(b"\x1b[5~");
-                        } else {
-                            pty.write(b"\x1b[A");
-                        }
-                    } else if mods & 8 != 0 {
-                        pty.write(b"\x1b[6~");
-                    } else {
-                        pty.write(b"\x1b[B");
-                    }
-                }
-                ctx.window.request_redraw();
-                return;
-            } else {
-                // Normal screen, no mouse tracking: scroll viewport smoothly.
-                if raw_dy.abs() <= f32::EPSILON {
-                    return;
-                }
-                let rows_delta = match delta {
-                    MouseScrollDelta::LineDelta(_, dy) => dy * 3.0,
-                    MouseScrollDelta::PixelDelta(_) => raw_dy,
-                };
-                let accum = pty.scroll_accum.get() + rows_delta;
-                let whole = accum.trunc() as i64;
-                pty.scroll_accum.set(accum - whole as f32);
-                if whole == 0 {
-                    // Fractional movement buffered for smooth trackpad scrolling.
-                    return;
-                }
-                let (new_reader, changed) = {
-                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
-                    let total = sb.len() as i64;
-                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
-                    // Maximum reader value is total rows minus visible rows so we can't
-                    // scroll past the beginning of the scrollback history.
-                    let max_reader = (total - visible).max(0);
-                    let new_reader = (reader + whole).clamp(0, max_reader);
-                    let changed = new_reader != reader;
-                    if changed {
-                        sb.reader
-                            .store(new_reader, std::sync::atomic::Ordering::Release);
-                    }
-                    (new_reader, changed)
-                };
-                let _ = new_reader;
-                if changed {
-                    ctx.window.request_redraw();
-                }
-                return;
+            scroll_pty_wheel(ctx, engine, x, y, pty, delta, mods);
+            return;
+        }
+
+        // Fallback for a stale cached pointer position: if the wheel event is
+        // inside the terminal area, scroll the focused pane anyway. This avoids
+        // "wheel does nothing" when the OS sends the first wheel event before a
+        // PointerMoved event.
+        if !engine.renderer.menu.pipeline.bindings.menu.is_visible && !engine.tab_bar_in_zone(x, y)
+        {
+            let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+            if let Some(pty) = tab_bar.active_ptys().first().copied() {
+                scroll_pty_wheel(ctx, engine, x, y, pty, delta, mods);
             }
+            return;
         }
 
         if engine.renderer.menu.pipeline.bindings.menu.is_visible || !engine.tab_bar_in_zone(x, y) {
@@ -1071,6 +1150,109 @@ impl MouseWheelHandler {
         if engine.tab_scroll(ctx, -dx) {
             ctx.window.request_redraw();
         }
+    }
+}
+
+fn scroll_pty_wheel(
+    ctx: &Context,
+    engine: &Engine,
+    x: f32,
+    y: f32,
+    pty: &PtyHandle,
+    delta: MouseScrollDelta,
+    mods: u8,
+) {
+    let scale_factor = ctx.screen.scale_factor;
+    let raw_dy = match delta {
+        MouseScrollDelta::LineDelta(_, dy) => dy,
+        MouseScrollDelta::PixelDelta(p) => {
+            let scale = (ctx.glyph_size.1 * scale_factor).max(1.0);
+            p.y as f32 / scale
+        },
+    };
+    if raw_dy.abs() <= f32::EPSILON {
+        return;
+    }
+
+    let encoder = pty.keyboard_encoder();
+    if encoder.mouse_tracking_mode > 0 {
+        // Mouse tracking on: send wheel as mouse event(s) based on magnitude.
+        pty.scroll_accum.set(0.0);
+        let (btn, count_f) = if raw_dy > 0.0 {
+            (4u8, raw_dy * 3.0)
+        } else {
+            (5u8, -raw_dy * 3.0)
+        };
+        let count = count_f.round().clamp(1.0, 12.0) as usize;
+        for _ in 0..count {
+            send_mouse_event(ctx, engine, x, y, btn, true, mods, 1);
+        }
+        return;
+    }
+
+    if pty
+        .scrollback
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_alt
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        // Alt screen, no mouse tracking: send navigation keys.
+        let steps = match delta {
+            MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 8.0) as usize,
+            MouseScrollDelta::PixelDelta(_) => {
+                let accum = pty.scroll_accum.get() + raw_dy;
+                let whole = accum.trunc() as i32;
+                pty.scroll_accum.set(accum - whole as f32);
+                whole.unsigned_abs().min(8) as usize
+            },
+        };
+        for _ in 0..steps {
+            if raw_dy > 0.0 {
+                if mods & 8 != 0 {
+                    pty.write(b"\x1b[5~");
+                } else {
+                    pty.write(b"\x1b[A");
+                }
+            } else if mods & 8 != 0 {
+                pty.write(b"\x1b[6~");
+            } else {
+                pty.write(b"\x1b[B");
+            }
+        }
+        ctx.window.request_redraw();
+        return;
+    }
+
+    // Normal screen, no mouse tracking: scroll viewport smoothly.
+    let rows_delta = match delta {
+        MouseScrollDelta::LineDelta(_, dy) => dy * 3.0,
+        MouseScrollDelta::PixelDelta(_) => raw_dy,
+    };
+    let accum = pty.scroll_accum.get() + rows_delta;
+    let whole = accum.trunc() as i64;
+    pty.scroll_accum.set(accum - whole as f32);
+    if whole == 0 {
+        // Fractional movement buffered for smooth trackpad scrolling.
+        return;
+    }
+    let changed = {
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+        let total = sb.len() as i64;
+        let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
+        let max_reader = (total - visible).max(0);
+        let new_reader = (reader + whole).clamp(0, max_reader);
+        if new_reader != reader {
+            sb.reader
+                .store(new_reader, std::sync::atomic::Ordering::Release);
+            true
+        } else {
+            false
+        }
+    };
+    if changed {
+        ctx.window.request_redraw();
     }
 }
 
