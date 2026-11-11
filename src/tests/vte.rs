@@ -247,4 +247,12 @@ fn test_alt_screen_resize_preserves_content() {
         'X',
         "alt-screen content must survive a resize"
     );
+
+    // Column changes take the alt-screen reflow path; content must still survive.
+    handler.grid.resize(8, 5);
+    assert_eq!(
+        handler.grid.get_cell(0, 0).ch,
+        'X',
+        "alt-screen content must survive a column resize"
+    );
 }
