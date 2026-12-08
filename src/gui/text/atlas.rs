@@ -105,7 +105,12 @@ impl Atlas {
         self.access_counter += 1;
         let counter = self.access_counter;
 
-        if let Some(glyph) = self.cache.get(&key) {
+        if let Some(glyph) = self.cache.get_mut(&key) {
+            glyph.last_used = counter;
+            self.lru_heap.push(std::cmp::Reverse(LruEntry {
+                last_used: counter,
+                key,
+            }));
             return Some(glyph.clone());
         }
 
@@ -172,15 +177,13 @@ impl Atlas {
             }
         };
 
+        let x = alloc.rectangle.min.x as u32 + 1;
+        let y = alloc.rectangle.min.y as u32 + 1;
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
-                origin: Origin3d {
-                    x: alloc.rectangle.min.x as _,
-                    y: alloc.rectangle.min.y as _,
-                    z: 0,
-                },
+                origin: Origin3d { x, y, z: 0 },
                 aspect: TextureAspect::All,
             },
             &data,
@@ -198,10 +201,10 @@ impl Atlas {
 
         let glyph = Glyph {
             uv: [
-                alloc.rectangle.min.x as f32 / self.size as f32,
-                alloc.rectangle.min.y as f32 / self.size as f32,
-                (alloc.rectangle.min.x as u32 + width) as f32 / self.size as f32,
-                (alloc.rectangle.min.y as u32 + height) as f32 / self.size as f32,
+                x as f32 / self.size as f32,
+                y as f32 / self.size as f32,
+                (x + width) as f32 / self.size as f32,
+                (y + height) as f32 / self.size as f32,
             ],
             offset: [rasterized.placement.left, rasterized.placement.top],
             size: [width, height],

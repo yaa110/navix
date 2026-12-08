@@ -15,7 +15,12 @@ pub struct Args {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    // TODO
+    /// Start the Zepix terminal emulator.
+    Run {
+        /// Path to the configuration file.
+        #[arg(short, long, value_name = "PATH")]
+        config: Option<String>,
+    },
 }
 
 impl Args {

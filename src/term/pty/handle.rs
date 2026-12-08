@@ -135,6 +135,7 @@ pub struct PtyHandle {
     /// Fractional scroll accumulator (in rows) for smooth mouse wheel/touchpad scrolling.
     /// GUI thread only.
     pub scroll_accum: Cell<f32>,
+    pub(super) closed: std::sync::atomic::AtomicBool,
 }
 
 impl PtyHandle {
@@ -172,12 +173,16 @@ impl PtyHandle {
         if !sb.clipboard_pending.load(Ordering::Acquire) {
             return false;
         }
-        let text = sb
-            .clipboard_data
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        sb.clipboard_pending.store(false, Ordering::Release);
+        let text = {
+            let data = sb
+                .clipboard_data
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            // Clear the flag while holding `clipboard_data` so a concurrent
+            // OSC 52 write cannot be lost.
+            sb.clipboard_pending.store(false, Ordering::Release);
+            data.clone()
+        };
         drop(sb);
         if !text.is_empty()
             && let Ok(mut clipboard) = arboard::Clipboard::new()

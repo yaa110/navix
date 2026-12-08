@@ -78,3 +78,15 @@ fn test_complex_split() {
     assert_eq!(r_a2.y, 50.0);
     assert_eq!(r_b.x, 50.0);
 }
+
+#[test]
+fn test_split_on_internal_node_is_noop() {
+    let mut tree = BspTree::new(0.0, 0.0, 100.0, 100.0);
+    let root = tree.root_id();
+    let _b = tree.split(root, Split::Vertical);
+    assert_eq!(tree.leaf_count(), 2);
+    // Attempting to split the internal root node must not corrupt or orphan nodes.
+    let res = tree.split(root, Split::Horizontal);
+    assert_eq!(res, root);
+    assert_eq!(tree.leaf_count(), 2);
+}

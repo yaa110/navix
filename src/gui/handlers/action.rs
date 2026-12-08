@@ -428,14 +428,11 @@ impl ActionHandler {
         let mut ec = sel.extent_col as i64;
         if up {
             er = er.saturating_sub(dr as i64);
-            if dr == 0 {
-                ec = ec.saturating_sub(dc);
-            }
         } else {
             er = (er + dr as i64).min(total.saturating_sub(1));
-            if dr == 0 {
-                ec = (ec + dc).min(cols.saturating_sub(1));
-            }
+        }
+        if dr == 0 {
+            ec += dc;
         }
         er = er.max(0).min(total.saturating_sub(1));
         if ec < 0 {
@@ -484,7 +481,8 @@ impl ActionHandler {
             let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let total = sb.len();
             let alt_rows = sb.alt_rows.load(Ordering::Acquire);
-            let viewport_start = total.saturating_sub(alt_rows);
+            let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
+            let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
             sel = Selection {
                 active: true,
                 anchor_row: viewport_start,
@@ -608,7 +606,7 @@ impl ActionHandler {
                 let text = pty
                     .scrollback
                     .read()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .selected_text_with_extras(sr, sc, er, ec, &extras);
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
                     let _ = clipboard.set_text(text);
@@ -628,7 +626,10 @@ impl ActionHandler {
                 }
                 ctx.font_size = new_size;
                 let glyph_size = {
-                    let mut fs = ctx.config.terminal.font_family.font_system().borrow_mut();
+                    let Ok(mut fs) = ctx.config.terminal.font_family.font_system().try_borrow_mut()
+                    else {
+                        return false;
+                    };
                     crate::manifest::Config::glyph_size(
                         &mut fs,
                         &ctx.config.terminal.font_family,
@@ -771,14 +772,30 @@ impl ActionHandler {
                     .and_then(|mut c| c.get_text().ok())
                     .unwrap_or_default();
                 if !clipboard_text.is_empty() {
-                    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-                    for pty in tab_bar.active_ptys() {
+                    let fp_visible = engine
+                        .renderer
+                        .floating_pane
+                        .pipeline
+                        .bindings
+                        .floating_pane
+                        .is_visible;
+                    if fp_visible && let Some(ref pty) = engine.floating_pane_pty {
                         let data = if pty.keyboard_encoder().bracketed_paste_mode {
-                            format!("\x1b[200~{}~\x1b[201~", clipboard_text)
+                            format!("\x1b[200~{}\x1b[201~", clipboard_text)
                         } else {
                             clipboard_text.clone()
                         };
                         pty.write(data.as_bytes());
+                    } else {
+                        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                        for pty in tab_bar.active_ptys() {
+                            let data = if pty.keyboard_encoder().bracketed_paste_mode {
+                                format!("\x1b[200~{}\x1b[201~", clipboard_text)
+                            } else {
+                                clipboard_text.clone()
+                            };
+                            pty.write(data.as_bytes());
+                        }
                     }
                 }
                 false
@@ -855,7 +872,7 @@ impl ActionHandler {
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     pty.scrollback
                         .read()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .reader
                         .store(0, std::sync::atomic::Ordering::Release);
                 }
@@ -1012,7 +1029,7 @@ impl ActionHandler {
                 let alt_rows = pty
                     .scrollback
                     .read()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .alt_rows
                     .load(std::sync::atomic::Ordering::Acquire);
                 Self::extend_selection(ctx, engine, 0, alt_rows, false);
@@ -1027,7 +1044,7 @@ impl ActionHandler {
                 let alt_rows = pty
                     .scrollback
                     .read()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .alt_rows
                     .load(std::sync::atomic::Ordering::Acquire);
                 Self::extend_selection(ctx, engine, 0, alt_rows, true);
@@ -1041,7 +1058,22 @@ impl ActionHandler {
                 Self::extend_selection(ctx, engine, 0, 1, true);
                 true
             },
-            Action::SettingsOpen => false, // TODO
+            Action::SettingsOpen => {
+                // Open the configuration file in the system's default editor/handler.
+                let path = std::path::Path::new(conf_path);
+                if !path.exists()
+                    && let Some(parent) = path.parent()
+                {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(conf_path).spawn();
+                #[cfg(target_os = "linux")]
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(conf_path)
+                    .spawn();
+                false
+            },
             Action::TabClose(id) => {
                 let target = id.unwrap_or_else(|| engine.tab_selected_id());
                 if engine.tab_is_pinned(target) && id.is_none() {

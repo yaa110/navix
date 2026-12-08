@@ -151,11 +151,15 @@ impl AlternateScreen {
         if self.state.cursor_col == 0 {
             return;
         }
-        let col = self.state.cursor_col - 1;
+        let col = (self.state.cursor_col - 1).min(self.state.tab_stops_len.saturating_sub(1));
         let word_idx = col >> 6;
         let bit_start = col & 63;
-        let word = self.state.tab_stops[word_idx]
-            & (1u64.wrapping_shl(bit_start as u32 + 1).wrapping_sub(1));
+        let mask = if bit_start == 63 {
+            u64::MAX
+        } else {
+            (1u64 << (bit_start + 1)) - 1
+        };
+        let word = self.state.tab_stops[word_idx] & mask;
         if word != 0 {
             self.state.cursor_col = (word_idx << 6) | (63 - word.leading_zeros() as usize);
             return;
@@ -167,6 +171,7 @@ impl AlternateScreen {
                 return;
             }
         }
+        self.state.cursor_col = 0;
     }
 
     pub fn newline(&mut self) {
@@ -201,7 +206,10 @@ impl AlternateScreen {
     }
 
     pub fn erase_line(&mut self, mode: u16) {
-        let col = self.state.cursor_col;
+        if self.cols == 0 {
+            return;
+        }
+        let col = self.state.cursor_col.min(self.cols - 1);
         let row = self.state.cursor_row;
         let ec = self.erase_cell();
         match mode {
@@ -292,12 +300,15 @@ impl AlternateScreen {
     }
 
     pub fn insert_lines(&mut self, n: usize) {
-        let _top = self.state.scroll_region_top;
+        let top = self.state.scroll_region_top;
         let bottom = self
             .state
             .scroll_region_bottom
             .min(self.rows.saturating_sub(1));
         let cursor = self.state.cursor_row;
+        if cursor < top || cursor > bottom {
+            return;
+        }
         let count = n.min(bottom.saturating_sub(cursor).wrapping_add(1));
         if count == 0 {
             return;
@@ -318,11 +329,15 @@ impl AlternateScreen {
     }
 
     pub fn delete_lines(&mut self, n: usize) {
+        let top = self.state.scroll_region_top;
         let bottom = self
             .state
             .scroll_region_bottom
             .min(self.rows.saturating_sub(1));
         let cursor = self.state.cursor_row;
+        if cursor < top || cursor > bottom {
+            return;
+        }
         let count = n.min(bottom.saturating_sub(cursor).wrapping_add(1));
         if count == 0 {
             return;
@@ -489,26 +504,20 @@ impl AlternateScreen {
         let actual_height = max_dt - dt + 1;
         let actual_width = max_dl - dl + 1;
 
-        let cells_ptr = self.cells.as_ptr();
         self.rect_buf.clear();
         self.rect_buf.reserve(actual_width * actual_height);
         for row in st..st + actual_height {
             let start = self.index(sl, row);
-            unsafe {
-                let cell_slice = std::slice::from_raw_parts(cells_ptr.add(start), actual_width);
-                self.rect_buf.extend_from_slice(cell_slice);
-            }
+            self.rect_buf
+                .extend_from_slice(&self.cells[start..start + actual_width]);
         }
 
-        let rect_buf_ptr: *const Vec<Cell> = &self.rect_buf;
+        let cols = self.cols;
         for row in dt..dt + actual_height {
-            let row_slice = self.row_mut(row);
             let idx = (row - dt) * actual_width;
-            unsafe {
-                let src =
-                    std::slice::from_raw_parts((*rect_buf_ptr).as_ptr().add(idx), actual_width);
-                row_slice[dl..dl + actual_width].copy_from_slice(src);
-            }
+            let dst_start = row * cols + dl;
+            self.cells[dst_start..dst_start + actual_width]
+                .copy_from_slice(&self.rect_buf[idx..idx + actual_width]);
         }
     }
 }

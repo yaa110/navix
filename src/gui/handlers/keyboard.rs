@@ -143,6 +143,11 @@ impl KeyboardInputHandler {
                         sel.active = false;
                         pty.selection.set(sel);
                     }
+                    if let Some(ref pty) = engine.floating_pane_pty {
+                        let mut sel = pty.selection.get();
+                        sel.active = false;
+                        pty.selection.set(sel);
+                    }
                     ctx.window.request_redraw();
                     return;
                 },
@@ -184,8 +189,13 @@ impl KeyboardInputHandler {
                     }
                 },
             }
-            // For other keys while search active, consume to avoid PTY input? fall through to
-            // action dispatch
+            // Consume non-shortcut keys while search is active so they don't leak to the PTY.
+            if !ctx
+                .key_modifiers
+                .intersects(ModifiersState::CONTROL | ModifiersState::META | ModifiersState::ALT)
+            {
+                return;
+            }
         }
 
         let binding = crate::manifest::KeyBinding {

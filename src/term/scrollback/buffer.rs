@@ -2,7 +2,7 @@ use std::{
     collections::VecDeque,
     mem,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU64, AtomicUsize, Ordering},
     },
 };
@@ -161,8 +161,7 @@ pub struct ScrollbackBuffer {
     inner: Mutex<PageList>,
     cols: usize,
 
-    alt_cells: Box<[std::cell::UnsafeCell<Cell>]>,
-    alt_state: Box<[AtomicU16]>,
+    alt_cells: RwLock<Vec<Cell>>,
     pub alt_rows: AtomicUsize,
     pub is_alt: AtomicBool,
     pub keyboard_state: AtomicU64,
@@ -176,24 +175,13 @@ pub struct ScrollbackBuffer {
 
 impl ScrollbackBuffer {
     pub fn new(cols: usize, rows: usize, max_rows: usize) -> Self {
-        // Allocate alt-screen storage for the full scrollback capacity so that
-        // vertical resizes cannot outrun the allocated buffers.
-        let alt_rows_cap = max_rows.max(rows).max(1);
-        let alt_n = alt_rows_cap * cols;
-        let mut alt_v = Vec::with_capacity(alt_n);
-        for _ in 0..alt_n {
-            alt_v.push(std::cell::UnsafeCell::new(Cell::BLANK));
-        }
-        let mut alt_s = Vec::with_capacity(alt_rows_cap);
-        for _ in 0..alt_rows_cap {
-            alt_s.push(AtomicU16::new(0));
-        }
+        let alt_rows_cap = rows.max(1);
+        let alt_cells = vec![Cell::BLANK; alt_rows_cap * cols];
 
         Self {
             inner: Mutex::new(PageList::new(max_rows)),
             cols,
-            alt_cells: alt_v.into_boxed_slice(),
-            alt_state: alt_s.into_boxed_slice(),
+            alt_cells: RwLock::new(alt_cells),
             alt_rows: AtomicUsize::new(rows),
             is_alt: AtomicBool::new(false),
             keyboard_state: AtomicU64::new(0),
@@ -366,49 +354,20 @@ impl ScrollbackBuffer {
         !self.is_wrapped(logical)
     }
 
-    fn alt_contains(&self, logical: usize) -> bool {
-        if !self.is_alt.load(Ordering::Acquire) {
-            return false;
-        }
-        let len = self.len();
-        let alt_rows = self.alt_rows.load(Ordering::Acquire);
-        len.saturating_sub(alt_rows) <= logical && logical < len
-    }
-
     pub fn read_row(&self, logical: usize, out: &mut [Cell]) -> Option<(bool, u8)> {
         if out.len() < self.cols {
             return None;
         }
 
-        // ALT screen path
-        if self.alt_contains(logical) {
+        // ALT screen path — compute `len` once to avoid TOCTOU underflow.
+        if self.is_alt.load(Ordering::Acquire) {
             let len = self.len();
             let alt_rows = self.alt_rows.load(Ordering::Acquire);
-            let alt_row = logical - len.saturating_sub(alt_rows);
-            if alt_row < alt_rows {
-                const SPIN_LIMIT: usize = 100;
-                let start = alt_row * self.cols;
-                let mut spins = 0;
-                loop {
-                    let s1 = self.alt_state[alt_row].load(Ordering::Acquire);
-                    if s1 & 1 == 0 {
-                        unsafe {
-                            std::ptr::copy_nonoverlapping(
-                                self.alt_cells[start].get() as *const Cell,
-                                out.as_mut_ptr(),
-                                self.cols,
-                            );
-                        }
-                        let s2 = self.alt_state[alt_row].load(Ordering::Acquire);
-                        if s2 == s1 {
-                            return Some((false, LINE_NORMAL));
-                        }
-                    }
-                    spins += 1;
-                    if spins >= SPIN_LIMIT {
-                        return None;
-                    }
-                    std::hint::spin_loop();
+            let base = len.saturating_sub(alt_rows);
+            if logical >= base && logical < len {
+                let alt_row = logical - base;
+                if alt_row < alt_rows && self.read_alt_row(alt_row, out).is_some() {
+                    return Some((false, LINE_NORMAL));
                 }
             }
         }
@@ -572,10 +531,9 @@ impl ScrollbackBuffer {
         let mut buf = vec![Cell::BLANK; self.cols];
 
         for row in start_row..=end_row {
-            let wrapped = match self.read_row(row, &mut buf) {
-                Some((w, _)) => w,
-                None => continue,
-            };
+            if self.read_row(row, &mut buf).is_none() {
+                continue;
+            }
             let (left, right) = if row == start_row && row == end_row {
                 (
                     start_col.min(self.cols),
@@ -615,7 +573,7 @@ impl ScrollbackBuffer {
                 }
             }
 
-            if row < end_row && !wrapped {
+            if row < end_row && !self.is_wrapped(row + 1) {
                 result.push('\n');
             }
         }
@@ -624,30 +582,39 @@ impl ScrollbackBuffer {
     }
 
     pub fn read_alt_row(&self, row: usize, out: &mut [Cell]) -> Option<()> {
-        if row >= self.alt_state.len() {
+        if self.cols == 0 {
             return None;
         }
-        let start = row * self.cols;
-        let src = unsafe {
-            std::slice::from_raw_parts(self.alt_cells[start].get() as *const Cell, self.cols)
-        };
+        let guard = self.alt_cells.read().unwrap_or_else(|e| e.into_inner());
+        let start = row.checked_mul(self.cols)?;
+        let end = start.checked_add(self.cols)?;
+        if end > guard.len() {
+            return None;
+        }
         let copy = out.len().min(self.cols);
-        out[..copy].copy_from_slice(&src[..copy]);
+        out[..copy].copy_from_slice(&guard[start..start + copy]);
         Some(())
     }
 
     pub fn write_alt_row(&self, row: usize, src: &[Cell]) {
-        const SEQ_MASK: u16 = 0x1fff;
-        let seq = self.alt_state[row].load(Ordering::Relaxed) & SEQ_MASK;
-        self.alt_state[row].store(seq.wrapping_add(1), Ordering::Release);
-
-        let start = row * self.cols;
-        let dst = unsafe { std::slice::from_raw_parts_mut(self.alt_cells[start].get(), self.cols) };
+        if self.cols == 0 {
+            return;
+        }
+        let Some(start) = row.checked_mul(self.cols) else {
+            return;
+        };
+        let Some(end) = start.checked_add(self.cols) else {
+            return;
+        };
+        let mut guard = self.alt_cells.write().unwrap_or_else(|e| e.into_inner());
+        if end > guard.len() {
+            guard.resize(end, Cell::BLANK);
+        }
         let copy_len = src.len().min(self.cols);
-        dst[..copy_len].copy_from_slice(&src[..copy_len]);
-
-        let final_seq = seq.wrapping_add(2) & SEQ_MASK;
-        self.alt_state[row].store(final_seq, Ordering::Release);
+        guard[start..start + copy_len].copy_from_slice(&src[..copy_len]);
+        if copy_len < self.cols {
+            guard[start + copy_len..end].fill(Cell::BLANK);
+        }
     }
 
     /// Approximate per-row byte cost used to derive capacity from a byte

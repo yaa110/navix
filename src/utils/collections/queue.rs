@@ -1,23 +1,32 @@
 use std::{
     ptr,
-    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicPtr, AtomicUsize, Ordering},
+    },
 };
 
-/// Lock-free bounded SPSC queue for boxed commands.
+/// Bounded thread-safe queue for boxed commands.
+///
+/// Producer and consumer sides are lock-free with respect to each other;
+/// per-side mutexes serialize concurrent producers or concurrent consumers so
+/// `Queue<T>` is soundly `Send + Sync` for any `T: Send`.
 #[derive(Debug)]
 pub struct Queue<T> {
     slots: Box<[AtomicPtr<T>]>,
     mask: usize,
     _pad1: [u64; 8],
     head: AtomicUsize,
+    push_lock: Mutex<()>,
     _pad2: [u64; 8],
     tail: AtomicUsize,
+    pop_lock: Mutex<()>,
 }
 
 impl<T> Queue<T> {
-    /// Creates a new device of [`Queue`].
+    /// Creates a new instance of [`Queue`].
     pub fn new(capacity: usize) -> Self {
-        let capacity = capacity.max(64).next_power_of_two();
+        let capacity = capacity.clamp(64, usize::MAX / 2).next_power_of_two();
         Self {
             slots: (0..capacity)
                 .map(|_| AtomicPtr::new(ptr::null_mut()))
@@ -26,13 +35,16 @@ impl<T> Queue<T> {
             mask: capacity - 1,
             _pad1: [0; 8],
             head: AtomicUsize::new(0),
+            push_lock: Mutex::new(()),
             _pad2: [0; 8],
             tail: AtomicUsize::new(0),
+            pop_lock: Mutex::new(()),
         }
     }
 
     /// Returns true if the push succeeded, false if the queue is full.
     pub fn push(&self, value: T) -> bool {
+        let _guard = self.push_lock.lock().unwrap_or_else(|e| e.into_inner());
         let head = self.head.load(Ordering::Relaxed);
         let tail = self.tail.load(Ordering::Acquire);
         if head.wrapping_sub(tail) >= self.slots.len() {
@@ -45,8 +57,10 @@ impl<T> Queue<T> {
         self.head.store(head.wrapping_add(1), Ordering::Release);
         true
     }
+
     /// Returns None if the queue is empty.
     pub fn pop(&self) -> Option<T> {
+        let _guard = self.pop_lock.lock().unwrap_or_else(|e| e.into_inner());
         let tail = self.tail.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Acquire);
         if tail == head {

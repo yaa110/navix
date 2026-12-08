@@ -10,16 +10,15 @@ compile_error!("This application only supports Linux and macOS.");
 fn main() -> ExitCode {
     let args = Args::parse();
 
-    if let Err(err) = match args.command {
-        Some(_) => {
-            // TODO
-            Ok(())
-        },
-        None => Terminal::run(args.config),
-    } {
-        tracing::error!(error = %err, "failed to run the terminal");
-        return ExitCode::FAILURE;
+    let conf_path = match args.command {
+        Some(zepix::cmd::Commands::Run { config }) => config.unwrap_or(args.config),
+        None => args.config,
     };
+
+    if let Err(err) = Terminal::run(conf_path) {
+        eprintln!("failed to run the terminal: {err}");
+        return ExitCode::FAILURE;
+    }
 
     ExitCode::SUCCESS
 }

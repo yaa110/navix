@@ -95,7 +95,7 @@ impl TabRenderer {
             }
 
             let is_pinned = index < tab_bar.state.pinned_count;
-            if index == tab_bar.state.pinned_count {
+            if !is_pinned && !unpinned_start_seen {
                 self.unpinned_instance_start = vertices.len() as u32;
                 unpinned_start_seen = true;
             }

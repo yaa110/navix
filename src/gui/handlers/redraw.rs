@@ -22,11 +22,18 @@ pub struct RedrawRequestedHandler;
 impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &mut Engine) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static AUTOSCROLL_SCHEDULED: AtomicBool = AtomicBool::new(false);
+        static BLINK_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
         // Continue auto-scrolling while a selection drag is held at an edge.
-        if crate::gui::handlers::selection_autoscroll_tick(ctx, engine) {
+        if crate::gui::handlers::selection_autoscroll_tick(ctx, engine)
+            && !AUTOSCROLL_SCHEDULED.swap(true, Ordering::AcqRel)
+        {
             let window = ctx.window.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(16));
+                AUTOSCROLL_SCHEDULED.store(false, Ordering::Release);
                 window.request_redraw();
             });
         }
@@ -35,6 +42,9 @@ impl RedrawRequestedHandler {
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         for pty in tab_bar.active_ptys() {
             pty.drain_clipboard();
+        }
+        if let Some(ref fp_pty) = engine.floating_pane_pty {
+            fp_pty.drain_clipboard();
         }
 
         // Build floating pane PTY render info if the pane is visible.
@@ -48,12 +58,10 @@ impl RedrawRequestedHandler {
             if fp.is_visible {
                 engine.floating_pane_pty.as_ref().map(|pty| {
                     use crate::gui::widgets::FLOATING_PANE_TOP_BAR_HEIGHT;
-                    let padding = ctx.config.pane.padding;
                     let body_x = fp.x;
                     let body_y = fp.y + FLOATING_PANE_TOP_BAR_HEIGHT;
-                    let body_w = (fp.width - 2.0 * padding).max(0.0);
-                    let body_h =
-                        (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT - 2.0 * padding).max(0.0);
+                    let body_w = fp.width.max(0.0);
+                    let body_h = (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT).max(0.0);
                     (
                         pty as &crate::term::pty::PtyHandle,
                         body_x,
@@ -71,9 +79,15 @@ impl RedrawRequestedHandler {
             .renderer
             .render_panes(ctx, &engine.device, &engine.queue, fp_render);
 
-        let frame = match engine.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
-                frame
+        let (frame, suboptimal) = match engine.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(frame) => (frame, false),
+            CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
+            CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
+                if engine.config.width > 0 && engine.config.height > 0 {
+                    engine.surface.configure(&engine.device, &engine.config);
+                    ctx.window.request_redraw();
+                }
+                return;
             },
             st => {
                 tracing::debug!(texture = ?st, "failed to get current texture from surface");
@@ -327,15 +341,21 @@ impl RedrawRequestedHandler {
             frame.present();
         }
 
-        // If any cursor has blinking enabled, schedule a redraw after the
-        // blink half-period so the cursor toggles even when no other content
-        // has changed. The worker thread would not otherwise wake us up.
-        if engine.renderer.term.has_blinking_cursor {
+        if suboptimal && engine.config.width > 0 && engine.config.height > 0 {
+            engine.surface.configure(&engine.device, &engine.config);
+        }
+
+        // If any cursor has blinking enabled, schedule at most one redraw timer
+        // after the blink half-period so the cursor toggles even when idle.
+        if engine.renderer.term.has_blinking_cursor
+            && !BLINK_SCHEDULED.swap(true, Ordering::AcqRel)
+        {
             let window = ctx.window.clone();
             // Match BLINK_HALF_PERIOD_MS in term/renderer.rs
             let delay = std::time::Duration::from_millis(600);
             std::thread::spawn(move || {
                 std::thread::sleep(delay);
+                BLINK_SCHEDULED.store(false, Ordering::Release);
                 window.request_redraw();
             });
         }

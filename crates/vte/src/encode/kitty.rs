@@ -11,13 +11,19 @@ pub fn encode<W: Write>(
     config: &KeyEncoderConfig,
     w: &mut W,
 ) -> core::fmt::Result {
+    // If key release is not requested, suppress release events completely.
+    if matches!(action, KeyAction::Release) && !config.kitty_flags.report_events {
+        return Ok(());
+    }
+
     let shift = modifiers & 1 != 0;
     let ctrl = modifiers & 4 != 0;
     let alt = modifiers & 2 != 0;
     let meta = modifiers & 8 != 0;
     let mods = modifiers.wrapping_add(1);
     let event = match action {
-        KeyAction::Press | KeyAction::Repeat => 1u32,
+        KeyAction::Press => 1u32,
+        KeyAction::Repeat => 2u32,
         KeyAction::Release => 3u32,
     };
 
@@ -80,6 +86,9 @@ pub fn encode<W: Write>(
         && !ctrl
         && !alt
         && !meta
+        && !config.kitty_flags.report_all
+        && !matches!(action, KeyAction::Release)
+        && !(config.kitty_flags.report_events && matches!(action, KeyAction::Repeat))
         && let Some(t) = text
         && !t.is_empty()
         && !t.starts_with('\x1b')

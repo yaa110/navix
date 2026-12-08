@@ -24,12 +24,15 @@ pub fn dispatch_end(handler: &mut TermHandler) {
     {
         handler.parser.osc.kind = kind;
         match kind {
-            0 | 2 => {
+            0 => {
                 handler.window.title = payload.to_string();
                 handler.window.icon_name = payload.to_string();
             },
             1 => {
                 handler.window.icon_name = payload.to_string();
+            },
+            2 => {
+                handler.window.title = payload.to_string();
             },
             4 => {
                 if let Some((index_str, spec)) = payload.split_once(';')
@@ -93,8 +96,16 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                         .push((kind.to_string(), body.to_string()));
                 }
             },
-            10 => crate::term::vte::response::respond_color(handler, false),
-            11 => crate::term::vte::response::respond_color(handler, true),
+            10 => {
+                if payload.is_empty() || payload.contains('?') {
+                    crate::term::vte::response::respond_color(handler, false);
+                }
+            },
+            11 => {
+                if payload.is_empty() || payload.contains('?') {
+                    crate::term::vte::response::respond_color(handler, true);
+                }
+            },
             12 => {
                 if payload.is_empty() || payload.contains('?') {
                     crate::term::vte::response::respond_cursor_color(handler);
@@ -125,8 +136,9 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     match prefix {
                         "c" => {
                             if data.is_empty() || data.contains('?') {
+                                let encoded = base64_encode(handler.clipboard.data.as_bytes());
                                 handler.queue_response_always(
-                                    format!("\x1b]52;c;{}\x07", handler.clipboard.data).as_bytes(),
+                                    format!("\x1b]52;c;{}\x07", encoded).as_bytes(),
                                 );
                             } else {
                                 handler.clipboard.data = TermHandler::decode_base64(data);
@@ -150,8 +162,9 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                         "p" => {
                             if data.is_empty() || data.contains('?') {
                                 let sel_data = handler.clipboard.selection.as_deref().unwrap_or("");
+                                let encoded = base64_encode(sel_data.as_bytes());
                                 handler.queue_response_always(
-                                    format!("\x1b]52;p;{}\x07", sel_data).as_bytes(),
+                                    format!("\x1b]52;p;{}\x07", encoded).as_bytes(),
                                 );
                             } else {
                                 handler.clipboard.selection =
@@ -165,13 +178,25 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             },
             66 => {},
             104 => {
-                if let Ok(index) = payload.parse::<usize>() {
-                    crate::term::vte::response::reset_palette_color(handler, index);
+                if payload.is_empty() {
+                    handler.color.palette = crate::term::vte::state::ColorState::xterm_palette();
+                } else {
+                    let indices: Vec<usize> = payload
+                        .split(';')
+                        .filter_map(|part| part.parse::<usize>().ok())
+                        .collect();
+                    for index in indices {
+                        crate::term::vte::response::reset_palette_color(handler, index);
+                    }
                 }
             },
             105 => {},
-            110 => crate::term::vte::response::respond_color(handler, false),
-            111 => crate::term::vte::response::respond_color(handler, true),
+            110 => {
+                handler.sgr.fg = 0;
+            },
+            111 => {
+                handler.sgr.bg = 0;
+            },
             112 => {
                 handler.cursor.color = None;
             },
@@ -229,4 +254,28 @@ pub fn dispatch_end(handler: &mut TermHandler) {
         }
     }
     handler.parser.osc.buf.clear();
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(CHARS[((n >> 18) & 0x3f) as usize] as char);
+        out.push(CHARS[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(CHARS[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(CHARS[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }

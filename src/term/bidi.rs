@@ -219,7 +219,6 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     let is_rtl_para = para.level.is_rtl();
     let line = para.range.clone();
     let (levels, runs) = bidi.visual_runs(para, line.clone());
-    let _ = levels; // run levels encoded in run ordering via visual_runs logic; iterate runs
 
     let mut visual_to_logical = (0..cols).collect::<Vec<_>>();
     let mut v = 0usize;
@@ -233,8 +232,8 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
         let end_char = *byte_to_char.get(end).unwrap_or(&char_to_col.len());
         let start_char = start_char.min(char_to_col.len());
         let end_char = end_char.min(char_to_col.len());
-        // Determine run level from bidi levels (byte-indexed).
-        let level = bidi.levels.get(start).copied().unwrap_or(para.level);
+        // Use resolved L1 levels from visual_runs (byte-indexed).
+        let level = levels.get(start).copied().unwrap_or(para.level);
         let char_range: Vec<usize> = (start_char..end_char).collect();
         let iter: Box<dyn Iterator<Item = usize>> = if level.is_rtl() {
             Box::new(char_range.into_iter().rev())

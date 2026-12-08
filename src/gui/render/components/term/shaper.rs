@@ -648,8 +648,10 @@ impl TermShaper {
             let flags = cell.flags;
             let abs_col = span_start + i;
             let visual_col = bidi_map.logical_to_visual_col(abs_col);
+            let cell_span = crate::term::scrollback::char_col_width(cell.ch);
             let x = (pane_x + visual_col as f32 * glyph_wh.0).round();
-            let w = ((pane_x + (visual_col + 1) as f32 * glyph_wh.0).round() - x).max(1.0);
+            let w =
+                ((pane_x + (visual_col + cell_span) as f32 * glyph_wh.0).round() - x).max(1.0);
 
             if flags & FLAG_UNDERLINE != 0 {
                 let t = (glyph_wh.1 * 0.08).round().max(1.0);

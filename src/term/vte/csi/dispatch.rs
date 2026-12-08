@@ -151,7 +151,7 @@ fn dispatch_n(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], 
                         let viewport_top = sb_len.saturating_sub(handler.grid.rows());
                         handler.grid.cursor.row.saturating_sub(viewport_top) + 1
                     };
-                    let r = format!("\x1b[?{};{};1n", row, handler.grid.cursor.col + 1);
+                    let r = format!("\x1b[?{};{};1R", row, handler.grid.cursor.col + 1);
                     handler.queue_response(r.as_bytes());
                 },
                 996 | 997 => response::respond_color_scheme(handler),
@@ -251,10 +251,10 @@ fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p
         handler.grid.set_scroll_region(top, bottom);
     } else if !intermediates.is_empty() {
         for &mode in params {
-            if let Some(idx) = handler.saved_modes.iter().position(|m| m.mode == mode) {
-                handler.saved_modes.remove(idx);
+            if let Some(idx) = handler.saved_modes.iter().rposition(|m| m.mode == mode) {
+                let saved = handler.saved_modes.remove(idx);
+                crate::term::vte::mode::set(handler, mode, saved.state);
             }
-            crate::term::vte::mode::set(handler, mode, false);
         }
     } else {
         let top = param_or(params, 0, 1).saturating_sub(1);
@@ -274,7 +274,6 @@ fn dispatch_s(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
                 mode,
                 state: crate::term::vte::mode::get_state(handler, mode),
             });
-            crate::term::vte::mode::set(handler, mode, false);
         }
     } else if p.has_intermediate(b'>') {
         handler.mouse.encoding = if param_or(params, 0, 0) >= 1 { 1 } else { 0 };
@@ -293,7 +292,10 @@ fn dispatch_u(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
         let new_flags = param_or(params, 0, 0) as u8;
         handler.keyboard.kitty_keyboard.set_flags(1, new_flags);
     } else if p.has_intermediate(b'<') {
-        handler.keyboard.kitty_keyboard.pop_flags();
+        let count = param_or(params, 0, 1).min(64);
+        for _ in 0..count {
+            handler.keyboard.kitty_keyboard.pop_flags();
+        }
     } else if p.has_intermediate(b'?') {
         let bits = handler.keyboard.kitty_keyboard.flags.to_bits();
         handler.queue_response(format!("\x1b[?{}u", bits).as_bytes());
@@ -318,7 +320,6 @@ pub fn base64_decode(input: &str) -> String {
             t[chars[i] as usize] = i as i8;
             i += 1;
         }
-        t[b'=' as usize] = 0;
         t
     };
     let bytes = input.as_bytes();

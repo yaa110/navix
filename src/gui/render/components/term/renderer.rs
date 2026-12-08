@@ -269,6 +269,8 @@ impl TermRenderer {
         // blinking cheap (no full viewport reshape per keystroke/tick).
         if !any_dirty && self.composite_count > 0 {
             self.accum_load_op = LoadOp::Load;
+            self.bg_count = 0;
+            self.glyph_count = 0;
             self.is_dirty = false;
             self.rebuild_cursor_only(
                 ctx,
@@ -1152,13 +1154,14 @@ fn cursor_vertices(
     clip_bottom: f32,
     blinking: &mut bool,
 ) -> Vec<BgVertex> {
-    if cursor.col >= cols {
+    if cols == 0 {
         return Vec::new();
     }
+    let clamped_col = cursor.col.min(cols - 1);
     let visual_col = cursor_cells
-        .map(|cells| crate::term::bidi::logical_to_visual(cells, cursor.col))
-        .unwrap_or(cursor.col)
-        .min(cols.saturating_sub(1));
+        .map(|cells| crate::term::bidi::logical_to_visual(cells, clamped_col))
+        .unwrap_or(clamped_col)
+        .min(cols - 1);
     let cursor_x = inner_x + visual_col as f32 * glyph_wh.0;
     let cursor_y = inner_y + screen_row as f32 * glyph_wh.1;
     if cursor_y >= clip_bottom {

@@ -231,15 +231,29 @@ pub fn dispatch_print_bulk(handler: &mut TermHandler, s: &str) {
 }
 
 pub fn dispatch_print_ascii_bulk(handler: &mut TermHandler, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
     let fg = handler.sgr.fg;
     let bg = handler.sgr.bg;
     let flags = handler.sgr.flags;
     let ul = handler.sgr.underline_color;
     let hyperlink_id = handler.hyperlink.current_id;
-    let charset = handler.charset.current_gl();
-    handler.charset.single_shift = None;
 
-    for &b in bytes {
+    let mut slice = bytes;
+    if handler.charset.single_shift.is_some() {
+        let first_charset = handler.charset.current_gl();
+        handler.charset.single_shift = None;
+        let ch = first_charset.translate(slice[0]);
+        handler.last_char = ch;
+        handler
+            .grid
+            .write_ascii(ch, fg, bg, flags, ul, hyperlink_id);
+        slice = &slice[1..];
+    }
+
+    let charset = handler.charset.current_gl();
+    for &b in slice {
         let ch = charset.translate(b);
         handler.last_char = ch;
         handler
@@ -273,10 +287,10 @@ pub fn dispatch_execute(handler: &mut TermHandler, byte: u8) {
             handler.grid.newline();
             handler.grid.carriage_return();
         },
-        0x88 => handler.grid.tab_set(),         // HTS
-        0x8d => handler.grid.move_cursor_up(1), // RI
-        0x8e => handler.charset.shift_out(),    // SS2 (best-effort)
-        0x8f => handler.charset.shift_in(),     // SS3 (best-effort)
+        0x88 => handler.grid.tab_set(),                                    // HTS
+        0x8d => crate::term::vte::esc::reverse_index(handler),             // RI
+        0x8e => handler.charset.single_shift(crate::term::charset::GlMap::G2), // SS2
+        0x8f => handler.charset.single_shift(crate::term::charset::GlMap::G3), // SS3
         _ => {},
     }
 }

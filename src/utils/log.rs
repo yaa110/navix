@@ -41,7 +41,7 @@ impl Log {
             LogOutput::Stderr => tracing_appender::non_blocking(io::stderr()),
         };
 
-        tracing_subscriber::registry()
+        let _ = tracing_subscriber::registry()
             .with(
                 Layer::default()
                     .with_ansi(!matches!(output, LogOutput::File(_)))
@@ -53,7 +53,7 @@ impl Log {
             } else {
                 concat!["off,", env!("CARGO_PKG_NAME"), "=warn"]
             }))
-            .init();
+            .try_init();
 
         Ok(guard)
     }

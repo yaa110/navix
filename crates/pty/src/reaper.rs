@@ -7,7 +7,7 @@ use std::{
 
 use rustc_hash::FxHashMap;
 
-use crate::{Error, Pid, PtyId, Result};
+use crate::{Pid, PtyId, Result};
 
 /// Tracks PTY child processes and reaps them on exit.
 ///
@@ -34,39 +34,63 @@ pub struct Reaper {
 }
 
 impl Reaper {
-    /// Blocks the calling thread, reaping any tracked PTY child as it exits.
+    /// Blocks the calling thread, reaping only tracked PTY children as they exit.
     ///
-    /// Parks on the internal `Condvar` whenever the tracking map is empty,
-    /// so the reaper thread is dormant until a worker forks its first child.
+    /// Uses `waitpid(pid, ..., WNOHANG)` for each registered child instead of
+    /// `waitpid(-1)` so unrelated child processes spawned elsewhere in the
+    /// application (e.g. `std::process::Command`) are never stolen.
+    /// Parks on the internal `Condvar` whenever the tracking map is empty.
     pub fn wait(&self) -> Result<()> {
+        let mut pids = Vec::new();
         loop {
-            let mut status = 0i32;
-            let pid = unsafe { libc::waitpid(-1, &mut status, 0) };
+            {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                while state.is_empty() {
+                    state = self
+                        .condvar
+                        .wait(state)
+                        .unwrap_or_else(|e| e.into_inner());
+                }
+                pids.clear();
+                pids.extend(state.iter().map(|(&id, &pid)| (id, pid)));
+            }
 
-            if pid == -1 {
-                let err = io::Error::last_os_error();
-                match err.raw_os_error().unwrap_or(0) {
-                    // No tracked children: block until a new one is inserted.
-                    libc::ECHILD => {
-                        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        while state.is_empty() {
-                            state = self.condvar.wait(state).unwrap();
-                        }
-                        continue;
-                    },
-                    libc::EINTR => continue,
-                    _ => return Err(Error::Io(err)),
+            let mut reaped_any = false;
+            let mut exited_ids = Vec::new();
+
+            for &(id, pid) in &pids {
+                let mut status = 0i32;
+                let res = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+                if res == pid {
+                    if libc::WIFEXITED(status) || libc::WIFSIGNALED(status) {
+                        exited_ids.push(id);
+                        reaped_any = true;
+                    }
+                } else if res == -1 {
+                    let errno = io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                    if errno == libc::ECHILD {
+                        exited_ids.push(id);
+                        reaped_any = true;
+                    }
                 }
             }
 
-            if pid == 0 || !(libc::WIFEXITED(status) || libc::WIFSIGNALED(status)) {
-                continue;
+            if !exited_ids.is_empty() {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                for id in exited_ids {
+                    state.remove(&id);
+                }
             }
 
-            self.state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|_, p| *p != pid);
+            if !reaped_any {
+                let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !state.is_empty() {
+                    let _ = self
+                        .condvar
+                        .wait_timeout(state, Duration::from_millis(50))
+                        .unwrap_or_else(|e| e.into_inner());
+                }
+            }
         }
     }
 
@@ -81,30 +105,25 @@ impl Reaper {
     ///
     /// Spawns a detached helper thread that sends `SIGHUP`, sleeps for a
     /// grace period, then escalates to `SIGKILL` only if the process is
-    /// still tracked. Returns immediately so the worker is never blocked.
+    /// still tracked. Holds the tracking lock across the `kill()` syscall so
+    /// a concurrent reap + PID reuse cannot target an unrelated process group.
     pub fn kill(self: &Arc<Self>, id: PtyId) {
-        let Some(pid) = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&id)
-            .copied()
-        else {
-            return;
-        };
+        {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(&pid) = state.get(&id) {
+                let _ = unsafe { libc::kill(-pid, libc::SIGHUP) };
+            } else {
+                return;
+            }
+        }
 
         let reaper = Arc::clone(self);
         let _ = thread::Builder::new()
             .name(format!("pty-kill-{}", id.0))
             .spawn(move || {
-                let _ = unsafe { libc::kill(-pid, libc::SIGHUP) };
                 thread::sleep(Duration::from_millis(150));
-                if reaper
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .contains_key(&id)
-                {
+                let state = reaper.state.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(&pid) = state.get(&id) {
                     let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
                 }
             });

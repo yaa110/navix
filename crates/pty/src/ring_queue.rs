@@ -43,7 +43,34 @@ impl RingQueue {
     }
 
     pub fn push(&mut self, data: &[u8], backpressure_limit: usize) -> bool {
-        if self.total_bytes + data.len() > backpressure_limit {
+        if data.is_empty() {
+            return true;
+        }
+        if self.total_bytes.saturating_add(data.len()) > backpressure_limit {
+            return false;
+        }
+
+        // Pre-check that the entire slice fits in the remaining slot capacity
+        // before mutating any state, so a failed push never partially commits.
+        let head_space = {
+            let slot = &self.slots[self.write_head];
+            if slot.len < WRITE_CHUNK_SIZE && slot.offset == 0 {
+                WRITE_CHUNK_SIZE - slot.len
+            } else {
+                0
+            }
+        };
+        let free_slots = WRITE_QUEUE_SLOTS.saturating_sub(self.count);
+        let extra_slots = if self.count > 0 && self.slots[self.write_head].len > 0 && head_space > 0
+        {
+            free_slots
+        } else if self.count == 0 {
+            free_slots.saturating_sub(1)
+        } else {
+            free_slots
+        };
+        let available_bytes = head_space.saturating_add(extra_slots.saturating_mul(WRITE_CHUNK_SIZE));
+        if data.len() > available_bytes {
             return false;
         }
 
@@ -107,6 +134,10 @@ impl RingQueue {
                 slot.offset += written;
                 written = 0;
             }
+        }
+        if self.count == 0 {
+            self.read_head = 0;
+            self.write_head = 0;
         }
     }
 

@@ -5,40 +5,48 @@
 # All terminal escapes go to stderr (-e) so they never get captured
 # if the user redirects stdout.
 
-def __zepix_urlencode [string: string] -> string {
+def __zepix_urlencode [string: string]: nothing -> string {
     $string
     | split chars
     | each { |c|
-        if ($c =~ '^[a-zA-Z0-9-_.~]$') {
+        if ($c =~ '^[a-zA-Z0-9._~/-]$') {
             $c
         } else {
-            let char_code = ($c | into binary | first)
-            $"%(($char_code | into int | math to-base 16 | str upcase))"
+            $c
+            | encode utf-8
+            | encode hex
+            | split chars
+            | chunks 2
+            | each { |pair| $"%($pair | str join | str upcase)" }
+            | str join
         }
     }
     | str join
 }
 
 def __zepix_osc7 [] {
-    let hostname = (hostname | default "localhost")
-    let url_path = ($env.PWD | __zepix_urlencode)
-    $"\033]7;file://($hostname)($url_path)\007"
+    let esc = (char esc)
+    let bel = (char bel)
+    let host = (try { ^hostname | str trim } catch { "localhost" })
+    let url_path = (__zepix_urlencode $env.PWD)
+    mut out = $"($esc)]7;file://($host)($url_path)($bel)"
 
     if ($env.ZEPIX_SHELL_FEATURES? | default "" | str contains "title") {
-        $"\033]2;($env.PWD)\007"
+        $out = $"($out)($esc)]2;($env.PWD)($bel)"
     }
+    $out
 }
 
 def __zepix_cmd_start [] {
-    "\033]133;C\a"
+    $"(char esc)]133;C(char bel)"
 }
 
 def __zepix_cmd_end [exit_code: int] {
-    $"\033]133;D;($exit_code)\a"
+    $"(char esc)]133;D;($exit_code)(char bel)"
 }
 
 def __zepix_prompt_start [] {
-    "\033]133;A\a"
+    $"(char esc)]133;A(char bel)"
 }
 
 def __zepix_preexec [] {
@@ -46,7 +54,7 @@ def __zepix_preexec [] {
 }
 
 def __zepix_prompt [] {
-    $env.LAST_EXIT_CODE? | default 0 | __zepix_cmd_end | print -n -e
+    __zepix_cmd_end ($env.LAST_EXIT_CODE? | default 0) | print -n -e
     __zepix_prompt_start | print -n -e
     __zepix_osc7 | print -n -e
 }
@@ -55,54 +63,19 @@ if ($env.ZEPIX_INTEGRATION_LOADED? | default false) == false {
     $env.ZEPIX_INTEGRATION_LOADED = true
 
     if ($env.ZEPIX_SHELL_FEATURES? | default "" | str contains "path") {
-        if ($env.ZEPIX_BIN_DIR? | default null | $in $nothing) == null {
-            if ($env.ZEPIX_BIN_DIR | $in $env.PATH) == false {
-                $env.PATH = ($env.PATH | append $env.ZEPIX_BIN_DIR)
-            }
+        let bin_dir = ($env.ZEPIX_BIN_DIR? | default "")
+        if ($bin_dir | is-not-empty) and ($bin_dir not-in $env.PATH) {
+            $env.PATH = ($env.PATH | append $bin_dir)
         }
     }
 
-    hook pre_exec { |before, after|
-        __zepix_preexec
-    }
+    $env.config.hooks.pre_execution = (
+        $env.config.hooks.pre_execution? | default [] | append { || __zepix_preexec }
+    )
 
-    hook pre_prompt { ||
-        __zepix_prompt
-    }
-
-    if ($env.ZEPIX_SHELL_FEATURES? | default "" | str contains "ssh") {
-        def __zepix_ssh [...rest] {
-            let ssh_term = "xterm-256color"
-            let ssh_opts = []
-
-            if ($env.ZEPIX_SHELL_FEATURES? | default "" | str contains "ssh-env") {
-                $ssh_opts = [
-                    -o "SetEnv COLORTERM=truecolor"
-                    -o "SendEnv TERM_PROGRAM TERM_PROGRAM_VERSION"
-                ]
-            }
-
-            with-env [TERM: $ssh_term] {
-                ^ssh ...$ssh_opts ...$rest
-            }
-        }
-    }
-
-    if ($env.ZEPIX_SHELL_FEATURES? | default "" | str contains "sudo") {
-        if ($env.TERMINFO? | default null | $in $nothing) != null {
-            def __zepix_sudo [...rest] {
-                let has_sudoedit = ($rest | any {|arg|
-                    $arg == "-e" or $arg == "--edit"
-                })
-
-                if $has_sudoedit {
-                    ^sudo ...$rest
-                } else {
-                    ^sudo --preserve-env=TERMINFO ...$rest
-                }
-            }
-        }
-    }
+    $env.config.hooks.pre_prompt = (
+        $env.config.hooks.pre_prompt? | default [] | append { || __zepix_prompt }
+    )
 
     __zepix_osc7 | print -n -e
 }

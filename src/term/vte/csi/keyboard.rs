@@ -40,6 +40,7 @@ pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams) {
         let left = params.get(0, 1).saturating_sub(1) as usize;
         let right = params.get(1, handler.grid.cols() as u16).saturating_sub(1) as usize;
         handler.grid.set_margins(left, right);
+        return;
     }
     let row = if handler.grid.is_alt {
         handler.grid.cursor.row
@@ -53,6 +54,7 @@ pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams) {
         let viewport_top = sb_len.saturating_sub(handler.grid.rows());
         handler.grid.cursor.row.saturating_sub(viewport_top)
     };
+    handler.saved.clear();
     handler.saved.push(SavedState {
         col: handler.grid.cursor.col,
         row,
@@ -62,11 +64,18 @@ pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams) {
 }
 
 pub fn restore_cursor(handler: &mut TermHandler, _params: &CsiParams) {
-    if let Some(s) = handler.saved.pop() {
+    if let Some(s) = handler.saved.last().cloned() {
         handler.sgr = s.sgr;
-        handler.grid.cursor.col = s.col;
-        handler.grid.cursor.row = if handler.grid.is_alt {
-            s.row
+        handler.grid.set_erase_bg(handler.sgr.bg);
+        let col = s.col.min(handler.grid.cols().saturating_sub(1));
+        handler.grid.cursor.col = col;
+        handler.grid.cursor.pending_wrap = false;
+        if handler.grid.is_alt {
+            let row = s.row.min(handler.grid.alt.rows.saturating_sub(1));
+            handler.grid.cursor.row = row;
+            handler.grid.alt.state.cursor_col = col;
+            handler.grid.alt.state.cursor_row = row;
+            handler.grid.alt.state.pending_wrap = false;
         } else {
             let sb_len = handler
                 .grid
@@ -75,8 +84,11 @@ pub fn restore_cursor(handler: &mut TermHandler, _params: &CsiParams) {
                 .len()
                 .max(handler.grid.cursor.row + 1);
             let viewport_top = sb_len.saturating_sub(handler.grid.rows());
-            viewport_top + s.row
-        };
+            let clamped = s.row.min(handler.grid.rows().saturating_sub(1));
+            handler.grid.cursor.row = viewport_top + clamped;
+            handler.grid.ensure_row();
+        }
+    } else {
+        handler.grid.restore_cursor();
     }
-    handler.grid.restore_cursor();
 }

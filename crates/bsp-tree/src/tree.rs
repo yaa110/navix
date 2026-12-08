@@ -43,11 +43,10 @@ impl BspTree {
         self.batch_depth = self.batch_depth.saturating_sub(1);
         if self.batch_depth == 0 {
             if let Some(subtree) = self.dirty_subtree.take() {
-                let recompute_root = if subtree == self.root || self.is_ancestor(self.root, subtree)
-                {
-                    self.root
-                } else {
+                let recompute_root = if self.nodes.contains_key(&subtree) {
                     subtree
+                } else {
+                    self.root
                 };
                 self.recompute_rects(recompute_root);
             }
@@ -65,6 +64,9 @@ impl BspTree {
 
     /// Splits a leaf node into two children using the specified orientation.
     pub fn split(&mut self, id: NodeId, split: Split) -> NodeId {
+        if !self.is_leaf(id) {
+            return id;
+        }
         let rect = self.nodes.get(&id).map(|n| n.rect).unwrap_or_else(|| Rect {
             x: 0.0,
             y: 0.0,
@@ -339,6 +341,9 @@ impl BspTree {
 
     /// Swaps the position of a node with its neighbor in the given direction.
     pub fn swap(&mut self, id: NodeId, direction: Direction) -> Option<NodeId> {
+        if !self.is_leaf(id) {
+            return None;
+        }
         let target = self.navigate_uncached(id, direction)?;
         let parent_a = self.nodes.get(&id).and_then(|n| n.parent)?;
         let parent_b = self.nodes.get(&target).and_then(|n| n.parent)?;
@@ -840,13 +845,7 @@ impl BspTree {
             self.recompute_rects(subtree_root);
         } else {
             self.dirty_subtree = Some(match self.dirty_subtree {
-                Some(existing) => {
-                    if self.is_ancestor(existing, subtree_root) {
-                        existing
-                    } else {
-                        subtree_root
-                    }
-                },
+                Some(existing) => self.find_lca(existing, subtree_root),
                 None => subtree_root,
             });
         }
@@ -947,26 +946,27 @@ impl BspTree {
                 None => continue,
             };
 
+            const EDGE_EPS: f32 = 1e-2;
             if node.first.is_none() {
                 let r = node.rect;
                 let adjacent = match direction {
                     Direction::Up => {
-                        (r.y + r.h - from_rect.y).abs() < f32::EPSILON
+                        (r.y + r.h - from_rect.y).abs() < EDGE_EPS
                             && r.x < from_rect.x + from_rect.w
                             && r.x + r.w > from_rect.x
                     },
                     Direction::Down => {
-                        (r.y - (from_rect.y + from_rect.h)).abs() < f32::EPSILON
+                        (r.y - (from_rect.y + from_rect.h)).abs() < EDGE_EPS
                             && r.x < from_rect.x + from_rect.w
                             && r.x + r.w > from_rect.x
                     },
                     Direction::Left => {
-                        (r.x + r.w - from_rect.x).abs() < f32::EPSILON
+                        (r.x + r.w - from_rect.x).abs() < EDGE_EPS
                             && r.y < from_rect.y + from_rect.h
                             && r.y + r.h > from_rect.y
                     },
                     Direction::Right => {
-                        (r.x - (from_rect.x + from_rect.w)).abs() < f32::EPSILON
+                        (r.x - (from_rect.x + from_rect.w)).abs() < EDGE_EPS
                             && r.y < from_rect.y + from_rect.h
                             && r.y + r.h > from_rect.y
                     },
@@ -980,13 +980,19 @@ impl BspTree {
             } else {
                 let r = node.rect;
                 let can_contain = match direction {
-                    Direction::Up => from_rect.y <= r.y + r.h && from_rect.y >= r.y,
-                    Direction::Down => {
-                        from_rect.y + from_rect.h >= r.y && from_rect.y + from_rect.h <= r.y + r.h
+                    Direction::Up => {
+                        from_rect.y <= r.y + r.h + EDGE_EPS && from_rect.y >= r.y - EDGE_EPS
                     },
-                    Direction::Left => from_rect.x <= r.x + r.w && from_rect.x >= r.x,
+                    Direction::Down => {
+                        from_rect.y + from_rect.h >= r.y - EDGE_EPS
+                            && from_rect.y + from_rect.h <= r.y + r.h + EDGE_EPS
+                    },
+                    Direction::Left => {
+                        from_rect.x <= r.x + r.w + EDGE_EPS && from_rect.x >= r.x - EDGE_EPS
+                    },
                     Direction::Right => {
-                        from_rect.x + from_rect.w >= r.x && from_rect.x + from_rect.w <= r.x + r.w
+                        from_rect.x + from_rect.w >= r.x - EDGE_EPS
+                            && from_rect.x + from_rect.w <= r.x + r.w + EDGE_EPS
                     },
                 };
                 if can_contain {

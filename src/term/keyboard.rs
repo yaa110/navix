@@ -218,6 +218,9 @@ impl KeyboardEncoder {
         mods: u8,
         cell_size: (u16, u16),
     ) -> Option<String> {
+        if self.mouse_tracking_mode == 0 {
+            return None;
+        }
         let mode = if self.mouse_encoding == 1 {
             MouseMode::Utf8
         } else if self.mouse_encoding == 2 {

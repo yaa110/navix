@@ -93,10 +93,6 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
 
 fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
     match mode {
-        4 => {
-            handler.grid.insert_mode = state;
-            handler.grid.alt.state.insert_mode = state;
-        },
         12 => {
             // ATT610 cursor blink control.
             handler.cursor.blink = Some(state);

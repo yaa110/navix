@@ -9,7 +9,7 @@ use crate::gui::{
 
 impl Engine {
     /// Resizes the floating pane PTY to match new panel dimensions.
-    fn resize_floating_pane_pty(&self, ctx: &Context, fp_w: f32, fp_h: f32) {
+    pub(crate) fn resize_floating_pane_pty(&self, ctx: &Context, fp_w: f32, fp_h: f32) {
         let Some(pty) = &self.floating_pane_pty else {
             return;
         };
@@ -265,12 +265,14 @@ impl FloatingPaneOperator for Engine {
     }
 
     fn floating_pane_close_pressed(&mut self) {
-        self.renderer
+        let fp = &mut self
+            .renderer
             .floating_pane
             .pipeline
             .bindings
-            .floating_pane
-            .close_pressed = true;
+            .floating_pane;
+        fp.close_pressed = true;
+        fp.sync_uniform();
         self.renderer.floating_pane.update_buffer(&self.queue);
     }
 

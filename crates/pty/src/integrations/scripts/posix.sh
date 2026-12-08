@@ -18,17 +18,17 @@ if [ -z "$__ZEPIX_INTEGRATION_LOADED" ]; then
 
     _zepix_hostname=$(hostname 2>/dev/null || echo "localhost")
 
-    _zepix_urlencode() {
+    _zepix_urlencode() (
+        LC_ALL=C
         _zepix_ue_in="$1"
         _zepix_ue_out=""
         _zepix_ue_i=0
-        LC_ALL=C
         _zepix_ue_len=$(printf '%s' "$_zepix_ue_in" | wc -c)
         while [ "$_zepix_ue_i" -lt "$_zepix_ue_len" ]; do
             _zepix_ue_j=$((_zepix_ue_i + 1))
             _zepix_ue_char=$(printf '%s' "$_zepix_ue_in" | cut -c$_zepix_ue_j)
             case "$_zepix_ue_char" in
-                [a-zA-Z0-9-_.~])
+                [a-zA-Z0-9._~/-])
                     _zepix_ue_out="${_zepix_ue_out}${_zepix_ue_char}"
                     ;;
                 *)
@@ -39,7 +39,7 @@ if [ -z "$__ZEPIX_INTEGRATION_LOADED" ]; then
             _zepix_ue_i=$((_zepix_ue_i + 1))
         done
         printf '%s' "$_zepix_ue_out"
-    }
+    )
 
     __zepix_osc7() {
         _zepix_url_path=$(_zepix_urlencode "$PWD")

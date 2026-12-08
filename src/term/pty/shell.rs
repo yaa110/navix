@@ -142,19 +142,33 @@ impl Shell {
     ///   fish's config.fish can pick it up via `source $ZEPIX_INTEGRATION_SCRIPT`.
     ///   For POSIX shells, POSIX sh sources `ENV` if set.
     fn integration_suffix() -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let pid = std::process::id();
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
-        format!("{pid}_{nanos}")
+        format!("{pid}_{seq}_{nanos}")
     }
 
     fn write_integration_file(path: &Path, content: &str) -> std::io::Result<()> {
-        let mut f = fs::File::create(path)?;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
         f.write_all(content.as_bytes())?;
         f.sync_all().ok();
         Ok(())
+    }
+
+    fn set_env(env: &mut Vec<(String, String)>, key: &str, val: String) {
+        if let Some(existing) = env.iter_mut().find(|(k, _)| k == key) {
+            existing.1 = val;
+        } else {
+            env.push((key.to_owned(), val));
+        }
     }
 
     fn inject_integration_env(shell_name: &str, script: &str, env: &mut Vec<(String, String)>) {
@@ -163,11 +177,16 @@ impl Shell {
 
         match shell_name {
             "bash" => {
-                // Write script to a temp file and point BASH_ENV at it.
-                // bash sources BASH_ENV before the interactive session starts.
+                // Write a wrapper that sources the user's ~/.bashrc first
+                // (so --rcfile does not skip user config), then our integration.
                 let path: PathBuf = tmp.join(format!("zepix_bash_{suffix}.sh"));
-                match Self::write_integration_file(&path, script) {
-                    Ok(()) => env.push(("BASH_ENV".into(), path.to_string_lossy().into_owned())),
+                let wrapped = format!(
+                    "if [[ -f \"$HOME/.bashrc\" ]]; then source \"$HOME/.bashrc\"; fi\n{script}\n"
+                );
+                match Self::write_integration_file(&path, &wrapped) {
+                    Ok(()) => {
+                        Self::set_env(env, "BASH_ENV", path.to_string_lossy().into_owned())
+                    },
                     Err(err) => {
                         tracing::warn!(error = %err, path = %path.display(), "failed to write bash integration script")
                     },
@@ -175,8 +194,8 @@ impl Shell {
             },
             "zsh" => {
                 // zsh uses ZDOTDIR to find its rc files. Create a temp dir,
-                // write .zshrc that sources the user's real ~/.zshrc first,
-                // then the integration script.
+                // preserve .zshenv/.zprofile/.zlogin for login shells, and
+                // write .zshrc that restores ZDOTDIR and sources ~/.zshrc + integration.
                 let zdotdir: PathBuf = tmp.join(format!("zepix_zdotdir_{suffix}"));
                 if let Err(err) = fs::create_dir_all(&zdotdir) {
                     tracing::warn!(error = %err, path = %zdotdir.display(), "failed to create zsh integration temp dir");
@@ -188,9 +207,18 @@ impl Shell {
                     tracing::warn!(error = %err, path = %script_path.display(), "failed to write zsh integration script");
                     return;
                 }
-                // Source user's real ~/.zshrc first, then our integration.
-                // Use ${ZDOTDIR_ORIG:-$HOME} so it's still correct if the
-                // user had their own ZDOTDIR set.
+                let _ = Self::write_integration_file(
+                    &zdotdir.join(".zshenv"),
+                    "if [[ -f \"${ZDOTDIR_ORIG:-$HOME}/.zshenv\" ]]; then source \"${ZDOTDIR_ORIG:-$HOME}/.zshenv\"; fi\n",
+                );
+                let _ = Self::write_integration_file(
+                    &zdotdir.join(".zprofile"),
+                    "if [[ -f \"${ZDOTDIR_ORIG:-$HOME}/.zprofile\" ]]; then source \"${ZDOTDIR_ORIG:-$HOME}/.zprofile\"; fi\n",
+                );
+                let _ = Self::write_integration_file(
+                    &zdotdir.join(".zlogin"),
+                    "if [[ -f \"${ZDOTDIR_ORIG:-$HOME}/.zlogin\" ]]; then source \"${ZDOTDIR_ORIG:-$HOME}/.zlogin\"; fi\n",
+                );
                 let zshrc_content = format!(
                     "ZDOTDIR=\"${{ZDOTDIR_ORIG:-$HOME}}\"\n\
                      [[ -f \"$ZDOTDIR/.zshrc\" ]] && source \"$ZDOTDIR/.zshrc\"\n\
@@ -201,8 +229,8 @@ impl Shell {
                     Ok(()) => {
                         let orig = std::env::var("ZDOTDIR")
                             .unwrap_or_else(|_| std::env::var("HOME").unwrap_or_default());
-                        env.push(("ZDOTDIR_ORIG".into(), orig));
-                        env.push(("ZDOTDIR".into(), zdotdir.to_string_lossy().into_owned()));
+                        Self::set_env(env, "ZDOTDIR_ORIG", orig);
+                        Self::set_env(env, "ZDOTDIR", zdotdir.to_string_lossy().into_owned());
                     },
                     Err(err) => {
                         tracing::warn!(error = %err, path = %zshrc_path.display(), "failed to write zsh integration .zshrc")
@@ -212,25 +240,24 @@ impl Shell {
             "fish" => {
                 let path: PathBuf = tmp.join(format!("zepix_fish_{suffix}.fish"));
                 match Self::write_integration_file(&path, script) {
-                    Ok(()) => env.push((
-                        "ZEPIX_FISH_INTEGRATION_SCRIPT".into(),
+                    Ok(()) => Self::set_env(
+                        env,
+                        "ZEPIX_FISH_INTEGRATION_SCRIPT",
                         path.to_string_lossy().into_owned(),
-                    )),
+                    ),
                     Err(err) => {
                         tracing::warn!(error = %err, path = %path.display(), "failed to write fish integration script")
                     },
                 }
             },
             "nushell" | "nu" => {
-                // Nushell does not source ENV/POSIX rc files. Write the integration
-                // script and expose its path so a user's config.nu can source it:
-                //   if ($env.ZEPIX_NUSHELL_INTEGRATION_SCRIPT? | is-not-empty) { source $env.ZEPIX_NUSHELL_INTEGRATION_SCRIPT }
                 let path: PathBuf = tmp.join(format!("zepix_nu_{suffix}.nu"));
                 match Self::write_integration_file(&path, script) {
-                    Ok(()) => env.push((
-                        "ZEPIX_NUSHELL_INTEGRATION_SCRIPT".into(),
+                    Ok(()) => Self::set_env(
+                        env,
+                        "ZEPIX_NUSHELL_INTEGRATION_SCRIPT",
                         path.to_string_lossy().into_owned(),
-                    )),
+                    ),
                     Err(err) => {
                         tracing::warn!(error = %err, path = %path.display(), "failed to write nushell integration script")
                     },
@@ -241,7 +268,7 @@ impl Shell {
                 // for interactive sessions).
                 let path: PathBuf = tmp.join(format!("zepix_sh_{suffix}.sh"));
                 match Self::write_integration_file(&path, script) {
-                    Ok(()) => env.push(("ENV".into(), path.to_string_lossy().into_owned())),
+                    Ok(()) => Self::set_env(env, "ENV", path.to_string_lossy().into_owned()),
                     Err(err) => {
                         tracing::warn!(error = %err, path = %path.display(), "failed to write posix integration script")
                     },

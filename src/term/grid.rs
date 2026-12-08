@@ -153,15 +153,17 @@ impl TerminalGrid {
             if self.alt.state.insert_mode {
                 self.alt.insert_chars(w);
             }
-            let c = self.alt.state.cursor_col;
-            if w == 2 && c + 1 >= self.alt.cols && self.alt.state.auto_wrap {
+            if w == 2 && self.alt.state.cursor_col + 1 >= self.alt.cols && self.alt.state.auto_wrap
+            {
                 self.alt.carriage_return();
                 self.alt.newline();
                 self.alt.state.pending_wrap = false;
             }
+            let c = self.alt.state.cursor_col;
+            let r = self.alt.state.cursor_row;
             self.alt.advance_cursor(cell);
             if (ul != 0 || hyperlink_id != 0) && c < self.alt.cols {
-                let index = self.alt.index(c, self.alt.state.cursor_row);
+                let index = self.alt.index(c, r);
                 let placed = &mut self.alt.cells[index];
                 let extra = Cell::extra_mut(&mut self.extra_table, placed);
                 extra.underline_color = ul;
@@ -205,8 +207,13 @@ impl TerminalGrid {
             if self.alt.state.insert_mode {
                 self.alt.insert_chars(1);
             }
+            if self.alt.cols == 0 {
+                return;
+            }
+            let col = self.alt.state.cursor_col.min(self.alt.cols - 1);
+            self.alt.state.cursor_col = col;
             self.alt.set(
-                self.alt.state.cursor_col,
+                col,
                 self.alt.state.cursor_row,
                 Cell {
                     ch,
@@ -217,7 +224,6 @@ impl TerminalGrid {
                 },
             );
             if ul != 0 || hyperlink_id != 0 {
-                let col = self.alt.state.cursor_col;
                 let row = self.alt.state.cursor_row;
                 let index = self.alt.index(col, row);
                 let placed = &mut self.alt.cells[index];
@@ -262,21 +268,26 @@ impl TerminalGrid {
         } else {
             let sb_rows = self.state.rows;
             let viewport_start = self.state.scrollback.len().saturating_sub(sb_rows);
-            let region_bottom =
-                viewport_start + self.scroll_region_bottom.min(sb_rows.saturating_sub(1));
-            self.cursor.col = 0;
+            let max_bottom = sb_rows.saturating_sub(1);
+            let region_bottom = viewport_start + self.scroll_region_bottom.min(max_bottom);
             if self.cursor.row >= region_bottom {
                 let ec = self.erase_cell();
-                self.state.scroll_region_up(
-                    1,
-                    self.scroll_region_top,
-                    self.scroll_region_bottom,
-                    sb_rows,
-                    ec,
-                );
-                self.cursor.row = region_bottom;
+                if self.scroll_region_top == 0 && self.scroll_region_bottom >= max_bottom {
+                    // Full-screen scroll: append a new row so history scrolls into scrollback.
+                    self.cursor.row = self.state.scrollback.push_blank(ec);
+                } else {
+                    self.state.scroll_region_up(
+                        1,
+                        self.scroll_region_top,
+                        self.scroll_region_bottom,
+                        sb_rows,
+                        ec,
+                    );
+                    self.cursor.row = region_bottom;
+                }
             } else {
                 self.cursor.row += 1;
+                self.ensure_row();
             }
         }
     }
@@ -413,7 +424,9 @@ impl TerminalGrid {
             self.alt.erase_display(mode);
             return;
         }
-        self.erase_line(mode);
+        if mode != 3 {
+            self.erase_line(mode);
+        }
         let sb_len = self.state.scrollback.len().max(self.cursor.row + 1);
         let viewport_top = sb_len.saturating_sub(self.state.rows);
         let cur_row = self.cursor.row;
@@ -738,7 +751,8 @@ impl TerminalGrid {
         } else {
             let sb_len = self.state.scrollback.len().max(self.cursor.row + 1);
             let viewport_top = sb_len.saturating_sub(self.state.rows);
-            self.cursor.row = viewport_top + row;
+            let clamped_row = row.min(self.state.rows.saturating_sub(1));
+            self.cursor.row = viewport_top + clamped_row;
             self.ensure_row();
             self.cursor.row = self
                 .cursor
@@ -963,6 +977,7 @@ impl TerminalGrid {
                 .scrollback
                 .alt_rows
                 .store(new_rows, Ordering::Release);
+            self.state.scrollback.is_alt.store(true, Ordering::Release);
         } else {
             let (new_sb, new_cursor_row, new_cursor_col, new_viewport_top) = scrollback::reflow(
                 &self.state.scrollback,

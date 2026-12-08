@@ -131,7 +131,9 @@ impl TabOperator for Engine {
         title: &str,
         position: TabPosition,
     ) {
-        if !ctx.config.window.toolbar {
+        if !ctx.config.window.toolbar
+            && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
+        {
             return;
         }
 
@@ -447,7 +449,9 @@ impl TabOperator for Engine {
     fn tab_close(&mut self, ctx: &Context, id: TabId) {
         self.renderer.on_escape(ctx, &self.device, &self.queue);
 
-        if !ctx.config.window.toolbar {
+        if !ctx.config.window.toolbar
+            && self.renderer.chrome.pipeline.bindings.tab_bar.tabs.len() > 1
+        {
             return;
         }
 

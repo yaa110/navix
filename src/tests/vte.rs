@@ -255,4 +255,72 @@ fn test_alt_screen_resize_preserves_content() {
         'X',
         "alt-screen content must survive a column resize"
     );
+    assert!(
+        handler
+            .grid
+            .scrollback()
+            .is_alt
+            .load(std::sync::atomic::Ordering::Acquire),
+        "scrollback.is_alt must remain true after alt-screen column resize"
+    );
+}
+
+#[test]
+fn test_decrqm_private_mode_and_ansi_separation() {
+    let grid = TerminalGrid::new(20, 5, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // Private mode 4 (DECSCLM) must NOT enable ANSI insert mode (IRM).
+    state = zepix_vte::parse(&state, b"\x1b[?4h", &mut handler);
+    assert!(!handler.grid.insert_mode);
+    // ANSI mode 4 (CSI 4 h) enables insert mode.
+    state = zepix_vte::parse(&state, b"\x1b[4h", &mut handler);
+    assert!(handler.grid.insert_mode);
+
+    // Private DECRQM (CSI ? 2026 $ p) must produce a DECRPM response.
+    state = zepix_vte::parse(&state, b"\x1b[?2026h\x1b[?2026$p", &mut handler);
+    let _ = state;
+    let resps = handler.flush_responses();
+    assert!(
+        resps.iter().any(|r| r == b"\x1b[?2026;1$y"),
+        "expected DECRPM response for private mode 2026, got {:?}",
+        resps
+    );
+}
+
+#[test]
+fn test_base64_decode_no_trailing_nul_on_padding() {
+    assert_eq!(TermHandler::decode_base64("YQ=="), "a");
+    assert_eq!(TermHandler::decode_base64("YWI="), "ab");
+    assert_eq!(TermHandler::decode_base64("YWJj"), "abc");
+}
+
+#[test]
+fn test_csi_3j_preserves_cursor_line() {
+    let grid = TerminalGrid::new(10, 3, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    state = zepix_vte::parse(&state, b"hello", &mut handler);
+    let _ = zepix_vte::parse(&state, b"\x1b[3J", &mut handler);
+    assert_eq!(handler.grid.get_cell(0, 0).ch, 'h');
+}
+
+#[test]
+fn test_newline_preserves_scrollback_and_column() {
+    let grid = TerminalGrid::new(10, 2, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    state = zepix_vte::parse(&state, b"line1\r\nline2\r\nline3", &mut handler);
+    let _ = state;
+    assert!(
+        handler.grid.scrollback().len() >= 3,
+        "newline at bottom of full screen must push into scrollback"
+    );
+    let mut row0 = vec![crate::term::scrollback::Cell::BLANK; 10];
+    assert!(handler.grid.scrollback().read_row(0, &mut row0).is_some());
+    assert_eq!(row0[0].ch, 'l');
+    assert_eq!(row0[4].ch, '1');
 }

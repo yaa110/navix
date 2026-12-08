@@ -43,13 +43,10 @@ pub fn encode<W: Write>(
             let cb = 32u8
                 .wrapping_add(event.button)
                 .wrapping_add(event.modifiers);
-            write!(
-                w,
-                "\x1b[M{}{}{}",
-                cb as char,
-                (event.col.wrapping_add(33)) as u8 as char,
-                (event.row.wrapping_add(33)) as u8 as char
-            )
+            // Legacy X10 encoding is 7-bit ASCII safe up to col/row 94 (33 + 94 = 127).
+            let cx = (event.col.min(94) as u8 + 33) as char;
+            let cy = (event.row.min(94) as u8 + 33) as char;
+            write!(w, "\x1b[M{}{}{}", cb as char, cx, cy)
         },
         Mode::Normal | Mode::ButtonEvent | Mode::AnyEvent => {
             let cb = if event.press {
@@ -58,13 +55,9 @@ pub fn encode<W: Write>(
             } else {
                 35u8.wrapping_add(event.modifiers)
             };
-            write!(
-                w,
-                "\x1b[M{}{}{}",
-                cb as char,
-                (event.col.wrapping_add(33)) as u8 as char,
-                (event.row.wrapping_add(33)) as u8 as char
-            )
+            let cx = (event.col.min(94) as u8 + 33) as char;
+            let cy = (event.row.min(94) as u8 + 33) as char;
+            write!(w, "\x1b[M{}{}{}", cb as char, cx, cy)
         },
         Mode::Sgr => {
             let action = encode_sgr_action(event.button, event.press);
@@ -94,49 +87,27 @@ pub fn encode<W: Write>(
             let cb = if event.press {
                 32u8.wrapping_add(event.button)
                     .wrapping_add(event.modifiers)
-            } else if !event.press && event.button == 0 {
-                35u8.wrapping_add(event.modifiers)
             } else {
-                return Ok(());
+                35u8.wrapping_add(event.modifiers)
             };
-            let col_enc = utf8_encode(event.col.wrapping_add(33) as u32);
-            let row_enc = utf8_encode(event.row.wrapping_add(33) as u32);
-            write!(w, "\x1b[M{}", cb as char)?;
-            for &b in &col_enc {
-                w.write_char(b as char)?;
-            }
-            for &b in &row_enc {
-                w.write_char(b as char)?;
-            }
-            Ok(())
+            // UTF-8 mouse encoding (1005) encodes (coord + 33) as a single UTF-8
+            // scalar (up to U+07FF, i.e. coord <= 2014). Writing `char` directly
+            // to `fmt::Write` produces valid 1- or 2-byte UTF-8 with no NULs.
+            let col_ch = char::from_u32((event.col.min(2014) as u32) + 33).unwrap_or('!');
+            let row_ch = char::from_u32((event.row.min(2014) as u32) + 33).unwrap_or('!');
+            write!(w, "\x1b[M{}{}{}", cb as char, col_ch, row_ch)
         },
     }
 }
 
-fn utf8_encode(v: u32) -> [u8; 2] {
-    if v < 0x80 {
-        [v as u8, 0]
-    } else {
-        [0xc0 | (v >> 6) as u8, 0x80 | (v & 0x3f) as u8]
-    }
-}
-
-fn encode_sgr_action(button: u8, press: bool) -> u32 {
-    if press {
-        match button {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            4 => 64,
-            5 => 65,
-            _ => button as u32,
-        }
-    } else {
-        match button {
-            4 => 64,
-            5 => 65,
-            _ => 0,
-        }
+fn encode_sgr_action(button: u8, _press: bool) -> u32 {
+    match button {
+        0 => 0,
+        1 => 1,
+        2 => 2,
+        4 => 64,
+        5 => 65,
+        _ => button as u32,
     }
 }
 

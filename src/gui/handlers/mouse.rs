@@ -747,7 +747,9 @@ impl PointerButtonHandler {
             };
         }
 
-        engine.update_mouse_pressed(ctx, is_pressed);
+        if matches!(button, ButtonSource::Mouse(MouseButton::Left)) {
+            engine.update_mouse_pressed(ctx, is_pressed);
+        }
 
         if dirty {
             ctx.window.request_redraw();

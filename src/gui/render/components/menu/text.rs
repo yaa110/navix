@@ -91,7 +91,7 @@ impl MenuText {
         let menu_top = menu_y;
         let menu_bottom = menu_y + menu.visible_height * scale_factor;
 
-        let vertices: Vec<TextVertex> = {
+        let mut vertices: Vec<TextVertex> = {
             let mut vertices = Vec::new();
             let mut cursor_y = menu_y + MENU_PADDING * scale_factor - menu.scroll * scale_factor;
 
@@ -186,8 +186,14 @@ impl MenuText {
             vertices
         };
 
+        let max_verts = self.buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        if vertices.len() > max_verts {
+            vertices.truncate(max_verts);
+        }
         self.count = vertices.len() as _;
-        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));
+        if self.count > 0 {
+            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));
+        }
     }
 
     /// Returns true if there is text to render.

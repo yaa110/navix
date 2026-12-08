@@ -110,6 +110,18 @@ pub(crate) fn forkpty(
         );
     }
 
+    let mut argv: Vec<*const libc::c_char> = Vec::with_capacity(argc.len() + 1);
+    for s in &argc {
+        argv.push(s.as_ptr());
+    }
+    argv.push(ptr::null());
+
+    let mut envp: Vec<*const libc::c_char> = Vec::with_capacity(envc.len() + 1);
+    for s in &envc {
+        envp.push(s.as_ptr());
+    }
+    envp.push(ptr::null());
+
     let cmd = CString::new(resolved).map_err(|_| nul_err("command path"))?;
     let primary_fd = openpty()?;
     let buf = ptsname(primary_fd).inspect_err(|_err| {
@@ -118,6 +130,7 @@ pub(crate) fn forkpty(
     let path_len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let path_bytes: Vec<u8> = buf[..path_len].iter().map(|&c| c as u8).collect();
     let secondary_path_cstr = std::ffi::CString::new(path_bytes).map_err(|_| {
+        unsafe { libc::close(primary_fd) };
         std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid secondary path")
     })?;
     let secondary_path = unsafe { CStr::from_ptr(secondary_path_cstr.as_ptr()) };
@@ -158,13 +171,28 @@ pub(crate) fn forkpty(
             // IUTF8 tells the kernel line discipline that this terminal
             // handles UTF-8, so backspace correctly erases multi-byte
             // characters (CJK, emoji, etc.) rather than single bytes.
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
                 let mut termios: libc::termios = std::mem::zeroed();
                 if libc::tcgetattr(secondary, &mut termios) == 0 {
-                    termios.c_iflag |= 0x00400000; // IUTF8
+                    termios.c_iflag |= libc::IUTF8;
                     libc::tcsetattr(secondary, libc::TCSANOW, &termios);
                 }
+            }
+
+            // Reset signals that the Rust runtime or parent process may have
+            // ignored (notably SIGPIPE) so child shells and pipelines behave
+            // normally.
+            for sig in [
+                libc::SIGPIPE,
+                libc::SIGINT,
+                libc::SIGQUIT,
+                libc::SIGTSTP,
+                libc::SIGTTIN,
+                libc::SIGTTOU,
+                libc::SIGCHLD,
+            ] {
+                libc::signal(sig, libc::SIG_DFL);
             }
 
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -181,21 +209,7 @@ pub(crate) fn forkpty(
                 libc::close(secondary);
             }
 
-            // CStrings were validated and prepared in the parent before fork.
-            // In the child we must only use async-signal-safe operations; the
-            // prepared data is immutable and safe to read here.
-            let mut argv = Vec::with_capacity(argc.len() + 1);
-            for s in &argc {
-                argv.push(s.as_ptr());
-            }
-            argv.push(ptr::null());
-
-            let mut envp = Vec::with_capacity(envc.len() + 1);
-            for s in &envc {
-                envp.push(s.as_ptr());
-            }
-            envp.push(ptr::null());
-
+            // argv and envp were prepared before fork; no heap allocation here.
             libc::execve(cmd.as_ptr(), argv.as_ptr(), envp.as_ptr());
             libc::_exit(libc::EXIT_FAILURE);
         },

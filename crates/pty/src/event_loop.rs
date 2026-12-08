@@ -147,12 +147,12 @@ impl EventLoop {
         self.drain_preempted_reads(handler);
         self.drain_preempted_writes();
 
-        let timeout = if let Some(over) = self.poll_timeout_override {
-            over
-        } else if self.preempted_reads.is_empty() && self.preempted_writes.is_empty() {
-            self.config.poll_timeout
-        } else {
+        let timeout = if !self.preempted_reads.is_empty() || !self.preempted_writes.is_empty() {
             Some(Duration::ZERO)
+        } else if let Some(over) = self.poll_timeout_override {
+            over
+        } else {
+            self.config.poll_timeout
         };
 
         let result = self.process_driver_events(timeout, handler);
@@ -292,7 +292,7 @@ impl EventLoop {
                 break;
             }
             written += n as usize;
-            if written >= self.config.write_budget {
+            if written < data.len() && written >= self.config.write_budget {
                 if self.enqueue_write(fd, &data[written..]) {
                     written = data.len();
                 }
@@ -310,28 +310,34 @@ impl EventLoop {
             .ok_or(Error::PtyNotFound(id))
             .copied()?;
 
-        // On macOS, TIOCSWINSZ must be called on the secondary PTY, not the primary.
-        // We use the stored secondary path to open it temporarily for resizing.
-        #[cfg(target_os = "macos")]
-        {
-            let state = self.devices.get(&fd).ok_or(Error::PtyNotFound(id))?;
-            let secondary_fd = unsafe {
-                libc::open(
-                    state.secondary_path.as_ptr(),
-                    libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
-                )
-            };
-            if secondary_fd < 0 {
-                return Err(Error::os_error());
+        // Try TIOCSWINSZ directly on the primary fd first (avoids opening
+        // /dev/ttysXXX on every resize). On macOS, fall back to the secondary
+        // device path only if the primary ioctl fails.
+        if let Err(primary_err) = device::set_winsize(fd, cols, rows) {
+            #[cfg(target_os = "macos")]
+            {
+                let state = self.devices.get(&fd).ok_or(Error::PtyNotFound(id))?;
+                let mut secondary_fd;
+                loop {
+                    secondary_fd = unsafe {
+                        libc::open(
+                            state.secondary_path.as_ptr(),
+                            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+                        )
+                    };
+                    if secondary_fd >= 0 {
+                        break;
+                    }
+                    if IoError::last_os_error().raw_os_error().unwrap_or(0) != libc::EINTR {
+                        return Err(primary_err);
+                    }
+                }
+                let result = device::set_winsize(secondary_fd, cols, rows);
+                unsafe { libc::close(secondary_fd) };
+                result?;
             }
-            let result = device::set_winsize(secondary_fd, cols, rows);
-            unsafe { libc::close(secondary_fd) };
-            result?;
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            device::set_winsize(fd, cols, rows)?;
+            #[cfg(not(target_os = "macos"))]
+            return Err(primary_err);
         }
 
         Ok(())
@@ -405,7 +411,7 @@ impl EventLoop {
             }
 
             if !handler.output(id, &self.read_buf[..n as usize]) {
-                return ReadOutcome::Done;
+                return ReadOutcome::Preempted;
             }
 
             total_read += n as usize;
@@ -457,6 +463,13 @@ impl EventLoop {
             if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
                 return FlushOutcome::Waiting;
             }
+            // Fatal write error (e.g. EIO, EPIPE, EBADF): drop the write queue
+            // and stop polling for WRITE to avoid spinning forever.
+            self.write_queues.remove(&fd);
+            let _ = self.driver.add(fd, Interest::READ);
+            return FlushOutcome::Done;
+        }
+        if n == 0 {
             return FlushOutcome::Waiting;
         }
 

@@ -19,16 +19,16 @@ pub fn apply(h: &mut TermHandler, params: &[u16], subparams: u32) {
             2 => h.sgr.flags |= scrollback::FLAG_DIM,
             3 => h.sgr.flags |= scrollback::FLAG_ITALIC,
             4 => {
+                let ul_mask = scrollback::FLAG_UNDERLINE
+                    | scrollback::FLAG_DOUBLE_UNDERLINE
+                    | scrollback::FLAG_CURLY_UNDERLINE
+                    | scrollback::FLAG_DOTTED_UNDERLINE
+                    | scrollback::FLAG_DASHED_UNDERLINE;
+                h.sgr.flags &= !ul_mask;
                 if has_sub {
                     let sub = params[i + 1];
                     match sub {
-                        0 => {
-                            h.sgr.flags &= !(scrollback::FLAG_UNDERLINE
-                                | scrollback::FLAG_DOUBLE_UNDERLINE
-                                | scrollback::FLAG_CURLY_UNDERLINE
-                                | scrollback::FLAG_DOTTED_UNDERLINE
-                                | scrollback::FLAG_DASHED_UNDERLINE);
-                        },
+                        0 => {},
                         2 => h.sgr.flags |= scrollback::FLAG_DOUBLE_UNDERLINE,
                         3 => h.sgr.flags |= scrollback::FLAG_CURLY_UNDERLINE,
                         4 => h.sgr.flags |= scrollback::FLAG_DOTTED_UNDERLINE,
@@ -142,16 +142,13 @@ fn parse_color(params: &[u16], subparams: u32, i: &mut usize) -> Option<u32> {
 }
 
 pub fn color_from_256(n: u16) -> u32 {
-    let n = n as u32;
+    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    let n = (n as u32).min(255);
     if n < 16 {
         scrollback::encode_palette(n as u8)
     } else if n < 232 {
-        let idx = n - 16;
-        scrollback::encode_rgb(
-            ((idx / 36) * 51) as u8,
-            (((idx / 6) % 6) * 51) as u8,
-            ((idx % 6) * 51) as u8,
-        )
+        let idx = (n - 16) as usize;
+        scrollback::encode_rgb(CUBE[idx / 36], CUBE[(idx / 6) % 6], CUBE[idx % 6])
     } else {
         let gray = ((n - 232) * 10 + 8) as u8;
         scrollback::encode_rgb(gray, gray, gray)

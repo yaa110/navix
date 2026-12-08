@@ -17,8 +17,14 @@ impl Terminal {
             LogOutput::File(Box::new(Log::path()))
         })
         .or_else(|_| Log::init(LogOutput::Stderr));
-        let event_loop = EventLoop::new()?;
-        event_loop.set_control_flow(ControlFlow::Wait);
-        Ok(event_loop.run_app(App::new(conf_path))?)
+        let res = (|| -> anyhow::Result<()> {
+            let event_loop = EventLoop::new()?;
+            event_loop.set_control_flow(ControlFlow::Wait);
+            Ok(event_loop.run_app(App::new(conf_path))?)
+        })();
+        if let Err(ref err) = res {
+            tracing::error!(error = %err, "failed to run the terminal");
+        }
+        res
     }
 }

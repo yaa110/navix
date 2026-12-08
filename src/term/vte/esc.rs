@@ -1,6 +1,6 @@
 use crate::term::{
     charset::GlMap,
-    scrollback::{LINE_DHL_BOTTOM, LINE_DHL_TOP, LINE_DWL},
+    scrollback::{LINE_DHL_BOTTOM, LINE_DHL_TOP, LINE_DWL, LINE_NORMAL},
     vte::{
         handler::TermHandler,
         reset, response,
@@ -28,16 +28,16 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
             b'#' => {
                 match final_byte {
                     '3' => {
-                        handler.grid.set_line_type(LINE_DWL);
+                        handler.grid.set_line_type(LINE_DHL_TOP);
                     },
                     '4' => {
-                        handler.grid.set_line_type(LINE_DHL_TOP);
-                    },
-                    '5' => {
                         handler.grid.set_line_type(LINE_DHL_BOTTOM);
                     },
+                    '5' => {
+                        handler.grid.set_line_type(LINE_NORMAL);
+                    },
                     '6' => {
-                        handler.grid.set_line_type(LINE_DHL_TOP);
+                        handler.grid.set_line_type(LINE_DWL);
                     },
                     '8' => {
                         handler.grid.alignment_test();
@@ -63,6 +63,7 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
                 let viewport_top = sb_len.saturating_sub(handler.grid.rows());
                 handler.grid.cursor.row.saturating_sub(viewport_top)
             };
+            handler.saved.clear();
             handler.saved.push(SavedState {
                 col: handler.grid.cursor.col,
                 row,
@@ -71,11 +72,18 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
             handler.grid.save_cursor();
         },
         '8' => {
-            if let Some(s) = handler.saved.pop() {
+            if let Some(s) = handler.saved.last().cloned() {
                 handler.sgr = s.sgr;
-                handler.grid.cursor.col = s.col;
-                handler.grid.cursor.row = if handler.grid.is_alt {
-                    s.row
+                handler.grid.set_erase_bg(handler.sgr.bg);
+                let col = s.col.min(handler.grid.cols().saturating_sub(1));
+                handler.grid.cursor.col = col;
+                handler.grid.cursor.pending_wrap = false;
+                if handler.grid.is_alt {
+                    let row = s.row.min(handler.grid.alt.rows.saturating_sub(1));
+                    handler.grid.cursor.row = row;
+                    handler.grid.alt.state.cursor_col = col;
+                    handler.grid.alt.state.cursor_row = row;
+                    handler.grid.alt.state.pending_wrap = false;
                 } else {
                     let sb_len = handler
                         .grid
@@ -84,10 +92,13 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
                         .len()
                         .max(handler.grid.cursor.row + 1);
                     let viewport_top = sb_len.saturating_sub(handler.grid.rows());
-                    viewport_top + s.row
-                };
+                    let clamped = s.row.min(handler.grid.rows().saturating_sub(1));
+                    handler.grid.cursor.row = viewport_top + clamped;
+                    handler.grid.ensure_row();
+                }
+            } else {
+                handler.grid.restore_cursor();
             }
-            handler.grid.restore_cursor();
         },
         '=' => handler.modes |= MODE_APP_KEYPAD,
         '>' => handler.modes &= !MODE_APP_KEYPAD,
@@ -115,11 +126,7 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
         },
         'H' => handler.grid.tab_set(),
         'M' => {
-            if handler.grid.cursor.row > handler.grid.scroll_region_top {
-                handler.grid.cursor.row -= 1;
-            } else {
-                handler.grid.scroll_down(1);
-            }
+            reverse_index(handler);
         },
         'N' => handler.charset.single_shift(GlMap::G2),
         'O' => handler.charset.single_shift(GlMap::G3),
@@ -156,5 +163,34 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
             }
         },
         _ => {},
+    }
+}
+
+/// Reverse Index (RI): move cursor up one line within the active scroll region,
+/// or scroll the region down by 1 when already at the top of the region.
+pub fn reverse_index(handler: &mut TermHandler) {
+    handler.grid.clear_pending_wrap();
+    if handler.grid.is_alt {
+        let top = handler.grid.alt.state.scroll_region_top;
+        if handler.grid.alt.state.cursor_row > top {
+            handler.grid.alt.state.cursor_row -= 1;
+            handler.grid.cursor.row = handler.grid.alt.state.cursor_row;
+        } else {
+            handler.grid.scroll_down(1);
+        }
+    } else {
+        let sb_len = handler
+            .grid
+            .state
+            .scrollback
+            .len()
+            .max(handler.grid.cursor.row + 1);
+        let viewport_top = sb_len.saturating_sub(handler.grid.rows());
+        let region_top = viewport_top + handler.grid.scroll_region_top;
+        if handler.grid.cursor.row > region_top {
+            handler.grid.cursor.row -= 1;
+        } else {
+            handler.grid.scroll_down(1);
+        }
     }
 }

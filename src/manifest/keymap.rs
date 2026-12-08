@@ -120,7 +120,7 @@ impl Keymap {
                     action.default_prefix_binding()
                 };
                 if !matches!(binding.key, KeyCode::Unidentified) {
-                    self.bindings.insert(binding, action);
+                    self.bindings.entry(binding).or_insert(action);
                 }
             }
         }
@@ -386,8 +386,8 @@ impl Action {
             Self::SelectLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::SHIFT},
             Self::SelectLineEnd => KeyBinding{key: KeyCode::Digit4, modifiers: ModifiersState::SHIFT},
             Self::SelectLineStart => KeyBinding{key: KeyCode::Digit0, modifiers: ModifiersState::SHIFT},
-            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::SHIFT},
-            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::SHIFT},
+            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::SHIFT},
             Self::SelectUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::SHIFT},
             Self::SettingsOpen => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::empty()},
@@ -471,8 +471,8 @@ impl Action {
             Self::SelectLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::SHIFT},
             Self::SelectLineEnd => KeyBinding{key: KeyCode::End, modifiers: ModifiersState::SHIFT},
             Self::SelectLineStart => KeyBinding{key: KeyCode::Home, modifiers: ModifiersState::SHIFT},
-            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::SHIFT},
-            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::SHIFT},
+            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::SHIFT},
             Self::SelectUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SettingsOpen => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
@@ -555,8 +555,8 @@ impl Action {
             Self::SelectLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::SHIFT},
             Self::SelectLineEnd => KeyBinding{key: KeyCode::End, modifiers: ModifiersState::SHIFT},
             Self::SelectLineStart => KeyBinding{key: KeyCode::Home, modifiers: ModifiersState::SHIFT},
-            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::SHIFT},
-            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::SHIFT},
+            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::SHIFT},
             Self::SelectUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SettingsOpen => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::META},

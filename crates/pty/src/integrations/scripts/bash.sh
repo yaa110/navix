@@ -52,11 +52,11 @@ function __zepix_urlencode() {
   local string="$1"
   local encoded=""
   local i char c
-  LC_ALL=C
+  local LC_ALL=C
   for ((i = 0; i < ${#string}; i++)); do
     char="${string:$i:1}"
     case "$char" in
-    [a-zA-Z0-9-_.~])
+    [a-zA-Z0-9._~/-])
       encoded+="$char"
       ;;
     *)
@@ -69,7 +69,7 @@ function __zepix_urlencode() {
 }
 
 function __zepix_precmd() {
-  local ret="$?"
+  local ret="${1:-$?}"
   if test "$_zepix_executing" != "0"; then
     _ZEPIX_SAVE_PS1="$PS1"
     _ZEPIX_SAVE_PS2="$PS2"
@@ -86,7 +86,7 @@ function __zepix_precmd() {
       [[ "$ZEPIX_SHELL_FEATURES" == *"cursor:steady"* ]] && cursor=6
 
       [[ "$PS1" != *"\[\e[${cursor} q\]"* ]] && PS1=$PS1"\[\e[${cursor} q\]"
-      [[ "$PS0" != *'\[\e[0 q\]'* ]] && PS0=$PS0'\[\e[0 q\]'
+      [[ "$PS0" != *$'\e[0 q'* ]] && PS0=$PS0$'\e[0 q'
     fi
 
     if [[ "$ZEPIX_SHELL_FEATURES" == *"title"* ]]; then
@@ -130,6 +130,9 @@ if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)));
     if [[ -n "$__zepix_debug_active" ]]; then
       return
     fi
+    case "$BASH_COMMAND" in
+      __zepix_*) return ;;
+    esac
     __zepix_debug_active=1
     __zepix_preexec "$BASH_COMMAND"
   }

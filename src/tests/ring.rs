@@ -48,3 +48,17 @@ fn multithreaded_stress() {
     let sum = consumer.join().unwrap();
     assert_eq!(sum, (0u64..100_000).sum());
 }
+
+#[test]
+fn full_ring_does_not_overwrite_unread_data() {
+    let (rx, tx) = RingBuffer::new(64).into_split();
+    let payload = [b'A'; 63];
+    assert_eq!(tx.write(&payload), 63);
+    // Ring is full (capacity 64, max usable 63); further writes must return 0
+    // without clobbering unread bytes.
+    assert_eq!(tx.write(b"BBBB"), 0);
+    let mut out = [0u8; 64];
+    let n = rx.read(&mut out);
+    assert_eq!(n, 63);
+    assert_eq!(&out[..n], &payload);
+}

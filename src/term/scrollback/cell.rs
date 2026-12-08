@@ -34,7 +34,7 @@ pub fn color_is_default(c: u32) -> bool {
 }
 
 pub fn color_is_palette(c: u32) -> bool {
-    c > 0 && c <= 16
+    c > 0 && c <= 256
 }
 
 pub fn color_palette_index(c: u32) -> u8 {
@@ -106,7 +106,7 @@ impl Cell {
         if cell.extra_index == 0 {
             None
         } else {
-            Some(&extra_table[cell.extra_index as usize - 1])
+            extra_table.get(cell.extra_index as usize - 1)
         }
     }
 }

@@ -64,6 +64,11 @@ impl DirtyTracker {
         let len = sb.len();
         let end = viewport_end.min(len);
         let selection = pty.selection.get();
+        let active_selection = if selection.active {
+            Some(selection)
+        } else {
+            None
+        };
 
         // Cursor movement is handled by the separate cursor overlay (drawn in
         // the final compositing pass), so `cursor_gen` must NOT force a full
@@ -73,7 +78,7 @@ impl DirtyTracker {
             || epoch != self.last_epoch
             || viewport_start != self.last_viewport_start
             || len < self.last_len
-            || self.last_selection != Some(selection)
+            || self.last_selection != active_selection
             || self.last_pty_id != Some(pty.pty_id.0)
             || self.last_origin != Some(origin);
 
@@ -81,7 +86,7 @@ impl DirtyTracker {
         self.last_epoch = epoch;
         self.last_len = len;
         self.last_viewport_start = viewport_start;
-        self.last_selection = Some(selection);
+        self.last_selection = active_selection;
         self.last_pty_id = Some(pty.pty_id.0);
         self.last_origin = Some(origin);
 

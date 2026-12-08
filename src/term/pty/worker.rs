@@ -298,12 +298,47 @@ impl Runner {
                 }
             }
 
+            // Flush any previously buffered writes first to preserve byte order.
+            if !ctx.pending_write.is_empty() {
+                match event_loop.write(pty_id, &ctx.pending_write) {
+                    Ok(written) => {
+                        ctx.pending_write.drain(..written);
+                        if !ctx.pending_write.is_empty() {
+                            continue;
+                        }
+                    },
+                    Err(zepix_pty::Error::Io(ref err))
+                        if err.kind() == std::io::ErrorKind::WouldBlock =>
+                    {
+                        continue;
+                    },
+                    Err(err) => {
+                        tracing::error!(id = pty_id.0, error = %err, "failed to flush pending write to pty");
+                        ctx.pending_write.clear();
+                    },
+                }
+            }
+
             while let n = ctx.reader.read(buf)
                 && n > 0
             {
-                if let Err(err) = event_loop.write(pty_id, &buf[..n]) {
-                    tracing::error!(id = pty_id.0, error = %err, "failed to write to pty");
-                    break;
+                match event_loop.write(pty_id, &buf[..n]) {
+                    Ok(written) => {
+                        if written < n {
+                            ctx.pending_write.extend_from_slice(&buf[written..n]);
+                            break;
+                        }
+                    },
+                    Err(zepix_pty::Error::Io(ref err))
+                        if err.kind() == std::io::ErrorKind::WouldBlock =>
+                    {
+                        ctx.pending_write.extend_from_slice(&buf[..n]);
+                        break;
+                    },
+                    Err(err) => {
+                        tracing::error!(id = pty_id.0, error = %err, "failed to write to pty");
+                        break;
+                    },
                 }
             }
         }
@@ -375,6 +410,7 @@ impl Runner {
                                     handler,
                                     scrollback_source: Arc::clone(&payload.scrollback_source),
                                     extra_table_source: Arc::clone(&payload.extra_table_source),
+                                    pending_write: Vec::new(),
                                 },
                             );
 
@@ -393,6 +429,8 @@ impl Runner {
                 },
                 PtyRequest::Close(pty_id) => {
                     pending_resizes.remove(&pty_id);
+                    self.last_winsize_update.remove(&pty_id);
+                    self.pending_winsize_update.remove(&pty_id);
                     if let Some(ctx) = self.contexts.remove(&pty_id) {
                         // Move the PtyContext to a background thread for Drop.
                         // The terminal grid + scrollback can be tens of MB; freeing
@@ -519,9 +557,11 @@ impl Runner {
             sb.cursor_gen.fetch_add(1, Ordering::Release);
         }
 
-        if !ctx.handler.grid.extra_table.is_empty()
-            && let Ok(mut shared) = ctx.extra_table_source.write()
-        {
+        let mut shared = ctx
+            .extra_table_source
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if !ctx.handler.grid.extra_table.is_empty() || !shared.is_empty() {
             shared.clone_from(&ctx.handler.grid.extra_table);
         }
     }

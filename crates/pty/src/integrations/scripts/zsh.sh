@@ -9,12 +9,12 @@ _zepix_entrypoint() {
 
     __zepix_urlencode() {
         builtin local string="$1" encoded="" i char c
-        LC_ALL=C
+        builtin local LC_ALL=C
         builtin local -i len=${#string}
         for ((i=0; i<len; i++)); do
             char="${string:$i:1}"
             case "$char" in
-                [a-zA-Z0-9-_.~])
+                [a-zA-Z0-9._~/-])
                     encoded+="$char"
                     ;;
                 *)
@@ -196,6 +196,7 @@ _zepix_deferred_init() {
       }
     fi
 
+    builtin autoload -Uz add-zle-hook-widget 2>/dev/null
     if (( $+functions[add-zle-hook-widget] )); then
         builtin local hook func
         for hook in line-init line-finish keymap-select; do

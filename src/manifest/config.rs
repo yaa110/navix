@@ -35,6 +35,7 @@ pub enum Appearance {
 
 /// Theme configuration for dark and light modes.
 #[derive(Deserialize, Debug, PartialEq)]
+#[serde(default)]
 pub struct ColorTheme {
     pub dark: Theme,
     pub light: Theme,
@@ -178,6 +179,7 @@ pub struct FontFamily {
 
 /// Shell command and attributes to run on each pane.
 #[derive(Deserialize, Debug)]
+#[serde(default)]
 pub struct Shell {
     /// The full path to the executable.
     pub command: String,
@@ -218,6 +220,27 @@ impl Default for Window {
             },
             toolbar: true,
             maximized: true,
+        }
+    }
+}
+
+impl Default for ColorTheme {
+    fn default() -> Self {
+        Self {
+            dark: Theme::default_dark(),
+            light: Theme::default_light(),
+        }
+    }
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            args: Vec::new(),
+            envs: HashMap::new(),
+            integration: ShellIntegrationName::default(),
+            login: true,
         }
     }
 }

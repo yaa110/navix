@@ -2,7 +2,7 @@ use std::{
     cell::UnsafeCell,
     ptr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -11,11 +11,11 @@ use std::{
 ///
 /// # Safety
 ///
-/// This type is `Send + Sync` because the producer only writes to slots in
-/// `[tail, head)` and the consumer (worker thread) only reads from those
-/// same slots, advancing `tail` after reads complete. The indices are atomics
-/// with acquire/release ordering, guaranteeing happens-before between producer
-/// writes and consumer reads.
+/// The producer only writes to free slots and advances `head`, while the
+/// consumer only reads from occupied slots and advances `tail`. Per-side
+/// mutexes serialize any concurrent callers on the same half so both halves
+/// are soundly `Send + Sync` while remaining lock-free between producer and
+/// consumer.
 #[derive(Debug)]
 pub struct RingBuffer {
     buf: Box<[UnsafeCell<u8>]>,
@@ -29,16 +29,24 @@ pub struct RingBuffer {
 
 /// Consumer half of the [`RingBuffer`].
 #[derive(Debug)]
-pub struct RingReadHalf(Arc<RingBuffer>);
+pub struct RingReadHalf {
+    ring: Arc<RingBuffer>,
+    lock: Mutex<()>,
+}
 
 /// Producer half of the [`RingBuffer`].
 #[derive(Debug)]
-pub struct RingWriteHalf(Arc<RingBuffer>);
+pub struct RingWriteHalf {
+    ring: Arc<RingBuffer>,
+    lock: Mutex<()>,
+}
 
 impl RingBuffer {
     /// Creates a new device of [`RingBuffer`].
     pub fn new(capacity: usize) -> Self {
-        let capacity = capacity.max(64).next_power_of_two();
+        let capacity = capacity
+            .clamp(64, usize::MAX / 2)
+            .next_power_of_two();
         Self {
             buf: (0..capacity)
                 .map(|_| UnsafeCell::new(0))
@@ -56,7 +64,16 @@ impl RingBuffer {
     /// Creates a paired transmitter and receiver.
     pub fn into_split(self) -> (RingReadHalf, RingWriteHalf) {
         let ring = Arc::new(self);
-        (RingReadHalf(Arc::clone(&ring)), RingWriteHalf(ring))
+        (
+            RingReadHalf {
+                ring: Arc::clone(&ring),
+                lock: Mutex::new(()),
+            },
+            RingWriteHalf {
+                ring,
+                lock: Mutex::new(()),
+            },
+        )
     }
 }
 
@@ -67,9 +84,10 @@ impl RingReadHalf {
         if buf.is_empty() {
             return 0;
         }
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
 
-        let tail = self.0.tail.load(Ordering::Relaxed);
-        let head = self.0.head.load(Ordering::Acquire);
+        let tail = self.ring.tail.load(Ordering::Relaxed);
+        let head = self.ring.head.load(Ordering::Acquire);
         let available = head.wrapping_sub(tail);
         if available == 0 {
             return 0;
@@ -80,62 +98,55 @@ impl RingReadHalf {
             return 0;
         }
 
-        let start = tail & self.0.mask;
-        let end = (tail + n) & self.0.mask;
-
-        let ptr = self.0.buf.as_ptr() as *const u8;
-        if start < end || start + n <= self.0.capacity {
+        let start = tail & self.ring.mask;
+        let ptr = self.ring.buf.as_ptr() as *const u8;
+        if start + n <= self.ring.capacity {
             unsafe { ptr::copy_nonoverlapping(ptr.add(start), buf.as_mut_ptr(), n) };
         } else {
-            let first = self.0.capacity - start;
+            let first = self.ring.capacity - start;
             unsafe { ptr::copy_nonoverlapping(ptr.add(start), buf.as_mut_ptr(), first) };
             unsafe { ptr::copy_nonoverlapping(ptr, buf.as_mut_ptr().add(first), n - first) };
         }
 
-        self.0.tail.store(tail.wrapping_add(n), Ordering::Release);
+        self.ring
+            .tail
+            .store(tail.wrapping_add(n), Ordering::Release);
         n
     }
 }
 
 impl RingWriteHalf {
-    /// Writes data into the ring.
+    /// Writes up to `data.len()` bytes into the ring without overwriting unread data.
+    /// Returns the number of bytes actually written.
     pub fn write(&self, data: &[u8]) -> usize {
         if data.is_empty() {
             return 0;
         }
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
 
-        let max_cap = self.0.capacity - 1;
-        let data = if data.len() > max_cap {
-            &data[data.len() - max_cap..]
-        } else {
-            data
-        };
-
-        let n = data.len();
-        let head = self.0.head.load(Ordering::Relaxed);
-        let tail = self.0.tail.load(Ordering::Acquire);
+        let head = self.ring.head.load(Ordering::Relaxed);
+        let tail = self.ring.tail.load(Ordering::Acquire);
         let used = head.wrapping_sub(tail);
-        let free = self.0.capacity - used - 1;
-
-        if n > free {
-            let advance = n - free;
-            self.0
-                .tail
-                .store(tail.wrapping_add(advance), Ordering::Release);
+        let free = self.ring.capacity.saturating_sub(used).saturating_sub(1);
+        let n = data.len().min(free);
+        if n == 0 {
+            return 0;
         }
 
-        let start = head & self.0.mask;
-        let ptr = self.0.buf.as_ptr() as *mut u8;
+        let start = head & self.ring.mask;
+        let ptr = self.ring.buf.as_ptr() as *mut u8;
 
-        if start + n <= self.0.capacity {
+        if start + n <= self.ring.capacity {
             unsafe { ptr::copy_nonoverlapping(data.as_ptr(), ptr.add(start), n) };
         } else {
-            let cut = self.0.capacity - start;
+            let cut = self.ring.capacity - start;
             unsafe { ptr::copy_nonoverlapping(data.as_ptr(), ptr.add(start), cut) };
             unsafe { ptr::copy_nonoverlapping(data.as_ptr().add(cut), ptr, n - cut) };
         }
 
-        self.0.head.store(head.wrapping_add(n), Ordering::Release);
+        self.ring
+            .head
+            .store(head.wrapping_add(n), Ordering::Release);
         n
     }
 }

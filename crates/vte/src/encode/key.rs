@@ -14,6 +14,7 @@ pub fn encode<W: Write>(
     config: &KeyEncoderConfig,
     w: &mut W,
 ) -> core::fmt::Result {
+    let shift = modifiers & 1 != 0;
     let ctrl = modifiers & 4 != 0;
     let alt = modifiers & 2 != 0;
     let meta = modifiers & 8 != 0;
@@ -30,6 +31,11 @@ pub fn encode<W: Write>(
         );
     }
 
+    // Legacy terminal protocols do not report key release events.
+    if matches!(action, KeyAction::Release) {
+        return Ok(());
+    }
+
     let base = encode_canonical(kitty_key_number, config);
 
     if base.is_empty() && ctrl {
@@ -39,7 +45,9 @@ pub fn encode<W: Write>(
             if t.is_ascii_alphabetic() {
                 Some(t.to_ascii_lowercase())
             } else if (0x01..=0x1f).contains(&(t as u32)) {
-                // Already a control character; emit it directly.
+                if alt && config.alt_sends_escape {
+                    w.write_char('\x1b')?;
+                }
                 return w.write_char(t);
             } else {
                 None
@@ -53,11 +61,19 @@ pub fn encode<W: Write>(
             }
         };
         if let Some(t) = letter {
+            if alt && config.alt_sends_escape {
+                w.write_char('\x1b')?;
+            }
             return w.write_char((t as u8 - b'a' + 1) as char);
         }
-        if let Some(t) = text.and_then(|s| s.chars().next()) {
+        if let Some(t) = text.and_then(|s| s.chars().next())
+            && t.is_ascii()
+        {
             let c = t as u8;
             if (0x40..=0x5f).contains(&c) {
+                if alt && config.alt_sends_escape {
+                    w.write_char('\x1b')?;
+                }
                 return w.write_char((c - 0x40) as char);
             }
         }
@@ -74,7 +90,7 @@ pub fn encode<W: Write>(
 
     // Arrow keys with modifiers are sent as CSI modifier sequences so
     // applications like Helix and Vim recognize them reliably.
-    if is_cursor && (ctrl || alt || meta) {
+    if is_cursor && (shift || ctrl || alt || meta) {
         let final_byte = match kitty_key_number {
             57352 => 'A',
             57353 => 'B',
@@ -82,8 +98,11 @@ pub fn encode<W: Write>(
             57350 => 'D',
             _ => 'A',
         };
-        let mod_val =
-            1 + if ctrl { 4 } else { 0 } + if alt { 2 } else { 0 } + if meta { 8 } else { 0 };
+        let mod_val = 1
+            + if shift { 1 } else { 0 }
+            + if alt { 2 } else { 0 }
+            + if ctrl { 4 } else { 0 }
+            + if meta { 8 } else { 0 };
         return write!(w, "\x1b[1;{}{}", mod_val, final_byte);
     }
 
@@ -91,11 +110,14 @@ pub fn encode<W: Write>(
         w.write_char('\x1b')?;
     }
 
-    if use_modify {
-        let mod_val =
-            1u32 + if ctrl { 2 } else { 0 } + if alt { 3 } else { 0 } + if meta { 4 } else { 0 };
+    if use_modify && (shift || ctrl || alt || meta) {
+        let mod_val = 1u32
+            + if shift { 1 } else { 0 }
+            + if alt { 2 } else { 0 }
+            + if ctrl { 4 } else { 0 }
+            + if meta { 8 } else { 0 };
         if is_func {
-            write!(w, "\x1b[{}{}u", kitty_key_number, mod_val)
+            write!(w, "\x1b[{};{}u", kitty_key_number, mod_val)
         } else if is_cursor {
             let final_byte = match kitty_key_number {
                 57352 => 'A',
@@ -105,18 +127,18 @@ pub fn encode<W: Write>(
                 _ => 'A',
             };
             write!(w, "\x1b[1;{}{}", mod_val, final_byte)
-        } else if let Some(t) = text {
-            write!(
-                w,
-                "\x1b[{};{}u",
-                t.chars().next().map(|c| c as u32).unwrap_or(0),
-                mod_val
-            )
+        } else if let Some(t) = text
+            && let Some(ch) = t.chars().next()
+        {
+            write!(w, "\x1b[27;{};{}~", mod_val, ch as u32)
         } else {
             Ok(())
         }
     } else {
-        if alt && config.alt_sends_escape && !base.is_empty() {
+        if alt
+            && config.alt_sends_escape
+            && (!base.is_empty() || text.is_some_and(|t| !t.is_empty()))
+        {
             w.write_char('\x1b')?;
         }
 
@@ -399,5 +421,31 @@ mod tests {
         };
         assert_eq!(encode_key(57350, None, 0, &config), "\x1b[57350u");
         assert_eq!(encode_key(57350, None, 4, &config), "\x1b[57350;5u");
+    }
+
+    #[test]
+    fn alt_printable_sends_escape_prefix() {
+        let config = KeyEncoderConfig {
+            alt_sends_escape: true,
+            ..KeyEncoderConfig::default()
+        };
+        assert_eq!(encode_key(102, Some("f"), 2, &config), "\x1bf");
+    }
+
+    #[test]
+    fn shift_and_ctrl_shift_arrows_encode_modifiers() {
+        let config = KeyEncoderConfig::default();
+        // Shift = 1 => 1 + 1 = 2
+        assert_eq!(encode_key(57352, None, 1, &config), "\x1b[1;2A");
+        // Ctrl (4) + Shift (1) => 1 + 5 = 6
+        assert_eq!(encode_key(57352, None, 5, &config), "\x1b[1;6A");
+    }
+
+    #[test]
+    fn legacy_mode_ignores_key_release() {
+        let config = KeyEncoderConfig::default();
+        let mut out = String::new();
+        encode(97, Some("a"), 0, 0, KeyAction::Release, &config, &mut out).unwrap();
+        assert!(out.is_empty());
     }
 }

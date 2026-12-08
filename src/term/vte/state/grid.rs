@@ -72,7 +72,8 @@ impl GridState {
 
     pub fn tab_next(&mut self, cols: usize) {
         let col = self.cursor_col;
-        for c in (col + 1)..cols {
+        let limit = cols.min(self.tab_stops_len);
+        for c in (col + 1)..limit {
             if (self.tab_stops[c >> 6] >> (c & 63)) & 1 != 0 {
                 self.cursor_col = c;
                 return;
@@ -82,10 +83,10 @@ impl GridState {
     }
 
     pub fn tab_prev(&mut self) {
-        let col = self.cursor_col;
-        for c in (1..=col).rev() {
+        let col = self.cursor_col.min(self.tab_stops_len);
+        for c in (0..col).rev() {
             if (self.tab_stops[c >> 6] >> (c & 63)) & 1 != 0 {
-                self.cursor_col = c - 1;
+                self.cursor_col = c;
                 return;
             }
         }
@@ -96,7 +97,9 @@ impl GridState {
         match mode {
             0 => {
                 let c = self.cursor_col;
-                self.tab_stops[c >> 6] &= !(1 << (c & 63));
+                if c < self.tab_stops_len {
+                    self.tab_stops[c >> 6] &= !(1 << (c & 63));
+                }
             },
             3 => {
                 for ts in self.tab_stops.iter_mut() {
@@ -109,7 +112,9 @@ impl GridState {
 
     pub fn tab_set(&mut self) {
         let c = self.cursor_col;
-        self.tab_stops[c >> 6] |= 1 << (c & 63);
+        if c < self.tab_stops_len {
+            self.tab_stops[c >> 6] |= 1 << (c & 63);
+        }
     }
 
     pub fn save_cursor(&mut self) {

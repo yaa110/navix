@@ -53,8 +53,17 @@ pub fn soft(h: &mut TermHandler) {
     h.grid.alt.state.erase_bg = 0;
     h.grid.auto_wrap = true;
     h.grid.alt.state.auto_wrap = true;
+    h.grid.insert_mode = false;
+    h.grid.alt.state.insert_mode = false;
+    h.grid.cursor.pending_wrap = false;
+    h.grid.alt.state.pending_wrap = false;
     h.grid.cursor.col = 0;
-    h.grid.cursor.row = 0;
+    h.grid.cursor.row = if h.grid.is_alt {
+        0
+    } else {
+        let sb_len = h.grid.state.scrollback.len();
+        sb_len.saturating_sub(h.grid.rows())
+    };
     h.grid.cursor.saved_col = 0;
     h.grid.cursor.saved_row = 0;
     h.grid.scroll_region_top = 0;
@@ -94,7 +103,11 @@ pub fn hard(h: &mut TermHandler) {
     h.modes &= !MODE_PROTECT;
     h.clipboard = ClipboardState::default();
     h.shell = ShellState::default();
-    h.hyperlink = HyperlinkState::default();
+    h.grid.extra_table.clear();
+    h.hyperlink = HyperlinkState {
+        next_id: 1,
+        ..Default::default()
+    };
     h.color = ColorState::default();
     h.graphics = GraphicsState::default();
     h.output = OutputState::default();
@@ -122,6 +135,7 @@ pub fn build_encoder(h: &TermHandler) -> KeyboardEncoder {
         alt_sends_escape: h.modes & MODE_ALT_SENDS_ESC != 0,
         decbkm: h.modes & MODE_DECBKM != 0,
         mouse_tracking_mode: h.mouse.tracking_mode,
+        mouse_encoding: h.mouse.encoding,
         sgr_pixels_mode: h.modes & MODE_SGR_PIXELS != 0,
         focus_tracking_mode: h.modes & MODE_FOCUS_TRACKING != 0,
         bracketed_paste_mode: h.modes & MODE_BRACKETED_PASTE != 0,

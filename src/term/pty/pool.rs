@@ -138,6 +138,7 @@ impl ThreadPool {
         });
 
         if !worker.queue.push(req) {
+            worker.pty_count.fetch_sub(1, Ordering::Relaxed);
             return Err(anyhow::anyhow!("queue is full"));
         }
 
@@ -148,6 +149,7 @@ impl ThreadPool {
             let id = result.load(Ordering::Acquire);
             if id != PTY_CREATE_PENDING {
                 if id == PTY_CREATE_ERROR {
+                    worker.pty_count.fetch_sub(1, Ordering::Relaxed);
                     return Err(anyhow::anyhow!("failed to create pty device"));
                 }
 
@@ -162,11 +164,13 @@ impl ThreadPool {
                     selection: Cell::new(Selection::new()),
                     is_selecting: Cell::new(false),
                     scroll_accum: Cell::new(0.0),
+                    closed: AtomicBool::new(false),
                 });
             }
 
             let elapsed = start.elapsed();
             if elapsed > self.pty_create_timeout {
+                worker.pty_count.fetch_sub(1, Ordering::Relaxed);
                 return Err(anyhow::anyhow!("pty creation timeout"));
             }
 
@@ -178,6 +182,11 @@ impl ThreadPool {
     /// never blocked, removes the PTY from tracking, and schedules a close
     /// on the worker thread so it can release the fd.
     pub fn close(&self, handle: &PtyHandle) -> anyhow::Result<()> {
+        // Idempotent close: prevent double-decrementing pty_count or sending
+        // duplicate Close requests if close() is called before Drop.
+        if handle.closed.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
         // Bounds check: workers may have been drained during shutdown.
         if handle.thread_index >= self.workers.len() {
             return Ok(());
@@ -199,6 +208,9 @@ impl ThreadPool {
 
     /// Schedules a resize operation on the worker thread.
     pub fn resize(&self, handle: &PtyHandle, cols: u16, rows: u16) -> anyhow::Result<()> {
+        if handle.thread_index >= self.workers.len() {
+            return Ok(());
+        }
         let worker = &self.workers[handle.thread_index];
         let req = PtyRequest::Resize(ResizeRequestPayload {
             pty_id: handle.pty_id,

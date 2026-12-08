@@ -341,34 +341,16 @@ pub const TRANSITIONS: [[u16; 256]; STATE_COUNT] = {
         i += 1;
     }
     dcs_passthrough[0x7f] = pack(Action::Ignore, State::DcsPassthrough);
+    let mut i = 0x80usize;
+    while i <= 0xff {
+        dcs_passthrough[i] = pack(Action::Put, State::DcsPassthrough);
+        i += 1;
+    }
     table[State::DcsPassthrough as usize] = dcs_passthrough;
 
-    // DcsIgnore
-    let mut dcs_ignore = [pack(Action::Ignore, State::DcsIgnore); 256];
-    let mut i = 0x00usize;
-    while i <= 0x17 {
-        dcs_ignore[i] = pack(Action::Execute, State::DcsIgnore);
-        i += 1;
-    }
-    dcs_ignore[0x18] = pack(Action::Execute, State::Ground);
-    dcs_ignore[0x19] = pack(Action::Execute, State::DcsIgnore);
-    dcs_ignore[0x1a] = pack(Action::Execute, State::Ground);
-    let mut i = 0x1cusize;
-    while i <= 0x1f {
-        dcs_ignore[i] = pack(Action::Execute, State::DcsIgnore);
-        i += 1;
-    }
-    let mut i = 0x20usize;
-    while i <= 0x3f {
-        dcs_ignore[i] = pack(Action::Ignore, State::DcsIgnore);
-        i += 1;
-    }
-    let mut i = 0x40usize;
-    while i <= 0x7e {
-        dcs_ignore[i] = pack(Action::Ignore, State::Ground);
-        i += 1;
-    }
-    dcs_ignore[0x7f] = pack(Action::Ignore, State::DcsIgnore);
+    // DcsIgnore: ignore all bytes until ST (ESC \ / 0x9c) or CAN/SUB (0x18/0x1a),
+    // which are handled in ParserContext::advance.
+    let dcs_ignore = [pack(Action::Ignore, State::DcsIgnore); 256];
     table[State::DcsIgnore as usize] = dcs_ignore;
 
     // OscString

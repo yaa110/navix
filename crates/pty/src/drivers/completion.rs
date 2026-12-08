@@ -133,11 +133,11 @@ impl Driver for IoUringDriver {
         // avoids the multi-call CQE-accumulation problem the original code
         // had: the Timeout op cancels itself the first time _any_ CQE
         // satisfies the wait, including the timer firing.
-        if let Some(d) = timeout
-            && !d.is_zero()
-        {
-            let ts: Timespec = d.into();
-            let entry = Timeout::new(&ts).build().user_data(IGNORED_TOKEN);
+        // Keep `ts` alive until after `submit_and_wait` returns; `Timeout::new`
+        // stores a raw pointer to `ts` in the SQE.
+        let ts_storage: Option<Timespec> = timeout.filter(|d| !d.is_zero()).map(Into::into);
+        if let Some(ref ts) = ts_storage {
+            let entry = Timeout::new(ts).count(1).build().user_data(IGNORED_TOKEN);
             unsafe {
                 if self.ring.submission().push(&entry).is_err() {
                     self.ring.submit()?;
@@ -182,19 +182,22 @@ impl Driver for IoUringDriver {
 
             let interest = self.interests.get(&fd).copied().unwrap_or(Interest::READ);
 
+            if result < 0 {
+                // Fatal fd errors (e.g. EBADF) must not re-arm or we spin forever.
+                if result == -libc::ECANCELED {
+                    if self.submit_poll_add(fd, token, interest).is_err() {
+                        self.ring.submit()?;
+                        let _ = self.submit_poll_add(fd, token, interest);
+                    }
+                }
+                continue;
+            }
+
             // One-shot PollAdd fires exactly once then disarms — re-arm now
-            // so the next edge produces a CQE. We re-arm BEFORE deciding
-            // whether to emit an Event so an error result (e.g. POLLHUP)
-            // doesn't permanently disable the fd.
+            // so the next edge produces a CQE.
             if self.submit_poll_add(fd, token, interest).is_err() {
                 self.ring.submit()?;
                 let _ = self.submit_poll_add(fd, token, interest);
-            }
-
-            if result < 0 {
-                // Most often ECANCELED from a stale registration. Nothing
-                // to deliver to the caller; we've already re-armed above.
-                continue;
             }
 
             let is_read = (result & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) as i32) != 0;

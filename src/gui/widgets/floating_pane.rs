@@ -104,6 +104,7 @@ impl FloatingPane {
     pub fn hide(&mut self) {
         self.is_visible = false;
         self.is_dragging = false;
+        self.is_resizing = false;
         self.sync_uniform();
     }
 
@@ -123,15 +124,14 @@ impl FloatingPane {
 
     /// Clamps the pane coordinates to the screen bounds.
     pub fn clamp_to_screen(&mut self, screen_w: f32, screen_h: f32, content_top: f32) {
-        if screen_w < FLOATING_PANE_MIN_WIDTH || screen_h < FLOATING_PANE_MIN_HEIGHT {
+        let avail_h = screen_h - content_top;
+        if screen_w < FLOATING_PANE_MIN_WIDTH || avail_h < FLOATING_PANE_MIN_HEIGHT {
             self.hide();
             return;
         }
 
         self.width = self.width.clamp(FLOATING_PANE_MIN_WIDTH, screen_w);
-        self.height = self
-            .height
-            .clamp(FLOATING_PANE_MIN_HEIGHT, screen_h - content_top);
+        self.height = self.height.clamp(FLOATING_PANE_MIN_HEIGHT, avail_h);
         self.x = self.x.clamp(0.0, (screen_w - self.width).max(0.0));
         self.y = self
             .y

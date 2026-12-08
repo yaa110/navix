@@ -234,6 +234,10 @@ impl TabText {
             }
         }
 
+        let max_verts = self.buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        if vertices.len() > max_verts {
+            vertices.truncate(max_verts);
+        }
         self.count = vertices.len() as u32;
         if self.count > 0 {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));

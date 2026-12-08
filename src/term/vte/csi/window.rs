@@ -5,18 +5,16 @@ pub fn window_manipulation(handler: &mut TermHandler, params: &CsiParams) {
     let rest: Vec<u16> = params.params.iter().skip(1).copied().collect();
     match cmd {
         14 => {
-            let r = format!(
-                "\x1b[4;{};{}t",
-                handler.grid.rows(),
-                handler.grid.cell_height as u16
-            );
+            let h = (handler.grid.rows() as f32 * handler.grid.cell_height) as u32;
+            let w = (handler.grid.cols() as f32 * handler.grid.cell_width) as u32;
+            let r = format!("\x1b[4;{};{}t", h, w);
             handler.queue_response(r.as_bytes());
         },
         16 => {
             let r = format!(
                 "\x1b[6;{};{}t",
-                handler.cell_width() as u16,
-                handler.cell_height() as u16
+                handler.cell_height() as u16,
+                handler.cell_width() as u16
             );
             handler.queue_response(r.as_bytes());
         },
@@ -24,30 +22,29 @@ pub fn window_manipulation(handler: &mut TermHandler, params: &CsiParams) {
             let r = format!("\x1b[8;{};{}t", handler.grid.rows(), handler.grid.cols());
             handler.queue_response(r.as_bytes());
         },
-        22 if !params.params.is_empty() => {
-            if params.params[0] == 0 {
+        22 => {
+            let sub = params.params.get(1).copied().unwrap_or(0);
+            if sub == 0 || sub == 2 {
                 handler
                     .window
                     .title_stack
                     .push(handler.window.title.clone());
-            } else if params.params[0] == 1 {
+            } else if sub == 1 {
                 handler
                     .window
                     .title_stack
                     .push(handler.window.icon_name.clone());
             }
         },
-        23 if !params.params.is_empty() => {
-            let opt_t = if params.params[0] == 0 || params.params[0] == 1 {
-                handler.window.title_stack.pop()
-            } else {
-                None
-            };
-            if let Some(t) = opt_t {
-                if params.params[0] == 0 {
-                    handler.window.title = t;
-                } else {
+        23 => {
+            let sub = params.params.get(1).copied().unwrap_or(0);
+            if (sub == 0 || sub == 1 || sub == 2)
+                && let Some(t) = handler.window.title_stack.pop()
+            {
+                if sub == 1 {
                     handler.window.icon_name = t;
+                } else {
+                    handler.window.title = t;
                 }
             }
         },

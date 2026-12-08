@@ -86,8 +86,11 @@ impl ParserContext {
                                 && let Some(c) = s.chars().next()
                             {
                                 handler.print(c);
+                            } else {
+                                handler.print(char::REPLACEMENT_CHARACTER);
                             }
                             self.utf8_len = 0;
+                            self.utf8_needed = 0;
                         }
                         i += 1;
                         continue;
@@ -185,12 +188,7 @@ impl ParserContext {
                 self.utf8_len = 0;
                 self.utf8_needed = 0;
             }
-            match self.state {
-                State::OscString => handler.osc_end_with(false),
-                State::DcsPassthrough => handler.dcs_unhook(),
-                State::SosPmApcString => self.end_string(handler),
-                _ => {},
-            }
+            // CAN / SUB abort any in-progress control string without dispatching it.
             self.clear();
             handler.execute(byte);
             self.state = State::Ground;
@@ -285,9 +283,6 @@ impl ParserContext {
                         self.ignore = true;
                     }
                 } else {
-                    self.ignore = true;
-                }
-                if self.params_len >= MAX_PARAMS && (byte == b';' || byte == b':') {
                     self.ignore = true;
                 }
             },

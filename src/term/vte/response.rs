@@ -81,31 +81,64 @@ pub fn respond_dsr(handler: &mut TermHandler, mode: u16) {
     }
 }
 
+fn scale16(c: u8) -> u16 {
+    (c as u16) * 0x0101
+}
+
 pub fn respond_color(handler: &mut TermHandler, bg: bool) {
     let color = if bg { handler.sgr.bg } else { handler.sgr.fg };
     let kind = if bg { 11 } else { 10 };
-    let decoded = decode_color(handler, color);
+    let decoded = if color == 0 {
+        if bg {
+            if handler.color.is_dark_scheme {
+                format!("rgb:{:04x}/{:04x}/{:04x}", 0u16, 0u16, 0u16)
+            } else {
+                format!("rgb:{:04x}/{:04x}/{:04x}", 0xffffu16, 0xffffu16, 0xffffu16)
+            }
+        } else if handler.color.is_dark_scheme {
+            format!("rgb:{:04x}/{:04x}/{:04x}", 0xffffu16, 0xffffu16, 0xffffu16)
+        } else {
+            format!("rgb:{:04x}/{:04x}/{:04x}", 0u16, 0u16, 0u16)
+        }
+    } else {
+        decode_color(handler, color)
+    };
     let response = format!("\x1b]{};{}\x07", kind, decoded);
     queue_always(handler, response.as_bytes());
 }
 
 pub fn respond_cursor_color(handler: &mut TermHandler) {
     if let Some((r, g, b)) = handler.cursor.color {
-        let response = format!("\x1b]12;rgb:{:04x}/{:04x}/{:04x}\x07", r, g, b);
+        let response = format!(
+            "\x1b]12;rgb:{:04x}/{:04x}/{:04x}\x07",
+            scale16(r),
+            scale16(g),
+            scale16(b)
+        );
         queue_always(handler, response.as_bytes());
     }
 }
 
 pub fn respond_highlight_bg(handler: &mut TermHandler) {
     if let Some((r, g, b)) = handler.color.highlight_bg {
-        let response = format!("\x1b]17;rgb:{:04x}/{:04x}/{:04x}\x07", r, g, b);
+        let response = format!(
+            "\x1b]17;rgb:{:04x}/{:04x}/{:04x}\x07",
+            scale16(r),
+            scale16(g),
+            scale16(b)
+        );
         queue_always(handler, response.as_bytes());
     }
 }
 
 pub fn respond_highlight_fg(handler: &mut TermHandler) {
     if let Some((r, g, b)) = handler.color.highlight_fg {
-        let response = format!("\x1b]19;rgb:{:04x}/{:04x}/{:04x}\x07", r, g, b);
+        let response = format!(
+            "\x1b]19;rgb:{:04x}/{:04x}/{:04x}\x07",
+            scale16(r),
+            scale16(g),
+            scale16(b)
+        );
         queue_always(handler, response.as_bytes());
     }
 }
@@ -202,20 +235,28 @@ pub fn decode_color(handler: &TermHandler, color: u32) -> String {
     }
     if color <= 256 {
         let index = (color - 1) as u8;
-        if (index as usize) < 256 {
-            let entry = &handler.color.palette[index as usize];
-            return format!("rgb:{:04x}/{:04x}/{:04x}", entry.r, entry.g, entry.b);
-        }
+        let entry = &handler.color.palette[index as usize];
+        return format!(
+            "rgb:{:04x}/{:04x}/{:04x}",
+            scale16(entry.r),
+            scale16(entry.g),
+            scale16(entry.b)
+        );
     }
     let r = ((color >> 24) & 0xff) as u8;
     let g = ((color >> 16) & 0xff) as u8;
     let b = ((color >> 8) & 0xff) as u8;
-    format!("rgb:{:04x}/{:04x}/{:04x}", r, g, b)
+    format!(
+        "rgb:{:04x}/{:04x}/{:04x}",
+        scale16(r),
+        scale16(g),
+        scale16(b)
+    )
 }
 
 pub fn parse_rgb(payload: &str) -> Option<(u8, u8, u8)> {
     if let Some(hex) = payload.strip_prefix('#') {
-        if hex.len() >= 6 {
+        if hex.is_ascii() && hex.len() >= 6 {
             return Some((
                 u8::from_str_radix(&hex[0..2], 16).ok()?,
                 u8::from_str_radix(&hex[2..4], 16).ok()?,
@@ -260,6 +301,7 @@ pub fn apply_palette_color(handler: &mut TermHandler, index: usize, r: u8, g: u8
 
 pub fn reset_palette_color(handler: &mut TermHandler, index: usize) {
     if index < 256 {
-        handler.color.palette[index] = ColorEntry::default();
+        let defaults = crate::term::vte::state::ColorState::xterm_palette();
+        handler.color.palette[index] = defaults[index];
     }
 }

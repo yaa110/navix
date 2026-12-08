@@ -87,7 +87,8 @@ impl Page {
 
     pub fn write_row(&self, row: usize, cells: &[Cell], wrapped: bool, line_type: u8) {
         let (seq, _, _) = Self::unpack_state(self.state[row].load(Ordering::Relaxed));
-        self.state[row].store(seq.wrapping_add(1), Ordering::Release);
+        self.state[row].store(seq.wrapping_add(1), Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
 
         let start = row * self.cols;
         let copy = cells.len().min(self.cols);
@@ -113,7 +114,8 @@ impl Page {
 
     fn write_row_blank(&self, row: usize, ec: Cell, wrapped: bool, line_type: u8) {
         let (seq, _, _) = Self::unpack_state(self.state[row].load(Ordering::Relaxed));
-        self.state[row].store(seq.wrapping_add(1), Ordering::Release);
+        self.state[row].store(seq.wrapping_add(1), Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
 
         let start = row * self.cols;
         let slice = unsafe { std::slice::from_raw_parts_mut(self.cells[start].get(), self.cols) };
@@ -148,7 +150,8 @@ impl Page {
                         cols,
                     );
                 }
-                let s2 = self.state[row].load(Ordering::Acquire);
+                std::sync::atomic::fence(Ordering::Acquire);
+                let s2 = self.state[row].load(Ordering::Relaxed);
                 if s2 == s1 {
                     let (_, lt, wrapped) = Self::unpack_state(s2);
                     return Some((wrapped, lt));
@@ -166,31 +169,18 @@ impl Page {
     where
         F: FnMut(&[Cell]) -> R,
     {
-        const SPIN_LIMIT: usize = 100;
         if row >= self.row_count() {
             return None;
         }
-        let mut spins = 0;
-        loop {
-            let s1 = self.state[row].load(Ordering::Acquire);
-            if s1 & 1 == 0 {
-                let cells = unsafe {
-                    std::slice::from_raw_parts(
-                        self.cells[row * self.cols].get() as *const Cell,
-                        self.cols,
-                    )
-                };
-                let result = f(cells);
-                let s2 = self.state[row].load(Ordering::Acquire);
-                if s2 == s1 {
-                    return Some(result);
-                }
-            }
-            spins += 1;
-            if spins >= SPIN_LIMIT {
-                return None;
-            }
-            std::hint::spin_loop();
+        let cols = self.cols;
+        if cols <= 256 {
+            let mut stack_buf = [Cell::BLANK; 256];
+            self.read_row(row, &mut stack_buf[..cols])?;
+            Some(f(&stack_buf[..cols]))
+        } else {
+            let mut heap_buf = vec![Cell::BLANK; cols];
+            self.read_row(row, &mut heap_buf)?;
+            Some(f(&heap_buf))
         }
     }
 
@@ -202,7 +192,8 @@ impl Page {
             return None;
         }
         let (seq, line_type, wrapped) = Self::unpack_state(self.state[row].load(Ordering::Relaxed));
-        self.state[row].store(seq.wrapping_add(1), Ordering::Release);
+        self.state[row].store(seq.wrapping_add(1), Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
 
         let cells =
             unsafe { std::slice::from_raw_parts_mut(self.cells[row * self.cols].get(), self.cols) };
@@ -302,16 +293,19 @@ impl Page {
     }
 
     pub fn flush_dirty_bits(&self, phys_start: usize, phys_end: usize) -> u64 {
-        let all = self.dirty.swap(0, Ordering::AcqRel);
-        if phys_start == 0 && phys_end >= PAGE_ROWS {
-            return all;
-        }
-        let mask = if phys_end >= PAGE_ROWS {
+        let mask = if phys_start == 0 && phys_end >= PAGE_ROWS {
+            u64::MAX
+        } else if phys_start >= PAGE_ROWS || phys_start >= phys_end {
+            0
+        } else if phys_end >= PAGE_ROWS {
             !((1u64 << phys_start) - 1)
         } else {
             ((1u64 << phys_end) - 1) & !((1u64 << phys_start) - 1)
         };
-        all & mask
+        if mask == 0 {
+            return 0;
+        }
+        self.dirty.fetch_and(!mask, Ordering::AcqRel) & mask
     }
 }
 

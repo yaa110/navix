@@ -395,45 +395,66 @@ impl PaneOperator for Engine {
     }
 
     fn close_exited_panes(&mut self, ctx: &Context, event_loop: &dyn ActiveEventLoop) -> bool {
-        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         let mut closed_any = false;
 
-        // Collect all tabs and their pane stacks that need to be closed
-        let mut to_close = Vec::new(); // Vec<(TabId, NodeId)>
+        // Clean up exited floating pane PTY so it doesn't stay permanently dead.
+        if let Some(ref fp_pty) = self.floating_pane_pty
+            && fp_pty
+                .scrollback
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_closed
+                .load(Ordering::Acquire)
+        {
+            self.floating_pane_pty = None;
+            let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
+            fp.hide();
+            self.renderer.floating_pane.update_buffer(&self.queue);
+            closed_any = true;
+        }
 
-        for (&tab_id, pane_state) in &bar.panes {
-            for (&node_id, stack) in &pane_state.stacks {
-                for pane in &stack.panes {
-                    if let Some(true) = pane.pty.as_ref().map(|pty| {
+        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+
+        // Collect exited pane indices per (TabId, NodeId) so surviving panes in a
+        // stack are preserved instead of destroying the entire stack.
+        let mut empty_stacks = Vec::new(); // Vec<(TabId, NodeId)>
+
+        for (&tab_id, pane_state) in &mut bar.panes {
+            for (&node_id, stack) in &mut pane_state.stacks {
+                let before = stack.panes.len();
+                stack.panes.retain(|pane| {
+                    !pane.pty.as_ref().is_some_and(|pty| {
                         pty.scrollback
                             .read()
-                            .unwrap()
+                            .unwrap_or_else(|e| e.into_inner())
                             .is_closed
                             .load(Ordering::Acquire)
-                    }) {
-                        to_close.push((tab_id, node_id));
-                        break; // Out of panes loop for this stack
+                    })
+                });
+                if stack.panes.len() != before {
+                    closed_any = true;
+                    if stack.panes.is_empty() {
+                        empty_stacks.push((tab_id, node_id));
+                    } else if stack.active >= stack.panes.len() {
+                        stack.active = stack.panes.len() - 1;
                     }
                 }
             }
         }
 
-        // Close the identified pane stacks / tabs
-        for (tab_id, node_id) in to_close {
+        // Close stacks that have no remaining panes (and tabs that become empty).
+        for (tab_id, node_id) in empty_stacks {
             if bar.panes.contains_key(&tab_id) {
                 let mut close_tab = false;
                 if let Some(pane_state) = bar.panes.get_mut(&tab_id) {
                     let close_res = pane_state.close_stack(Some(node_id));
                     if matches!(close_res, PaneCloseResult::CloseTab) {
                         close_tab = true;
-                    } else {
-                        closed_any = true;
                     }
                 }
 
                 if close_tab {
                     bar.close(tab_id);
-                    closed_any = true;
                 }
             }
         }
@@ -445,6 +466,25 @@ impl PaneOperator for Engine {
             if is_empty {
                 close_window(ctx, event_loop);
             } else {
+                let selected = self
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .state
+                    .selected;
+                if let Some(pane) = self
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .panes
+                    .get(&selected)
+                {
+                    self.renderer.term.prune_dirty_tracker(pane);
+                }
                 self.renderer.render_tabs(ctx, &self.queue);
                 self.renderer
                     .render_panes(ctx, &self.device, &self.queue, None);

@@ -18,12 +18,11 @@ function __zepix_setup --on-event fish_prompt
 
         while test $i -le $len
             set -l char (string sub -s $i -l 1 -- $input)
-            switch $char
-                case 'a'-'z' 'A'-'Z' '0'-'9' '-' '_' '.' '~'
-                    set -a output $char
-                case '*'
-                    set -l c (printf '%d' "'$char")
-                    set -a output "%" (printf '%02X' $c)
+            if string match -qr '^[a-zA-Z0-9._~/-]$' -- $char
+                set -a output $char
+            else
+                set -l c (printf '%d' "'$char")
+                set -a output "%" (printf '%02X' $c)
             end
             set i (math $i + 1)
         end
@@ -92,7 +91,7 @@ function __zepix_setup --on-event fish_prompt
     end
 
     function __zepix_mark_prompt_start --on-event fish_prompt --on-event fish_posterror
-        if test "$__zepix_prompt_state" != prompt-start
+        if test "$__zepix_prompt_state" = pre-exec
             echo -en "\e]133;D\a"
         end
         set --global __zepix_prompt_state prompt-start

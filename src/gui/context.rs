@@ -112,13 +112,28 @@ impl Context {
         let is_decorations_changed = self.config.window.toolbar != conf.window.toolbar
             || self.config.window.decorations != conf.window.decorations;
         let is_pane_changed = self.config.pane.border != conf.pane.border
-            || self.config.pane.focused_color != conf.pane.focused_color;
+            || self.config.pane.focused_color != conf.pane.focused_color
+            || (self.config.pane.padding - conf.pane.padding).abs() > f32::EPSILON;
+        let is_font_changed = (self.config.terminal.font_size - conf.terminal.font_size).abs()
+            > f32::EPSILON
+            || (self.config.scale_factor - conf.scale_factor).abs() > f64::EPSILON;
+
         self.is_dark = is_dark;
         self.shell = Self::create_shell(&conf);
+        if is_font_changed {
+            self.font_size = conf.terminal.font_size;
+            self.glyph_size = Self::measure_glyph(&conf, self.font_size);
+            self.screen.scale_factor = (self.window.scale_factor() * conf.scale_factor) as f32;
+            let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
+            for pane_state in tab_bar.panes.values_mut() {
+                pane_state.set_glyph_metrics(self.glyph_size.0, self.glyph_size.1);
+            }
+            engine.renderer.term.clear_caches();
+        }
         self.config = conf;
 
         engine.update_config(self);
-        Ok(is_appearance_changed || is_decorations_changed || is_pane_changed)
+        Ok(is_appearance_changed || is_decorations_changed || is_pane_changed || is_font_changed)
     }
 
     fn create_shell(conf: &Config) -> Arc<Shell> {

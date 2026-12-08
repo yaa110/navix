@@ -202,6 +202,10 @@ impl PaneText {
             }
         }
 
+        let max_verts = self.buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        if vertices.len() > max_verts {
+            vertices.truncate(max_verts);
+        }
         self.count = vertices.len() as u32;
         if self.count > 0 {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));
@@ -232,7 +236,9 @@ impl PaneText {
         let title_size = FLOATING_TITLE_FONT_SIZE * scale_factor;
         let title_buf = self
             .cache
-            .get_or_insert_ref(PANE_TITLE, || CachedTitle::new(font_system, title_size));
+            .get_or_insert_ref("__floating_pane_title__", || {
+                CachedTitle::new(font_system, title_size)
+            });
 
         let close_right = FLOATING_PANE_CLOSE_MARGIN + FLOATING_PANE_CLOSE_RADIUS * 2.0;
         let title_x = (fp.x + close_right + FLOATING_PANE_TITLE_GAP) * scale_factor;
@@ -246,6 +252,10 @@ impl PaneText {
             fp.title_color,
         ));
 
+        let max_verts = self.fp_buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        if all_vertices.len() > max_verts {
+            all_vertices.truncate(max_verts);
+        }
         self.fp_count = all_vertices.len() as u32;
         if self.fp_count > 0 {
             queue.write_buffer(&self.fp_buffer, 0, bytemuck::cast_slice(&all_vertices));

@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 /// and texture format selection. Uses atomics to avoid `static mut` UB.
 pub static SRGB_SUPPORTED: AtomicBool = AtomicBool::new(true);
 
-/// Represents a RGBA color with linear components.
+/// Represents an RGBA color with sRGB components in `[0.0, 1.0]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Color {
     pub red: f32,
@@ -46,9 +46,9 @@ impl FromStr for Color {
     type Err = anyhow::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let hex = s.trim_start_matches('#');
-        if hex.len() != 6 {
-            return Err(anyhow::anyhow!("hex color must be 6 characters long"));
+        let hex = s.strip_prefix('#').unwrap_or(s);
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(anyhow::anyhow!("hex color must be 6 hex characters long"));
         }
 
         let raw =

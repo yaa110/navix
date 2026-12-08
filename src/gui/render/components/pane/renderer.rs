@@ -119,13 +119,13 @@ impl PaneRenderer {
             let is_right_edge = (rect.x + rect.w - content_right).abs() < 1.0;
             let is_bottom_edge = (rect.y + rect.h - content_bottom).abs() < 1.0;
 
-            let exp_left = if is_left_edge { 0.0 } else { half_th_physical };
-            let exp_top = if is_top_edge { 0.0 } else { half_th_physical };
-            let exp_right = if is_right_edge { 0.0 } else { half_th_physical };
+            let exp_left = if is_left_edge { 0.0 } else { half_th_logical };
+            let exp_top = if is_top_edge { 0.0 } else { half_th_logical };
+            let exp_right = if is_right_edge { 0.0 } else { half_th_logical };
             let exp_bottom = if is_bottom_edge {
                 0.0
             } else {
-                half_th_physical
+                half_th_logical
             };
 
             focused_rect_physical = [

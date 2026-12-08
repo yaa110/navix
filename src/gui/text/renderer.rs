@@ -118,6 +118,18 @@ impl TextRenderer {
 
 impl EventListener for TextRenderer {
     fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.pipeline
+            .bindings
+            .tab
+            .invalidate_cache(ctx.screen.scale_factor);
+        self.pipeline
+            .bindings
+            .pane
+            .invalidate_cache(ctx.screen.scale_factor);
+        self.pipeline
+            .bindings
+            .menu
+            .invalidate_cache(ctx.screen.scale_factor);
         self.configure(queue, &ctx.screen);
     }
 }

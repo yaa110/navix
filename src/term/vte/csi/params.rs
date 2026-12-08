@@ -33,6 +33,6 @@ impl CsiParams {
     }
 
     pub fn has_intermediate(&self, byte: u8) -> bool {
-        self.intermediates.first() == Some(&byte)
+        self.intermediates.contains(&byte)
     }
 }

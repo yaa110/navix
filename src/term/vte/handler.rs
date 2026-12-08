@@ -50,7 +50,10 @@ impl Handler for TermHandler {
         ignore: bool,
         final_byte: char,
     ) {
-        self.grid.clear_pending_wrap();
+        // SGR (m) must not clear pending_wrap so styled text at the right margin wraps properly.
+        if final_byte != 'm' {
+            self.grid.clear_pending_wrap();
+        }
         csi::dispatch(self, params, subparams, intermediates, ignore, final_byte);
     }
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, final_byte: char) {
@@ -58,7 +61,6 @@ impl Handler for TermHandler {
         esc::dispatch(self, intermediates, ignore, final_byte);
     }
     fn osc_start(&mut self) {
-        self.grid.clear_pending_wrap();
         osc::dispatch_start(self);
     }
     fn osc_put(&mut self, byte: u8) {
@@ -75,7 +77,6 @@ impl Handler for TermHandler {
         ignore: bool,
         final_byte: char,
     ) {
-        self.grid.clear_pending_wrap();
         dcs::dispatch_hook(self, params, subparams, intermediates, ignore, final_byte);
     }
     fn dcs_put(&mut self, byte: u8) {
@@ -85,7 +86,6 @@ impl Handler for TermHandler {
         dcs::dispatch_unhook(self);
     }
     fn apc_start(&mut self) {
-        self.grid.clear_pending_wrap();
         apc::dispatch_start(self);
     }
     fn apc_put(&mut self, byte: u8) {

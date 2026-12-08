@@ -28,6 +28,9 @@ pub struct App {
 
 impl ApplicationHandler for App {
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if self.ctx.is_some() && self.engine.is_some() {
+            return;
+        }
         let conf = Config::new(self.conf_path.as_str()).unwrap_or_else(|err| {
             tracing::warn!(
                 error = %err, path = self.conf_path.as_str(),
@@ -143,11 +146,16 @@ impl ApplicationHandler for App {
 
                 let resize_pending = engine.process_pending_resizes();
                 if resize_pending {
-                    let window = ctx.window.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(16));
-                        window.request_redraw();
-                    });
+                    use std::sync::atomic::{AtomicBool, Ordering};
+                    static RESIZE_SCHEDULED: AtomicBool = AtomicBool::new(false);
+                    if !RESIZE_SCHEDULED.swap(true, Ordering::AcqRel) {
+                        let window = ctx.window.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(16));
+                            RESIZE_SCHEDULED.store(false, Ordering::Release);
+                            window.request_redraw();
+                        });
+                    }
                 }
                 RedrawRequestedHandler::handle(ctx, engine)
             },
@@ -166,9 +174,38 @@ impl ApplicationHandler for App {
             },
             WindowEvent::Occluded(occluded) => OccludedHandler::handle(self.as_ref(), occluded),
             WindowEvent::Focused(focused) => {
-                let ctx = self.ctx.as_ref().expect("context not initialized");
+                let ctx = self.ctx.as_mut().expect("context not initialized");
                 let engine = self.engine.as_mut().expect("engine not initialized");
                 FocusedHandler::handle(ctx, engine, focused)
+            },
+            WindowEvent::DragDropped { paths, .. } => {
+                let engine = self.engine.as_ref().expect("engine not initialized");
+                let mut escaped = String::new();
+                for path in paths {
+                    if !escaped.is_empty() {
+                        escaped.push(' ');
+                    }
+                    let s = path.to_string_lossy();
+                    escaped.push('\'');
+                    escaped.push_str(&s.replace('\'', "'\\''"));
+                    escaped.push('\'');
+                }
+                if !escaped.is_empty() {
+                    let fp_visible = engine
+                        .renderer
+                        .floating_pane
+                        .pipeline
+                        .bindings
+                        .floating_pane
+                        .is_visible;
+                    if fp_visible && let Some(ref pty) = engine.floating_pane_pty {
+                        pty.write(escaped.as_bytes());
+                    } else {
+                        for pty in engine.renderer.chrome.pipeline.bindings.tab_bar.active_ptys() {
+                            pty.write(escaped.as_bytes());
+                        }
+                    }
+                }
             },
             WindowEvent::ThemeChanged(theme) => {
                 tracing::debug!(?theme, "system theme changed");
