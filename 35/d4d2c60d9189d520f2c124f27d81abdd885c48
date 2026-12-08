@@ -1,0 +1,74 @@
+crates/vte/src/encode/key.rs
+  h_20fc4d483d1064 34-35,39-51,55-71,121-122,128-161,193-207,392,395-396,405-435,498-502,506-509,511-536,555-558
+crates/vte/src/encode/kitty.rs
+  h_20fc4d483d1064 14-20,36-43,145-209
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 155-159,218-222,224-225,250-251,260,269-270,274-276
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 254-256,262-271,784-785,787,795,801-828,1271-1292
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 27,30-50,129-145,147-150
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 30-31,51-52,77-83,86-87,92-93,102-103
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 70-74,149-151,157-168,195-199,203-204,207-211,329-331,335-339,359,361-366,376-379,388-409,443-468,473-476,493-506,522,526,737,740-744,753-756,767-768,812-821,963,1102-1107,1116,1125-1129,1152,1156,1266-1306
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 119-138,378,387,390,397,405-432,630,636
+src/gui/render/engine.rs
+  h_20fc4d483d1064 122-127,133,150
+src/gui/render/operators/pane.rs
+  h_20fc4d483d1064 77,92,107,122,137,152,167,195,227,242,257,277,354,393,490
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 157,437,467
+src/gui/render/renderer.rs
+  h_20fc4d483d1064 87-114,192,206,219
+src/gui/text/atlas.rs
+  h_20fc4d483d1064 219-228
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 333-338,405-406,418-422,427
+src/manifest/keymap.rs
+  h_20fc4d483d1064 424,436-441,447,471-473,476,520-521,523-526,546,550,555-557,560,574-575
+src/term/bidi.rs
+  h_20fc4d483d1064 180-187,200
+src/term/grid.rs
+  h_20fc4d483d1064 41-47,80-82,449,458,467,656-657,936-939,1000-1007,1014,1017-1023,1108,1113-1116
+src/term/grid/state.rs
+  h_20fc4d483d1064 25-47,61,85,131
+src/term/keyboard.rs
+  h_20fc4d483d1064 57-58,71-72,85-86,128-129,177-205
+src/term/pty/handle.rs
+  h_20fc4d483d1064 135,138-140,205-258
+src/term/pty/pool.rs
+  h_20fc4d483d1064 167
+src/term/pty/worker.rs
+  h_20fc4d483d1064 230-236,238-239,561-571
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 550-552,555-562
+src/term/scrollback/reflow.rs
+  h_20fc4d483d1064 3,37-45,47-61,71-94,104-130,133-140,142-143,145-147,150,153,177,180-183,186-187,192-197,213-218,220-225,227-247,249-251,257-318,321,323,329-335,339,342-345,349-367,369-388,391-399,404,409-415,425,427-428,432-436,442,445-447,452-471,474-480,484-487
+src/term/vte/csi/cursor.rs
+  h_20fc4d483d1064 39-41
+src/term/vte/csi/dispatch.rs
+  h_20fc4d483d1064 32,48-49,201,203
+src/term/vte/dcs.rs
+  h_20fc4d483d1064 61-62,100-108,110-163
+src/term/vte/mode.rs
+  h_20fc4d483d1064 60,62,64-73,105-113
+src/term/vte/osc.rs
+  h_20fc4d483d1064 38-63,248,254-277,282-297
+src/term/vte/response.rs
+  h_20fc4d483d1064 146-184
+src/tests/vte.rs
+  h_20fc4d483d1064 327-659
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "35d4d2c60d9189d520f2c124f27d81abdd885c48",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
