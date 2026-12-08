@@ -324,3 +324,336 @@ fn test_newline_preserves_scrollback_and_column() {
     assert_eq!(row0[0].ch, 'l');
     assert_eq!(row0[4].ch, '1');
 }
+
+#[test]
+fn test_decrqss_and_xtgettcap_and_osc4_query() {
+    let grid = TerminalGrid::new(20, 5, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // DECRQSS for cursor style (" q") after setting steady bar (6).
+    state = zepix_vte::parse(&state, b"\x1b[6 q\x1bP$q q\x1b\\", &mut handler);
+    let resps = handler.flush_responses();
+    assert!(
+        resps.iter().any(|r| r == b"\x1bP1$r6 q\x1b\\"),
+        "expected DECRQSS cursor style response, got {:?}",
+        resps
+    );
+
+    // XTGETTCAP for "TN" (hex 544E).
+    state = zepix_vte::parse(&state, b"\x1bP+q544E\x1b\\", &mut handler);
+    let resps = handler.flush_responses();
+    assert!(
+        resps.iter().any(|r| r.starts_with(b"\x1bP1+r544E=")),
+        "expected XTGETTCAP TN response, got {:?}",
+        resps
+    );
+
+    // OSC 4 palette query for index 0.
+    state = zepix_vte::parse(&state, b"\x1b]4;0;?\x07", &mut handler);
+    let _ = state;
+    let resps = handler.flush_responses();
+    assert!(
+        resps.iter().any(|r| r == b"\x1b]4;0;rgb:0000/0000/0000\x07"),
+        "expected OSC 4 query response, got {:?}",
+        resps
+    );
+}
+
+#[test]
+fn test_alt_screen_sync_only_dirties_changed_rows() {
+    let grid = TerminalGrid::new(10, 4, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    state = zepix_vte::parse(&state, b"\x1b[?1049h\x1b[Hrow0", &mut handler);
+    handler.grid.sync_alt_to_scrollback();
+    let sb = handler.grid.scrollback();
+    let _ = sb.flush_dirty_range(0, sb.len());
+
+    // Modify only row 2 on alt screen.
+    let _ = zepix_vte::parse(&state, b"\x1b[3;1Hchanged", &mut handler);
+    handler.grid.sync_alt_to_scrollback();
+    let dirty = sb.flush_dirty_range(0, sb.len());
+    assert_eq!(
+        dirty.len(),
+        1,
+        "only the single modified alt-screen row should be dirtied, got {:?}",
+        dirty
+    );
+}
+
+#[test]
+fn test_ghostty_reflow_shrink_expand_and_cursor_tracking() {
+    let grid = TerminalGrid::new(20, 6, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // Write a 12-char line and leave cursor at col 12 (with trailing blanks on row 0,
+    // and empty screen-padding rows below).
+    state = zepix_vte::parse(&state, b"abcdefghijkl", &mut handler);
+    let _ = state;
+    assert_eq!(handler.grid.cursor.row, 0);
+    assert_eq!(handler.grid.cursor.col, 12);
+
+    // Shrink to 5 cols x 3 rows: "abcdefghijkl" wraps into 3 rows ("abcde", "fghij", "kl").
+    // Cursor must track to row 2, col 2, and trailing blank screen-padding rows must be trimmed.
+    handler.grid.resize(5, 3);
+    assert_eq!(handler.grid.cursor.row, 2);
+    assert_eq!(handler.grid.cursor.col, 2);
+    assert_eq!(handler.grid.scrollback().len(), 3);
+
+    // Expand back to 20 cols x 6 rows: logical line unwraps back to 1 row, cursor at (0, 12).
+    handler.grid.resize(20, 6);
+    assert_eq!(handler.grid.cursor.row, 0);
+    assert_eq!(handler.grid.cursor.col, 12);
+    let mut row = vec![crate::term::scrollback::Cell::BLANK; 20];
+    assert!(handler.grid.scrollback().read_row(0, &mut row).is_some());
+    let text: String = row.iter().take(12).map(|c| c.ch).collect();
+    assert_eq!(text, "abcdefghijkl");
+}
+
+#[test]
+fn test_wrap_on_top_row_advances_in_place_not_bottom() {
+    let grid = TerminalGrid::new(5, 10, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let state = ParserState::default();
+
+    // Writing 7 chars on row 0 of a 10-row terminal must wrap to row 1 (not row 10!).
+    let _ = zepix_vte::parse(&state, b"abcdefg", &mut handler);
+    assert_eq!(handler.grid.cursor.row, 1);
+    assert_eq!(handler.grid.cursor.col, 2);
+    assert!(handler.grid.scrollback().is_wrapped(1));
+    assert_eq!(handler.grid.get_cell(0, 1).ch, 'f');
+    assert_eq!(handler.grid.get_cell(1, 1).ch, 'g');
+}
+
+#[test]
+fn test_reflow_after_partial_page_eviction() {
+    // Use a small max_rows (10) so pushing > 10 rows triggers partial eviction
+    // inside the first 64-row page (first_row > 0, first_page_abs_start == 0).
+    let grid = TerminalGrid::new(10, 4, 10.0, 20.0, 10);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    for i in 0..15 {
+        let line = format!("line{:02}_abc\r\n", i);
+        state = zepix_vte::parse(&state, line.as_bytes(), &mut handler);
+    }
+    let _ = state;
+
+    let sb_before = handler.grid.scrollback();
+    assert_eq!(sb_before.len(), 10);
+
+    // Reflow to 5 cols: each 10-char line wraps into 2 rows, and max_rows = 10
+    // keeps the newest 10 rows cleanly without reading evicted rows.
+    handler.grid.resize(5, 4);
+    let sb_after = handler.grid.scrollback();
+    assert!(sb_after.len() <= 10);
+
+    // Check the last non-empty line is "line14_abc" wrapped across two 5-col rows.
+    let mut r1 = vec![crate::term::scrollback::Cell::BLANK; 5];
+    let mut r2 = vec![crate::term::scrollback::Cell::BLANK; 5];
+    let last_non_empty = sb_after.len() - 2; // last row is the blank prompt line after \r\n
+    assert!(sb_after.read_row(last_non_empty - 1, &mut r1).is_some());
+    assert!(sb_after.read_row(last_non_empty, &mut r2).is_some());
+    let s1: String = r1.iter().map(|c| c.ch).collect();
+    let s2: String = r2.iter().map(|c| c.ch).collect();
+    assert_eq!(format!("{s1}{s2}"), "line14_abc");
+}
+
+#[test]
+fn test_scrollback_reader_anchor_with_and_without_eviction() {
+    let sb = crate::term::scrollback::ScrollbackBuffer::new(8, 4, 10);
+    for i in 0..8 {
+        let mut row = vec![crate::term::scrollback::Cell::BLANK; 8];
+        row[0].ch = (b'0' + i as u8) as char;
+        sb.push_row(&row, false);
+    }
+    // User scrolls back 2 rows from bottom: viewport_start = 8 - 4 - 2 = 2 (row '2').
+    sb.reader.store(2, std::sync::atomic::Ordering::Release);
+
+    // Push 2 more rows (no eviction yet, len goes 8 -> 10): reader should become 4,
+    // keeping viewport_start = 10 - 4 - 4 = 2 (still row '2').
+    for ch in ['8', '9'] {
+        let mut row = vec![crate::term::scrollback::Cell::BLANK; 8];
+        row[0].ch = ch;
+        sb.push_row(&row, false);
+    }
+    assert_eq!(sb.reader.load(std::sync::atomic::Ordering::Acquire), 4);
+    let mut check = vec![crate::term::scrollback::Cell::BLANK; 8];
+    let vp_start = sb.len() - 4 - sb.reader.load(std::sync::atomic::Ordering::Acquire) as usize;
+    sb.read_row(vp_start, &mut check);
+    assert_eq!(check[0].ch, '2');
+
+    // Push 1 more row (triggers eviction of row '0'): reader should become 5,
+    // keeping viewport on row '2' (now at logical index 1).
+    let mut row = vec![crate::term::scrollback::Cell::BLANK; 8];
+    row[0].ch = 'A';
+    sb.push_row(&row, false);
+    assert_eq!(sb.reader.load(std::sync::atomic::Ordering::Acquire), 5);
+    let vp_start2 = sb.len() - 4 - sb.reader.load(std::sync::atomic::Ordering::Acquire) as usize;
+    sb.read_row(vp_start2, &mut check);
+    assert_eq!(check[0].ch, '2');
+}
+
+#[test]
+fn test_wrapped_selection_preserves_trailing_space() {
+    let grid = TerminalGrid::new(6, 4, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let state = ParserState::default();
+
+    // "hello " fills all 6 cols on row 0, then "world" wraps onto row 1.
+    let _ = zepix_vte::parse(&state, b"hello world", &mut handler);
+    let sb = handler.grid.scrollback();
+    assert!(sb.is_wrapped(1));
+    assert_eq!(sb.selected_text(0, 0, 1, 5), "hello world");
+}
+
+#[test]
+fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
+    let grid = TerminalGrid::new(80, 24, 10.0, 20.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    let prompt = "navid.fathollahzadehmasoule@DWV2G9Y2L0 zepix % ";
+    let cmd = "echo hello";
+    let init = format!(
+        "previous output\r\n\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}"
+    );
+    state = zepix_vte::parse(&state, init.as_bytes(), &mut handler);
+    assert_eq!(handler.grid.cursor.row, 1);
+    assert_eq!(handler.grid.prompt_start_row, Some(1));
+
+    // Shrink 80 -> 30: zsh sends 0 CUUs (\r\r\x1b[J + prompt + cmd).
+    handler.grid.resize(30, 24);
+    let redraw1 = format!("\r\r\x1b[J\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
+    state = zepix_vte::parse(&state, redraw1.as_bytes(), &mut handler);
+    assert_eq!(handler.grid.prompt_start_row, Some(1));
+    assert_eq!(handler.grid.cursor.row, 2); // 57 chars wraps across rows 1..=2
+    let sb = handler.grid.scrollback();
+    assert_eq!(sb.selected_text(0, 0, 0, 30), "previous output");
+    assert_eq!(
+        sb.selected_text(1, 0, 2, 30),
+        format!("{prompt}{cmd}")
+    );
+
+    // Shrink 30 -> 20: zsh remembers prompt was 2 rows tall (ovln=1), sends 1 CUU (\x1b[A).
+    handler.grid.resize(20, 24);
+    let redraw2 = format!("\r\r\x1b[A\x1b[J\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
+    state = zepix_vte::parse(&state, redraw2.as_bytes(), &mut handler);
+    assert_eq!(handler.grid.prompt_start_row, Some(1));
+    assert_eq!(handler.grid.cursor.row, 3); // 57 chars wraps across rows 1..=3
+    let sb = handler.grid.scrollback();
+    assert_eq!(sb.selected_text(0, 0, 0, 20), "previous output");
+    assert_eq!(
+        sb.selected_text(1, 0, 3, 20),
+        format!("{prompt}{cmd}")
+    );
+
+    // Expand 20 -> 80: zsh remembers prompt was 3 rows tall (ovln=2), sends 2 CUUs (\x1b[2A).
+    handler.grid.resize(80, 24);
+    let redraw3 = format!("\r\r\x1b[2A\x1b[J\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
+    let _ = zepix_vte::parse(&state, redraw3.as_bytes(), &mut handler);
+    assert_eq!(handler.grid.prompt_start_row, Some(1));
+    assert_eq!(handler.grid.cursor.row, 1);
+    let sb = handler.grid.scrollback();
+    assert_eq!(sb.selected_text(0, 0, 0, 80), "previous output");
+    assert_eq!(
+        sb.selected_text(1, 0, 1, 80),
+        format!("{prompt}{cmd}")
+    );
+    // Rows 2.. below cursor must be blank (no leftover duplicate lines).
+    for r in 2..sb.len() {
+        assert_eq!(sb.selected_text(r, 0, r, 80), "");
+    }
+}
+
+#[test]
+fn test_keyboard_encoder_and_keymap_shell_editing_shortcuts() {
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    use crate::{manifest::{KeyBinding, Keymap}, term::KeyboardEncoder};
+
+    // Default keymap must NOT hijack Alt+Arrow, Shift+Arrow, or Cmd+Backspace.
+    let mut keymap = Keymap::default();
+    for key in [
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::ArrowUp,
+        KeyCode::ArrowDown,
+    ] {
+        assert_eq!(
+            keymap.action(KeyBinding {
+                key,
+                modifiers: ModifiersState::ALT,
+            }),
+            None,
+            "Alt+{key:?} must not be hijacked by default keymap"
+        );
+        assert_eq!(
+            keymap.action(KeyBinding {
+                key,
+                modifiers: ModifiersState::SHIFT,
+            }),
+            None,
+            "Shift+{key:?} must not be hijacked by default keymap"
+        );
+    }
+    assert_eq!(
+        keymap.action(KeyBinding {
+            key: KeyCode::Backspace,
+            modifiers: ModifiersState::META,
+        }),
+        None
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut enc = KeyboardEncoder::default();
+        assert_eq!(
+            enc.encode_press(KeyCode::Backspace, None, ModifiersState::META, false),
+            "\x15"
+        );
+        assert_eq!(
+            enc.encode_press(KeyCode::Delete, None, ModifiersState::META, false),
+            "\x0b"
+        );
+        assert_eq!(
+            enc.encode_press(KeyCode::ArrowLeft, None, ModifiersState::META, false),
+            "\x01"
+        );
+        assert_eq!(
+            enc.encode_press(KeyCode::ArrowRight, None, ModifiersState::META, false),
+            "\x05"
+        );
+        assert_eq!(
+            enc.encode_press(KeyCode::ArrowLeft, None, ModifiersState::ALT, false),
+            "\x1bb"
+        );
+        assert_eq!(
+            enc.encode_press(KeyCode::ArrowRight, None, ModifiersState::ALT, false),
+            "\x1bf"
+        );
+        assert_eq!(
+            enc.encode_press(KeyCode::Backspace, None, ModifiersState::ALT, false),
+            "\x1b\x7f"
+        );
+        assert_eq!(
+            enc.encode_press(KeyCode::Delete, None, ModifiersState::ALT, false),
+            "\x1bd"
+        );
+        // Unbound Cmd+<letter> should not leak bogus ESC sequences.
+        assert_eq!(
+            enc.encode_press(KeyCode::KeyZ, Some("z"), ModifiersState::META, false),
+            ""
+        );
+
+        // When Kitty keyboard protocol is active (e.g. Helix), Alt+Arrow uses CSI 1;3D.
+        enc.kitty.flags.disambiguate = true;
+        assert_eq!(
+            enc.encode_press(KeyCode::ArrowLeft, None, ModifiersState::ALT, false),
+            "\x1b[1;3D"
+        );
+    }
+}

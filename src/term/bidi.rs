@@ -177,10 +177,17 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
         return BidiMap::identity(0);
     }
 
+    // Fast path: skip all allocations when the row contains no RTL characters.
+    let has_rtl = cells
+        .iter()
+        .any(|c| c.ch != WIDE_CONT && crate::term::scrollback::is_rtl_char(c.ch));
+    if !has_rtl {
+        return BidiMap::identity(cols);
+    }
+
     // Build text and char-index -> logical column map (one char per non-WIDE_CONT cell).
     let mut text = String::with_capacity(cols);
     let mut char_to_col: Vec<usize> = Vec::with_capacity(cols);
-    let mut has_rtl = false;
     for (col, cell) in cells.iter().enumerate() {
         if cell.ch == WIDE_CONT {
             continue;
@@ -188,12 +195,9 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
         let ch = if cell.ch == '\0' { ' ' } else { cell.ch };
         text.push(ch);
         char_to_col.push(col);
-        if !has_rtl && crate::term::scrollback::is_rtl_char(cell.ch) {
-            has_rtl = true;
-        }
     }
 
-    if !has_rtl || text.is_empty() {
+    if text.is_empty() {
         return BidiMap::identity(cols);
     }
 

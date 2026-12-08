@@ -29,7 +29,7 @@ pub fn dispatch(
         'D' => csi::cursor::cursor_backward(handler, &p),
         'E' => csi::cursor::cursor_next_line(handler, &p),
         'F' => csi::cursor::cursor_prev_line(handler, &p),
-        'G' => csi::cursor::cursor_horizontal_absolute(handler, &p),
+        'G' | '`' => csi::cursor::cursor_horizontal_absolute(handler, &p),
         'H' | 'f' => csi::cursor::cursor_position(handler, &p),
         'J' => csi::erase::erase_display(handler, &p),
         'K' => csi::erase::erase_line(handler, &p),
@@ -45,6 +45,8 @@ pub fn dispatch(
         'd' => csi::cursor::cursor_vertical_absolute(handler, &p),
         'e' => csi::cursor::cursor_down(handler, &p),
         'a' => csi::cursor::cursor_forward(handler, &p),
+        'j' => csi::cursor::cursor_backward(handler, &p),
+        'k' => csi::cursor::cursor_up(handler, &p),
         'Z' => csi::cursor::cursor_backward_tab(handler, &p),
         'I' => csi::cursor::cursor_forward_tab(handler, &p),
         'g' => handler.grid.tab_clear(param_or(params, 0, 0)),
@@ -196,8 +198,9 @@ fn dispatch_q(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
 fn dispatch_p(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], p: &CsiParams) {
     use crate::term::vte::response;
     if p.has_intermediate(b'$') {
+        let is_private = p.has_intermediate(b'?');
         for &mode in params {
-            response::respond_decrqm(handler, mode);
+            response::respond_decrqm(handler, mode, is_private);
         }
     } else if p.has_intermediate(b'"') {
         if param_or(params, 0, 0) == 1 {

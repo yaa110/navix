@@ -143,9 +143,45 @@ pub fn respond_highlight_fg(handler: &mut TermHandler) {
     }
 }
 
-pub fn respond_decrqm(handler: &mut TermHandler, mode: u16) {
-    let state = mode::get_state(handler, mode);
-    let response = format!("\x1b[?{};{}$y", mode, if state { 1 } else { 2 });
+pub fn respond_decrqm(handler: &mut TermHandler, mode: u16, is_private: bool) {
+    let val = if is_private {
+        let recognized = matches!(
+            mode,
+            1 | 5 | 6 | 7 | 8 | 9 | 12 | 25 | 45 | 47 | 66 | 67 | 69
+                | 1000 | 1002 | 1003 | 1004 | 1005 | 1006 | 1015 | 1016
+                | 1036 | 1039 | 1045 | 1047 | 1048 | 1049 | 2004 | 2026 | 2027 | 2031 | 2048
+        );
+        if !recognized {
+            0
+        } else if mode::get_state(handler, mode) {
+            1
+        } else {
+            2
+        }
+    } else {
+        match mode {
+            4 => {
+                if handler.grid.insert_mode {
+                    1
+                } else {
+                    2
+                }
+            },
+            20 => {
+                if handler.modes & crate::term::vte::types::MODE_NEWLINE != 0 {
+                    1
+                } else {
+                    2
+                }
+            },
+            _ => 0,
+        }
+    };
+    let response = if is_private {
+        format!("\x1b[?{};{}$y", mode, val)
+    } else {
+        format!("\x1b[{};{}$y", mode, val)
+    };
     queue(handler, response.as_bytes());
 }
 

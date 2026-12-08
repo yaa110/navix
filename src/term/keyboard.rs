@@ -54,7 +54,8 @@ fn winit_key_to_kitty(key: KeyCode) -> u32 {
         KeyCode::BracketLeft => 91,
         KeyCode::BracketRight => 93,
         KeyCode::Enter | KeyCode::NumpadEnter => 13,
-        KeyCode::ControlLeft | KeyCode::ControlRight => 57418,
+        KeyCode::ControlLeft => 57442,
+        KeyCode::ControlRight => 57448,
         KeyCode::KeyA => 97,
         KeyCode::KeyS => 115,
         KeyCode::KeyD => 100,
@@ -67,7 +68,8 @@ fn winit_key_to_kitty(key: KeyCode) -> u32 {
         KeyCode::Semicolon => 59,
         KeyCode::Quote => 39,
         KeyCode::Backquote => 96,
-        KeyCode::ShiftLeft | KeyCode::ShiftRight => 57416,
+        KeyCode::ShiftLeft => 57441,
+        KeyCode::ShiftRight => 57447,
         KeyCode::Backslash => 92,
         KeyCode::KeyZ => 122,
         KeyCode::KeyX => 120,
@@ -80,7 +82,8 @@ fn winit_key_to_kitty(key: KeyCode) -> u32 {
         KeyCode::Period => 46,
         KeyCode::Slash => 47,
         KeyCode::NumpadMultiply => 57411,
-        KeyCode::AltLeft | KeyCode::AltRight => 57420,
+        KeyCode::AltLeft => 57443,
+        KeyCode::AltRight => 57449,
         KeyCode::Space => 32,
         KeyCode::CapsLock => 57358,
         KeyCode::F1 => 57361,
@@ -122,7 +125,8 @@ fn winit_key_to_kitty(key: KeyCode) -> u32 {
         KeyCode::Delete => 57349,
         KeyCode::PageUp => 57354,
         KeyCode::PageDown => 57355,
-        KeyCode::MetaLeft | KeyCode::MetaRight => 57422,
+        KeyCode::MetaLeft => 57444,
+        KeyCode::MetaRight => 57450,
         _ => 0,
     }
 }
@@ -170,6 +174,35 @@ impl KeyboardEncoder {
         mods: ModifiersState,
         repeat: bool,
     ) -> String {
+        // macOS Natural Text Editing shortcuts in legacy shell mode (matching
+        // Ghostty, iTerm2, and Terminal.app). When an app enables Kitty keyboard
+        // protocol or application cursor mode (e.g. Helix, Neovim), fall through
+        // to the standard protocol encoder.
+        #[cfg(target_os = "macos")]
+        if !self.kitty.flags.is_set() && !self.application_cursor {
+            if mods == ModifiersState::META {
+                match key {
+                    KeyCode::Backspace => return "\x15".to_string(),
+                    KeyCode::Delete => return "\x0b".to_string(),
+                    KeyCode::ArrowLeft => return "\x01".to_string(),
+                    KeyCode::ArrowRight => return "\x05".to_string(),
+                    _ => {},
+                }
+            } else if mods == ModifiersState::ALT {
+                match key {
+                    KeyCode::ArrowLeft => return "\x1bb".to_string(),
+                    KeyCode::ArrowRight => return "\x1bf".to_string(),
+                    KeyCode::Backspace => return "\x1b\x7f".to_string(),
+                    KeyCode::Delete => return "\x1bd".to_string(),
+                    _ => {},
+                }
+            }
+            // Do not leak unbound Command+<key> combos as bogus ESC sequences on macOS.
+            if mods.meta_key() && !mods.control_key() {
+                return String::new();
+            }
+        }
+
         let mut buf = self.buf.borrow_mut();
         buf.clear();
         let config = self.to_config();

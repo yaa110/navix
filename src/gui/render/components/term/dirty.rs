@@ -27,6 +27,8 @@ pub struct DirtyTracker {
     last_selection: Option<Selection>,
     last_pty_id: Option<u64>,
     last_origin: Option<(f32, f32, f32, f32)>,
+    last_is_alt: bool,
+    last_scroll_subpixel: i32,
 }
 
 impl DirtyTracker {
@@ -46,6 +48,8 @@ impl Default for DirtyTracker {
             last_selection: None,
             last_pty_id: None,
             last_origin: None,
+            last_is_alt: false,
+            last_scroll_subpixel: 0,
         }
     }
 }
@@ -70,14 +74,23 @@ impl DirtyTracker {
             None
         };
 
+        let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+        let scroll_subpixel = if is_alt {
+            0
+        } else {
+            (pty.scroll_accum.get().clamp(0.0, 0.9999) * 1000.0) as i32
+        };
+
         // Cursor movement is handled by the separate cursor overlay (drawn in
         // the final compositing pass), so `cursor_gen` must NOT force a full
-        // text rebuild. Selection, pane identity and pane position do, because
-        // they change the accumulated text/background vertices.
+        // text rebuild. Selection, pane identity, alt-screen transitions,
+        // sub-pixel scroll offset, and pane position do.
         let force_all = cols != self.last_cols
             || epoch != self.last_epoch
             || viewport_start != self.last_viewport_start
             || len < self.last_len
+            || is_alt != self.last_is_alt
+            || scroll_subpixel != self.last_scroll_subpixel
             || self.last_selection != active_selection
             || self.last_pty_id != Some(pty.pty_id.0)
             || self.last_origin != Some(origin);
@@ -86,6 +99,8 @@ impl DirtyTracker {
         self.last_epoch = epoch;
         self.last_len = len;
         self.last_viewport_start = viewport_start;
+        self.last_is_alt = is_alt;
+        self.last_scroll_subpixel = scroll_subpixel;
         self.last_selection = active_selection;
         self.last_pty_id = Some(pty.pty_id.0);
         self.last_origin = Some(origin);

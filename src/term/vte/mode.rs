@@ -57,11 +57,20 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
             handler.mouse.tracking_mode = if state { 1 } else { 0 };
         },
         40 => {},
-        47 | 1047 | 1049 => {
+        47 | 1047 => {
             if state {
-                handler.grid.enter_alt()
+                handler.grid.enter_alt();
             } else {
-                handler.grid.exit_alt()
+                handler.grid.exit_alt();
+            }
+        },
+        1049 => {
+            if state {
+                handler.grid.save_cursor();
+                handler.grid.enter_alt();
+            } else {
+                handler.grid.exit_alt();
+                handler.grid.restore_cursor();
             }
         },
         1048 => {
@@ -93,6 +102,15 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
 
 fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
     match mode {
+        6 => {
+            // DECOM: setting or resetting origin mode homes the cursor.
+            if state {
+                handler.grid.move_cursor_row(handler.grid.scroll_region_top);
+            } else {
+                handler.grid.move_cursor_row(0);
+            }
+            handler.grid.move_cursor_col(0);
+        },
         12 => {
             // ATT610 cursor blink control.
             handler.cursor.blink = Some(state);

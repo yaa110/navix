@@ -24,7 +24,29 @@ impl RedrawRequestedHandler {
     pub fn handle(ctx: &Context, engine: &mut Engine) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static AUTOSCROLL_SCHEDULED: AtomicBool = AtomicBool::new(false);
+        static SMOOTH_SCROLL_SCHEDULED: AtomicBool = AtomicBool::new(false);
         static BLINK_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
+        // Advance any active smooth mouse-wheel scroll animations (~120fps).
+        let mut smooth_scrolling = false;
+        for pty in engine.renderer.chrome.pipeline.bindings.tab_bar.active_ptys() {
+            if pty.tick_smooth_scroll() {
+                smooth_scrolling = true;
+            }
+        }
+        if let Some(ref fp_pty) = engine.floating_pane_pty
+            && fp_pty.tick_smooth_scroll()
+        {
+            smooth_scrolling = true;
+        }
+        if smooth_scrolling && !SMOOTH_SCROLL_SCHEDULED.swap(true, Ordering::AcqRel) {
+            let window = ctx.window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                SMOOTH_SCROLL_SCHEDULED.store(false, Ordering::Release);
+                window.request_redraw();
+            });
+        }
 
         // Continue auto-scrolling while a selection drag is held at an edge.
         if crate::gui::handlers::selection_autoscroll_tick(ctx, engine)
@@ -104,22 +126,28 @@ impl RedrawRequestedHandler {
 
         {
             let term = &engine.renderer.term;
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("term.accum.pass"),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &term.accum_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: term.accum_load_op,
-                        store: StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
+            let needs_accum_pass = !matches!(term.accum_load_op, LoadOp::Load)
+                || term.bg_count > 0
+                || term.glyph_count > 0;
+            if needs_accum_pass {
+                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("term.accum.pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &term.accum_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: term.accum_load_op,
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
 
-            pass.draw_term_bg(&term.pipeline, 0..term.bg_count as u32);
-            pass.draw_term_glyph(&term.pipeline, 0..term.glyph_count as u32);
+                pass.draw_term_bg(&term.pipeline, 0..term.bg_count as u32);
+                pass.draw_term_glyph(&term.pipeline, 0..term.glyph_count as u32);
+            }
+            engine.renderer.term.mark_accum_drawn();
         }
 
         {

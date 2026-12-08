@@ -107,10 +107,6 @@ impl Atlas {
 
         if let Some(glyph) = self.cache.get_mut(&key) {
             glyph.last_used = counter;
-            self.lru_heap.push(std::cmp::Reverse(LruEntry {
-                last_used: counter,
-                key,
-            }));
             return Some(glyph.clone());
         }
 
@@ -220,11 +216,16 @@ impl Atlas {
 
     fn evict_lru(&mut self) -> bool {
         while let Some(Reverse(entry)) = self.lru_heap.pop() {
-            if let Some(glyph) = self.cache.remove(&entry.key)
-                && glyph.last_used == entry.last_used
-            {
-                self.alloc.deallocate(glyph.alloc_id);
-                return true;
+            if let Some(glyph) = self.cache.get(&entry.key) {
+                if glyph.last_used == entry.last_used {
+                    if let Some(removed) = self.cache.remove(&entry.key) {
+                        self.alloc.deallocate(removed.alloc_id);
+                        return true;
+                    }
+                } else {
+                    self.lru_heap
+                        .push(Reverse(LruEntry::new(entry.key, glyph.last_used)));
+                }
             }
         }
         false

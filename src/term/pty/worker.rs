@@ -227,30 +227,16 @@ impl Runner {
                 break;
             }
 
-            // Set up poll timeout override to throttle redraw requests without blocking PTY reads
-            if self.needs_redraw || !self.pending_winsize_update.is_empty() {
-                let elapsed = self.last_redraw_request.elapsed();
-                let throttle_interval = Duration::from_millis(1); // request a frame ASAP; winit coalesces with vsync
-                if self.needs_redraw {
-                    if elapsed >= throttle_interval {
-                        self.window.request_redraw();
-                        self.last_redraw_request = Instant::now();
-                        self.needs_redraw = false;
-                    } else {
-                        let remaining = throttle_interval - elapsed;
-                        event_loop.poll_timeout_override = Some(Some(remaining));
-                    }
-                }
+            // Request a redraw immediately when new PTY output is ready;
+            // winit/AppKit/Wayland coalesce multiple redraw requests per vsync.
+            if self.needs_redraw {
+                self.window.request_redraw();
+                self.last_redraw_request = Instant::now();
+                self.needs_redraw = false;
+            }
 
-                // If we have a pending winsize update, wake up promptly to flush it
-                if !self.pending_winsize_update.is_empty() {
-                    let remaining = Duration::from_millis(8);
-                    if let Some(Some(ref mut current_override)) = event_loop.poll_timeout_override {
-                        *current_override = (*current_override).min(remaining);
-                    } else {
-                        event_loop.poll_timeout_override = Some(Some(remaining));
-                    }
-                }
+            if !self.pending_winsize_update.is_empty() {
+                event_loop.poll_timeout_override = Some(Some(Duration::from_millis(8)));
             } else {
                 event_loop.poll_timeout_override = None;
             }
@@ -572,8 +558,17 @@ impl PtyHandler for Runner {
         if let Some(ctx) = self.contexts.get_mut(&id) {
             ctx.handler.grid.reset_dirty_cache();
             ctx.parser_state = zepix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
-            Self::publish_context_state(ctx);
-            self.needs_redraw = true;
+            // Respect Synchronized Output (CSI ? 2026 h/l): defer publishing & redrawing
+            // while an app (Helix, Neovim, Fish, tmux) is mid-frame, with a 16ms safety
+            // timeout so a misbehaving app cannot add noticeable latency.
+            if !ctx.handler.grid.sync_output
+                || self.last_redraw_request.elapsed() >= Duration::from_millis(16)
+            {
+                Self::publish_context_state(ctx);
+                self.window.request_redraw();
+                self.last_redraw_request = Instant::now();
+                self.needs_redraw = false;
+            }
         }
         true
     }

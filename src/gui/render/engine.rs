@@ -119,12 +119,18 @@ impl Engine {
             })
             .unwrap_or(caps.alpha_modes[0]);
 
+        let present_mode = if caps.present_modes.contains(&PresentMode::Mailbox) {
+            PresentMode::Mailbox
+        } else {
+            PresentMode::AutoVsync
+        };
+
         let config = surface
             .get_default_config(&adapter, ctx.screen.width, ctx.screen.height)
             .map(|mut config| {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
-                config.present_mode = PresentMode::AutoVsync;
+                config.present_mode = present_mode;
                 config.desired_maximum_frame_latency = 1;
                 if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
                     config.usage |= wgpu::TextureUsages::COPY_SRC;
@@ -141,7 +147,7 @@ impl Engine {
                     format: surface_format,
                     width: ctx.screen.width,
                     height: ctx.screen.height,
-                    present_mode: PresentMode::AutoVsync,
+                    present_mode,
                     alpha_mode,
                     view_formats: vec![],
                     desired_maximum_frame_latency: 1,

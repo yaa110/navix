@@ -22,6 +22,29 @@ impl GridState {
         }
     }
 
+    /// Advances `cursor.row` by one line for an auto-wrap continuation.
+    ///
+    /// If the cursor is not yet at the bottom of the visible viewport, advances
+    /// in-place to `cursor.row + 1` (ensuring the row exists) and marks it
+    /// `wrapped = true` instead of pushing a detached row at the bottom of the
+    /// scrollback buffer.
+    fn advance_wrapped_row(&self, cursor: &mut CursorState, formatting: &FormattingState) {
+        let ec = formatting.erase_cell();
+        let sb_len = self.scrollback.len();
+        let viewport_start = sb_len.saturating_sub(self.rows);
+        let region_bottom = viewport_start + self.rows.saturating_sub(1);
+        if cursor.row >= region_bottom {
+            cursor.row = self.scrollback.push_blank_wrapped(ec);
+        } else {
+            cursor.row += 1;
+            while self.scrollback.len() <= cursor.row {
+                self.scrollback.push_blank(ec);
+            }
+            self.scrollback.set_wrapped(cursor.row, true);
+        }
+        cursor.col = 0;
+    }
+
     pub fn place_cell(
         &self,
         cell_info: (Cell, usize, u32, u32),
@@ -35,9 +58,7 @@ impl GridState {
         let mut was_wrapped = false;
         if cursor.pending_wrap {
             if auto_wrap {
-                let ec = formatting.erase_cell();
-                cursor.row = self.scrollback.push_blank_wrapped(ec);
-                cursor.col = 0;
+                self.advance_wrapped_row(cursor, formatting);
                 was_wrapped = true;
             } else {
                 cursor.col = self.cols.saturating_sub(1);
@@ -61,9 +82,7 @@ impl GridState {
         }
         let c = cursor.col;
         if auto_wrap && w == 2 && c + 1 >= self.cols {
-            let ec = formatting.erase_cell();
-            cursor.row = self.scrollback.push_blank_wrapped(ec);
-            cursor.col = 0;
+            self.advance_wrapped_row(cursor, formatting);
             cursor.pending_wrap = false;
             was_wrapped = true;
         }
@@ -109,9 +128,7 @@ impl GridState {
         let mut was_wrapped = false;
         if cursor.pending_wrap {
             if auto_wrap {
-                let ec = formatting.erase_cell();
-                cursor.row = self.scrollback.push_blank_wrapped(ec);
-                cursor.col = 0;
+                self.advance_wrapped_row(cursor, formatting);
                 was_wrapped = true;
             } else {
                 cursor.col = self.cols.saturating_sub(1);

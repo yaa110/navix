@@ -35,11 +35,32 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 handler.window.title = payload.to_string();
             },
             4 => {
-                if let Some((index_str, spec)) = payload.split_once(';')
-                    && let Ok(index) = index_str.parse::<usize>()
-                    && let Some((r, g, b)) = crate::term::vte::response::parse_rgb(spec)
-                {
-                    crate::term::vte::response::apply_palette_color(handler, index, r, g, b);
+                let pairs: Vec<(usize, String)> = {
+                    let mut out = Vec::new();
+                    let mut parts = payload.split(';');
+                    while let (Some(idx_s), Some(spec)) = (parts.next(), parts.next()) {
+                        if let Ok(index) = idx_s.parse::<usize>() {
+                            out.push((index, spec.to_owned()));
+                        }
+                    }
+                    out
+                };
+                for (index, spec) in pairs {
+                    if spec == "?" {
+                        if index < 256 {
+                            let c = &handler.color.palette[index];
+                            let resp = format!(
+                                "\x1b]4;{};rgb:{:04x}/{:04x}/{:04x}\x07",
+                                index,
+                                (c.r as u16) * 0x0101,
+                                (c.g as u16) * 0x0101,
+                                (c.b as u16) * 0x0101,
+                            );
+                            handler.queue_response_always(resp.as_bytes());
+                        }
+                    } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(&spec) {
+                        crate::term::vte::response::apply_palette_color(handler, index, r, g, b);
+                    }
                 }
             },
             5 => {
@@ -224,28 +245,56 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             133 => {
                 let semicolon = payload.find(';').unwrap_or(payload.len());
                 let sub = &payload[..semicolon];
-                let _rest = if semicolon < payload.len() {
+                let rest = if semicolon < payload.len() {
                     &payload[semicolon + 1..]
                 } else {
                     ""
                 };
                 match sub {
-                    "A" => handler
-                        .shell
-                        .semantic_zones
-                        .push((handler.grid.cursor.row, SemanticZone::PromptStart)),
+                    "A" | "P" => {
+                        let mut is_secondary = false;
+                        let mut redraw = true;
+                        for opt in rest.split(';').filter(|s| !s.is_empty()) {
+                            if let Some((k, v)) = opt.split_once('=') {
+                                match k {
+                                    "k" if v == "s" || v == "c" => is_secondary = true,
+                                    "redraw" if v == "0" || v == "false" || v == "no" => {
+                                        redraw = false;
+                                    },
+                                    _ => {},
+                                }
+                            }
+                        }
+                        handler
+                            .shell
+                            .semantic_zones
+                            .push((handler.grid.cursor.row, SemanticZone::PromptStart));
+                        if !is_secondary || !handler.grid.prompt_active {
+                            handler.grid.prompt_active = true;
+                            handler.grid.prompt_redraw = redraw;
+                            handler.grid.prompt_start_row = Some(handler.grid.cursor.row);
+                        }
+                    },
                     "B" => handler
                         .shell
                         .semantic_zones
                         .push((handler.grid.cursor.row, SemanticZone::CommandStart)),
-                    "C" => handler
-                        .shell
-                        .semantic_zones
-                        .push((handler.grid.cursor.row, SemanticZone::CommandExecuted)),
-                    "D" => handler
-                        .shell
-                        .semantic_zones
-                        .push((handler.grid.cursor.row, SemanticZone::CommandFinished)),
+                    "C" => {
+                        handler
+                            .shell
+                            .semantic_zones
+                            .push((handler.grid.cursor.row, SemanticZone::CommandExecuted));
+                        handler.grid.prompt_active = false;
+                        handler.grid.prompt_start_row = None;
+                    },
+                    "D" => {
+                        handler
+                            .shell
+                            .semantic_zones
+                            .push((handler.grid.cursor.row, SemanticZone::CommandFinished));
+                        handler.grid.prompt_active = false;
+                        handler.grid.prompt_start_row = None;
+                    },
                     _ => {},
                 }
             },

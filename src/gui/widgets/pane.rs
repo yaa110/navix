@@ -330,10 +330,12 @@ impl PaneState {
                     had_size_change = true;
                     if can_resize {
                         for pane in &mut stack.panes {
-                            if let Some(pty) = &mut pane.pty
-                                && let Err(err) = self.pool.resize(pty, cols, rows)
-                            {
-                                tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                            if let Some(pty) = &mut pane.pty {
+                                pty.scroll_accum.set(0.0);
+                                pty.scroll_target.set(None);
+                                if let Err(err) = self.pool.resize(pty, cols, rows) {
+                                    tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                                }
                             }
                         }
                         stack.pty_cols = cols;
@@ -400,7 +402,8 @@ impl PaneState {
             return false;
         }
 
-        self.bsp
+        let swapped = self
+            .bsp
             .swap(self.focused, direction)
             .and_then(|target_id| {
                 if let [Some(focused), Some(target)] =
@@ -412,11 +415,16 @@ impl PaneState {
                     None
                 }
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if swapped {
+            self.sync_rects_inner(true);
+        }
+        swapped
     }
 
     /// Splits the specified pane.
     pub fn split(&mut self, id: Option<NodeId>, split: Split) {
+        self.zoomed = None;
         let id = id.unwrap_or(self.focused);
         let new_id = self.bsp.split(id, split);
 

@@ -547,15 +547,19 @@ impl ScrollbackBuffer {
                 (0, self.cols)
             };
 
-            // Trim trailing blanks for this row segment, but preserve explicit spaces inside.
+            // Trim trailing blanks for non-wrapped row segments, but preserve
+            // trailing spaces on rows that soft-wrap into the next row.
+            let wraps_next = row < end_row && self.is_wrapped(row + 1);
             let segment = &buf[left.min(self.cols)..right.min(self.cols)];
             let mut end_trim = segment.len();
-            while end_trim > 0 {
-                let c = segment[end_trim - 1];
-                if c.ch == ' ' || c.ch == '\0' || c.ch == super::cell::WIDE_CONT {
-                    end_trim -= 1;
-                } else {
-                    break;
+            if !wraps_next {
+                while end_trim > 0 {
+                    let c = segment[end_trim - 1];
+                    if c.ch == ' ' || c.ch == '\0' || c.ch == super::cell::WIDE_CONT {
+                        end_trim -= 1;
+                    } else {
+                        break;
+                    }
                 }
             }
             for c in &segment[..end_trim] {

@@ -132,9 +132,12 @@ pub struct PtyHandle {
     pub(super) pool: Arc<ThreadPool>,
     pub selection: Cell<Selection>,
     pub is_selecting: Cell<bool>,
-    /// Fractional scroll accumulator (in rows) for smooth mouse wheel/touchpad scrolling.
+    /// Fractional scroll accumulator (in rows, `[0.0, 1.0)`) for sub-pixel smooth scrolling.
     /// GUI thread only.
     pub scroll_accum: Cell<f32>,
+    /// Target continuous scroll position (in rows from bottom) for smooth wheel animation.
+    /// GUI thread only.
+    pub scroll_target: Cell<Option<f32>>,
     pub(super) closed: std::sync::atomic::AtomicBool,
 }
 
@@ -197,6 +200,60 @@ impl PtyHandle {
         crate::term::KeyboardEncoder::unpack(
             sb.keyboard_state.load(std::sync::atomic::Ordering::Acquire),
         )
+    }
+
+    pub fn scroll_max_reader(&self) -> usize {
+        use std::sync::atomic::Ordering;
+        let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let total = sb.len();
+        let visible = sb.alt_rows.load(Ordering::Acquire);
+        total.saturating_sub(visible)
+    }
+
+    pub fn current_scroll_pos(&self) -> f32 {
+        use std::sync::atomic::Ordering;
+        let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let reader = sb.reader.load(Ordering::Acquire).max(0) as f32;
+        reader + self.scroll_accum.get().clamp(0.0, 0.9999)
+    }
+
+    /// Sets the continuous scrollback position (in rows from bottom), splitting
+    /// into integer `sb.reader` and fractional `scroll_accum` in `[0.0, 1.0)`.
+    /// Returns `true` if the visual position changed.
+    pub fn set_scroll_pos(&self, pos: f32) -> bool {
+        use std::sync::atomic::Ordering;
+        let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let total = sb.len() as i64;
+        let visible = sb.alt_rows.load(Ordering::Acquire) as i64;
+        let max_reader = (total - visible).max(0);
+        let clamped = pos.clamp(0.0, max_reader as f32);
+        let whole = clamped.floor() as i64;
+        let frac = if whole >= max_reader {
+            0.0
+        } else {
+            (clamped - whole as f32).clamp(0.0, 0.9999)
+        };
+        let prev_reader = sb.reader.swap(whole, Ordering::AcqRel);
+        let prev_frac = self.scroll_accum.replace(frac);
+        prev_reader != whole || (prev_frac - frac).abs() > 1e-4
+    }
+
+    /// Advances smooth mouse-wheel scroll animation toward `scroll_target`.
+    /// Returns `true` while the animation is still active.
+    pub fn tick_smooth_scroll(&self) -> bool {
+        let Some(target) = self.scroll_target.get() else {
+            return false;
+        };
+        let current = self.current_scroll_pos();
+        let diff = target - current;
+        if diff.abs() < 0.02 {
+            self.set_scroll_pos(target);
+            self.scroll_target.set(None);
+            return false;
+        }
+        let next = current + diff * 0.32;
+        self.set_scroll_pos(next);
+        true
     }
 
     /// Reads the latest cursor state published by the worker thread.

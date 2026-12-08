@@ -84,6 +84,34 @@ impl Renderer {
         );
     }
 
+    /// Updates pane chrome (borders/titles/floating pane text) and marks the
+    /// terminal renderer dirty without consuming dirty flags or touching the
+    /// offscreen accumulation texture. Used by event/operator handlers that do
+    /// not run a GPU render pass; actual terminal rendering happens only in
+    /// `RedrawRequestedHandler::handle` via `render_panes`.
+    pub fn render_pane_chrome(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+        let tab_bar = &self.chrome.pipeline.bindings.tab_bar;
+        let selected = tab_bar.state.selected;
+        let Some(pane_state) = tab_bar.panes.get(&selected) else {
+            self.pane.instance_count = 0;
+            self.text.pipeline.bindings.pane.count = 0;
+            self.term.invalidate();
+            return;
+        };
+
+        self.pane.render(
+            ctx,
+            device,
+            queue,
+            pane_state,
+            self.text.measure_pane_title_width(ctx.screen.scale_factor),
+        );
+        self.text
+            .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
+        self.term.invalidate();
+        self.render_floating_pane_text(ctx, queue);
+    }
+
     /// Renders the panes and their associated text.
     // Optional floating_pty: (pty, body_x, body_y, body_w, body_h) in logical coords.
     pub fn render_panes(
@@ -161,7 +189,7 @@ impl EventListener for Renderer {
 
         self.render_menu(ctx, queue);
         self.render_tabs(ctx, queue);
-        self.render_panes(ctx, device, queue, None);
+        self.render_pane_chrome(ctx, device, queue);
     }
 
     fn on_appearance(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
@@ -175,7 +203,7 @@ impl EventListener for Renderer {
 
         self.render_menu(ctx, queue);
         self.render_tabs(ctx, queue);
-        self.render_panes(ctx, device, queue, None);
+        self.render_pane_chrome(ctx, device, queue);
     }
 
     fn on_screen(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
@@ -188,7 +216,7 @@ impl EventListener for Renderer {
         self.term.on_screen(ctx, device, queue);
 
         self.render_tabs(ctx, queue);
-        self.render_panes(ctx, device, queue, None);
+        self.render_pane_chrome(ctx, device, queue);
     }
 
     fn on_cursor_move(

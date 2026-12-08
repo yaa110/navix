@@ -152,7 +152,11 @@ impl KeyboardInputHandler {
                     return;
                 },
                 KeyCode::Backspace => {
-                    engine.search.query.pop();
+                    if ctx.key_modifiers.contains(ModifiersState::META) {
+                        engine.search.query.clear();
+                    } else {
+                        engine.search.query.pop();
+                    }
                     ActionHandler::update_search_matches(engine);
                     ActionHandler::apply_search_match(ctx, engine);
                     ctx.window.request_redraw();
@@ -211,9 +215,15 @@ impl KeyboardInputHandler {
                 let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 if dirty {
                     ctx.window.request_redraw();
+                    return;
                 }
+                // If Escape had no UI overlay/menu to dismiss, forward it to the PTY!
+                if !matches!(action, crate::gui::handlers::Action::Escape) {
+                    return;
+                }
+            } else {
+                return;
             }
-            return;
         }
 
         if is_pressed {
@@ -237,6 +247,8 @@ impl KeyboardInputHandler {
                         event.repeat,
                     );
                     if !encoded.is_empty() {
+                        fp_pty.scroll_target.set(None);
+                        let _ = fp_pty.set_scroll_pos(0.0);
                         fp_pty.write(encoded.as_bytes());
                     }
                     ctx.window.request_redraw();
@@ -245,6 +257,7 @@ impl KeyboardInputHandler {
             }
 
             let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+            let mut scrolled_to_bottom = false;
             for pty in tab_bar.active_ptys() {
                 let encoded = pty.keyboard_encoder().encode_press(
                     key,
@@ -253,8 +266,13 @@ impl KeyboardInputHandler {
                     event.repeat,
                 );
                 if !encoded.is_empty() {
+                    pty.scroll_target.set(None);
+                    scrolled_to_bottom |= pty.set_scroll_pos(0.0);
                     pty.write(encoded.as_bytes());
                 }
+            }
+            if scrolled_to_bottom {
+                ctx.window.request_redraw();
             }
             return;
         }

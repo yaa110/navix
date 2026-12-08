@@ -36,9 +36,9 @@ pub fn cursor_position(handler: &mut TermHandler, params: &CsiParams) {
     let row = params.cursor_row().saturating_sub(1);
     let col = params.cursor_col().saturating_sub(1);
     if handler.modes & MODE_ORIGIN != 0 {
-        handler
-            .grid
-            .move_cursor_row(handler.grid.scroll_region_top + row as usize);
+        let target = (handler.grid.scroll_region_top + row as usize)
+            .min(handler.grid.scroll_region_bottom);
+        handler.grid.move_cursor_row(target);
     } else {
         handler.grid.move_cursor_row(row as usize);
     }

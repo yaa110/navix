@@ -38,6 +38,13 @@ pub struct TerminalGrid {
     pub reflow_ctx: RefCell<ReflowContext>,
     pub cell_width: f32,
     pub cell_height: f32,
+    /// True while inside an active semantic prompt (`OSC 133;A` / `OSC 133;P`)
+    /// before command execution (`OSC 133;C`).
+    pub prompt_active: bool,
+    /// True unless the prompt marker explicitly opted out with `redraw=0`.
+    pub prompt_redraw: bool,
+    /// Logical row where the active primary prompt began.
+    pub prompt_start_row: Option<usize>,
 }
 
 impl TerminalGrid {
@@ -70,6 +77,9 @@ impl TerminalGrid {
             reflow_ctx: RefCell::new(ReflowContext::new(cols * rows)),
             cell_width,
             cell_height,
+            prompt_active: false,
+            prompt_redraw: true,
+            prompt_start_row: None,
         }
     }
 
@@ -436,6 +446,7 @@ impl TerminalGrid {
                     self.state
                         .scrollback
                         .with_row_mut(r, |row| row.fill(self.erase_cell()));
+                    self.state.scrollback.set_wrapped(r, false);
                     self.mark_row_dirty(r);
                 }
             },
@@ -444,6 +455,7 @@ impl TerminalGrid {
                     self.state
                         .scrollback
                         .with_row_mut(r, |row| row.fill(self.erase_cell()));
+                    self.state.scrollback.set_wrapped(r, false);
                     self.mark_row_dirty(r);
                 }
             },
@@ -452,6 +464,7 @@ impl TerminalGrid {
                     self.state
                         .scrollback
                         .with_row_mut(r, |row| row.fill(self.erase_cell()));
+                    self.state.scrollback.set_wrapped(r, false);
                     self.mark_row_dirty(r);
                 }
             },
@@ -640,6 +653,8 @@ impl TerminalGrid {
         }
 
         self.is_alt = true;
+        self.prompt_active = false;
+        self.prompt_start_row = None;
         self.state.scrollback.is_alt.store(true, Ordering::Release);
         self.state.scrollback.reader.store(0, Ordering::Release);
         self.state.viewport_top = 0;
@@ -918,7 +933,10 @@ impl TerminalGrid {
         // reflow in sync with it instead of using the stale `viewport_top`.
         let old_viewport_top = old_len.saturating_sub(old_rows).saturating_sub(old_reader);
 
-        if new_cols == self.state.cols {
+        let has_trailing_blanks_below_cursor =
+            !self.is_alt && new_rows < old_rows && old_len > self.cursor.row + 1;
+
+        if new_cols == self.state.cols && !has_trailing_blanks_below_cursor {
             self.state.rows = new_rows;
             self.state
                 .scrollback
@@ -979,15 +997,30 @@ impl TerminalGrid {
                 .store(new_rows, Ordering::Release);
             self.state.scrollback.is_alt.store(true, Ordering::Release);
         } else {
-            let (new_sb, new_cursor_row, new_cursor_col, new_viewport_top) = scrollback::reflow(
+            let active_prompt = if self.prompt_active && self.prompt_redraw {
+                self.prompt_start_row.filter(|&r| {
+                    r <= self.cursor.row && self.cursor.row.saturating_sub(r) < old_rows
+                })
+            } else {
+                None
+            };
+            let out = scrollback::reflow_with_prompt(
                 &self.state.scrollback,
                 new_cols,
                 new_rows,
                 self.cursor.row,
                 self.cursor.col,
                 old_viewport_top,
+                active_prompt,
                 &mut ctx,
             );
+            let new_sb = out.buffer;
+            let new_cursor_row = out.cursor_row;
+            let new_cursor_col = out.cursor_col;
+            let new_viewport_top = out.viewport_top;
+            if active_prompt.is_some() {
+                self.prompt_start_row = out.prompt_start;
+            }
 
             let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
             self.state.scrollback = Arc::new(new_sb);
@@ -1072,15 +1105,15 @@ impl TerminalGrid {
         let mut current = vec![Cell::BLANK; self.state.cols];
         for r in 0..rows {
             let alt_row = self.alt.row(r);
-            // Only write rows that actually changed to reduce PTY/render churn.
+            // Only write and dirty rows that actually changed to minimize render churn.
             current.fill(Cell::BLANK);
             let _ = self.state.scrollback.read_alt_row(r, &mut current);
             if current != alt_row {
                 self.state.scrollback.write_alt_row(r, alt_row);
-            }
-            let logical = start_logical + r;
-            if logical < sb_len {
-                self.mark_row_dirty(logical);
+                let logical = start_logical + r;
+                if logical < sb_len {
+                    self.mark_row_dirty(logical);
+                }
             }
         }
     }

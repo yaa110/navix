@@ -11,6 +11,13 @@ pub fn encode<W: Write>(
     config: &KeyEncoderConfig,
     w: &mut W,
 ) -> core::fmt::Result {
+    // Standalone modifier keys (57441..=57454) must ONLY be reported when
+    // `report_all` (flag 8) is active; otherwise pressing Shift/Ctrl/Alt/Meta
+    // alone must emit nothing.
+    if (57441..=57454).contains(&key_num) && !config.kitty_flags.report_all {
+        return Ok(());
+    }
+
     // If key release is not requested, suppress release events completely.
     if matches!(action, KeyAction::Release) && !config.kitty_flags.report_events {
         return Ok(());
@@ -26,6 +33,14 @@ pub fn encode<W: Write>(
         KeyAction::Repeat => 2u32,
         KeyAction::Release => 3u32,
     };
+    let include_event = config.kitty_flags.report_events && event != 1;
+
+    // Functional/navigation keys ALWAYS use their standard CSI/SS3 encodings
+    // (arrows = A/B/C/D, Home/End = H/F, F1-F4 = P/Q/R/S, Ins/Del/PgUp/PgDn/F5-F12 = ~),
+    // NEVER `CSI 57350 u`.
+    if let Some(res) = encode_functional_key(key_num, mods, event, include_event, config, w) {
+        return res;
+    }
 
     // Determine if this is a "special" key (function key, arrow, etc.) for
     // which the kitty key map number is the canonical codepoint, OR a printable
@@ -125,6 +140,71 @@ pub fn encode<W: Write>(
         (false, false) if mods_for_seq == 1 => write!(w, "\x1b[{}u", effective_cp),
         (false, false) => write!(w, "\x1b[{};{}u", effective_cp, mods_for_seq),
     }
+}
+
+fn encode_functional_key<W: Write>(
+    key_num: u32,
+    mods: u8,
+    event: u32,
+    include_event: bool,
+    config: &KeyEncoderConfig,
+    w: &mut W,
+) -> Option<core::fmt::Result> {
+    // Letter-terminated functional keys (arrows, Home, End, F1-F4).
+    let letter = match key_num {
+        57352 => Some(('A', config.application_cursor)),
+        57353 => Some(('B', config.application_cursor)),
+        57351 => Some(('C', config.application_cursor)),
+        57350 => Some(('D', config.application_cursor)),
+        57356 => Some(('H', config.application_cursor)),
+        57357 => Some(('F', config.application_cursor)),
+        57361 => Some(('P', true)),
+        57362 => Some(('Q', true)),
+        57363 => Some(('R', true)),
+        57364 => Some(('S', true)),
+        _ => None,
+    };
+    if let Some((final_ch, use_ss3)) = letter {
+        return Some(if mods == 1 && !include_event {
+            if use_ss3 {
+                write!(w, "\x1bO{}", final_ch)
+            } else {
+                write!(w, "\x1b[{}", final_ch)
+            }
+        } else if include_event {
+            write!(w, "\x1b[1;{}:{}{}", mods, event, final_ch)
+        } else {
+            write!(w, "\x1b[1;{}{}", mods, final_ch)
+        });
+    }
+
+    // Tilde-terminated functional keys (Insert, Delete, PageUp, PageDown, F5-F12).
+    let tilde_num = match key_num {
+        57348 => Some(2u16),
+        57349 => Some(3),
+        57354 => Some(5),
+        57355 => Some(6),
+        57365 => Some(15),
+        57366 => Some(17),
+        57367 => Some(18),
+        57368 => Some(19),
+        57369 => Some(20),
+        57370 => Some(21),
+        57371 => Some(23),
+        57372 => Some(24),
+        _ => None,
+    };
+    if let Some(num) = tilde_num {
+        return Some(if mods == 1 && !include_event {
+            write!(w, "\x1b[{}~", num)
+        } else if include_event {
+            write!(w, "\x1b[{};{}:{}~", num, mods, event)
+        } else {
+            write!(w, "\x1b[{};{}~", num, mods)
+        });
+    }
+
+    None
 }
 
 fn write_text_codepoints<W: Write>(w: &mut W, text: &str) -> core::fmt::Result {

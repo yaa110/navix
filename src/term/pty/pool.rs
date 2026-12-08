@@ -164,6 +164,7 @@ impl ThreadPool {
                     selection: Cell::new(Selection::new()),
                     is_selecting: Cell::new(false),
                     scroll_accum: Cell::new(0.0),
+                    scroll_target: Cell::new(None),
                     closed: AtomicBool::new(false),
                 });
             }

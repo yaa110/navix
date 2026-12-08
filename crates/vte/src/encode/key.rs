@@ -31,14 +31,44 @@ pub fn encode<W: Write>(
         );
     }
 
-    // Legacy terminal protocols do not report key release events.
-    if matches!(action, KeyAction::Release) {
+    // Legacy terminal protocols do not report key release events or standalone modifiers.
+    if matches!(action, KeyAction::Release) || (57441..=57454).contains(&kitty_key_number) {
         return Ok(());
+    }
+
+    // Shift+Tab -> CSI Z (Backtab / CBT).
+    if matches!(kitty_key_number, 9 | 57346) && shift && !ctrl && !alt && !meta {
+        return w.write_str("\x1b[Z");
+    }
+
+    // Ctrl+Backspace -> send BS (\x08) when default is DEL (\x7f), or DEL when DECBKM is set.
+    if matches!(kitty_key_number, 127 | 8 | 57347) && ctrl && !meta {
+        if alt && config.alt_sends_escape {
+            w.write_char('\x1b')?;
+        }
+        return w.write_str(if config.decbkm { "\x7f" } else { "\x08" });
     }
 
     let base = encode_canonical(kitty_key_number, config);
 
     if base.is_empty() && ctrl {
+        // Ctrl+Space / Ctrl+@ -> NUL, Ctrl+[ / \ / ] / ^ / _ / / -> C0 controls.
+        let special_ctrl = match kitty_key_number {
+            32 | 50 => Some('\x00'), // Ctrl+Space, Ctrl+2 (@)
+            91 => Some('\x1b'),      // Ctrl+[
+            92 => Some('\x1c'),      // Ctrl+\
+            93 => Some('\x1d'),      // Ctrl+]
+            54 => Some('\x1e'),      // Ctrl+6 (^)
+            45 | 47 => Some('\x1f'), // Ctrl+- (_), Ctrl+/
+            _ => None,
+        };
+        if let Some(ch) = special_ctrl {
+            if alt && config.alt_sends_escape {
+                w.write_char('\x1b')?;
+            }
+            return w.write_char(ch);
+        }
+
         // Ctrl+letter -> control character, even when the OS supplies a
         // control character (or no text) instead of the letter.
         let letter = if let Some(t) = text.and_then(|s| s.chars().next()) {
@@ -88,22 +118,47 @@ pub fn encode<W: Write>(
         _ => false,
     };
 
-    // Arrow keys with modifiers are sent as CSI modifier sequences so
-    // applications like Helix and Vim recognize them reliably.
-    if is_cursor && (shift || ctrl || alt || meta) {
-        let final_byte = match kitty_key_number {
-            57352 => 'A',
-            57353 => 'B',
-            57351 => 'C',
-            57350 => 'D',
-            _ => 'A',
-        };
+    // Navigation & function keys with modifiers use standard xterm CSI modifier sequences.
+    if shift || ctrl || alt || meta {
         let mod_val = 1
             + if shift { 1 } else { 0 }
             + if alt { 2 } else { 0 }
             + if ctrl { 4 } else { 0 }
             + if meta { 8 } else { 0 };
-        return write!(w, "\x1b[1;{}{}", mod_val, final_byte);
+        let letter = match kitty_key_number {
+            57352 => Some('A'),
+            57353 => Some('B'),
+            57351 => Some('C'),
+            57350 => Some('D'),
+            57356 => Some('H'),
+            57357 => Some('F'),
+            57361 => Some('P'),
+            57362 => Some('Q'),
+            57363 => Some('R'),
+            57364 => Some('S'),
+            _ => None,
+        };
+        if let Some(final_byte) = letter {
+            return write!(w, "\x1b[1;{}{}", mod_val, final_byte);
+        }
+        let tilde_num = match kitty_key_number {
+            57348 => Some(2u16),
+            57349 => Some(3),
+            57354 => Some(5),
+            57355 => Some(6),
+            57365 => Some(15),
+            57366 => Some(17),
+            57367 => Some(18),
+            57368 => Some(19),
+            57369 => Some(20),
+            57370 => Some(21),
+            57371 => Some(23),
+            57372 => Some(24),
+            _ => None,
+        };
+        if let Some(num) = tilde_num {
+            return write!(w, "\x1b[{};{}~", num, mod_val);
+        }
     }
 
     if meta {
@@ -135,6 +190,21 @@ pub fn encode<W: Write>(
             Ok(())
         }
     } else {
+        // Alt+printable ASCII when `alt_sends_escape` is enabled: use the physical
+        // ASCII key (e.g. Option+f -> "\x1bf", Option+b -> "\x1bb", Option+d -> "\x1bd")
+        // rather than OS-composed deadkey/symbol text (macOS sends "ƒ", "∫", "∂").
+        if alt
+            && config.alt_sends_escape
+            && !ctrl
+            && !meta
+            && base.is_empty()
+            && (32..=126).contains(&kitty_key_number)
+        {
+            let ch = shift_ascii(kitty_key_number as u8 as char, shift);
+            w.write_char('\x1b')?;
+            return w.write_char(ch);
+        }
+
         if alt
             && config.alt_sends_escape
             && (!base.is_empty() || text.is_some_and(|t| !t.is_empty()))
@@ -319,15 +389,47 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
         57415 => "\x1bOX",
         9 | 57346 => "\t",
         127 | 8 | 57347 => {
+            // DECBKM (CSI ? 67 h) switches Backspace from DEL (\x7f) to BS (\x08).
             if config.decbkm {
-                "\x7f"
-            } else {
                 "\x08"
+            } else {
+                "\x7f"
             }
         },
         13 | 57345 => "\r",
         27 | 57344 => "\x1b",
         _ => "",
+    }
+}
+
+fn shift_ascii(ch: char, shift: bool) -> char {
+    if !shift {
+        return ch;
+    }
+    match ch {
+        'a'..='z' => ch.to_ascii_uppercase(),
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        '`' => '~',
+        _ => ch,
     }
 }
 
@@ -393,14 +495,45 @@ mod tests {
 
     #[test]
     fn canonical_special_keys_win_over_os_text() {
-        let config = KeyEncoderConfig {
+        // Default (decbkm == false): Backspace sends DEL (\x7f) even if OS reports \x08.
+        let default_cfg = KeyEncoderConfig::default();
+        assert_eq!(encode_key(127, Some("\x08"), 0, &default_cfg), "\x7f");
+        // DECBKM enabled (CSI ? 67 h): Backspace sends BS (\x08).
+        let decbkm_cfg = KeyEncoderConfig {
             decbkm: true,
             ..KeyEncoderConfig::default()
         };
-        // macOS reports Backspace text as \x08 even when DECBKM asks for DEL.
-        assert_eq!(encode_key(127, Some("\x08"), 0, &config), "\x7f");
+        assert_eq!(encode_key(127, Some("\x7f"), 0, &decbkm_cfg), "\x08");
+        // Ctrl+Backspace sends BS (\x08) by default; Alt+Backspace sends ESC+DEL.
+        assert_eq!(encode_key(127, None, 4, &default_cfg), "\x08");
+        assert_eq!(encode_key(127, None, 2, &default_cfg), "\x1b\x7f");
         // Enter keeps its canonical CR.
-        assert_eq!(encode_key(13, Some("\r"), 0, &config), "\r");
+        assert_eq!(encode_key(13, Some("\r"), 0, &default_cfg), "\r");
+    }
+
+    #[test]
+    fn shift_tab_and_ctrl_special_keys() {
+        let config = KeyEncoderConfig::default();
+        assert_eq!(encode_key(9, Some("\t"), 1, &config), "\x1b[Z");
+        assert_eq!(encode_key(32, Some(" "), 4, &config), "\x00");
+        assert_eq!(encode_key(47, Some("/"), 4, &config), "\x1f");
+        assert_eq!(encode_key(91, None, 4, &config), "\x1b");
+        assert_eq!(encode_key(92, None, 4, &config), "\x1c");
+        assert_eq!(encode_key(93, None, 4, &config), "\x1d");
+    }
+
+    #[test]
+    fn alt_printable_ignores_macos_deadkey_symbol_text() {
+        let config = KeyEncoderConfig {
+            alt_sends_escape: true,
+            ..KeyEncoderConfig::default()
+        };
+        // macOS Option+f produces "ƒ", Option+b produces "∫", Option+d produces "∂".
+        assert_eq!(encode_key(102, Some("ƒ"), 2, &config), "\x1bf");
+        assert_eq!(encode_key(98, Some("∫"), 2, &config), "\x1bb");
+        assert_eq!(encode_key(100, Some("∂"), 2, &config), "\x1bd");
+        // Alt+Shift+b -> ESC B
+        assert_eq!(encode_key(98, Some("ı"), 3, &config), "\x1bB");
     }
 
     #[test]
@@ -419,8 +552,10 @@ mod tests {
             },
             ..KeyEncoderConfig::default()
         };
-        assert_eq!(encode_key(57350, None, 0, &config), "\x1b[57350u");
-        assert_eq!(encode_key(57350, None, 4, &config), "\x1b[57350;5u");
+        assert_eq!(encode_key(57350, None, 0, &config), "\x1b[D");
+        assert_eq!(encode_key(57350, None, 4, &config), "\x1b[1;5D");
+        // Standalone modifier key must not emit anything in disambiguate mode.
+        assert_eq!(encode_key(57441, None, 1, &config), "");
     }
 
     #[test]

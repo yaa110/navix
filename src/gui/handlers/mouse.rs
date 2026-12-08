@@ -251,8 +251,20 @@ fn scrollbar_track_for<'a>(
     Some((pty, track_x, inner_y, TERM_SCROLLBAR_WIDTH, track_h))
 }
 
-/// Hit-test the terminal scrollbar. Returns `(tab_id, node_id, pty, y, h)`.
+/// Terminal scrollbar is hidden; always returns `None` so clicks near the right
+/// edge go directly to text selection and PTY mouse events.
+#[allow(dead_code, unused_variables)]
 fn scrollbar_hit<'a>(
+    ctx: &Context,
+    engine: &'a Engine,
+    mouse_x: f32,
+    mouse_y: f32,
+) -> Option<(u64, u64, &'a PtyHandle, f32, f32)> {
+    None
+}
+
+#[allow(dead_code)]
+fn _scrollbar_hit_disabled<'a>(
     ctx: &Context,
     engine: &'a Engine,
     mouse_x: f32,
@@ -769,9 +781,10 @@ impl PointerButtonHandler {
         else {
             return;
         };
-        // Don't start selection if mouse tracking is on
+        // Don't start selection if mouse tracking is on (unless Shift is held to override).
+        let shift_held = ctx.key_modifiers.shift_key();
         let encoder = pty.keyboard_encoder();
-        if encoder.mouse_tracking_mode > 0 || encoder.mouse_encoding > 0 {
+        if encoder.mouse_tracking_mode > 0 && !shift_held {
             return;
         }
 
@@ -779,10 +792,39 @@ impl PointerButtonHandler {
         let alt_rows = sb.alt_rows.load(Ordering::Acquire);
         let total = sb.len();
         let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
+        let is_alt = sb.is_alt.load(Ordering::Acquire);
         let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
         let logical_row = viewport_start + screen_row.min(alt_rows.saturating_sub(1));
         let logical_col = visual_to_logical_col(&sb, logical_row, visual_col);
         drop(sb);
+
+        // Shift+Click: extend selection from the existing anchor (or terminal cursor
+        // if no prior anchor exists) up to the clicked cell.
+        if shift_held {
+            let prev = pty.selection.get();
+            let (anchor_row, anchor_col) = if prev.active || prev.anchor_row != 0 || prev.anchor_col != 0 {
+                (prev.anchor_row, prev.anchor_col)
+            } else {
+                let cursor = pty.cursor_state();
+                let cur_row = if is_alt {
+                    viewport_start + cursor.row
+                } else {
+                    cursor.row
+                };
+                (cur_row, cursor.col)
+            };
+            pty.selection.set(crate::term::pty::Selection {
+                active: true,
+                anchor_row,
+                anchor_col,
+                extent_row: logical_row,
+                extent_col: logical_col,
+                mode: crate::term::pty::SelectionMode::Char,
+            });
+            pty.is_selecting.set(true);
+            ctx.window.request_redraw();
+            return;
+        }
 
         // Record the anchor point but mark selection inactive. A bare click
         // should NOT highlight a single cell — that only happens when the
@@ -1226,36 +1268,28 @@ fn scroll_pty_wheel(
         return;
     }
 
-    // Normal screen, no mouse tracking: scroll viewport smoothly.
-    let rows_delta = match delta {
-        MouseScrollDelta::LineDelta(_, dy) => dy * 3.0,
-        MouseScrollDelta::PixelDelta(_) => raw_dy,
-    };
-    let accum = pty.scroll_accum.get() + rows_delta;
-    let whole = accum.trunc() as i64;
-    pty.scroll_accum.set(accum - whole as f32);
-    if whole == 0 {
-        // Fractional movement buffered for smooth trackpad scrolling.
-        return;
-    }
-    let changed = {
-        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-        let total = sb.len() as i64;
-        let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
-        let max_reader = (total - visible).max(0);
-        sb.reader
-            .try_update(
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-                |reader| {
-                    let next = (reader + whole).clamp(0, max_reader);
-                    (next != reader).then_some(next)
-                },
-            )
-            .is_ok()
-    };
-    if changed {
-        ctx.window.request_redraw();
+    // Normal screen, no mouse tracking: sub-pixel smooth scrolling.
+    match delta {
+        MouseScrollDelta::PixelDelta(_) => {
+            // Trackpad: immediate 1:1 sub-pixel tracking with zero lag.
+            pty.scroll_target.set(None);
+            let next = pty.current_scroll_pos() + raw_dy;
+            if pty.set_scroll_pos(next) {
+                ctx.window.request_redraw();
+            }
+        },
+        MouseScrollDelta::LineDelta(_, dy) => {
+            // Mouse wheel: smoothly animate toward the target row.
+            let max_reader = pty.scroll_max_reader() as f32;
+            let base = pty
+                .scroll_target
+                .get()
+                .unwrap_or_else(|| pty.current_scroll_pos());
+            let target = (base + dy * 3.0).clamp(0.0, max_reader);
+            pty.scroll_target.set(Some(target));
+            pty.tick_smooth_scroll();
+            ctx.window.request_redraw();
+        },
     }
 }
 

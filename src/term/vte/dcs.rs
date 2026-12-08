@@ -58,10 +58,8 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
                 // DECRQSS — Request Status String
                 handle_decrqss(handler, &payload);
             } else if has_intermediate && intermediate0 == b'+' {
-                // XTGETTCAP (unsupported)
-                let pt = String::from_utf8_lossy(&payload);
-                let response = format!("\x1bP0+r{}\x1b\\", pt);
-                handler.queue_response_always(response.as_bytes());
+                // XTGETTCAP — Query terminfo capabilities
+                handle_xtgettcap(handler, &payload);
             } else {
                 // Sixel Graphics — store structured data for renderer.
                 //
@@ -99,21 +97,70 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
 }
 
 fn handle_decrqss(handler: &mut TermHandler, payload: &[u8]) {
-    // DECRQSS payload is the DCS parameter string, e.g. "r" for SGR, "q" for cursor style
-    if payload.is_empty() {
-        return;
-    }
-    let kind = match payload[0] {
-        b'r' => {
-            // SGR query
-            payload
-                .get(1..)
-                .and_then(|d| String::from_utf8_lossy(d).parse::<u16>().ok())
-                .unwrap_or(0)
+    // DECRQSS payload is the final command string being queried:
+    // "m" -> SGR, " q" -> DECSCUSR, "r" -> DECSTBM, "s" -> DECSLRM
+    match payload {
+        b"m" => handler.respond_decrqss(0),
+        b" q" => handler.respond_decrqss(1),
+        b"r" => handler.respond_decrqss(2),
+        b"s" => handler.respond_decrqss(3),
+        _ => {
+            handler.queue_response_always(b"\x1bP0$r\x1b\\");
         },
-        _ => String::from_utf8_lossy(payload).parse::<u16>().unwrap_or(0),
-    };
-    handler.respond_decrqss(kind);
+    }
+}
+
+fn hex_decode(hex: &str) -> Option<String> {
+    if !hex.len().is_multiple_of(2) || !hex.is_ascii() {
+        return None;
+    }
+    let bytes = hex.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.as_chunks::<2>().0 {
+        let s = std::str::from_utf8(pair).ok()?;
+        out.push(u8::from_str_radix(s, 16).ok()?);
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{:02X}", b);
+    }
+    out
+}
+
+fn handle_xtgettcap(handler: &mut TermHandler, payload: &[u8]) {
+    let text = String::from_utf8_lossy(payload);
+    for cap_hex in text.split(';') {
+        if cap_hex.is_empty() {
+            continue;
+        }
+        let val: Option<&[u8]> = hex_decode(cap_hex).and_then(|name| match name.as_str() {
+            "TN" | "name" => Some(b"xterm-256color".as_slice()),
+            "RGB" => Some(b"8/8/8".as_slice()),
+            "Tc" => Some(b"".as_slice()),
+            "colors" | "Co" => Some(b"256".as_slice()),
+            "Smulx" => Some(b"\x1b[4:%p1%dm".as_slice()),
+            "Setulc" => {
+                Some(b"\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m".as_slice())
+            },
+            _ => None,
+        });
+        if let Some(v) = val {
+            let resp = if v.is_empty() {
+                format!("\x1bP1+r{}\x1b\\", cap_hex)
+            } else {
+                format!("\x1bP1+r{}={}\x1b\\", cap_hex, hex_encode(v))
+            };
+            handler.queue_response_always(resp.as_bytes());
+        } else {
+            let resp = format!("\x1bP0+r{}\x1b\\", cap_hex);
+            handler.queue_response_always(resp.as_bytes());
+        }
+    }
 }
 
 /// Parses sixel dimensions from the DCS header.

@@ -102,9 +102,6 @@ impl TermShaper {
         let metrics = Metrics::new(scaled_font_size, glyph_wh.1);
         let total_cols = cells.len();
         let end = total_cols;
-        // Per-row visual map for consistent BiDi placement (cursor/mouse/selection).
-        let bidi_map = bidi::map_row(cells);
-
         // Simple LTR rows (no RTL shaping, no combining suffixes) can use the
         // per-cell glyph cache instead of shaping the entire row. This makes
         // typing O(changed cells) rather than O(row width).
@@ -119,12 +116,26 @@ impl TermShaper {
         });
         let fast_cells = !has_rtl && !has_suffix;
 
-        // Compute the row cache key up-front so clean rows can skip all text
-        // building, byte-mapping, and attribute work below. Previously the
-        // entire row was rebuilt/allocated on every frame even on cache hits,
-        // which made scrolling and typing visibly janky.
-        let row_key = Self::row_cache_key(cells, extra_table, glyph_wh.1);
-        let cache_hit = self.cache.contains(&row_key);
+        // Only build a per-row BiDi map when the row actually contains RTL characters;
+        // pure LTR rows are identity-mapped with zero heap allocations.
+        let bidi_map = if has_rtl {
+            bidi::map_row(cells)
+        } else {
+            bidi::BidiMap {
+                visual_to_logical: Vec::new(),
+                logical_to_visual: Vec::new(),
+                is_rtl: false,
+            }
+        };
+
+        // Only hash/lookup the row shaping cache for complex (RTL/combining) rows;
+        // fast LTR rows read directly from `cell_cache` with zero row-cache churn.
+        let row_key = if fast_cells {
+            0
+        } else {
+            Self::row_cache_key(cells, extra_table, glyph_wh.1)
+        };
+        let cache_hit = !fast_cells && self.cache.contains(&row_key);
 
         // Accumulators for row-level rich-text shaping.
         let mut global_text = String::new();
@@ -364,8 +375,7 @@ impl TermShaper {
                 &mut glyph_vertices,
             );
         } else if fast_cells {
-            let mut glyphs = Vec::with_capacity(cells.len());
-            let mut baseline_y = 0.0f32;
+            let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
             for (col, cell) in cells.iter().enumerate() {
                 if cell.ch == WIDE_CONT
                     || cell.ch == ' '
@@ -374,16 +384,17 @@ impl TermShaper {
                 {
                     continue;
                 }
+                let style_flags = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
                 let key = CellCacheKey {
                     ch: cell.ch,
-                    flags: cell.flags,
+                    flags: style_flags,
                 };
                 if !self.cell_cache.contains(&key)
                     && let Some(cached) = Self::shape_cell(
                         &mut font_system,
                         metrics,
                         cell.ch,
-                        cell.flags,
+                        style_flags,
                         &base_attrs,
                         queue,
                         atlas,
@@ -391,28 +402,36 @@ impl TermShaper {
                 {
                     self.cell_cache.put(key, cached);
                 }
-                if let Some(cached) = self.cell_cache.get(&key) {
-                    baseline_y = cached.baseline_y;
-                    glyphs.push((col, cached.cache_key, cached.is_color));
+                if let Some(&cached) = self.cell_cache.get(&key)
+                    && let Some(meta) = atlas.get(queue, &mut font_system, cached.cache_key)
+                {
+                    let selected = selection
+                        .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col));
+                    let color = if selected {
+                        sel_fg
+                    } else {
+                        let is_inverse = cell.flags & FLAG_INVERSE != 0;
+                        let mut c = Self::resolve_color(
+                            theme,
+                            if is_inverse { cell.bg } else { cell.fg },
+                            true,
+                        );
+                        if cell.flags & FLAG_DIM != 0 {
+                            c[3] = 0.5;
+                        }
+                        c
+                    };
+                    let gx = (pane_x + col as f32 * glyph_wh.0 + meta.offset[0] as f32).round();
+                    let gy = (row_y + cached.baseline_y - meta.offset[1] as f32).round();
+                    glyph_vertices.push(GlyphVertex {
+                        origin: [gx, gy],
+                        size: [meta.size[0] as f32, meta.size[1] as f32],
+                        uv: meta.uv,
+                        color,
+                        flags: [if cached.is_color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+                    });
                 }
             }
-            self.cache.put(row_key, CachedGlyphs { glyphs, baseline_y });
-            let cached = self.cache.get(&row_key).expect("just inserted");
-            Self::emit_cached_glyphs(
-                cached,
-                atlas,
-                queue,
-                &mut font_system,
-                cells,
-                &bidi_map,
-                pane_x,
-                row_y,
-                glyph_wh,
-                selection,
-                logical_row,
-                theme,
-                &mut glyph_vertices,
-            );
         } else if !global_text.is_empty() {
             let mut buf = Buffer::new(&mut font_system, metrics);
             let mut spans: Vec<(&str, cosmic_text::Attrs<'_>)> = Vec::new();
@@ -608,15 +627,13 @@ impl TermShaper {
         }
     }
 
-    /// Hash the inputs that determine shaped glyphs for a row.
+    /// Hash the inputs that determine shaped glyphs for a row (color-independent).
     fn row_cache_key(cells: &[Cell], extra_table: &[CellExtra], line_height: f32) -> u64 {
         let mut hasher = FxHasher::default();
         line_height.to_bits().hash(&mut hasher);
         for c in cells {
             c.ch.hash(&mut hasher);
-            c.fg.hash(&mut hasher);
-            c.bg.hash(&mut hasher);
-            c.flags.hash(&mut hasher);
+            (c.flags & (FLAG_BOLD | FLAG_ITALIC)).hash(&mut hasher);
             if c.extra_index != 0
                 && let Some(extra) = extra_table.get(c.extra_index as usize - 1)
             {

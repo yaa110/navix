@@ -67,6 +67,11 @@ pub struct TermRenderer {
     /// Selected tab rendered last frame. Tab switches must fully repaint the
     /// accumulation texture because different tabs may reuse BSP node ids.
     last_tab: Option<u64>,
+    last_pane_count: usize,
+    last_zoomed: Option<u64>,
+    /// True when a full/incremental accum pass was prepared but not yet drawn
+    /// on the GPU. Prevents a duplicate `render()` call from discarding it.
+    pending_accum_draw: bool,
     /// Set when a caller knows the accumulation texture is stale (pane closed,
     /// screen/font changed, ...).
     force_rebuild: bool,
@@ -141,9 +146,24 @@ impl TermRenderer {
             prev_had_floating: false,
             prev_floating_rect: (0.0, 0.0, 0.0, 0.0),
             last_tab: None,
+            last_pane_count: 0,
+            last_zoomed: None,
+            pending_accum_draw: true,
             force_rebuild: true,
             prewarmed: false,
         }
+    }
+
+    /// Marks the accumulation texture stale so the next GPU redraw performs a
+    /// full rebuild (used on tab switches, pane splits/closes/resizes, etc.).
+    pub fn invalidate(&mut self) {
+        self.force_rebuild = true;
+    }
+
+    /// Called by `RedrawRequestedHandler` right after `term.accum.pass` is
+    /// recorded into the GPU command encoder.
+    pub fn mark_accum_drawn(&mut self) {
+        self.pending_accum_draw = false;
     }
 
     // floating_pty: optional (pty, body_x, body_y, body_w, body_h) for the floating pane.
@@ -172,12 +192,23 @@ impl TermRenderer {
 
         // Check if anything is dirty. If every pane is clean, skip vertex building
         // and GPU uploads entirely — the accum texture still has the last rendered content.
-        let mut full_rebuild = self.force_rebuild || self.last_tab != Some(tab_id);
+        let mut full_rebuild = self.force_rebuild
+            || self.pending_accum_draw
+            || self.last_tab != Some(tab_id)
+            || self.last_pane_count != pane_state.stacks.len()
+            || self.last_zoomed != pane_state.zoomed;
         let mut any_dirty = full_rebuild;
         self.force_rebuild = false;
         self.last_tab = Some(tab_id);
+        self.last_pane_count = pane_state.stacks.len();
+        self.last_zoomed = pane_state.zoomed;
         let mut pane_dirty: FxHashMap<u64, DirtyResult> = FxHashMap::default();
         for (node_id, stack) in &pane_state.stacks {
+            if let Some(zoomed) = pane_state.zoomed
+                && *node_id != zoomed
+            {
+                continue;
+            }
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -295,11 +326,17 @@ impl TermRenderer {
 
         // Several panes only had individual dirty rows: repaint just those
         // rows over the existing accumulation texture (opaque cell backgrounds
-        // cover the old glyphs). This keeps typing latency low.
+        // cover the old glyphs). If a floating pane is visible and a background
+        // pane has dirty rows, do a full rebuild so background rows cannot paint
+        // over the floating pane.
         let any_full = pane_dirty
             .values()
             .any(|dirty| matches!(dirty, DirtyResult::All));
-        if !full_rebuild && !any_full {
+        let bg_dirty_under_floating = fp_present
+            && pane_dirty
+                .iter()
+                .any(|(&id, dirty)| id != u64::MAX && !matches!(dirty, DirtyResult::Clean));
+        if !full_rebuild && !any_full && !bg_dirty_under_floating {
             self.render_incremental(
                 ctx,
                 device,
@@ -319,8 +356,14 @@ impl TermRenderer {
         self.vertices.clear();
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
         self.is_dirty = true;
+        self.pending_accum_draw = true;
 
-        for stack in pane_state.stacks.values() {
+        for (node_id, stack) in &pane_state.stacks {
+            if let Some(zoomed) = pane_state.zoomed
+                && *node_id != zoomed
+            {
+                continue;
+            }
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -330,6 +373,10 @@ impl TermRenderer {
 
             let inner_x = stack.bounds.x * scale_factor + padding;
             let inner_y = stack.bounds.y * scale_factor + padding;
+            let pane_left = stack.bounds.x * scale_factor;
+            let pane_right = (stack.bounds.x + stack.bounds.w) * scale_factor;
+            let pane_top = stack.bounds.y * scale_factor;
+            let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
 
             let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let cols = sb.cols();
@@ -338,6 +385,28 @@ impl TermRenderer {
             let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
             let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+            let frac = if is_alt {
+                0.0
+            } else {
+                pty.scroll_accum.get().clamp(0.0, 0.9999)
+            };
+            let subpixel_y = (frac * glyph_wh.1).round();
+            let has_top_partial = subpixel_y > 0.0 && viewport_start > 0;
+            let mut top_partial_row: Option<Vec<Cell>> = if has_top_partial {
+                let mut row_buf = self
+                    .row_pool
+                    .pop()
+                    .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                row_buf.resize(cols, Cell::BLANK);
+                if sb.read_row(viewport_start - 1, &mut row_buf).is_some() {
+                    Some(row_buf)
+                } else {
+                    self.row_pool.push(row_buf);
+                    None
+                }
+            } else {
+                None
+            };
 
             // Snapshot all visible rows into a local buffer while holding the lock.
             // Row buffers are taken from `row_pool` (reused from the previous frame)
@@ -371,16 +440,40 @@ impl TermRenderer {
                 .map(|g| g.clone())
                 .unwrap_or_default();
 
+            let bg_start_idx = self.vertices.bg.len();
+            let glyph_start_idx = self.vertices.glyph.len();
+            let sel = pty.selection.get();
+            let sel_ref = if sel.active { Some(&sel) } else { None };
+
+            // Render incoming partial row above the top when sub-pixel scrolling.
+            if let Some(ref top_cells) = top_partial_row {
+                let row_y = inner_y - glyph_wh.1 + subpixel_y;
+                let (bg, glyph) = self.shaper.shape_row(
+                    ctx,
+                    queue,
+                    &mut self.atlas,
+                    top_cells,
+                    &extra_table,
+                    (inner_x, row_y),
+                    glyph_wh,
+                    sel_ref,
+                    viewport_start - 1,
+                );
+                self.vertices.bg.extend(bg);
+                self.vertices.glyph.extend(glyph);
+            }
+            if let Some(buf) = top_partial_row.take() {
+                self.row_pool.push(buf);
+            }
+
             for (screen_row, row_opt) in snapshot.iter().enumerate().take(visible_rows) {
                 let Some(sliced_cells) = row_opt else {
                     continue;
                 };
-                let row_y = inner_y + screen_row as f32 * glyph_wh.1;
-                let sel = pty.selection.get();
-                let sel_ref = if sel.active { Some(&sel) } else { None };
-                // Pass the logical (buffer-absolute) row so that Selection::contains,
-                // which stores logical anchor/extent rows, correctly identifies selected
-                // cells when the user has scrolled back into history.
+                let row_y = inner_y + screen_row as f32 * glyph_wh.1 + subpixel_y;
+                if row_y >= pane_bottom {
+                    break;
+                }
                 let logical_row = viewport_start + screen_row;
                 let (bg, glyph) = self.shaper.shape_row(
                     ctx,
@@ -397,6 +490,20 @@ impl TermRenderer {
                 self.vertices.glyph.extend(glyph);
             }
 
+            // ALWAYS clip this pane's bg & glyph vertices to its own bounding
+            // rect `[pane_left, pane_right] x [pane_top, pane_bottom]` so rows
+            // from an un-resized/reflowing pane can NEVER bleed into a neighbor.
+            clip_pane_vertices(
+                &mut self.vertices.bg,
+                bg_start_idx,
+                &mut self.vertices.glyph,
+                glyph_start_idx,
+                pane_left,
+                pane_top,
+                pane_right,
+                pane_bottom,
+            );
+
             // Cursor is rendered as an overlay (in the final compositing pass),
             // so it can be refreshed without rebuilding the accumulated text.
             let cursor = pty.cursor_state();
@@ -412,11 +519,11 @@ impl TermRenderer {
                     screen_row,
                     cols,
                     inner_x,
-                    inner_y,
+                    inner_y + subpixel_y,
                     glyph_wh,
                     scale_factor,
                     blink_phase(self.blink_epoch),
-                    f32::INFINITY,
+                    pane_bottom,
                     &mut blinking,
                 );
                 if blinking {
@@ -555,15 +662,6 @@ impl TermRenderer {
             }
         }
 
-        self.append_scrollbars(
-            ctx,
-            pane_state,
-            floating_pty,
-            scale_factor,
-            padding,
-            glyph_wh,
-        );
-
         self.bg_count = self.vertices.bg.len();
         self.glyph_count = self.vertices.glyph.len();
         self.composite_count = self.vertices.composite.len();
@@ -636,8 +734,14 @@ impl TermRenderer {
         self.vertices.clear();
         self.accum_load_op = LoadOp::Load;
         self.is_dirty = true;
+        self.pending_accum_draw = true;
 
         for (node_id, stack) in &pane_state.stacks {
+            if let Some(zoomed) = pane_state.zoomed
+                && *node_id != zoomed
+            {
+                continue;
+            }
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -646,6 +750,10 @@ impl TermRenderer {
             };
             let inner_x = stack.bounds.x * scale_factor + padding;
             let inner_y = stack.bounds.y * scale_factor + padding;
+            let pane_left = stack.bounds.x * scale_factor;
+            let pane_right = (stack.bounds.x + stack.bounds.w) * scale_factor;
+            let pane_top = stack.bounds.y * scale_factor;
+            let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
 
             let (cols, visible_rows, viewport_start) = {
                 let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
@@ -656,6 +764,8 @@ impl TermRenderer {
             };
 
             if let Some(DirtyResult::Partial(rows)) = pane_dirty.get(node_id) {
+                let bg_start_idx = self.vertices.bg.len();
+                let glyph_start_idx = self.vertices.glyph.len();
                 let extra_table: Vec<CellExtra> = pty
                     .extra_table
                     .read()
@@ -699,6 +809,16 @@ impl TermRenderer {
                     self.row_pool.push(row_buf);
                 }
                 self.row_pool.truncate(64);
+                clip_pane_vertices(
+                    &mut self.vertices.bg,
+                    bg_start_idx,
+                    &mut self.vertices.glyph,
+                    glyph_start_idx,
+                    pane_left,
+                    pane_top,
+                    pane_right,
+                    pane_bottom,
+                );
             }
 
             let dst_x = (stack.bounds.x * scale_factor).round();
@@ -840,6 +960,7 @@ impl TermRenderer {
     /// are drawn after the terminal composite so they can change on every
     /// frame without rebuilding the accumulated text.
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)]
     fn append_scrollbars(
         &mut self,
         ctx: &Context,
@@ -978,7 +1099,12 @@ impl TermRenderer {
         self.vertices.cursor.clear();
         self.has_blinking_cursor = false;
 
-        for stack in pane_state.stacks.values() {
+        for (node_id, stack) in &pane_state.stacks {
+            if let Some(zoomed) = pane_state.zoomed
+                && *node_id != zoomed
+            {
+                continue;
+            }
             let Some(pane) = stack.panes.get(stack.active) else {
                 continue;
             };
@@ -987,6 +1113,7 @@ impl TermRenderer {
             };
             let inner_x = stack.bounds.x * scale_factor + padding;
             let inner_y = stack.bounds.y * scale_factor + padding;
+            let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
             let (visible_rows, viewport_start, cols, is_alt) = {
                 let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                 let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
@@ -994,6 +1121,11 @@ impl TermRenderer {
                 let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
                 let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
                 (visible_rows, viewport_start, sb.cols(), is_alt)
+            };
+            let subpixel_y = if is_alt {
+                0.0
+            } else {
+                (pty.scroll_accum.get().clamp(0.0, 0.9999) * glyph_wh.1).round()
             };
 
             let cursor = pty.cursor_state();
@@ -1017,11 +1149,11 @@ impl TermRenderer {
                 screen_row,
                 cols,
                 inner_x,
-                inner_y,
+                inner_y + subpixel_y,
                 glyph_wh,
                 scale_factor,
                 phase,
-                f32::INFINITY,
+                pane_bottom,
                 &mut blinking,
             );
             if blinking {
@@ -1075,14 +1207,6 @@ impl TermRenderer {
             }
         }
 
-        self.append_scrollbars(
-            ctx,
-            pane_state,
-            floating_pty,
-            scale_factor,
-            padding,
-            glyph_wh,
-        );
         self.cursor_count = self.vertices.cursor.len();
     }
 
@@ -1139,6 +1263,47 @@ fn cursor_screen_row(
 }
 
 /// Build the cursor overlay quad for one pane.
+/// Clips background and glyph vertices emitted for a single pane strictly to
+/// `[left, right] × [top, bottom]` in physical pixels so a pane can never bleed
+/// or overwrite an adjacent split pane in the shared accumulation texture.
+#[allow(clippy::too_many_arguments)]
+fn clip_pane_vertices(
+    bg: &mut [BgVertex],
+    bg_start: usize,
+    glyph: &mut Vec<GlyphVertex>,
+    glyph_start: usize,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+) {
+    for v in &mut bg[bg_start..] {
+        let x0 = v.origin[0].max(left);
+        let x1 = (v.origin[0] + v.size[0]).min(right);
+        let y0 = v.origin[1].max(top);
+        let y1 = (v.origin[1] + v.size[1]).min(bottom);
+        v.origin[0] = x0;
+        v.origin[1] = y0;
+        v.size[0] = (x1 - x0).max(0.0);
+        v.size[1] = (y1 - y0).max(0.0);
+    }
+
+    let mut write = 0usize;
+    let len = glyph.len() - glyph_start;
+    for read in 0..len {
+        let g = glyph[glyph_start + read];
+        let gx0 = g.origin[0];
+        let gx1 = gx0 + g.size[0];
+        let gy0 = g.origin[1];
+        let gy1 = gy0 + g.size[1];
+        if gx1 > left && gx0 < right && gy1 > top && gy0 < bottom {
+            glyph[glyph_start + write] = g;
+            write += 1;
+        }
+    }
+    glyph.truncate(glyph_start + write);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn cursor_vertices(
     ctx: &Context,
