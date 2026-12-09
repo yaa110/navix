@@ -1,0 +1,24 @@
+assets/icon.svg
+  h_20fc4d483d1064 51
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 804-817,819-830
+src/gui/render/components/pane/renderer.rs
+  h_20fc4d483d1064 412
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 165
+src/term/pty/worker.rs
+  h_20fc4d483d1064 474
+src/term/vte/reset.rs
+  h_20fc4d483d1064 82,86,96-100,102-107,110-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f6423e9ea8b521b11987fc01bd903f90cfd65693",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
