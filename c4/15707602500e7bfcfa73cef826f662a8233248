@@ -1,0 +1,97 @@
+src/tests/vte.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 357-359,523,536,546,556,567-570,720-724,755,857,864-868,917-921,972-976,988-992,997-1001,1062,1172-1176,1208-1212,1261-1265,1287-1290
+src/settings/app.rs
+  s_f4785744b8843d::t_4d0d36fc19ae2e 651-653
+  s_f4785744b8843d::t_dd6ee04283c63e 21,116-123,159-161,205-207,255-256,349-355,361-362,364,477-478,490-491,535-538,561-563,665-669,673-674,676-677,679-684,687-696,699-703,708-712,742-745,790,805-812,815-818,821-824,844,846-847,854-857,875-888,903-908,935-940,965-972,996-1003,1013-1017,1102-1108,1120-1131
+  s_f4785744b8843d::t_396eccf3f6ecab 165
+  s_f4785744b8843d::t_8b88e807cff1e2 1066-1069
+  s_f4785744b8843d::t_3504a6b780d1d0 2,14,16-17,19,23-24,49-71,75-100,111,114-115,126-127,131-145,147-158,162-164,166-181,185-204,208-254,257-328,330-345,348,356-360,368-436,446-448,450-451,454-455,458-476,479-480,483-489,492-497,500-534,539-554,560,566-577,579-599,601-608,611-633,635-637,639-650,654-655,657,660,662,670-672,678,685-686,697-698,704-707,713-720,723-741,746-759,761-789,791-804,813-814,819-820,825-843,848-853,858-874,889-902,909-926,928-934,941-964,973-988,990-995,1004-1008,1010-1012,1021-1023,1096-1101,1109-1119,1132-1142
+  s_f4785744b8843d::t_b297cd64072038 760
+  s_f4785744b8843d::t_48e3360923319a 721-722
+  s_f4785744b8843d::t_3bedbcb1c6b0d7 22,559,600,1024
+src/settings/validate_tests.rs
+  s_f4785744b8843d::t_aa18d69ff23d5c 1-6,11-13,18-36,41-42
+  s_f4785744b8843d::t_dd6ee04283c63e 7-10,14-17,37-40
+src/settings/filter_tests.rs
+  s_f4785744b8843d::t_dd6ee04283c63e 16-20
+  s_f4785744b8843d::t_71687681202af7 2-15,21-24
+  s_f4785744b8843d::t_070f7973866f4a 1
+src/term/vte/dcs.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 147-149
+src/gui/render/renderer.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 319-320,322
+src/gui/handlers/mouse.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 469,472,864-866,868-874
+crates/vte/src/utils.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 165-192
+src/term/scrollback/buffer.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 100,161,550-551
+src/gui/render/components/term/renderer.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 845-846,882-885,909-915,1114-1120,1160
+src/term/pty/handle.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 203
+src/gui/render/components/term/shaper.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 436-444,522-523,555-559,564-600,603-604,606-611,614,1103,1156-1158
+src/term/pty/worker.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 240,259
+src/gui/render/components/pane/renderer.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 125
+crates/pty/src/ring_queue.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 72-73
+src/gui/render/operators/floating_pane.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 268
+src/term/alt.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 430
+crates/vte/src/tests/parser.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 196-202,247-253,368-369,375-379,402-406,429-433
+src/settings/mod.rs
+  s_f4785744b8843d::t_dd6ee04283c63e 3-4
+  s_f4785744b8843d::t_2cbe16e1bf6f47 2,8-10
+src/settings/filter.rs
+  s_f4785744b8843d::t_4f75f867f7563e 29
+  s_f4785744b8843d::t_dd6ee04283c63e 24-26
+  s_f4785744b8843d::t_b2c5a31c4c9d12 1-23,27-28,30-31
+crates/pty/src/reaper.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 49
+src/term/grid.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 516,534-535,543,972-973
+src/term/vte/csi/cursor.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 39-40,52-53
+crates/vte/src/encode/key.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 393
+src/term/vte/print.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 438-445
+src/utils/collections/ring.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 47
+src/settings/validate.rs
+  s_f4785744b8843d::t_dd6ee04283c63e 17-19
+  s_f4785744b8843d::t_b3cd51cef091ea 1-16,20-74
+src/term/vte/response.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 161-191
+src/gui/render/components/pane/text.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 237-239
+src/term/scrollback/page.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 283
+src/term/scrollback/reflow.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 124,178,263
+src/term/grid/state.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 144-156,214-226
+src/gui/context.rs
+  s_f4785744b8843d::t_f2ee9c287a32fe 174-181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c415707602500e7bfcfa73cef826f662a8233248",
+  "prompts": {},
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
