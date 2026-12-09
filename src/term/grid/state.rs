@@ -234,6 +234,89 @@ impl GridState {
         }
     }
 
+    /// Writes a contiguous slice of printable ASCII bytes (`0x20..=0x7e`) directly
+    /// into row slices, amortizing seqlock bumps and `dirty_cols` atomic updates
+    /// to once per row instead of once per character (requires `!insert_mode`,
+    /// `ul == 0`, `hyperlink_id == 0`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_ascii_slice(
+        &self,
+        bytes: &[u8],
+        fg: u32,
+        bg: u32,
+        flags: u16,
+        cursor: &mut CursorState,
+        formatting: &FormattingState,
+        auto_wrap: bool,
+    ) {
+        if bytes.is_empty() || self.cols == 0 {
+            return;
+        }
+        let cols = self.cols;
+        let mut offset = 0usize;
+        while offset < bytes.len() {
+            let mut was_wrapped = false;
+            if cursor.pending_wrap {
+                if auto_wrap {
+                    self.advance_wrapped_row(cursor, formatting);
+                    was_wrapped = true;
+                } else {
+                    cursor.col = cols - 1;
+                }
+                cursor.pending_wrap = false;
+            }
+
+            let wc = cursor.col.min(cols - 1);
+            let wr = cursor.row;
+            if wc == 0 && !was_wrapped {
+                self.scrollback.set_wrapped(wr, false);
+            }
+
+            if !auto_wrap && wc == cols - 1 {
+                // Non-wrapping right margin: overwrite last column with final byte.
+                let last = *bytes.last().unwrap() as char;
+                self.with_row_mut_cached(wr, wc, wc + 1, |row| {
+                    row[wc] = Cell {
+                        ch: last,
+                        fg,
+                        bg,
+                        flags,
+                        extra_index: 0,
+                    };
+                });
+                cursor.col = cols - 1;
+                return;
+            }
+
+            let avail = cols - wc;
+            let count = (bytes.len() - offset).min(avail);
+            let chunk = &bytes[offset..offset + count];
+            let end_col = wc + count;
+
+            self.with_row_mut_cached(wr, wc, end_col, |row| {
+                for (dst, &b) in row[wc..end_col].iter_mut().zip(chunk.iter()) {
+                    *dst = Cell {
+                        ch: b as char,
+                        fg,
+                        bg,
+                        flags,
+                        extra_index: 0,
+                    };
+                }
+            });
+
+            offset += count;
+            cursor.col = end_col;
+            if cursor.col >= cols {
+                if auto_wrap {
+                    cursor.pending_wrap = true;
+                } else {
+                    cursor.col = cols - 1;
+                }
+            }
+        }
+    }
+
     pub fn visible_rows(&self) -> usize {
         self.rows
     }

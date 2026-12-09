@@ -389,6 +389,18 @@ pub fn dispatch_print_ascii_bulk(handler: &mut TermHandler, bytes: &[u8]) {
     }
 
     let charset = handler.charset.current_gl();
+    if !slice.is_empty()
+        && matches!(charset, crate::term::Charset::Ascii)
+        && !handler.grid.is_alt
+        && !handler.grid.insert_mode
+        && ul == 0
+        && hyperlink_id == 0
+    {
+        handler.last_char = *slice.last().unwrap() as char;
+        handler.grid.write_ascii_slice(slice, fg, bg, flags);
+        return;
+    }
+
     for &b in slice {
         let ch = charset.translate(b);
         handler.last_char = ch;

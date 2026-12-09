@@ -267,6 +267,22 @@ impl TerminalGrid {
         }
     }
 
+    /// Fast-path bulk writer for printable ASCII runs on the main screen when
+    /// insert mode, underline color, and hyperlinks are inactive.
+    #[inline]
+    pub fn write_ascii_slice(&mut self, bytes: &[u8], fg: u32, bg: u32, flags: u16) {
+        self.ensure_row();
+        self.state.write_ascii_slice(
+            bytes,
+            fg,
+            bg,
+            flags,
+            &mut self.cursor,
+            &self.formatting,
+            self.auto_wrap,
+        );
+    }
+
     pub fn push_blanks(&mut self, n: usize) {
         let ec = self.erase_cell();
         self.state.scrollback.push_blanks(n, ec);
