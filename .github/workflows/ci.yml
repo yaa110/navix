@@ -33,4 +33,4 @@ jobs:
       - name: Format check
         run: cargo +nightly fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo +stable clippy --workspace --all-targets -- -D warnings
