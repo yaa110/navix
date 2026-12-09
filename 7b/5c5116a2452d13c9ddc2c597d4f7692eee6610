@@ -1,0 +1,22 @@
+src/term/grid.rs
+  h_20fc4d483d1064 654
+src/term/grid/state.rs
+  h_20fc4d483d1064 387-389,391-394,428-430,432-435,576-578,580-583,619,626-628,630-633,635
+src/term/vte/print.rs
+  h_20fc4d483d1064 5-8,22,25-29,32,37-38,41,167-168,171,183-189,210-212,241-247,266-268
+src/term/vte/reset.rs
+  h_20fc4d483d1064 107
+src/tests/vte.rs
+  h_20fc4d483d1064 1313-1370
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7b5c5116a2452d13c9ddc2c597d4f7692eee6610",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
