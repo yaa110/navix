@@ -1,0 +1,20 @@
+src/gui/context.rs
+  h_20fc4d483d1064 165-178
+src/term/vte/osc.rs
+  h_20fc4d483d1064 48
+src/term/vte/state/color.rs
+  h_20fc4d483d1064 1-4,8-19,25-41,45-52,54-55,58-67,69,85-92,94,106-108,112,116-120
+src/tests/vte.rs
+  h_20fc4d483d1064 1782-1799
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0abd380846867bc2a09e93cd100b309fcd8f519c",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
