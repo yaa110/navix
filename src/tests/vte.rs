@@ -1779,6 +1779,24 @@ fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
     assert_eq!(row0[1].flags & crate::term::scrollback::FLAG_INVERSE, 0);
     assert!(color_is_default(row0[2].fg) && color_is_default(row0[2].bg));
     assert_eq!(row0[3].flags, 0);
+
+    // Publishing the active theme's 16-color ANSI palette must propagate to
+    // OSC 4;idx;? queries (e.g. OpenCode's system theme reading purple/green/red).
+    let mut pal = [(0u8, 0u8, 0u8); 16];
+    pal[1] = (0xfc, 0x61, 0x8d); // theme red
+    pal[2] = (0x7b, 0xd8, 0x8f); // theme green
+    pal[5] = (0x94, 0x8a, 0xe3); // theme purple/magenta
+    crate::term::vte::state::publish_theme_colors(true, (0xf7, 0xf1, 0xff), (0x22, 0x22, 0x22), pal);
+    let _ = zepix_vte::parse(
+        &parser,
+        b"\x1b]4;1;?\x07\x1b]4;2;?\x07\x1b]4;5;?\x07\x1b]11;?\x07",
+        &mut handler,
+    );
+    let pal_resp = handler.flush_responses();
+    assert_eq!(pal_resp[0], b"\x1b]4;1;rgb:fcfc/6161/8d8d\x07");
+    assert_eq!(pal_resp[1], b"\x1b]4;2;rgb:7b7b/d8d8/8f8f\x07");
+    assert_eq!(pal_resp[2], b"\x1b]4;5;rgb:9494/8a8a/e3e3\x07");
+    assert_eq!(pal_resp[3], b"\x1b]11;rgb:2222/2222/2222\x07");
 }
 
 #[test]

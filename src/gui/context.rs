@@ -162,12 +162,20 @@ impl Context {
         let theme = conf.theme(is_dark);
         let fg = &theme.surface.primary.foreground;
         let bg = &theme.surface.primary.background;
-        let to_u8 = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-        crate::term::vte::state::publish_theme_colors(
-            is_dark,
-            (to_u8(fg.red), to_u8(fg.green), to_u8(fg.blue)),
-            (to_u8(bg.red), to_u8(bg.green), to_u8(bg.blue)),
-        );
+        let to_rgb = |c: &crate::color::Color| {
+            (
+                (c.red.clamp(0.0, 1.0) * 255.0).round() as u8,
+                (c.green.clamp(0.0, 1.0) * 255.0).round() as u8,
+                (c.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
+            )
+        };
+        let mut palette = [(0u8, 0u8, 0u8); 16];
+        for (i, slot) in palette.iter_mut().enumerate() {
+            if let Some(c) = theme.palettes.from_index(i as u32) {
+                *slot = to_rgb(c);
+            }
+        }
+        crate::term::vte::state::publish_theme_colors(is_dark, to_rgb(fg), to_rgb(bg), palette);
     }
 
     fn create_shell(conf: &Config) -> Arc<Shell> {

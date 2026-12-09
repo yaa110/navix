@@ -45,6 +45,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     }
                     out
                 };
+                handler.color.sync_theme();
                 for (index, spec) in pairs {
                     if spec == "?" {
                         if index < 256 {
