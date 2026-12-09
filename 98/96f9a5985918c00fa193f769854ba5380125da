@@ -1,0 +1,23 @@
+src/gui/uniforms/menu.rs
+  s_f4785744b8843d::t_25f4427651aebc 24-27
+  s_f4785744b8843d::t_4a696b027b0e91 110-121,141
+  s_f4785744b8843d::t_3e1096762464e9 53,109,122-140
+  s_f4785744b8843d::t_59c0b9e0108310 50-52
+  s_f4785744b8843d::t_a19d9c1a23390b 54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9896f9a5985918c00fa193f769854ba5380125da",
+  "prompts": {},
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
