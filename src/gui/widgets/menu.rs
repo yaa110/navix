@@ -60,6 +60,12 @@ pub enum MenuItem {
     },
     /// A read-only section header (used by the shortcuts table).
     Header { text: String },
+    /// A command-palette search input bar (used by the shortcuts modal).
+    SearchInput {
+        query: String,
+        placeholder: String,
+        badge: String,
+    },
     /// A read-only row in the keyboard shortcuts table.
     Shortcut { label: String, keys: String },
     /// Visual separator.
@@ -163,7 +169,10 @@ impl Menu {
                     self.width - MENU_PADDING * 2.0,
                     bottom - top,
                 ]),
-                MenuItem::Shortcut { .. } | MenuItem::Header { .. } | MenuItem::Splitter => None,
+                MenuItem::Shortcut { .. }
+                | MenuItem::Header { .. }
+                | MenuItem::SearchInput { .. }
+                | MenuItem::Splitter => None,
             });
         self.uniform.hover_bounds = self.hover_bounds.unwrap_or_default();
         self.hover_bounds != old
@@ -186,7 +195,9 @@ impl Menu {
                 MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
                 // Shortcut rows are informational only; treat clicks as a
                 // non-action so the menu stays open.
-                MenuItem::Shortcut { .. } | MenuItem::Header { .. } => HitObject::MenuSplitter,
+                MenuItem::Shortcut { .. }
+                | MenuItem::Header { .. }
+                | MenuItem::SearchInput { .. } => HitObject::MenuSplitter,
                 MenuItem::Splitter => HitObject::MenuSplitter,
             })
             .unwrap_or(HitObject::MenuOutside)
@@ -238,6 +249,7 @@ impl MenuItem {
         match self {
             MenuItem::Action { .. } | MenuItem::Shortcut { .. } => MENU_ITEM_HEIGHT,
             MenuItem::Header { .. } => MENU_HEADER_HEIGHT,
+            MenuItem::SearchInput { .. } => 38.0,
             MenuItem::Splitter => MENU_SPLITTER_HEIGHT,
         }
     }

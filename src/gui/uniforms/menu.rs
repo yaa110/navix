@@ -1,7 +1,10 @@
 use bytemuck::{Pod, Zeroable};
 use zepix_macros::Std140;
 
-use crate::color::Color;
+use crate::{
+    color::Color,
+    gui::widgets::MenuCacheKey,
+};
 
 /// GPU uniform for context menus.
 #[repr(C)]
@@ -10,7 +13,7 @@ pub struct MenuUniform {
     rgba: [f32; 4],
     pub border_rgba: [f32; 4],
     shadow_rgba: [f32; 4],
-    hover_rgba: [f32; 4],
+    pub hover_rgba: [f32; 4],
     pub text_rgba: [f32; 4],
     pub bounds: [f32; 4],
     pub hover_bounds: [f32; 4],
@@ -18,6 +21,10 @@ pub struct MenuUniform {
     radius: f32,
     border_thickness: f32,
     shadow_softness: f32,
+    /// Per-corner radii in logical pixels: (top-left, top-right,
+    /// bottom-right, bottom-left). Synced from `radius` (or the toast
+    /// override) before every uniform upload.
+    pub corner_radii: [f32; 4],
 }
 
 impl MenuUniform {
@@ -35,7 +42,14 @@ impl MenuUniform {
             radius: 10.0,
             border_thickness: 1.0,
             shadow_softness: 16.0,
+            corner_radii: [10.0; 4],
         }
+    }
+
+    /// Refreshes per-corner radii from the uniform radius: every corner for
+    /// regular menus, top-left only for the toast bar.
+    pub fn sync_corner_radii(&mut self, cache_key: MenuCacheKey) {
+        self.corner_radii = corner_radii_for(cache_key, self.radius);
     }
 
     /// Updates all menu colors based on appearance.
@@ -90,5 +104,38 @@ impl MenuUniform {
             Color::new(0, 0, 0, 0.88)
         }
         .into()
+    }
+}
+
+/// Per-corner radii in logical pixels for a menu: every corner rounded for
+/// regular menus, only the top-left corner for the toast bar (whose right
+/// and bottom edges sit flush with the viewport).
+///
+/// Order: (top-left, top-right, bottom-right, bottom-left).
+pub fn corner_radii_for(cache_key: MenuCacheKey, radius: f32) -> [f32; 4] {
+    match cache_key {
+        MenuCacheKey::Toast => [radius, 0.0, 0.0, 0.0],
+        _ => [radius; 4],
+    }
+}
+
+#[cfg(test)]
+mod menu_uniform_tests {
+    use super::{MenuCacheKey, MenuUniform, corner_radii_for};
+
+    #[test]
+    fn test_default_corners_are_uniformly_rounded() {
+        let uniform = MenuUniform::new(true);
+        assert_eq!(uniform.corner_radii, [10.0, 10.0, 10.0, 10.0]);
+    }
+
+    #[test]
+    fn test_toast_rounds_only_top_left() {
+        // Order: (top-left, top-right, bottom-right, bottom-left).
+        assert_eq!(corner_radii_for(&MenuCacheKey::Toast, 10.0), [10.0, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            corner_radii_for(&MenuCacheKey::ContextMenu, 10.0),
+            [10.0, 10.0, 10.0, 10.0]
+        );
     }
 }

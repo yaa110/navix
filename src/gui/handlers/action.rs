@@ -224,33 +224,73 @@ impl Action {
     }
 }
 
+/// Returns `true` when `haystack` contains `needle` either as a substring or
+/// as an ordered fuzzy subsequence (case-insensitive; inputs already lowercase).
+fn fuzzy_contains(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() || haystack.contains(needle) {
+        return true;
+    }
+    let mut chars = needle.chars();
+    let mut target = match chars.next() {
+        Some(c) => c,
+        None => return true,
+    };
+    for h in haystack.chars() {
+        if h == target {
+            match chars.next() {
+                Some(next) => target = next,
+                None => return true,
+            }
+        }
+    }
+    false
+}
+
 impl ActionHandler {
     /// Rebuild the shortcuts browser menu from `engine.shortcuts` and the
-    /// current filter query.
+    /// current filter query using fuzzy matching and modern keycap badges.
     pub(crate) fn refresh_shortcuts_menu(ctx: &Context, engine: &mut Engine) {
         let query = engine.shortcuts.query.trim().to_lowercase();
+        let total = engine.shortcuts.entries.len();
+
+        let matched_entries: Vec<&(String, String, String)> = engine
+            .shortcuts
+            .entries
+            .iter()
+            .filter(|(category, label, keys)| {
+                if query.is_empty() {
+                    return true;
+                }
+                fuzzy_contains(&label.to_lowercase(), &query)
+                    || fuzzy_contains(&keys.to_lowercase(), &query)
+                    || fuzzy_contains(&category.to_lowercase(), &query)
+            })
+            .collect();
+
+        let matched = matched_entries.len();
+        let badge = if query.is_empty() {
+            format!("{total} shortcuts")
+        } else {
+            format!("{matched} of {total}")
+        };
+
         let items: Vec<MenuItem> = {
-            let mut items = Vec::new();
-            let search_label = if engine.shortcuts.query.is_empty() {
-                "Search shortcuts…".to_string()
-            } else {
-                format!("Search: {}", engine.shortcuts.query)
-            };
-            items.push(MenuItem::Header { text: search_label });
+            let mut items = Vec::with_capacity(matched + 16);
+            items.push(MenuItem::Header {
+                text: "KEYBOARD SHORTCUTS   ·   ↑↓ Scroll  ·  Esc Close".to_string(),
+            });
+            items.push(MenuItem::SearchInput {
+                query: engine.shortcuts.query.clone(),
+                placeholder: "Filter by action, category, or key…".to_string(),
+                badge,
+            });
             items.push(MenuItem::Splitter);
 
             let mut current_group = String::new();
-            let mut matched = 0usize;
-            for (category, label, keys) in &engine.shortcuts.entries {
-                if !query.is_empty()
-                    && !label.to_lowercase().contains(&query)
-                    && !keys.to_lowercase().contains(&query)
-                    && !category.to_lowercase().contains(&query)
-                {
-                    continue;
-                }
+            let mut rendered = 0usize;
+            for (category, label, keys) in matched_entries {
                 if *category != current_group {
-                    if matched > 0 {
+                    if rendered > 0 {
                         items.push(MenuItem::Splitter);
                     }
                     items.push(MenuItem::Header {
@@ -262,22 +302,22 @@ impl ActionHandler {
                     label: label.clone(),
                     keys: keys.clone(),
                 });
-                matched += 1;
+                rendered += 1;
             }
-            if matched == 0 {
+            if rendered == 0 {
                 items.push(MenuItem::Header {
-                    text: "No matching shortcuts".to_string(),
+                    text: "No matching shortcuts — try another search term".to_string(),
                 });
             }
             items
         };
 
-        let width = 460.0_f32.min(ctx.screen.logical_width() - 32.0).max(300.0);
+        let width = 540.0_f32.min(ctx.screen.logical_width() - 32.0).max(320.0);
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         let (x, y) = if menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts {
             (menu.x, menu.y)
         } else {
-            ((ctx.screen.logical_width() - width) * 0.5, 72.0)
+            ((ctx.screen.logical_width() - width) * 0.5, 64.0)
         };
         menu.set_items(MenuCacheKey::Shortcuts, items)
             .set_width(width);

@@ -103,13 +103,32 @@ impl KeyboardInputHandler {
             };
             if shortcuts_open {
                 match key {
-                    KeyCode::Escape | KeyCode::F1 => {
+                    KeyCode::Escape => {
+                        if !engine.shortcuts.query.is_empty() {
+                            engine.shortcuts.query.clear();
+                            ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                        } else {
+                            engine.escape(ctx);
+                            ctx.window.request_redraw();
+                        }
+                        return;
+                    },
+                    KeyCode::F1 => {
                         engine.escape(ctx);
                         ctx.window.request_redraw();
                         return;
                     },
                     KeyCode::Backspace => {
-                        engine.shortcuts.query.pop();
+                        if ctx.key_modifiers.meta_key() || ctx.key_modifiers.control_key() {
+                            engine.shortcuts.query.clear();
+                        } else {
+                            engine.shortcuts.query.pop();
+                        }
+                        ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                        return;
+                    },
+                    KeyCode::KeyU if ctx.key_modifiers.control_key() => {
+                        engine.shortcuts.query.clear();
                         ActionHandler::refresh_shortcuts_menu(ctx, engine);
                         return;
                     },

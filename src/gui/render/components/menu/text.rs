@@ -23,8 +23,17 @@ pub struct MenuText {
 enum CachedShape {
     Action(Box<CachedAction>),
     Header(TextBuffer),
+    SearchInput(Box<CachedSearchInput>),
     Shortcut(Box<CachedShortcut>),
     Splitter,
+}
+
+struct CachedSearchInput {
+    icon: TextBuffer,
+    text: TextBuffer,
+    badge: TextBuffer,
+    badge_width: f32,
+    is_placeholder: bool,
 }
 
 struct CachedAction {
@@ -34,8 +43,7 @@ struct CachedAction {
 
 struct CachedShortcut {
     label: TextBuffer,
-    keys: TextBuffer,
-    keys_width: f32,
+    keycaps: Vec<(TextBuffer, f32)>,
 }
 
 impl MenuText {
@@ -129,38 +137,162 @@ impl MenuText {
                             menu.uniform.text_rgba,
                         ));
                     },
+                    (MenuItem::SearchInput { .. }, CachedShape::SearchInput(search)) => {
+                        let pad_x = MENU_PADDING * scale_factor;
+                        let box_x = menu_x + pad_x;
+                        let box_y = item_top + 4.0 * scale_factor;
+                        let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
+                        let box_h = (30.0 * scale_factor).max(1.0);
+                        let border_t = (1.0 * scale_factor).round().max(1.0);
+
+                        // Subtle input pill background + 1px border frame.
+                        let mut fill = menu.uniform.hover_rgba;
+                        fill[3] = (fill[3] * 0.85).clamp(0.18, 0.9);
+                        Self::push_quad(&mut vertices, box_x, box_y, box_w, box_h, fill);
+                        let bcol = menu.uniform.border_rgba;
+                        Self::push_quad(&mut vertices, box_x, box_y, box_w, border_t, bcol);
+                        Self::push_quad(
+                            &mut vertices,
+                            box_x,
+                            box_y + box_h - border_t,
+                            box_w,
+                            border_t,
+                            bcol,
+                        );
+                        Self::push_quad(&mut vertices, box_x, box_y, border_t, box_h, bcol);
+                        Self::push_quad(
+                            &mut vertices,
+                            box_x + box_w - border_t,
+                            box_y,
+                            border_t,
+                            box_h,
+                            bcol,
+                        );
+
+                        let mut muted = menu.uniform.text_rgba;
+                        muted[3] *= 0.55;
+
+                        let icon_baseline =
+                            box_y + (box_h + MENU_ICON_SIZE * scale_factor) * 0.5;
+                        let text_baseline =
+                            box_y + (box_h + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
+
+                        vertices.extend(TextVertex::new(
+                            &search.icon,
+                            atlas,
+                            queue,
+                            font_system,
+                            (box_x + 10.0 * scale_factor, icon_baseline),
+                            muted,
+                        ));
+                        let text_color = if search.is_placeholder {
+                            muted
+                        } else {
+                            menu.uniform.text_rgba
+                        };
+                        vertices.extend(TextVertex::new(
+                            &search.text,
+                            atlas,
+                            queue,
+                            font_system,
+                            (box_x + 30.0 * scale_factor, text_baseline),
+                            text_color,
+                        ));
+                        if search.badge_width > 0.0 {
+                            let badge_x = box_x + box_w - 10.0 * scale_factor - search.badge_width;
+                            vertices.extend(TextVertex::new(
+                                &search.badge,
+                                atlas,
+                                queue,
+                                font_system,
+                                (badge_x, text_baseline),
+                                muted,
+                            ));
+                        }
+                    },
                     (MenuItem::Shortcut { .. }, CachedShape::Shortcut(shortcut)) => {
                         let label_baseline = item_top
                             + (MENU_ITEM_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
-                        let keys_x = menu_x + (menu.width - MENU_PADDING) * scale_factor
-                            - shortcut.keys_width;
                         vertices.extend(TextVertex::new(
                             &shortcut.label,
                             atlas,
                             queue,
                             font_system,
-                            (label_x, label_baseline),
+                            (icon_x, label_baseline),
                             menu.uniform.text_rgba,
                         ));
-                        vertices.extend(TextVertex::new(
-                            &shortcut.keys,
-                            atlas,
-                            queue,
-                            font_system,
-                            (keys_x, label_baseline),
-                            menu.uniform.text_rgba,
-                        ));
+
+                        // Render each shortcut token inside a crisp keycap badge pill.
+                        let cap_pad_x = 6.0 * scale_factor;
+                        let cap_gap = 4.0 * scale_factor;
+                        let cap_h = (MENU_ITEM_HEIGHT - 8.0) * scale_factor;
+                        let cap_y = item_top + 4.0 * scale_factor;
+                        let border_t = (1.0 * scale_factor).round().max(1.0);
+                        let mut cap_bg = menu.uniform.hover_rgba;
+                        cap_bg[3] = (cap_bg[3] * 0.95).clamp(0.22, 0.92);
+                        let cap_border = menu.uniform.border_rgba;
+
+                        let mut right_x = menu_x + (menu.width - MENU_PADDING - 4.0) * scale_factor;
+                        for (tok_buf, tok_w) in shortcut.keycaps.iter().rev() {
+                            let cap_w = (tok_w + cap_pad_x * 2.0).max(20.0 * scale_factor);
+                            let cap_x = right_x - cap_w;
+                            Self::push_quad(&mut vertices, cap_x, cap_y, cap_w, cap_h, cap_bg);
+                            Self::push_quad(
+                                &mut vertices,
+                                cap_x,
+                                cap_y,
+                                cap_w,
+                                border_t,
+                                cap_border,
+                            );
+                            Self::push_quad(
+                                &mut vertices,
+                                cap_x,
+                                cap_y + cap_h - border_t,
+                                cap_w,
+                                border_t,
+                                cap_border,
+                            );
+                            Self::push_quad(
+                                &mut vertices,
+                                cap_x,
+                                cap_y,
+                                border_t,
+                                cap_h,
+                                cap_border,
+                            );
+                            Self::push_quad(
+                                &mut vertices,
+                                cap_x + cap_w - border_t,
+                                cap_y,
+                                border_t,
+                                cap_h,
+                                cap_border,
+                            );
+                            let text_x = cap_x + (cap_w - tok_w) * 0.5;
+                            vertices.extend(TextVertex::new(
+                                tok_buf,
+                                atlas,
+                                queue,
+                                font_system,
+                                (text_x, label_baseline),
+                                menu.uniform.text_rgba,
+                            ));
+                            right_x = cap_x - cap_gap;
+                        }
                     },
                     (MenuItem::Header { .. }, CachedShape::Header(header)) => {
                         let baseline = item_top
                             + (MENU_HEADER_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
+                        let mut header_color = menu.uniform.text_rgba;
+                        header_color[3] *= 0.58;
                         vertices.extend(TextVertex::new(
                             header,
                             atlas,
                             queue,
                             font_system,
                             (icon_x, baseline),
-                            menu.uniform.text_rgba,
+                            header_color,
                         ));
                     },
                     (MenuItem::Splitter, CachedShape::Splitter) => {
@@ -225,21 +357,61 @@ impl MenuText {
                         ),
                     }))
                 },
-                MenuItem::Shortcut { label, keys } => {
-                    let label_buf =
-                        Self::shape(font_system, label, &FONT_UI, MENU_FONT_SIZE * scale_factor);
-                    let keys_buf =
-                        Self::shape(font_system, keys, &FONT_UI, MENU_FONT_SIZE * scale_factor);
-                    let keys_width = keys_buf
+                MenuItem::SearchInput {
+                    query,
+                    placeholder,
+                    badge,
+                } => {
+                    let is_placeholder = query.is_empty();
+                    let display = if is_placeholder {
+                        placeholder.clone()
+                    } else {
+                        format!("{query}│")
+                    };
+                    let icon = Self::shape(
+                        font_system,
+                        "\u{e155}",
+                        &FONT_ICON,
+                        (MENU_ICON_SIZE - 1.0).max(10.0) * scale_factor,
+                    );
+                    let text =
+                        Self::shape(font_system, &display, &FONT_UI, MENU_FONT_SIZE * scale_factor);
+                    let badge_buf = Self::shape(
+                        font_system,
+                        badge,
+                        &FONT_UI,
+                        (MENU_FONT_SIZE - 1.5).max(8.0) * scale_factor,
+                    );
+                    let badge_width = badge_buf
                         .layout_runs()
                         .next()
                         .map(|run| run.line_w)
                         .unwrap_or(0.0);
-                    CachedShape::Shortcut(Box::new(CachedShortcut {
-                        label: label_buf,
-                        keys: keys_buf,
-                        keys_width,
+                    CachedShape::SearchInput(Box::new(CachedSearchInput {
+                        icon,
+                        text,
+                        badge: badge_buf,
+                        badge_width,
+                        is_placeholder,
                     }))
+                },
+                MenuItem::Shortcut { label, keys } => {
+                    let label_buf =
+                        Self::shape(font_system, label, &FONT_UI, MENU_FONT_SIZE * scale_factor);
+                    let key_font_size = (MENU_FONT_SIZE - 1.0).max(9.0) * scale_factor;
+                    let keycaps: Vec<(TextBuffer, f32)> = split_keycap_tokens(keys)
+                        .into_iter()
+                        .map(|tok| {
+                            let buf = Self::shape(font_system, &tok, &FONT_UI, key_font_size);
+                            let w = buf
+                                .layout_runs()
+                                .next()
+                                .map(|run| run.line_w)
+                                .unwrap_or(0.0);
+                            (buf, w)
+                        })
+                        .collect();
+                    CachedShape::Shortcut(Box::new(CachedShortcut { label: label_buf, keycaps }))
                 },
                 MenuItem::Header { text } => CachedShape::Header(Self::shape(
                     font_system,
@@ -288,4 +460,33 @@ impl MenuText {
         };
         out.extend_from_slice(&[tl, bl, br, tl, br, tr]);
     }
+}
+
+/// Splits a formatted shortcut string (e.g. `"⌘ + ⇧ + D"` or `"Ctrl+B, %"`)
+/// into individual display tokens for modern keycap badge rendering.
+fn split_keycap_tokens(keys: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for chord in keys.split(',') {
+        let chord = chord.trim();
+        if chord.is_empty() {
+            continue;
+        }
+        let mut cur = String::new();
+        for part in chord.split('+') {
+            let p = part.trim();
+            if p.is_empty() {
+                // Literal `+` key (e.g. `⌘++`).
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                out.push("+".to_owned());
+            } else {
+                out.push(p.to_owned());
+            }
+        }
+    }
+    if out.is_empty() && !keys.trim().is_empty() {
+        out.push(keys.trim().to_owned());
+    }
+    out
 }
