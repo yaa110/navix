@@ -165,14 +165,30 @@ impl Shell {
         Ok(())
     }
 
-    fn create_private_dir(path: &Path) -> std::io::Result<()> {
-        fs::create_dir_all(path)?;
+    fn create_private_root(root: &Path) -> std::io::Result<()> {
+        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
         }
-        Ok(())
+        // Non-recursive `create` fails if an attacker pre-created `root` in /tmp
+        // and guarantees the root directory itself has 0700 permissions.
+        builder.create(root)
+    }
+
+    fn create_private_subdir(root: &Path, rel: &Path) -> std::io::Result<PathBuf> {
+        Self::create_private_root(root)?;
+        let full = root.join(rel);
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&full)?;
+        Ok(full)
     }
 
     fn prepend_xdg_data_dir(env: &mut Vec<(String, String)>, dir: &Path) {
@@ -208,12 +224,18 @@ impl Shell {
 
         match shell_name {
             "bash" => {
-                // Bash ignores --rcfile when invoked as a login shell and only
-                // sources BASH_ENV for non-interactive shells. Match Ghostty by
-                // launching interactive bash with --rcfile pointing to a private
-                // wrapper that reproduces login profile sourcing when `login` is
-                // true, then sources ~/.bashrc and our integration script without
-                // leaking BASH_ENV into child scripts.
+                // Skip --rcfile injection if the user explicitly passed -c,
+                // --norc, --rcfile, --init-file, -l/--login, or positional args
+                // so we never break non-interactive or custom bash invocations.
+                let skip_rcfile = args.iter().any(|a| {
+                    matches!(
+                        a.as_str(),
+                        "-c" | "--norc" | "--rcfile" | "--init-file" | "-l" | "--login" | "--"
+                    ) || !a.starts_with('-')
+                });
+                if skip_rcfile {
+                    return;
+                }
                 let path: PathBuf = tmp.join(format!("zepix_bash_{suffix}.sh"));
                 let preamble = if login {
                     "if [[ -f /etc/profile ]]; then source /etc/profile; fi\n\
@@ -226,8 +248,8 @@ impl Shell {
                 let wrapped = format!("{preamble}{script}\n");
                 match Self::write_integration_file(&path, &wrapped) {
                     Ok(()) => {
-                        args.push("--rcfile".into());
-                        args.push(path.to_string_lossy().into_owned());
+                        args.insert(0, path.to_string_lossy().into_owned());
+                        args.insert(0, "--rcfile".into());
                         *effective_login = false;
                     },
                     Err(err) => {
@@ -241,7 +263,7 @@ impl Shell {
                 // ZDOTDIR, and restore (or unset) ZDOTDIR in .zshrc before
                 // sourcing the user's .zshrc + our integration (matching Ghostty).
                 let zdotdir: PathBuf = tmp.join(format!("zepix_zdotdir_{suffix}"));
-                if let Err(err) = Self::create_private_dir(&zdotdir) {
+                if let Err(err) = Self::create_private_root(&zdotdir) {
                     tracing::warn!(error = %err, path = %zdotdir.display(), "failed to create zsh integration temp dir");
                     return;
                 }
@@ -278,7 +300,7 @@ impl Shell {
                 );
                 match Self::write_integration_file(&zshrc_path, &zshrc_content) {
                     Ok(()) => {
-                        if let Ok(orig) = std::env::var("ZDOTDIR") {
+                        if let Some((_, orig)) = env.iter().find(|(k, _)| k == "ZDOTDIR").cloned() {
                             Self::set_env(env, "ZEPIX_ZDOTDIR_ORIG", orig);
                         }
                         Self::set_env(env, "ZDOTDIR", zdotdir.to_string_lossy().into_owned());
@@ -294,11 +316,16 @@ impl Shell {
                 // zero-config Fish injection mechanism). The script strips this
                 // temporary directory back out of XDG_DATA_DIRS immediately.
                 let xdg_root: PathBuf = tmp.join(format!("zepix_fish_xdg_{suffix}"));
-                let conf_dir = xdg_root.join("fish").join("vendor_conf.d");
-                if let Err(err) = Self::create_private_dir(&conf_dir) {
-                    tracing::warn!(error = %err, path = %conf_dir.display(), "failed to create fish vendor_conf.d dir");
-                    return;
-                }
+                let conf_dir = match Self::create_private_subdir(
+                    &xdg_root,
+                    Path::new("fish/vendor_conf.d"),
+                ) {
+                    Ok(dir) => dir,
+                    Err(err) => {
+                        tracing::warn!(error = %err, path = %xdg_root.display(), "failed to create fish vendor_conf.d dir");
+                        return;
+                    },
+                };
                 let path = conf_dir.join("zepix-shell-integration.fish");
                 match Self::write_integration_file(&path, script) {
                     Ok(()) => {
@@ -323,11 +350,16 @@ impl Shell {
                 // Nushell 0.99+ autoloads *.nu files from
                 // $XDG_DATA_DIRS/nushell/vendor/autoload/.
                 let xdg_root: PathBuf = tmp.join(format!("zepix_nu_xdg_{suffix}"));
-                let autoload_dir = xdg_root.join("nushell").join("vendor").join("autoload");
-                if let Err(err) = Self::create_private_dir(&autoload_dir) {
-                    tracing::warn!(error = %err, path = %autoload_dir.display(), "failed to create nushell vendor autoload dir");
-                    return;
-                }
+                let autoload_dir = match Self::create_private_subdir(
+                    &xdg_root,
+                    Path::new("nushell/vendor/autoload"),
+                ) {
+                    Ok(dir) => dir,
+                    Err(err) => {
+                        tracing::warn!(error = %err, path = %xdg_root.display(), "failed to create nushell vendor autoload dir");
+                        return;
+                    },
+                };
                 let path = autoload_dir.join("zepix-shell-integration.nu");
                 match Self::write_integration_file(&path, script) {
                     Ok(()) => {

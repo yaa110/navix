@@ -20,7 +20,7 @@ if set -q ZEPIX_FISH_XDG_DIR
     set -e ZEPIX_FISH_XDG_DIR
 end
 
-status --is-interactive || exit 0
+status --is-interactive || return
 
 function __zepix_setup --on-event fish_prompt
     functions -e __zepix_setup

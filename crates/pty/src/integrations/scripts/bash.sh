@@ -177,14 +177,12 @@ else
     __zepix_precmd "$ret"
     return "$ret"
   }
-  case ";${PROMPT_COMMAND:-};" in
-    *";__zepix_hook_legacy;"*) ;;
-    *)
-      if [[ -z "${PROMPT_COMMAND:-}" ]]; then
-        PROMPT_COMMAND="__zepix_hook_legacy"
-      else
-        PROMPT_COMMAND="${PROMPT_COMMAND%;}; __zepix_hook_legacy"
-      fi
-      ;;
-  esac
+  if [[ "${PROMPT_COMMAND:-}" != *"__zepix_hook_legacy"* ]]; then
+    if [[ -z "${PROMPT_COMMAND:-}" ]]; then
+      PROMPT_COMMAND="__zepix_hook_legacy"
+    else
+      [[ "${PROMPT_COMMAND}" =~ \;[[:space:]]*$ ]] || PROMPT_COMMAND+=";"
+      PROMPT_COMMAND+=" __zepix_hook_legacy"
+    fi
+  fi
 fi
