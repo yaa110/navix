@@ -12,12 +12,9 @@ pub fn derive(input: TokenStream) -> TokenStream {
     let fields = match ast.data {
         Data::Struct(s) => s.fields,
         _ => {
-            return syn::Error::new_spanned(
-                name,
-                "ConfigMeta only supports structs",
-            )
-            .to_compile_error()
-            .into();
+            return syn::Error::new_spanned(name, "ConfigMeta only supports structs")
+                .to_compile_error()
+                .into();
         },
     };
 
@@ -39,9 +36,9 @@ pub fn derive(input: TokenStream) -> TokenStream {
         let mut explicit_kind: Option<String> = None;
 
         for attr in field.attrs.iter().filter(|a| a.path().is_ident("config")) {
-            let Ok(list) =
-                attr.parse_args_with(syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated)
-            else {
+            let Ok(list) = attr.parse_args_with(
+                syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated,
+            ) else {
                 continue;
             };
             for meta in list {
@@ -89,12 +86,15 @@ pub fn derive(input: TokenStream) -> TokenStream {
         let desc = description.unwrap_or_default();
         let placeholder_str = placeholder.unwrap_or_default();
 
-        // Nested-struct heuristic: non-primitive, non-string, non-duration, non-color
-        // without an explicit kind override flattens via the nested type's fields().
-        let is_nested = explicit_kind.is_none() && is_nested_ty(&ty_name);
-        if is_nested {
+        // Nested structs flatten via their own `ConfigMeta::fields()`.
+        // `Option<Nested>` unwraps to `Nested` so `terminal.shell.command`
+        // style paths work even when the option is `None` (TUI shows defaults).
+        let nested_inner = nested_inner_ty(ty, &ty_name);
+        if explicit_kind.is_none()
+            && let Some(inner) = nested_inner
+        {
             push_stmts.push(quote! {
-                for mut f in <#ty as ::zepix_schema::ConfigMeta>::fields() {
+                for mut f in <#inner as ::zepix_schema::ConfigMeta>::fields() {
                     f.path = ::zepix_schema::__private::join_path(#field_str, f.path);
                     out.push(f);
                 }
@@ -102,7 +102,14 @@ pub fn derive(input: TokenStream) -> TokenStream {
             continue;
         }
 
-        let kind = kind_tokens(&ty_name, min_lit, max_lit, &placeholder_str, secret, explicit_kind);
+        let kind = kind_tokens(
+            &ty_name,
+            min_lit,
+            max_lit,
+            &placeholder_str,
+            secret,
+            explicit_kind,
+        );
         push_stmts.push(quote! {
             out.push(::zepix_schema::FieldMeta {
                 path: #field_str,
@@ -138,48 +145,53 @@ fn title_case(s: &str) -> String {
         .join(" ")
 }
 
-fn is_nested_ty(ty: &str) -> bool {
-    // Strip generic args and refs for the check.
-    let base: String = ty
+fn nested_inner_ty(ty: &syn::Type, ty_name: &str) -> Option<syn::Type> {
+    const NESTED: &[&str] = &[
+        "Terminal",
+        "Window",
+        "Tab",
+        "Pane",
+        "Cursor",
+        "FontFamily",
+        "Shell",
+        "ColorTheme",
+        "ThemeSpec",
+        "Palettes",
+        "Palette",
+        "Surface",
+        "TextColor",
+    ];
+    // Direct `Nested` type.
+    let base = ty_name
         .trim_start_matches('&')
         .split('<')
         .next()
-        .unwrap_or(ty)
+        .unwrap_or(ty_name)
         .split("::")
         .last()
-        .unwrap_or(ty)
-        .to_string();
-    if matches!(
-        base.as_str(),
-        "bool"
-            | "String"
-            | "str"
-            | "f32"
-            | "f64"
-            | "u8"
-            | "u16"
-            | "u32"
-            | "u64"
-            | "u128"
-            | "usize"
-            | "i8"
-            | "i16"
-            | "i32"
-            | "i64"
-            | "i128"
-            | "isize"
-            | "Duration"
-            | "Color"
-            | "Tint"
-            | "Option"
-            | "Vec"
-    ) {
-        return false;
+        .unwrap_or(ty_name);
+    if NESTED.contains(&base) {
+        return Some(ty.clone());
     }
-    if base.starts_with("Option") || base.starts_with("Vec") || base.starts_with("HashMap") {
-        return false;
+    // `Option<Nested>` → unwrap to `Nested` for flattening.
+    if let syn::Type::Path(p) = ty
+        && let Some(seg) = p.path.segments.last()
+        && seg.ident == "Option"
+        && let syn::PathArguments::AngleBracketed(args) = &seg.arguments
+        && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
+    {
+        let inner_name = quote!(#inner).to_string().replace(' ', "");
+        let inner_base = inner_name.split("::").last().unwrap_or(&inner_name);
+        if NESTED.contains(&inner_base) {
+            return Some(inner.clone());
+        }
     }
-    true
+    None
+}
+
+#[allow(dead_code)]
+fn is_nested_ty(_ty: &str) -> bool {
+    false
 }
 
 fn kind_tokens(
@@ -205,13 +217,16 @@ fn kind_tokens(
         .to_string();
     match base.as_str() {
         "bool" => quote!(::zepix_schema::FieldKind::Bool),
+        "Theme" | "Keymap" => {
+            quote!(::zepix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
+        },
         "f32" | "f64" => {
             let min = opt_f64(min_lit);
             let max = opt_f64(max_lit);
             quote!(::zepix_schema::FieldKind::Float { min: #min, max: #max })
         },
-        "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32" | "i64"
-        | "i128" | "isize" => {
+        "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32" | "i64" | "i128"
+        | "isize" => {
             let min = opt_i128(min_lit);
             let max = opt_i128(max_lit);
             quote!(::zepix_schema::FieldKind::Int { min: #min, max: #max })

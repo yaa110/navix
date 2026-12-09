@@ -48,6 +48,7 @@ wgpu = {version = "29", default-features = false, features = ["gles", "metal", "
 winit = "0.31.0-beta.2"
 zepix-bsp-tree = {path = "./crates/bsp-tree"}
 zepix-macros = {path = "./crates/macros"}
+zepix-schema = {path = "./crates/schema"}
 zepix-pty = {path = "./crates/pty"}
 zepix-vte = {path = "./crates/vte"}
 
@@ -64,6 +65,8 @@ anyhow = "1"
 askama = "0.16"
 serde = {version = "1", features = ["derive"]}
 serde-saphyr = "0.0"
+zepix-macros = {path = "./crates/macros"}
+zepix-schema = {path = "./crates/schema"}
 
 [profile.release]
 codegen-units = 1

@@ -3514,6 +3514,7 @@ dependencies = [
  "zepix-bsp-tree",
  "zepix-macros",
  "zepix-pty",
+ "zepix-schema",
  "zepix-vte",
 ]
 

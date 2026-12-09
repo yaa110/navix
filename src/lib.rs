@@ -273,5 +273,6 @@ mod tests {
     mod pty;
     mod queue;
     mod ring;
+    mod settings_schema;
     mod vte;
 }
