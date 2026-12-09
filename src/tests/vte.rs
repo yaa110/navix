@@ -564,10 +564,9 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
 fn test_keyboard_encoder_and_keymap_shell_editing_shortcuts() {
     use winit::keyboard::{KeyCode, ModifiersState};
 
-    use crate::{
-        manifest::{KeyBinding, Keymap},
-        term::KeyboardEncoder,
-    };
+    use crate::manifest::{KeyBinding, Keymap};
+    #[cfg(target_os = "macos")]
+    use crate::term::KeyboardEncoder;
 
     // Default keymap must NOT hijack Alt+Arrow, Shift+Arrow, or Cmd+Backspace.
     let mut keymap = Keymap::default();
