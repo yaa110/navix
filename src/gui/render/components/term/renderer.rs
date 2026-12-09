@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use rustc_hash::FxHashMap;
 use wgpu::{
@@ -22,7 +22,10 @@ use crate::{
             PaneState, TERM_SCROLLBAR_MARGIN, TERM_SCROLLBAR_MIN_THUMB, TERM_SCROLLBAR_WIDTH,
         },
     },
-    term::scrollback::{Cell, CellExtra},
+    term::{
+        pty::CursorRenderState,
+        scrollback::{Cell, CellExtra, ScrollbackBuffer},
+    },
 };
 
 /// Half-period of the cursor blink cycle (ms). The cursor is visible for this
@@ -95,9 +98,11 @@ pub struct TermRenderer {
 }
 
 struct PaneFrameSnapshot {
+    sb: Arc<ScrollbackBuffer>,
     dirty: DirtyResult,
     visible_rows: usize,
     viewport_start: usize,
+    is_alt: bool,
     subpixel_y: f32,
 }
 
@@ -263,7 +268,7 @@ impl TermRenderer {
                 continue;
             };
 
-            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            let sb = Arc::clone(&pty.scrollback.read().unwrap_or_else(|e| e.into_inner()));
             let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
@@ -296,9 +301,11 @@ impl TermRenderer {
             pane_snaps.insert(
                 *node_id,
                 PaneFrameSnapshot {
+                    sb,
                     dirty,
                     visible_rows,
                     viewport_start,
+                    is_alt,
                     subpixel_y,
                 },
             );
@@ -310,7 +317,7 @@ impl TermRenderer {
             .map(|(_, x, y, w, h)| (x, y, w, h))
             .unwrap_or((0.0, 0.0, 0.0, 0.0));
         if let Some((fp_pty, _, _, _, _)) = &floating_pty {
-            let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            let sb = Arc::clone(&fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner()));
             let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
@@ -337,9 +344,11 @@ impl TermRenderer {
             pane_snaps.insert(
                 fp_node_id,
                 PaneFrameSnapshot {
+                    sb,
                     dirty,
                     visible_rows,
                     viewport_start,
+                    is_alt,
                     subpixel_y: 0.0,
                 },
             );
@@ -382,6 +391,7 @@ impl TermRenderer {
                 ctx,
                 pane_state,
                 floating_pty,
+                &pane_snaps,
                 scale_factor,
                 padding,
                 glyph_wh,
@@ -453,23 +463,15 @@ impl TermRenderer {
             let pane_top = stack.bounds.y * scale_factor;
             let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
 
-            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            let Some(snap) = pane_snaps.get(node_id) else {
+                continue;
+            };
+            let sb = &snap.sb;
             let cols = sb.cols();
-            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-            let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-            let total = sb.len();
-            let reader = if is_alt {
-                0
-            } else {
-                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
-            };
-            let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
-            let frac = if is_alt {
-                0.0
-            } else {
-                pty.scroll_accum.get().clamp(0.0, 0.9999)
-            };
-            let subpixel_y = (frac * glyph_wh.1).round();
+            let is_alt = snap.is_alt;
+            let visible_rows = snap.visible_rows;
+            let viewport_start = snap.viewport_start;
+            let subpixel_y = snap.subpixel_y;
             let has_top_partial = subpixel_y > 0.0 && viewport_start > 0;
             let mut top_partial_row: Option<Vec<Cell>> = if has_top_partial {
                 let mut row_buf = self
@@ -487,8 +489,8 @@ impl TermRenderer {
                 None
             };
 
-            // Snapshot all visible rows using a single PageList Mutex lock
-            // (instead of visible_rows locks), then drop the scrollback lock immediately.
+            // Snapshot all visible rows using a single PageList RwLock::read
+            // (instead of visible_rows locks).
             let (snapshot, mut needs_extra) =
                 sb.read_rows_batched(viewport_start, visible_rows, &mut self.row_pool);
             if !needs_extra
@@ -497,7 +499,6 @@ impl TermRenderer {
             {
                 needs_extra = true;
             }
-            drop(sb); // Drop read lock immediately!
 
             // Only lock/clone extra_table when a visible cell actually references it.
             let extra_table: Vec<CellExtra> = if needs_extra {
@@ -575,7 +576,7 @@ impl TermRenderer {
 
             // Cursor is rendered as an overlay (in the final compositing pass),
             // so it can be refreshed without rebuilding the accumulated text.
-            let cursor = pty.cursor_state();
+            let cursor = CursorRenderState::from_scrollback(sb);
             if let Some(screen_row) =
                 cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
             {
@@ -621,25 +622,20 @@ impl TermRenderer {
         }
 
         // Render floating pane PTY content into the accum texture.
-        if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty {
+        if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
+            && let Some(fp_snap) = pane_snaps.get(&(u64::MAX as NodeId))
+        {
             let inner_x = fp_body_x * scale_factor + padding;
             let inner_y = fp_body_y * scale_factor + padding;
 
-            let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            let sb = &fp_snap.sb;
             let cols = sb.cols();
-            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-            let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-            let total = sb.len();
-            let reader = if is_alt {
-                0
-            } else {
-                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
-            };
-            let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
+            let is_alt = fp_snap.is_alt;
+            let visible_rows = fp_snap.visible_rows;
+            let viewport_start = fp_snap.viewport_start;
 
             let (fp_snapshot, fp_needs_extra) =
                 sb.read_rows_batched(viewport_start, visible_rows, &mut self.row_pool);
-            drop(sb);
 
             let fp_extra_table: Vec<CellExtra> = if fp_needs_extra {
                 fp_pty
@@ -680,7 +676,7 @@ impl TermRenderer {
             }
 
             // Cursor for the floating pane (overlay pass, like regular panes).
-            let cursor = fp_pty.cursor_state();
+            let cursor = CursorRenderState::from_scrollback(sb);
             if let Some(screen_row) =
                 cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
             {
@@ -890,7 +886,7 @@ impl TermRenderer {
                         Vec::with_capacity(rows.len());
                     let mut needs_extra = false;
                     {
-                        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        let sb = &snap.sb;
                         let cols = sb.cols();
                         for &(logical_row, col_start, col_end) in rows {
                             let Some(screen_row) = logical_row.checked_sub(snap.viewport_start)
@@ -961,7 +957,7 @@ impl TermRenderer {
 
                     let has_top_partial = snap.subpixel_y > 0.0 && snap.viewport_start > 0;
                     let (mut top_partial_row, snapshot, needs_extra) = {
-                        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        let sb = &snap.sb;
                         let cols = sb.cols();
                         let mut needs_extra = false;
                         let top = if has_top_partial {
@@ -1085,7 +1081,7 @@ impl TermRenderer {
                         Vec::with_capacity(rows.len());
                     let mut needs_extra = false;
                     {
-                        let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        let sb = &snap.sb;
                         let cols = sb.cols();
                         for &(logical_row, col_start, col_end) in rows {
                             let Some(screen_row) = logical_row.checked_sub(snap.viewport_start)
@@ -1154,14 +1150,11 @@ impl TermRenderer {
                         ],
                         color: bg_rgba,
                     });
-                    let (snapshot, needs_extra) = {
-                        let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                        sb.read_rows_batched(
-                            snap.viewport_start,
-                            snap.visible_rows,
-                            &mut self.row_pool,
-                        )
-                    };
+                    let (snapshot, needs_extra) = snap.sb.read_rows_batched(
+                        snap.viewport_start,
+                        snap.visible_rows,
+                        &mut self.row_pool,
+                    );
                     let extra_table: Vec<CellExtra> = if needs_extra {
                         fp_pty
                             .extra_table
@@ -1218,6 +1211,7 @@ impl TermRenderer {
             ctx,
             pane_state,
             floating_pty,
+            pane_snaps,
             scale_factor,
             padding,
             glyph_wh,
@@ -1384,13 +1378,15 @@ impl TermRenderer {
 
     /// Recompute only the cursor overlay for a frame where the terminal text
     /// is clean. This avoids rebuilding/shaping every row just to move or blink
-    /// the cursor.
+    /// the cursor, and reuses the frame's `Arc<ScrollbackBuffer>` snapshots
+    /// without acquiring any extra `pty.scrollback` locks.
     #[allow(clippy::too_many_arguments)]
     fn rebuild_cursor_only(
         &mut self,
         ctx: &Context,
         pane_state: &PaneState,
         floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        pane_snaps: &FxHashMap<u64, PaneFrameSnapshot>,
         scale_factor: f32,
         padding: f32,
         glyph_wh: (f32, f32),
@@ -1405,48 +1401,29 @@ impl TermRenderer {
             {
                 continue;
             }
-            let Some(pane) = stack.panes.get(stack.active) else {
-                continue;
-            };
-            let Some(pty) = pane.pty.as_ref() else {
+            let Some(snap) = pane_snaps.get(node_id) else {
                 continue;
             };
             let inner_x = stack.bounds.x * scale_factor + padding;
             let inner_y = stack.bounds.y * scale_factor + padding;
             let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
-            let cursor = pty.cursor_state();
-            let (cols, is_alt, screen_row, row_buf, loaded) = {
-                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let reader = if is_alt {
-                    0
-                } else {
-                    sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
-                };
-                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
-                let cols = sb.cols();
-                let Some(screen_row) =
-                    cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
-                else {
-                    continue;
-                };
-                // Reuse a pooled row buffer instead of allocating per pane per frame.
-                let mut row_buf = self
-                    .row_pool
-                    .pop()
-                    .unwrap_or_else(|| vec![Cell::BLANK; cols]);
-                row_buf.resize(cols, Cell::BLANK);
-                let loaded = sb
-                    .read_row(viewport_start + screen_row, &mut row_buf)
-                    .is_some();
-                (cols, is_alt, screen_row, row_buf, loaded)
+            let sb = &snap.sb;
+            let cursor = CursorRenderState::from_scrollback(sb);
+            let cols = sb.cols();
+            let Some(screen_row) =
+                cursor_screen_row(cursor, snap.is_alt, snap.viewport_start, snap.visible_rows)
+            else {
+                continue;
             };
-            let subpixel_y = if is_alt {
-                0.0
-            } else {
-                (pty.scroll_accum.get().clamp(0.0, 0.9999) * glyph_wh.1).round()
-            };
+            // Reuse a pooled row buffer instead of allocating per pane per frame.
+            let mut row_buf = self
+                .row_pool
+                .pop()
+                .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+            row_buf.resize(cols, Cell::BLANK);
+            let loaded = sb
+                .read_row(snap.viewport_start + screen_row, &mut row_buf)
+                .is_some();
 
             let mut blinking = false;
             push_cursor_vertices(
@@ -1456,7 +1433,7 @@ impl TermRenderer {
                 screen_row,
                 cols,
                 inner_x,
-                inner_y + subpixel_y,
+                inner_y + snap.subpixel_y,
                 glyph_wh,
                 scale_factor,
                 phase,
@@ -1471,35 +1448,25 @@ impl TermRenderer {
             self.row_pool.truncate(64);
         }
 
-        if let Some((fp_pty, fp_body_x, fp_body_y, _fp_body_w, fp_body_h)) = floating_pty {
+        if let Some((_fp_pty, fp_body_x, fp_body_y, _fp_body_w, fp_body_h)) = floating_pty
+            && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
+        {
             let inner_x = fp_body_x * scale_factor + padding;
             let inner_y = fp_body_y * scale_factor + padding;
-            let cursor = fp_pty.cursor_state();
-            let fp_row = {
-                let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let reader = if is_alt {
-                    0
-                } else {
-                    sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
-                };
-                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
-                let cols = sb.cols();
-                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows).map(|screen_row| {
-                    let mut row_buf = self
-                        .row_pool
-                        .pop()
-                        .unwrap_or_else(|| vec![Cell::BLANK; cols]);
-                    row_buf.resize(cols, Cell::BLANK);
-                    let loaded = sb
-                        .read_row(viewport_start + screen_row, &mut row_buf)
-                        .is_some();
-                    (cols, screen_row, row_buf, loaded)
-                })
-            };
-
-            if let Some((cols, screen_row, row_buf, loaded)) = fp_row {
+            let sb = &snap.sb;
+            let cursor = CursorRenderState::from_scrollback(sb);
+            let cols = sb.cols();
+            if let Some(screen_row) =
+                cursor_screen_row(cursor, snap.is_alt, snap.viewport_start, snap.visible_rows)
+            {
+                let mut row_buf = self
+                    .row_pool
+                    .pop()
+                    .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                row_buf.resize(cols, Cell::BLANK);
+                let loaded = sb
+                    .read_row(snap.viewport_start + screen_row, &mut row_buf)
+                    .is_some();
                 let mut blinking = false;
                 push_cursor_vertices(
                     ctx,

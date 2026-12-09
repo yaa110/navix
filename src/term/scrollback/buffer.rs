@@ -225,8 +225,13 @@ impl PageRows {
 }
 
 pub struct ScrollbackBuffer {
-    inner: Mutex<PageList>,
+    inner: RwLock<PageList>,
     cols: usize,
+    max_rows: usize,
+    /// Lock-free atomic shadow of `inner.len()` for O(1) wait-free reads.
+    cached_len: AtomicUsize,
+    /// Lock-free atomic shadow of `inner.epoch()` for O(1) wait-free reads.
+    cached_epoch: AtomicU64,
 
     alt_cells: RwLock<Vec<Cell>>,
     pub alt_rows: AtomicUsize,
@@ -246,8 +251,11 @@ impl ScrollbackBuffer {
         let alt_cells = vec![Cell::BLANK; alt_rows_cap * cols];
 
         Self {
-            inner: Mutex::new(PageList::new(max_rows)),
+            inner: RwLock::new(PageList::new(max_rows)),
             cols,
+            max_rows,
+            cached_len: AtomicUsize::new(0),
+            cached_epoch: AtomicU64::new(0),
             alt_cells: RwLock::new(alt_cells),
             alt_rows: AtomicUsize::new(rows),
             is_alt: AtomicBool::new(false),
@@ -261,28 +269,50 @@ impl ScrollbackBuffer {
         }
     }
 
+    #[inline]
+    fn sync_cached_meta(&self, inner: &PageList) {
+        self.cached_len.store(inner.len(), Ordering::Release);
+        let ep = (inner.first_row as u64) ^ (inner.clear_gen.wrapping_shl(48));
+        self.cached_epoch.store(ep, Ordering::Release);
+    }
+
     pub fn cols(&self) -> usize {
         self.cols
     }
 
     #[allow(clippy::len_without_is_empty)]
+    #[inline]
     pub fn len(&self) -> usize {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.cached_len.load(Ordering::Acquire)
     }
 
     /// Opaque epoch – changes when existing logical row indices shift (eviction)
     /// or history is cleared. Appending new pages at the back does NOT shift
     /// existing logical indices, so scrolled-back viewports stay clean.
+    #[inline]
     pub fn epoch(&self) -> u64 {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        (inner.first_row as u64) ^ (inner.clear_gen.wrapping_shl(48))
+        self.cached_epoch.load(Ordering::Acquire)
     }
 
+    #[inline]
     pub fn max_rows(&self) -> usize {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .max_rows
+        self.max_rows
+    }
+
+    /// Returns `(page_logical_start, Arc<Page>)` for `logical` so single-writer
+    /// callers (e.g. `GridState`) can cache the active page and perform
+    /// subsequent cell writes with zero `PageList` lock acquisitions.
+    pub fn locate_page(&self, logical: usize) -> Option<(usize, Arc<Page>)> {
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let (page_idx, page, _) = inner.locate(logical)?;
+        let page_abs_start = inner.first_page_abs_start + page_idx * PAGE_ROWS;
+        // Note: if the front page was partially evicted, its row 0 is at
+        // `first_page_abs_start < first_row`; return `None` in that rare edge
+        // case so the caller falls back to `with_row_mut_range`.
+        if page_abs_start < inner.first_row {
+            return None;
+        }
+        Some((page_abs_start - inner.first_row, Arc::clone(page)))
     }
 
     /// Alias kept for compatibility.
@@ -324,7 +354,7 @@ impl ScrollbackBuffer {
     }
 
     pub fn push_blank(&self, ec: Cell) -> usize {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         self.ensure_last_page(&mut inner);
         inner
             .pages
@@ -335,13 +365,14 @@ impl ScrollbackBuffer {
         inner.total_rows += 1;
         inner.evict();
         let logical = abs_row.saturating_sub(inner.first_row);
+        self.sync_cached_meta(&inner);
         drop(inner);
         self.anchor_reader_after_push(1);
         logical
     }
 
     pub fn push_blank_wrapped(&self, ec: Cell) -> usize {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         self.ensure_last_page(&mut inner);
         inner
             .pages
@@ -352,13 +383,14 @@ impl ScrollbackBuffer {
         inner.total_rows += 1;
         inner.evict();
         let logical = abs_row.saturating_sub(inner.first_row);
+        self.sync_cached_meta(&inner);
         drop(inner);
         self.anchor_reader_after_push(1);
         logical
     }
 
     pub fn push_row(&self, cells: &[Cell], wrapped: bool) -> usize {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         self.ensure_last_page(&mut inner);
         inner
             .pages
@@ -369,6 +401,7 @@ impl ScrollbackBuffer {
         inner.total_rows += 1;
         inner.evict();
         let logical = abs_row.saturating_sub(inner.first_row);
+        self.sync_cached_meta(&inner);
         drop(inner);
         self.anchor_reader_after_push(1);
         logical
@@ -378,7 +411,7 @@ impl ScrollbackBuffer {
         if n == 0 {
             return;
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         for _ in 0..n {
             self.ensure_last_page(&mut inner);
             inner
@@ -389,19 +422,20 @@ impl ScrollbackBuffer {
             inner.total_rows += 1;
         }
         inner.evict();
+        self.sync_cached_meta(&inner);
         drop(inner);
         self.anchor_reader_after_push(n);
     }
 
     pub fn set_wrapped(&self, logical: usize, wrapped: bool) {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
             page.set_wrapped(row, wrapped);
         }
     }
 
     pub fn is_wrapped(&self, logical: usize) -> bool {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         inner
             .locate(logical)
             .map(|(_, p, r)| p.is_wrapped(r))
@@ -439,7 +473,7 @@ impl ScrollbackBuffer {
 
         // Main screen path
         let (page, row_in_page) = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;
             (Arc::clone(p), r)
         };
@@ -504,11 +538,11 @@ impl ScrollbackBuffer {
             return (snapshot, has_extra);
         }
 
-        // Main screen: acquire PageList Mutex ONCE to clone the 1-2 Arc<Page>s
+        // Main screen: acquire PageList RwLock::read ONCE to clone the 1-2 Arc<Page>s
         // covering [logical_start, logical_start + count), then drop the lock
         // before copying any cells.
         let (pages, first_row, first_page_abs_start, len) = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let len = inner.len();
             if logical_start >= len {
                 return (vec![None; count], false);
@@ -571,7 +605,7 @@ impl ScrollbackBuffer {
         F: FnMut(&[Cell]) -> R,
     {
         let (page, row_in_page) = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;
             (Arc::clone(p), r)
         };
@@ -583,7 +617,7 @@ impl ScrollbackBuffer {
         F: FnOnce(&mut [Cell]) -> R,
     {
         let (page, row_in_page) = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;
             (Arc::clone(p), r)
         };
@@ -601,7 +635,7 @@ impl ScrollbackBuffer {
         F: FnOnce(&mut [Cell]) -> R,
     {
         let (page, row_in_page) = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;
             (Arc::clone(p), r)
         };
@@ -609,11 +643,11 @@ impl ScrollbackBuffer {
     }
 
     /// Read all rows from the page containing `logical_row` into a local
-    /// buffer using a **single** Mutex lock.  Subsequent accesses to rows
+    /// buffer using a **single** read lock.  Subsequent accesses to rows
     /// in the same page can read from the returned `Vec` lock-free.
     pub fn read_page_rows(&self, logical_row: usize) -> Option<PageRows> {
         let (page_arc, page_logical_start, skip_rows) = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let (page_idx, p, _r) = inner.locate(logical_row)?;
 
             // Absolute row index of the first row in this page. Reflow operates
@@ -652,7 +686,7 @@ impl ScrollbackBuffer {
     }
 
     pub fn line_type(&self, logical: usize) -> u8 {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         inner
             .locate(logical)
             .map(|(_, p, r)| p.line_type(r))
@@ -660,21 +694,21 @@ impl ScrollbackBuffer {
     }
 
     pub fn set_line_type(&self, logical: usize, line_type: u8) {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
             page.set_line_type(row, line_type);
         }
     }
 
     pub fn mark_row_dirty(&self, logical: usize) {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
             page.mark_dirty_full(row);
         }
     }
 
     pub fn mark_row_dirty_cols(&self, logical: usize, start_col: usize, end_col: usize) {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
             page.mark_dirty_cols(row, start_col, end_col);
         }
@@ -684,7 +718,7 @@ impl ScrollbackBuffer {
     /// `[start, end)` and return the (sorted) list of dirty logical rows.
     pub fn flush_dirty_range(&self, start: usize, end: usize) -> Vec<usize> {
         self.inner
-            .lock()
+            .read()
             .unwrap_or_else(|e| e.into_inner())
             .flush_dirty_range(start, end)
     }
@@ -697,18 +731,19 @@ impl ScrollbackBuffer {
         end: usize,
     ) -> Vec<(usize, usize, usize)> {
         self.inner
-            .lock()
+            .read()
             .unwrap_or_else(|e| e.into_inner())
             .flush_dirty_range_with_cols(start, end)
     }
 
     pub fn clear_history(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         inner.pages.clear();
         inner.total_rows = 0;
         inner.first_row = 0;
         inner.first_page_abs_start = 0;
         inner.clear_gen = inner.clear_gen.wrapping_add(1);
+        self.sync_cached_meta(&inner);
         drop(inner);
         self.reader.store(0, Ordering::Release);
     }

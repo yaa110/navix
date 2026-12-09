@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{cursor::CursorState, formatting::FormattingState};
-use crate::term::scrollback::{Cell, CellExtra, ScrollbackBuffer, WIDE_CONT};
+use crate::term::scrollback::{Cell, CellExtra, Page, ScrollbackBuffer, WIDE_CONT};
 
 pub struct GridState {
     pub cols: usize,
@@ -9,6 +9,10 @@ pub struct GridState {
     pub scrollback: Arc<ScrollbackBuffer>,
     pub viewport_top: usize,
     pub last_marked_row: std::cell::Cell<Option<usize>>,
+    /// Single-writer page cache `(sb_ptr, epoch, page_logical_start, Arc<Page>)`.
+    /// Eliminates `PageList` RwLock acquisitions and `Arc::clone` on 99%+ of
+    /// character writes (`write_ascii`, `place_cell`, `erase_chars`).
+    write_page_cache: std::cell::RefCell<Option<(usize, u64, usize, Arc<Page>)>>,
 }
 
 impl GridState {
@@ -19,7 +23,44 @@ impl GridState {
             scrollback: Arc::new(ScrollbackBuffer::new(cols, rows, scrollback_capacity)),
             viewport_top: 0,
             last_marked_row: std::cell::Cell::new(None),
+            write_page_cache: std::cell::RefCell::new(None),
         }
+    }
+
+    #[inline]
+    fn with_row_mut_cached<F, R>(
+        &self,
+        logical: usize,
+        dirty_start: usize,
+        dirty_end: usize,
+        f: F,
+    ) -> Option<R>
+    where
+        F: FnOnce(&mut [Cell]) -> R,
+    {
+        let sb_ptr = Arc::as_ptr(&self.scrollback) as usize;
+        let epoch = self.scrollback.epoch();
+        {
+            let cache = self.write_page_cache.borrow();
+            if let Some((cached_ptr, cached_epoch, page_base, ref page)) = *cache
+                && cached_ptr == sb_ptr
+                && cached_epoch == epoch
+                && logical >= page_base
+            {
+                let row_in_page = logical - page_base;
+                if row_in_page < page.row_count() {
+                    return page.with_row_mut_range(row_in_page, dirty_start, dirty_end, f);
+                }
+            }
+        }
+        if let Some((page_base, page)) = self.scrollback.locate_page(logical) {
+            let row_in_page = logical - page_base;
+            let res = page.with_row_mut_range(row_in_page, dirty_start, dirty_end, f);
+            *self.write_page_cache.borrow_mut() = Some((sb_ptr, epoch, page_base, page));
+            return res;
+        }
+        self.scrollback
+            .with_row_mut_range(logical, dirty_start, dirty_end, f)
     }
 
     /// Advances `cursor.row` by one line for an auto-wrap continuation.
@@ -97,8 +138,7 @@ impl GridState {
         } else {
             (wc + w).min(self.cols)
         };
-        self.scrollback
-            .with_row_mut_range(wr, dirty_start, dirty_end, |row| {
+        self.with_row_mut_cached(wr, dirty_start, dirty_end, |row| {
                 row[wc] = cell;
                 if w == 2 && wc + 1 < self.cols {
                     row[wc + 1] = Cell {
@@ -168,8 +208,7 @@ impl GridState {
         } else {
             (wc + 1).min(self.cols)
         };
-        self.scrollback
-            .with_row_mut_range(wr, dirty_start, dirty_end, |row| {
+        self.with_row_mut_cached(wr, dirty_start, dirty_end, |row| {
                 row[wc] = Cell {
                     ch,
                     fg,
@@ -265,7 +304,7 @@ impl GridState {
         let col = cursor.col.min(self.cols.saturating_sub(1));
         let end = (col + n).min(self.cols);
         let ec = formatting.erase_cell();
-        self.scrollback.with_row_mut_range(row_idx, col, end, |row| {
+        self.with_row_mut_cached(row_idx, col, end, |row| {
             row[col..end].fill(ec);
         });
     }

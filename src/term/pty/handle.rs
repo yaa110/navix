@@ -103,6 +103,20 @@ pub struct CursorRenderState {
     pub blink: Option<bool>,
 }
 
+impl CursorRenderState {
+    #[inline]
+    pub fn from_scrollback(sb: &ScrollbackBuffer) -> Self {
+        let packed = sb.cursor_state.load(std::sync::atomic::Ordering::Acquire);
+        Self {
+            row: (packed & 0xffffffff) as usize,
+            col: ((packed >> 32) & 0xffff) as usize,
+            shape: ((packed >> 48) & 0x7) as u8,
+            visible: (packed >> 51) & 1 != 0,
+            blink: ((packed >> 52) & 1 != 0).then_some((packed >> 53) & 1 != 0),
+        }
+    }
+}
+
 /// External thread's reference to a single pty.
 ///
 /// Writing input via [`write`] pushes bytes to a lock-free SPSC ring
@@ -268,14 +282,7 @@ impl PtyHandle {
     /// Reads the latest cursor state published by the worker thread.
     pub fn cursor_state(&self) -> CursorRenderState {
         let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
-        let packed = sb.cursor_state.load(std::sync::atomic::Ordering::Acquire);
-        CursorRenderState {
-            row: (packed & 0xffffffff) as usize,
-            col: ((packed >> 32) & 0xffff) as usize,
-            shape: ((packed >> 48) & 0x7) as u8,
-            visible: (packed >> 51) & 1 != 0,
-            blink: ((packed >> 52) & 1 != 0).then_some((packed >> 53) & 1 != 0),
-        }
+        CursorRenderState::from_scrollback(&sb)
     }
 
     /// Clears the visible screen and scrollback history (emulator-side).

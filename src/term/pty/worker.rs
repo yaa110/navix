@@ -605,12 +605,24 @@ impl Runner {
             sb.cursor_gen.fetch_add(1, Ordering::Release);
         }
 
-        let mut shared = ctx
-            .extra_table_source
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        if !ctx.handler.grid.extra_table.is_empty() || !shared.is_empty() {
+        // Fast path: skip the RwLock::write completely when extra_table is
+        // empty (the 99.9% common case) and the shared snapshot is also empty.
+        if !ctx.handler.grid.extra_table.is_empty() {
+            let mut shared = ctx
+                .extra_table_source
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
             shared.clone_from(&ctx.handler.grid.extra_table);
+        } else if !ctx
+            .extra_table_source
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            ctx.extra_table_source
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
         }
     }
 }
