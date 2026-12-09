@@ -488,6 +488,13 @@ impl PaneOperator for Engine {
                 self.renderer.render_tabs(ctx, &self.queue);
                 self.renderer
                     .render_pane_chrome(ctx, &self.device, &self.queue);
+                self.renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .update_tabs_scrollbar();
+                self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+                self.renderer.chrome.update_new_tab(&self.queue);
             }
         }
 
