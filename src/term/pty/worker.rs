@@ -28,7 +28,7 @@ const QUEUE_CAPACITY: usize = 8192;
 /// (e.g. several panes running `yes`) and being torn down in parallel —
 /// the worker thread can't always re-enter its `should_exit` check
 /// promptly while the kernel is keeping it busy.
-const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
 pub struct Worker {
@@ -265,6 +265,10 @@ impl Runner {
             }
             event_loop.poll_timeout_override = None;
 
+            if self.should_exit.load(Ordering::Acquire) {
+                break;
+            }
+
             // Publish state once per dirty PTY per poll batch rather than on
             // every 4KB chunk. While DEC 2026 Synchronized Output is active,
             // hold publication until `CSI ? 2026 l` arrives (or the 1s safety
@@ -422,6 +426,7 @@ impl Runner {
                                     scrollback_source: Arc::clone(&payload.scrollback_source),
                                     extra_table_source: Arc::clone(&payload.extra_table_source),
                                     published_extra_len: 0,
+                                    published_title: String::new(),
                                     pending_write: Vec::new(),
                                 },
                             );
@@ -629,6 +634,12 @@ impl Runner {
                 0
             });
         let sb = ctx.handler.grid.scrollback();
+        if ctx.handler.window.title != ctx.published_title {
+            *sb.title.lock().unwrap_or_else(|e| e.into_inner()) =
+                ctx.handler.window.title.clone();
+            sb.title_gen.fetch_add(1, Ordering::Release);
+            ctx.published_title = ctx.handler.window.title.clone();
+        }
         let progress_packed: u16 = match ctx.handler.shell.progress {
             Some((state, pct)) => ((state as u16) << 8) | ((pct.min(100) as u16) & 0x7f),
             None => 0,

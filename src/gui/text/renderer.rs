@@ -1,5 +1,7 @@
 use cosmic_text::FontSystem;
+use rustc_hash::FxHashMap;
 use wgpu::{Device, Queue, TextureFormat};
+use zepix_bsp_tree::NodeId;
 
 use crate::gui::{
     Context, Screen,
@@ -86,6 +88,7 @@ impl TextRenderer {
         &mut self,
         queue: &Queue,
         fp: &mut FloatingPaneRenderer,
+        title: Option<&str>,
         scale_factor: f32,
     ) {
         self.pipeline.bindings.pane.render_floating(
@@ -93,8 +96,21 @@ impl TextRenderer {
             &mut self.atlas,
             &mut self.font_system,
             &fp.pipeline.bindings.floating_pane,
+            title,
             scale_factor,
         );
+    }
+
+    /// Measures the width of every pane title in `pane_state`.
+    pub fn measure_pane_title_widths(
+        &mut self,
+        scale_factor: f32,
+        pane_state: &PaneState,
+    ) -> FxHashMap<(NodeId, usize), f32> {
+        self.pipeline
+            .bindings
+            .pane
+            .measure_widths(&mut self.font_system, scale_factor, pane_state)
     }
 
     /// Measures the width of a pane title.

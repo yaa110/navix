@@ -56,6 +56,13 @@ pub struct TermRenderer {
     pub glyph_count: usize,
     pub composite_count: usize,
     pub cursor_count: usize,
+    /// Index where floating-pane vertices begin inside `bg`, `glyph`, and
+    /// `composite` buffers so the floating pane renders *above* tiled panes
+    /// and tiled pane borders.
+    pub fp_bg_start: usize,
+    pub fp_glyph_start: usize,
+    pub fp_composite_start: usize,
+    pub fp_cursor_start: usize,
     atlas: Atlas,
     shaper: TermShaper,
     vertices: Vertices,
@@ -165,6 +172,10 @@ impl TermRenderer {
             glyph_count: 0,
             composite_count: 0,
             cursor_count: 0,
+            fp_bg_start: 0,
+            fp_glyph_start: 0,
+            fp_composite_start: 0,
+            fp_cursor_start: 0,
             accum_texture,
             accum_view,
             atlas,
@@ -576,6 +587,7 @@ impl TermRenderer {
 
             // Cursor is rendered as an overlay (in the final compositing pass),
             // so it can be refreshed without rebuilding the accumulated text.
+            let is_focused = floating_pty.is_none() && *node_id == pane_state.focused;
             let cursor = CursorRenderState::from_scrollback(sb);
             if let Some(screen_row) =
                 cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
@@ -594,8 +606,10 @@ impl TermRenderer {
                     scale_factor,
                     blink_phase(self.blink_epoch),
                     pane_bottom,
+                    is_focused,
                     &mut blinking,
                     &mut self.vertices.cursor,
+                    floating_pty.map(|(_, x, y, w, h)| [x, y, x + w, y + h]),
                 );
                 if blinking {
                     self.has_blinking_cursor = true;
@@ -621,10 +635,33 @@ impl TermRenderer {
             });
         }
 
+        // Mark where floating-pane vertices start so the accum pass draws
+        // tiled panes (bg + glyphs) first, then the floating pane's opaque bg
+        // and glyphs on top, and the final pass composites the floating pane
+        // above tiled pane borders.
+        self.fp_bg_start = self.vertices.bg.len();
+        self.fp_glyph_start = self.vertices.glyph.len();
+        self.fp_composite_start = self.vertices.composite.len();
+        self.fp_cursor_start = self.vertices.cursor.len();
+
         // Render floating pane PTY content into the accum texture.
         if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(fp_snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
+            let fp_bg_start = self.vertices.bg.len();
+            let fp_glyph_start = self.vertices.glyph.len();
+            let fp_left = (fp_body_x * scale_factor).round();
+            let fp_top = (fp_body_y * scale_factor).round();
+            let fp_w = ((fp_body_x + fp_body_w) * scale_factor).round() - fp_left;
+            let fp_h = ((fp_body_y + fp_body_h) * scale_factor).round() - fp_top;
+            let mut opaque_bg = bg_rgba;
+            opaque_bg[3] = 1.0;
+            self.vertices.bg.push(BgVertex {
+                origin: [fp_left, fp_top],
+                size: [fp_w.max(0.0), fp_h.max(0.0)],
+                color: opaque_bg,
+            });
+
             let inner_x = (fp_body_x * scale_factor + padding).round();
             let inner_y = (fp_body_y * scale_factor + padding).round();
 
@@ -675,6 +712,17 @@ impl TermRenderer {
                 );
             }
 
+            clip_pane_vertices(
+                &mut self.vertices.bg,
+                fp_bg_start,
+                &mut self.vertices.glyph,
+                fp_glyph_start,
+                fp_left,
+                fp_top,
+                fp_left + fp_w.max(0.0),
+                fp_top + fp_h.max(0.0),
+            );
+
             // Cursor for the floating pane (overlay pass, like regular panes).
             let cursor = CursorRenderState::from_scrollback(sb);
             if let Some(screen_row) =
@@ -694,8 +742,10 @@ impl TermRenderer {
                     scale_factor,
                     blink_phase(self.blink_epoch),
                     (fp_body_y + fp_body_h) * scale_factor,
+                    true,
                     &mut blinking,
                     &mut self.vertices.cursor,
+                    None,
                 );
                 if blinking {
                     self.has_blinking_cursor = true;
@@ -842,16 +892,22 @@ impl TermRenderer {
                 let w = right.saturating_sub(x);
                 let top_y = inner_y.round().clamp(0.0, accum_h_u32 as f32) as u32;
                 let bottom_y = pane_bottom.round().clamp(0.0, accum_h_u32 as f32) as u32;
-                let visible_h = (snap.visible_rows as u32 * row_h)
-                    .min(bottom_y.saturating_sub(top_y));
+                let expected_h = (snap.visible_rows as u32).saturating_mul(row_h);
+                let avail_h = bottom_y.saturating_sub(top_y);
                 let shift_px = (delta.unsigned_abs() as u32).saturating_mul(row_h);
+                // Only use VRAM scroll-blit when all `visible_rows` fit inside
+                // `[top_y, bottom_y]` as an exact multiple of `row_h`. Clamping
+                // `visible_h` mid-row would leave a stale horizontal pixel strip
+                // between `copy_h` and the newly revealed rows.
                 if row_h_exact
                     && snap.subpixel_y == 0.0
                     && w > 0
+                    && expected_h > 0
+                    && expected_h <= avail_h
                     && shift_px > 0
-                    && shift_px < visible_h
+                    && shift_px < expected_h
                 {
-                    let copy_h = visible_h - shift_px;
+                    let copy_h = expected_h - shift_px;
                     let (src_y, dst_y) = if *delta > 0 {
                         (top_y + shift_px, top_y)
                     } else {
@@ -907,6 +963,10 @@ impl TermRenderer {
                                 }
                                 dirty_rows.push((screen_row, logical_row, col_start, col_end, row_buf));
                             } else {
+                                // Dirty bit was already flushed; re-mark and force a
+                                // rebuild on the next frame so stale pixels cannot linger.
+                                sb.mark_row_dirty(logical_row);
+                                self.force_rebuild = true;
                                 self.row_pool.push(row_buf);
                             }
                         }
@@ -1059,6 +1119,9 @@ impl TermRenderer {
             );
         }
 
+        self.fp_bg_start = self.vertices.bg.len();
+        self.fp_glyph_start = self.vertices.glyph.len();
+
         if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
             && !matches!(snap.dirty, DirtyResult::Clean)
@@ -1106,6 +1169,10 @@ impl TermRenderer {
                                 }
                                 dirty_rows.push((screen_row, logical_row, col_start, col_end, row_buf));
                             } else {
+                                // Dirty bit was already flushed; re-mark and force a
+                                // rebuild on the next frame so stale pixels cannot linger.
+                                sb.mark_row_dirty(logical_row);
+                                self.force_rebuild = true;
                                 self.row_pool.push(row_buf);
                             }
                         }
@@ -1142,13 +1209,15 @@ impl TermRenderer {
                     self.row_pool.truncate(64);
                 },
                 DirtyResult::All | DirtyResult::Scroll { .. } => {
+                    let mut opaque_bg = bg_rgba;
+                    opaque_bg[3] = 1.0;
                     self.vertices.bg.push(BgVertex {
                         origin: [fp_left, fp_top],
                         size: [
                             (fp_right - fp_left).max(0.0),
                             (fp_bottom - fp_top).max(0.0),
                         ],
-                        color: bg_rgba,
+                        color: opaque_bg,
                     });
                     let (snapshot, needs_extra) = snap.sb.read_rows_batched(
                         snap.viewport_start,
@@ -1444,6 +1513,7 @@ impl TermRenderer {
                 .read_row(snap.viewport_start + screen_row, &mut row_buf)
                 .is_some();
 
+            let is_focused = floating_pty.is_none() && *node_id == pane_state.focused;
             let mut blinking = false;
             push_cursor_vertices(
                 ctx,
@@ -1457,8 +1527,10 @@ impl TermRenderer {
                 scale_factor,
                 phase,
                 pane_bottom,
+                is_focused,
                 &mut blinking,
                 &mut self.vertices.cursor,
+                floating_pty.map(|(_, x, y, w, h)| [x, y, x + w, y + h]),
             );
             if blinking {
                 self.has_blinking_cursor = true;
@@ -1466,6 +1538,8 @@ impl TermRenderer {
             self.row_pool.push(row_buf);
             self.row_pool.truncate(64);
         }
+
+        self.fp_cursor_start = self.vertices.cursor.len();
 
         if let Some((_fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
@@ -1515,8 +1589,10 @@ impl TermRenderer {
                     scale_factor,
                     phase,
                     (fp_body_y + fp_body_h) * scale_factor,
+                    true,
                     &mut blinking,
                     &mut self.vertices.cursor,
+                    None,
                 );
                 if blinking {
                     self.has_blinking_cursor = true;
@@ -1636,8 +1712,10 @@ fn push_cursor_vertices(
     scale_factor: f32,
     phase_ms: u128,
     clip_bottom: f32,
+    is_focused: bool,
     blinking: &mut bool,
     out: &mut Vec<BgVertex>,
+    occluder: Option<[f32; 4]>,
 ) {
     if cols == 0 {
         return;
@@ -1652,9 +1730,53 @@ fn push_cursor_vertices(
     if cursor_y >= clip_bottom {
         return;
     }
+    // A cursor hidden behind an opaque overlay (e.g. the floating pane)
+    // must not draw on top of it.
+    if occluder.is_some_and(|r| {
+        rects_overlap(
+            [cursor_x, cursor_y, cursor_x + glyph_wh.0, cursor_y + glyph_wh.1],
+            r,
+        )
+    }) {
+        return;
+    }
 
     let theme = ctx.config.theme(ctx.is_dark);
     let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
+
+    // Unfocused panes never blink; render according to `cursor.unfocused`.
+    if !is_focused {
+        match ctx.config.terminal.cursor.unfocused {
+            crate::manifest::UnfocusedCursorShape::Hidden => return,
+            crate::manifest::UnfocusedCursorShape::Hollow => {
+                let t = (1.0 * scale_factor).round().max(1.0);
+                // Top, bottom, left, right outline edges.
+                out.push(BgVertex {
+                    origin: [cursor_x, cursor_y],
+                    size: [glyph_wh.0, t],
+                    color: cursor_color,
+                });
+                out.push(BgVertex {
+                    origin: [cursor_x, cursor_y + glyph_wh.1 - t],
+                    size: [glyph_wh.0, t],
+                    color: cursor_color,
+                });
+                out.push(BgVertex {
+                    origin: [cursor_x, cursor_y + t],
+                    size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
+                    color: cursor_color,
+                });
+                out.push(BgVertex {
+                    origin: [cursor_x + glyph_wh.0 - t, cursor_y + t],
+                    size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
+                    color: cursor_color,
+                });
+                return;
+            },
+            crate::manifest::UnfocusedCursorShape::Steady => {},
+        }
+    }
+
     let (render_shape, shape_blink) = match cursor.shape {
         0 => (
             ctx.config.terminal.cursor.shape,
@@ -1667,8 +1789,9 @@ fn push_cursor_vertices(
         ),
         _ => (crate::manifest::CursorShape::Beam, cursor.shape & 1 == 1),
     };
-    // DEC blink mode (CSI ?12) overrides the shape/config default when set.
-    let blink = cursor.blink.unwrap_or(shape_blink);
+    // DEC blink mode (CSI ?12) overrides the shape/config default when set,
+    // but only the focused pane is allowed to blink.
+    let blink = is_focused && cursor.blink.unwrap_or(shape_blink);
 
     let blink_visible = if blink {
         *blinking = true;
@@ -1819,5 +1942,35 @@ impl EventListener for TermRenderer {
         self.composite_count = 0;
         self.cursor_count = 0;
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
+    }
+}
+
+/// True when the two `[x0, y0, x1, y1]` rectangles overlap with positive area.
+fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+}
+
+#[cfg(test)]
+mod cursor_occlusion_tests {
+    use super::rects_overlap;
+
+    #[test]
+    fn test_overlap_inside() {
+        assert!(rects_overlap([10.0, 10.0, 20.0, 20.0], [0.0, 0.0, 100.0, 100.0]));
+    }
+
+    #[test]
+    fn test_overlap_partial() {
+        assert!(rects_overlap([90.0, 90.0, 110.0, 110.0], [0.0, 0.0, 100.0, 100.0]));
+    }
+
+    #[test]
+    fn test_no_overlap_touching_edge() {
+        assert!(!rects_overlap([100.0, 0.0, 110.0, 10.0], [0.0, 0.0, 100.0, 100.0]));
+    }
+
+    #[test]
+    fn test_no_overlap_apart() {
+        assert!(!rects_overlap([200.0, 200.0, 210.0, 210.0], [0.0, 0.0, 100.0, 100.0]));
     }
 }

@@ -73,12 +73,33 @@ impl DirtyTracker {
         pty: &PtyHandle,
         origin: (f32, f32, f32, f32),
     ) -> DirtyResult {
+        self.check_with_state(
+            sb,
+            viewport_start,
+            viewport_end,
+            pty.pty_id.0,
+            pty.selection.get(),
+            pty.scroll_accum.get(),
+            origin,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_with_state(
+        &mut self,
+        sb: &ScrollbackBuffer,
+        viewport_start: usize,
+        viewport_end: usize,
+        pty_id: u64,
+        selection: Selection,
+        scroll_accum: f32,
+        origin: (f32, f32, f32, f32),
+    ) -> DirtyResult {
         let cols = sb.cols();
         let visible_rows = viewport_end.saturating_sub(viewport_start);
         let epoch = sb.epoch();
         let len = sb.len();
         let end = viewport_end.min(len);
-        let selection = pty.selection.get();
         let active_selection = if selection.active {
             Some(selection)
         } else {
@@ -89,7 +110,7 @@ impl DirtyTracker {
         let scroll_subpixel = if is_alt {
             0
         } else {
-            (pty.scroll_accum.get().clamp(0.0, 0.9999) * 1000.0) as i32
+            (scroll_accum.clamp(0.0, 0.9999) * 1000.0) as i32
         };
 
         // Cursor movement is handled by the separate cursor overlay (drawn in
@@ -103,7 +124,7 @@ impl DirtyTracker {
             || is_alt != self.last_is_alt
             || scroll_subpixel != self.last_scroll_subpixel
             || self.last_selection != active_selection
-            || self.last_pty_id != Some(pty.pty_id.0)
+            || self.last_pty_id != Some(pty_id)
             || self.last_origin != Some(origin);
         let prev_viewport_start = self.last_viewport_start;
         let prev_len = self.last_len;
@@ -116,7 +137,7 @@ impl DirtyTracker {
         self.last_is_alt = is_alt;
         self.last_scroll_subpixel = scroll_subpixel;
         self.last_selection = active_selection;
-        self.last_pty_id = Some(pty.pty_id.0);
+        self.last_pty_id = Some(pty_id);
         self.last_origin = Some(origin);
 
         if structural_force_all {
@@ -140,6 +161,7 @@ impl DirtyTracker {
                 && !is_alt
                 && prev_viewport_start != usize::MAX
                 && prev_len >= visible_rows
+                && end == viewport_end
                 && delta != 0
                 && delta.unsigned_abs() * 2 < visible_rows
                 && viewport_start < end
@@ -177,5 +199,54 @@ impl DirtyTracker {
         }
 
         DirtyResult::Partial(dirty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::term::scrollback::Cell;
+
+    #[test]
+    fn scroll_marks_all_revealed_rows_full_width_and_falls_back_on_partial_viewport() {
+        let cols = 80;
+        let visible = 10;
+        let sb = ScrollbackBuffer::new(cols, visible, 200);
+        for _ in 0..visible {
+            sb.push_blank(Cell::BLANK);
+        }
+        let mut tracker = DirtyTracker::new();
+        let origin = (0.0, 0.0, 640.0, 200.0);
+        let no_sel = Selection::default();
+
+        // Initial check -> All.
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            DirtyResult::All
+        ));
+
+        // Append 4 new rows (e.g. 256-color block rows below wrapped text).
+        for _ in 0..4 {
+            sb.push_blank(Cell::BLANK);
+        }
+        match tracker.check_with_state(&sb, 4, 4 + visible, 1, no_sel, 0.0, origin) {
+            DirtyResult::Scroll { delta, dirty_rows } => {
+                assert_eq!(delta, 4);
+                for r in 10..14 {
+                    assert!(
+                        dirty_rows.contains(&(r, 0, cols)),
+                        "revealed row {r} must be marked full-width dirty"
+                    );
+                }
+            },
+            _ => panic!("expected DirtyResult::Scroll when full viewport scrolls by 4"),
+        }
+
+        // If viewport_end > sb.len(), Scroll must fall back to All so unblitted
+        // bottom pixels are never left stale.
+        assert!(matches!(
+            tracker.check_with_state(&sb, 6, 6 + visible, 1, no_sel, 0.0, origin),
+            DirtyResult::All
+        ));
     }
 }

@@ -32,5 +32,5 @@ fn vs_main(in: VertexInput, @builtin(vertex_index) vid: u32) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    return in.color;
+    return vec4(in.color.rgb * in.color.a, in.color.a);
 }

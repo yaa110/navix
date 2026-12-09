@@ -66,9 +66,66 @@ pub struct Engine {
     pub term_scrollbar_drag: Option<(u64, u64)>,
     pub shortcuts: ShortcutsState,
     pub search: SearchState,
+    /// Active in-place tab title rename session (started by double-clicking a tab).
+    pub tab_rename: Option<TabRenameState>,
+    /// Double-click detector for tabs: `(last_tab_id, detector)`.
+    pub tab_double_click: (Option<crate::gui::widgets::TabId>, crate::click::DoubleClick),
     /// Last observed config file mtime while the settings tab is open.
     /// `None` means "not yet sampled".
     pub settings_config_mtime: Option<std::time::SystemTime>,
+}
+
+/// Active in-place tab rename state.
+#[derive(Debug, Clone)]
+pub struct TabRenameState {
+    pub tab_id: crate::gui::widgets::TabId,
+    pub buffer: String,
+    pub original_title: String,
+    /// Whole buffer is selected (set on begin via double-click): typing
+    /// replaces it, Backspace clears it, any navigation key deselects.
+    pub selected: bool,
+    /// Reference point for the thin-block cursor blink phase.
+    pub blink_epoch: std::time::Instant,
+}
+
+/// Display text for the rename editor: the buffer plus a thin `│` cursor
+/// that blinks. While everything is selected no cursor is shown — typing
+/// replaces the whole buffer.
+pub(crate) fn rename_display(buffer: &str, selected: bool, blink_on: bool) -> String {
+    if selected || blink_on {
+        format!("{buffer}│")
+    } else {
+        buffer.to_owned()
+    }
+}
+
+/// Whether the rename cursor is visible at `now` (600ms half-period, same as
+/// the terminal cursor).
+pub(crate) fn rename_blink_on(epoch: std::time::Instant, now: std::time::Instant) -> bool {
+    now.duration_since(epoch).as_millis() % 1200 < 600
+}
+
+/// Types text into an in-progress rename, replacing a pending selection.
+pub(crate) fn rename_type(state: &mut TabRenameState, text: &str) {
+    if state.selected {
+        state.buffer.clear();
+        state.selected = false;
+    }
+    state.buffer.push_str(text);
+}
+
+/// Deletes from an in-progress rename; a pending selection is cleared whole.
+pub(crate) fn rename_backspace(state: &mut TabRenameState, word: bool) {
+    if state.selected {
+        state.buffer.clear();
+        state.selected = false;
+        return;
+    }
+    if word {
+        state.buffer.clear();
+    } else {
+        state.buffer.pop();
+    }
 }
 
 impl Engine {
@@ -199,8 +256,130 @@ impl Engine {
             term_scrollbar_drag: None,
             shortcuts: ShortcutsState::default(),
             search: SearchState::default(),
+            tab_rename: None,
+            tab_double_click: (None, crate::click::DoubleClick::new()),
             settings_config_mtime: None,
         })
+    }
+
+    /// Starts in-place renaming on `tab_id` (no-op for the Settings tab).
+    pub fn tab_rename_begin(&mut self, ctx: &Context, tab_id: crate::gui::widgets::TabId) -> bool {
+        if self.tab_rename.as_ref().is_some_and(|r| r.tab_id == tab_id) {
+            return false;
+        }
+        self.tab_rename_cancel(ctx);
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        if tab.is_settings {
+            return false;
+        }
+        let original = tab
+            .history_loading
+            .as_ref()
+            .map(|(orig, _)| orig.clone())
+            .unwrap_or_else(|| tab.title.clone());
+        let buffer = original.clone();
+        tab.title = rename_display(&buffer, true, true);
+        tab_bar.dirty = true;
+        self.tab_rename = Some(TabRenameState {
+            tab_id,
+            buffer,
+            original_title: original,
+            selected: true,
+            blink_epoch: std::time::Instant::now(),
+        });
+        self.renderer.render_tabs(ctx, &self.queue);
+        true
+    }
+
+    /// Updates the displayed in-place rename buffer in the tab bar.
+    pub fn tab_rename_sync_display(&mut self, ctx: &Context) {
+        if let Some(ref rename) = self.tab_rename {
+            let display = rename_display(
+                &rename.buffer,
+                rename.selected,
+                rename_blink_on(rename.blink_epoch, std::time::Instant::now()),
+            );
+            let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
+                tab.title = display;
+                tab_bar.dirty = true;
+            }
+            self.renderer.render_tabs(ctx, &self.queue);
+        }
+    }
+
+    /// Advances the rename cursor blink; re-renders tabs when the visible
+    /// phase flips. Call once per frame while a rename is active.
+    pub fn tab_rename_tick(&mut self, ctx: &Context) {
+        let now = std::time::Instant::now();
+        let changed = if let Some(ref rename) = self.tab_rename {
+            let display = rename_display(&rename.buffer, rename.selected, rename_blink_on(rename.blink_epoch, now));
+            let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
+                if tab.title != display {
+                    tab.title = display;
+                    tab_bar.dirty = true;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if changed {
+            self.renderer.render_tabs(ctx, &self.queue);
+        }
+        self.schedule_redraw_at(now + std::time::Duration::from_millis(600));
+    }
+
+    /// Commits the in-place rename. A non-empty title sets `custom_title = true`
+    /// (locking the title against shell OSC updates); clearing the title resets
+    /// `custom_title = false` and restores live shell title updates.
+    pub fn tab_rename_commit(&mut self, ctx: &Context) -> bool {
+        let Some(rename) = self.tab_rename.take() else {
+            return false;
+        };
+        let trimmed = rename.buffer.trim();
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        let fallback_shell = if trimmed.is_empty() {
+            tab_bar.current_shell_title(rename.tab_id)
+        } else {
+            None
+        };
+        if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
+            if trimmed.is_empty() {
+                tab.custom_title = false;
+                tab.last_shell_title_key = (0, 0);
+                tab.title = fallback_shell.unwrap_or_else(|| env!("CARGO_PKG_NAME").to_owned());
+            } else {
+                tab.custom_title = true;
+                tab.title = trimmed.to_owned();
+            }
+            tab_bar.dirty = true;
+        }
+        self.renderer.render_tabs(ctx, &self.queue);
+        crate::gui::session::save_session(self);
+        true
+    }
+
+    /// Cancels in-place renaming and restores the tab's previous title.
+    pub fn tab_rename_cancel(&mut self, ctx: &Context) -> bool {
+        let Some(rename) = self.tab_rename.take() else {
+            return false;
+        };
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
+            tab.title = rename.original_title;
+            tab_bar.dirty = true;
+        }
+        self.renderer.render_tabs(ctx, &self.queue);
+        true
     }
 
     /// Updates the window cursor icon only when it changes, avoiding redundant
@@ -275,5 +454,62 @@ impl Engine {
     /// Returns true when a resize is still pending.
     pub fn process_pending_resizes(&mut self) -> bool {
         self.renderer.process_pending_resizes()
+    }
+}
+
+#[cfg(test)]
+mod tab_rename_tests {
+    use super::{rename_backspace, rename_blink_on, rename_display, rename_type, TabRenameState};
+    use std::time::{Duration, Instant};
+
+    fn state() -> TabRenameState {
+        TabRenameState {
+            tab_id: 1,
+            buffer: "shell".to_owned(),
+            original_title: "shell".to_owned(),
+            selected: true,
+            blink_epoch: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn test_typing_replaces_selection_once() {
+        let mut s = state();
+        rename_type(&mut s, "x");
+        assert_eq!(s.buffer, "x");
+        assert!(!s.selected);
+        rename_type(&mut s, "y");
+        assert_eq!(s.buffer, "xy");
+    }
+
+    #[test]
+    fn test_backspace_clears_selection() {
+        let mut s = state();
+        rename_backspace(&mut s, false);
+        assert!(s.buffer.is_empty());
+        assert!(!s.selected);
+    }
+
+    #[test]
+    fn test_backspace_word_clears() {
+        let mut s = state();
+        s.selected = false;
+        rename_backspace(&mut s, true);
+        assert!(s.buffer.is_empty());
+    }
+
+    #[test]
+    fn test_display_cursor_blink() {
+        assert_eq!(rename_display("ab", false, true), "ab│");
+        assert_eq!(rename_display("ab", false, false), "ab");
+        assert_eq!(rename_display("ab", true, false), "ab│");
+    }
+
+    #[test]
+    fn test_blink_phase_toggles() {
+        let epoch = Instant::now();
+        assert!(rename_blink_on(epoch, epoch));
+        assert!(!rename_blink_on(epoch, epoch + Duration::from_millis(600)));
+        assert!(rename_blink_on(epoch, epoch + Duration::from_millis(1200)));
     }
 }

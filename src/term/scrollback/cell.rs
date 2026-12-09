@@ -34,7 +34,7 @@ pub fn color_is_default(c: u32) -> bool {
 }
 
 pub fn color_is_palette(c: u32) -> bool {
-    c > 0 && c <= 256
+    c > 0 && c <= 16
 }
 
 pub fn color_palette_index(c: u32) -> u8 {

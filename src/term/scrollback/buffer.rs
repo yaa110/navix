@@ -245,6 +245,9 @@ pub struct ScrollbackBuffer {
     /// Packed OSC 9;4 progress bar state: `(state << 8) | (progress & 0x7f)`.
     /// `0` means hidden/cleared.
     pub progress_state: std::sync::atomic::AtomicU16,
+    /// Latest OSC 0/2 shell window title and monotonic generation counter.
+    pub title: Mutex<String>,
+    pub title_gen: AtomicU64,
     pub cursor_gen: AtomicU64,
 }
 
@@ -269,6 +272,8 @@ impl ScrollbackBuffer {
             clipboard_data: Mutex::new(String::new()),
             cursor_state: AtomicU64::new(0),
             progress_state: std::sync::atomic::AtomicU16::new(0),
+            title: Mutex::new(String::new()),
+            title_gen: AtomicU64::new(0),
             cursor_gen: AtomicU64::new(0),
         }
     }
@@ -759,6 +764,20 @@ impl ScrollbackBuffer {
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         inner.clear_gen = inner.clear_gen.wrapping_add(1);
         self.sync_cached_meta(&inner);
+    }
+
+    /// Copies live window title and progress-bar state from a previous buffer
+    /// (used when `TerminalGrid::resize` or `prepend_history` swaps in a newly
+    /// reflowed `ScrollbackBuffer` so pane/tab titles are never lost on split).
+    pub fn copy_runtime_meta_from(&self, old: &ScrollbackBuffer) {
+        let old_title = old.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        *self.title.lock().unwrap_or_else(|e| e.into_inner()) = old_title;
+        self.title_gen
+            .store(old.title_gen.load(Ordering::Acquire), Ordering::Release);
+        self.progress_state.store(
+            old.progress_state.load(Ordering::Acquire),
+            Ordering::Release,
+        );
     }
 
     pub fn logical_line_count(&self) -> usize {

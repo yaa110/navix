@@ -779,6 +779,7 @@ impl TerminalGrid {
                 );
 
             let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
+            new_sb.copy_runtime_meta_from(&self.state.scrollback);
             self.state.scrollback = Arc::new(new_sb);
             self.state
                 .scrollback
@@ -1103,6 +1104,7 @@ impl TerminalGrid {
             );
 
             let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
+            new_sb.copy_runtime_meta_from(&self.state.scrollback);
             self.state.scrollback = Arc::new(new_sb);
             self.state
                 .scrollback
@@ -1147,6 +1149,7 @@ impl TerminalGrid {
             }
 
             let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
+            new_sb.copy_runtime_meta_from(&self.state.scrollback);
             self.state.scrollback = Arc::new(new_sb);
             self.state
                 .scrollback
@@ -1285,6 +1288,7 @@ impl TerminalGrid {
         let old_reader = old_sb.reader.load(Ordering::Acquire);
         let old_is_alt = old_sb.is_alt.load(Ordering::Acquire);
         new_sb.keyboard_state.store(old_kb, Ordering::Release);
+        new_sb.copy_runtime_meta_from(&old_sb);
         new_sb.alt_rows.store(rows, Ordering::Release);
         new_sb.is_alt.store(old_is_alt, Ordering::Release);
         let max_reader = final_len.saturating_sub(rows) as i64;

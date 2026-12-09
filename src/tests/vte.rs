@@ -1473,3 +1473,214 @@ fn test_sync_output_mode_2026_decrqm_dectcem_and_el_wide_chars() {
     assert!(row1[0].is_blank(), "leading half of split wide char must be blanked");
     assert!(row1[1].is_blank(), "trailing half of split wide char must be blanked");
 }
+
+#[test]
+fn test_wrapped_command_followed_by_256_color_blocks_no_overlap() {
+    use crate::term::scrollback::{Cell, color_is_default, color_is_palette};
+
+    let cols = 80;
+    let rows = 12;
+    let grid = TerminalGrid::new(cols, rows, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Fill the viewport near the bottom so the 256-color blocks trigger scrolling.
+    for i in 0..10 {
+        let line = format!("history line {i:02}\r\n");
+        parser = zepix_vte::parse(&parser, line.as_bytes(), &mut handler);
+    }
+
+    // Emit a wrapped command (> 80 columns) followed by CR+LF and 4 rows of 64
+    // 256-color background blocks inside a synchronized-output (`?2026`) block.
+    let wrapped_cmd = "prompt> for i in (seq 0 255); printf \"\\e[48;5;%sm \\e[0m\" $i; if test (math \"($i + 1) % 64\") -eq 0; echo; end; end";
+    assert!(wrapped_cmd.len() > cols);
+    parser = zepix_vte::parse(&parser, wrapped_cmd.as_bytes(), &mut handler);
+    parser = zepix_vte::parse(&parser, b"\r\n\x1b[?2026h", &mut handler);
+
+    for i in 0..256u16 {
+        let seq = format!("\x1b[48;5;{i}m \x1b[0m");
+        parser = zepix_vte::parse(&parser, seq.as_bytes(), &mut handler);
+        if (i + 1) % 64 == 0 {
+            parser = zepix_vte::parse(&parser, b"\r\n", &mut handler);
+        }
+    }
+    let _ = zepix_vte::parse(&parser, b"\x1b[?2026l", &mut handler);
+
+    let sb = handler.grid.scrollback();
+    let len = sb.len();
+    // Locate the first row of the wrapped command.
+    let mut row_buf = vec![Cell::BLANK; cols];
+    let cmd_start = (0..len)
+        .find(|&r| {
+            sb.read_row(r, &mut row_buf);
+            let text: String = row_buf.iter().map(|c| c.ch).collect();
+            text.starts_with("prompt> for i in")
+        })
+        .expect("wrapped command row must exist in scrollback");
+
+    // Verify both wrapped rows of the command have intact text and default bg.
+    sb.read_row(cmd_start, &mut row_buf);
+    let line0: String = row_buf.iter().map(|c| c.ch).collect();
+    assert_eq!(line0, &wrapped_cmd[..cols]);
+    assert!(
+        row_buf.iter().all(|c| color_is_default(c.bg)),
+        "wrapped command line 0 must not be overwritten with colored backgrounds"
+    );
+
+    sb.read_row(cmd_start + 1, &mut row_buf);
+    let line1: String = row_buf.iter().map(|c| c.ch).collect();
+    assert_eq!(line1.trim_end(), &wrapped_cmd[cols..]);
+    assert!(
+        sb.is_wrapped(cmd_start + 1),
+        "second line of wrapped command must be marked wrapped"
+    );
+    assert!(
+        row_buf.iter().all(|c| color_is_default(c.bg)),
+        "wrapped command line 1 must not be overwritten with colored backgrounds"
+    );
+
+    // Verify all 4 rows of 64 256-color blocks sit cleanly below the wrapped text.
+    for block_row in 0..4usize {
+        sb.read_row(cmd_start + 2 + block_row, &mut row_buf);
+        for (c, cell) in row_buf.iter().enumerate().take(64) {
+            let expected_idx = (block_row * 64 + c) as u32;
+            assert_eq!(cell.ch, ' ');
+            if expected_idx < 16 {
+                assert!(
+                    color_is_palette(cell.bg) && cell.bg - 1 == expected_idx,
+                    "row {block_row} col {c} should have palette bg {expected_idx}"
+                );
+            } else {
+                assert!(
+                    !color_is_default(cell.bg) && !color_is_palette(cell.bg),
+                    "row {block_row} col {c} (index {expected_idx}) should have RGB-encoded 256-color bg"
+                );
+            }
+        }
+        for cell in row_buf.iter().take(cols).skip(64) {
+            assert!(
+                color_is_default(cell.bg) && cell.ch == ' ',
+                "trailing cells after 64-col block must remain blank with default bg"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_alt_screen_colored_background_with_text_preserves_glyphs() {
+    use crate::term::scrollback::{Cell, color_is_default};
+
+    let grid = TerminalGrid::new(40, 6, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+
+    // Enter alt screen, write colored background + text on consecutive rows.
+    let _ = zepix_vte::parse(
+        &parser,
+        b"\x1b[?1049h\x1b[1;1H\x1b[48;5;24m\x1b[38;5;231mHeaderText\x1b[0m\x1b[2;1H\x1b[48;5;196m    \x1b[0mPlain",
+        &mut handler,
+    );
+    handler.grid.sync_alt_to_scrollback();
+
+    let sb = handler.grid.scrollback();
+    let len = sb.len();
+    let base = len.saturating_sub(6);
+    let mut row0 = vec![Cell::BLANK; 40];
+    let mut row1 = vec![Cell::BLANK; 40];
+    sb.read_row(base, &mut row0);
+    sb.read_row(base + 1, &mut row1);
+
+    let text0: String = row0[..10].iter().map(|c| c.ch).collect();
+    assert_eq!(text0, "HeaderText");
+    assert!(row0[..10].iter().all(|c| !color_is_default(c.bg)));
+
+    assert!(row1[..4].iter().all(|c| c.ch == ' ' && !color_is_default(c.bg)));
+    let text1: String = row1[4..9].iter().map(|c| c.ch).collect();
+    assert_eq!(text1, "Plain");
+    assert!(row1[4..9].iter().all(|c| color_is_default(c.bg)));
+}
+
+#[test]
+fn test_color_flood_does_not_yank_scrolled_viewport() {
+    use std::sync::atomic::Ordering;
+
+    use crate::term::scrollback::Cell;
+    let cols = 80;
+    let rows = 12;
+    let grid = TerminalGrid::new(cols, rows, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Fill scrollback, then scroll up 5 rows (reader = distance from bottom).
+    for i in 0..20 {
+        let line = format!("history line {i:02}\r\n");
+        parser = zepix_vte::parse(&parser, line.as_bytes(), &mut handler);
+    }
+    let sb = handler.grid.scrollback();
+    sb.reader.store(5, Ordering::Release);
+    let pinned = {
+        let sb = handler.grid.scrollback();
+        sb.len().saturating_sub(rows).saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize)
+    };
+
+    // The reported 256-color + truecolor flood.
+    for i in 0u16..256 {
+        let seq = format!("\x1b[48;5;{i}m \x1b[0m");
+        parser = zepix_vte::parse(&parser, seq.as_bytes(), &mut handler);
+    }
+    parser = zepix_vte::parse(&parser, b"\r\n", &mut handler);
+    for x in 0..40usize {
+        let seq = format!("\x1b[48;2;{r};{g};0m ", r = x * 6, g = 255 - x * 6);
+        parser = zepix_vte::parse(&parser, seq.as_bytes(), &mut handler);
+    }
+    let _ = zepix_vte::parse(&parser, b"\r\necho-done\r\n", &mut handler);
+
+    // Viewport must not jump to the end: `reader` counts rows from the
+    // bottom, so it grows with appended rows to keep `viewport_start` fixed.
+    let sb = handler.grid.scrollback();
+    let viewport_start = sb.len().saturating_sub(rows).saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize);
+    assert_eq!(viewport_start, pinned);
+
+    // Pre-flood content still intact at its logical rows.
+    let mut row_buf = vec![Cell::BLANK; cols];
+    let len = sb.len();
+    let mut found = false;
+    for r in 0..len {
+        sb.read_row(r, &mut row_buf);
+        let text: String = row_buf.iter().map(|c| c.ch).collect();
+        if text.starts_with("history line 00") {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "pre-flood history must survive the flood");
+}
+
+#[test]
+fn test_output_preserves_scrolled_viewport() {
+    use std::sync::atomic::Ordering;
+    let cols = 80;
+    let rows = 12;
+    let grid = TerminalGrid::new(cols, rows, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+    for i in 0..20 {
+        let line = format!("history line {i:02}\r\n");
+        parser = zepix_vte::parse(&parser, line.as_bytes(), &mut handler);
+    }
+    let vp = |handler: &TermHandler| {
+        let sb = handler.grid.scrollback();
+        sb.len().saturating_sub(rows).saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize)
+    };
+    // Scroll up 5 rows from the bottom, then flood.
+    handler.grid.scrollback().reader.store(5, Ordering::Release);
+    let pinned = vp(&handler);
+    // Plain output, colored output, and wrapped output must not move it.
+    parser = zepix_vte::parse(&parser, b"hello\r\n", &mut handler);
+    assert_eq!(vp(&handler), pinned);
+    parser = zepix_vte::parse(&parser, b"\x1b[48;5;200m \x1b[0m\r\n", &mut handler);
+    assert_eq!(vp(&handler), pinned);
+    let long_cmd = "prompt> ".to_owned() + &"x".repeat(cols + 10) + "\r\n";
+    let _ = zepix_vte::parse(&parser, long_cmd.as_bytes(), &mut handler);
+    assert_eq!(vp(&handler), pinned, "wrapped output must not yank the viewport");
+}

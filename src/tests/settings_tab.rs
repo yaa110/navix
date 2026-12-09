@@ -7,6 +7,9 @@ fn test_find_settings_returns_singleton_id() {
         id: 7,
         title: "Settings".to_owned(),
         pinned: false,
+        custom_title: false,
+        last_shell_title_key: (0, 0),
+        last_panes_title_gen_sum: 0,
         is_settings: true,
         history_loading: None,
     });
@@ -14,6 +17,9 @@ fn test_find_settings_returns_singleton_id() {
         id: 9,
         title: "shell".to_owned(),
         pinned: false,
+        custom_title: false,
+        last_shell_title_key: (0, 0),
+        last_panes_title_gen_sum: 0,
         is_settings: false,
         history_loading: None,
     });

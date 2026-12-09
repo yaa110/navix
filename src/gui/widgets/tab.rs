@@ -77,6 +77,14 @@ pub struct Tab {
     pub id: TabId,
     pub title: String,
     pub pinned: bool,
+    /// True when the user explicitly renamed this tab; shell OSC 0/2 title
+    /// updates will not overwrite it until cleared.
+    pub custom_title: bool,
+    /// Last observed `(pty_id, title_gen)` for this tab's active pane.
+    pub last_shell_title_key: (u64, u64),
+    /// Sum of `title_gen` across all panes in this tab (detects title changes
+    /// in unfocused split/stacked panes so pane chrome re-renders).
+    pub last_panes_title_gen_sum: u64,
     /// True for the singleton `Settings` tab running `zepix config`.
     pub is_settings: bool,
     /// Active background history-restore indicator: `(original_title, done_flag)`.
@@ -494,6 +502,9 @@ impl TabBar {
                 id,
                 title: title.into(),
                 pinned: false,
+                custom_title: false,
+                last_shell_title_key: (0, 0),
+                last_panes_title_gen_sum: 0,
                 is_settings,
                 history_loading: None,
             },
@@ -544,6 +555,87 @@ impl TabBar {
             }
         }
         changed
+    }
+
+    /// Returns the latest non-empty OSC 0/2 shell title from the focused pane
+    /// of `tab_id`, if any.
+    pub fn current_shell_title(&self, tab_id: TabId) -> Option<String> {
+        let pane_state = self.panes.get(&tab_id)?;
+        let stack = pane_state.stacks.get(&pane_state.focused)?;
+        let pane = stack.panes.get(stack.active)?;
+        let pty = pane.pty.as_ref()?;
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let title = sb.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if title.is_empty() { None } else { Some(title) }
+    }
+
+    /// Syncs shell OSC 0/2 titles to tabs that do NOT have a fixed custom
+    /// title, and detects title changes in any pane of the selected tab.
+    /// Returns `(tabs_changed, active_pane_titles_changed)`.
+    pub fn sync_shell_titles(&mut self, renaming_tab_id: Option<TabId>) -> (bool, bool) {
+        let selected_id = self.state.selected;
+        let mut tabs_changed = false;
+        let mut active_pane_titles_changed = false;
+
+        for tab in &mut self.tabs {
+            let Some(pane_state) = self.panes.get(&tab.id) else {
+                continue;
+            };
+
+            // Detect OSC 0/2 title changes in ANY pane of this tab so pane
+            // titles/borders update immediately.
+            let mut gen_sum = 0u64;
+            for stack in pane_state.stacks.values() {
+                for pane in &stack.panes {
+                    if let Some(pty) = pane.pty.as_ref() {
+                        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        gen_sum = gen_sum
+                            .wrapping_add(sb.title_gen.load(std::sync::atomic::Ordering::Acquire));
+                    }
+                }
+            }
+            if gen_sum != tab.last_panes_title_gen_sum {
+                tab.last_panes_title_gen_sum = gen_sum;
+                if tab.id == selected_id {
+                    active_pane_titles_changed = true;
+                }
+            }
+
+            if tab.custom_title
+                || tab.is_settings
+                || tab.history_loading.is_some()
+                || renaming_tab_id == Some(tab.id)
+            {
+                continue;
+            }
+            let Some(stack) = pane_state.stacks.get(&pane_state.focused) else {
+                continue;
+            };
+            let Some(pane) = stack.panes.get(stack.active) else {
+                continue;
+            };
+            let Some(pty) = pane.pty.as_ref() else {
+                continue;
+            };
+            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            let title_gen = sb.title_gen.load(std::sync::atomic::Ordering::Acquire);
+            let key = (pty.pty_id.0, title_gen);
+            if key != tab.last_shell_title_key {
+                tab.last_shell_title_key = key;
+                let raw = sb.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let next = if raw.is_empty() {
+                    env!("CARGO_PKG_NAME").to_owned()
+                } else {
+                    raw
+                };
+                if tab.title != next {
+                    tab.title = next;
+                    self.dirty = true;
+                    tabs_changed = true;
+                }
+            }
+        }
+        (tabs_changed, active_pane_titles_changed)
     }
 
     /// Toggles the pinned state of a tab.

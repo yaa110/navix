@@ -71,17 +71,20 @@ impl GridState {
     /// in-place to `cursor.row + 1` (ensuring the row exists) and marks it
     /// `wrapped = true` instead of pushing a detached row at the bottom of the
     /// scrollback buffer.
-    fn advance_wrapped_row(&self, cursor: &mut CursorState, formatting: &FormattingState) {
-        let ec = formatting.erase_cell();
+    fn advance_wrapped_row(&self, cursor: &mut CursorState, _formatting: &FormattingState) {
+        // Newly allocated continuation rows from auto-wrap must start blank
+        // (default background) rather than inheriting the active SGR background
+        // color, so wrapping a colored span does not paint unprinted cells all
+        // the way to the right margin.
         let sb_len = self.scrollback.len();
         let viewport_start = sb_len.saturating_sub(self.rows);
         let region_bottom = viewport_start + self.rows.saturating_sub(1);
         if cursor.row >= region_bottom {
-            cursor.row = self.scrollback.push_blank_wrapped(ec);
+            cursor.row = self.scrollback.push_blank_wrapped(Cell::BLANK);
         } else {
             cursor.row += 1;
             while self.scrollback.len() <= cursor.row {
-                self.scrollback.push_blank(ec);
+                self.scrollback.push_blank(Cell::BLANK);
             }
             self.scrollback.set_wrapped(cursor.row, true);
         }

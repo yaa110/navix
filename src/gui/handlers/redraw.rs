@@ -23,16 +23,23 @@ impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &mut Engine) {
         // Clear loading indicators on pinned tabs whose background history
-        // restore has finished.
-        if engine
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .poll_history_loading()
-        {
+        // restore has finished, and sync OSC 0/2 shell titles to tabs and panes.
+        let renaming_id = engine.tab_rename.as_ref().map(|r| r.tab_id);
+        let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let loading_changed = tab_bar.poll_history_loading();
+        let (shell_tabs_changed, pane_titles_changed) = tab_bar.sync_shell_titles(renaming_id);
+        if loading_changed || shell_tabs_changed {
             engine.renderer.render_tabs(ctx, &engine.queue);
+        }
+        if pane_titles_changed {
+            engine
+                .renderer
+                .render_pane_chrome(ctx, &engine.device, &engine.queue);
+        }
+
+        // Advance the in-place tab-rename cursor blink while editing.
+        if engine.tab_rename.is_some() {
+            engine.tab_rename_tick(ctx);
         }
 
         // Advance any active smooth mouse-wheel scroll animations.
@@ -65,6 +72,14 @@ impl RedrawRequestedHandler {
                 std::time::Instant::now() + std::time::Duration::from_millis(16),
             );
         }
+
+        // Keep the floating pane title bar in sync with the floating PTY's
+        // latest OSC 0/2 title (cleared when the pane is hidden/closed).
+        engine.renderer.poll_floating_pane_title(
+            ctx,
+            &engine.queue,
+            engine.floating_pane_pty.as_ref(),
+        );
 
         // Build floating pane PTY render info if the pane is visible.
         let fp_render = {
@@ -192,8 +207,25 @@ impl RedrawRequestedHandler {
                     ..Default::default()
                 });
 
-                pass.draw_term_bg(&term.pipeline, 0..term.bg_count as u32);
-                pass.draw_term_glyph(&term.pipeline, 0..term.glyph_count as u32);
+                // Draw tiled panes (bg + glyphs) first, then the floating pane
+                // (opaque bg + glyphs) on top so tiled glyphs never bleed
+                // through the floating pane body.
+                let tiled_bg_end = term.fp_bg_start.min(term.bg_count) as u32;
+                let tiled_glyph_end = term.fp_glyph_start.min(term.glyph_count) as u32;
+                if tiled_bg_end > 0 {
+                    pass.draw_term_bg(&term.pipeline, 0..tiled_bg_end);
+                }
+                if tiled_glyph_end > 0 {
+                    pass.draw_term_glyph(&term.pipeline, 0..tiled_glyph_end);
+                }
+                let total_bg = term.bg_count as u32;
+                let total_glyph = term.glyph_count as u32;
+                if tiled_bg_end < total_bg {
+                    pass.draw_term_bg(&term.pipeline, tiled_bg_end..total_bg);
+                }
+                if tiled_glyph_end < total_glyph {
+                    pass.draw_term_glyph(&term.pipeline, tiled_glyph_end..total_glyph);
+                }
             }
             engine.renderer.term.mark_accum_drawn();
         }
@@ -262,12 +294,11 @@ impl RedrawRequestedHandler {
             }
 
             let term = &engine.renderer.term;
-            if term.composite_count > 0 {
-                pass.draw_term_composite(&term.pipeline, 0..term.composite_count as u32);
+            let tiled_comp_end = term.fp_composite_start.min(term.composite_count) as u32;
+            let total_comp = term.composite_count as u32;
+            if tiled_comp_end > 0 {
+                pass.draw_term_composite(&term.pipeline, 0..tiled_comp_end);
             }
-            // Cursor overlay is drawn after the terminal text composite so it
-            // can be refreshed without rebuilding the accumulated text.
-            pass.draw_term_cursor(&term.pipeline, 0..term.cursor_count as u32);
 
             pass.draw_pane(&engine.renderer.pane.pipeline, 0..pane_instances);
 
@@ -280,6 +311,12 @@ impl RedrawRequestedHandler {
                 );
             }
 
+            // Composite the floating pane body *above* tiled panes and tiled
+            // pane borders, then draw its chrome/top bar/shadow around it.
+            if tiled_comp_end < total_comp {
+                pass.draw_term_composite(&term.pipeline, tiled_comp_end..total_comp);
+            }
+
             pass.draw_floating_pane(&engine.renderer.floating_pane.pipeline);
 
             if pane_text.should_render_floating() {
@@ -289,6 +326,10 @@ impl RedrawRequestedHandler {
                     0..pane_text.fp_count,
                 );
             }
+
+            // Cursor & progress bar overlay drawn above both tiled and floating
+            // panes so it refreshes without rebuilding accumulated text.
+            pass.draw_term_cursor(&term.pipeline, 0..term.cursor_count as u32);
 
             pass.draw_menu(&engine.renderer.menu.pipeline);
 

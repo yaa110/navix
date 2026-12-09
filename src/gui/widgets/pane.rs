@@ -235,6 +235,13 @@ impl PaneState {
         self.padding
     }
 
+    /// Binary name of the shell spawned for new panes (e.g. `fish`).
+    /// Used as the pane title fallback until the shell publishes its
+    /// first OSC 0/2 title, so panes never sit on the generic product name.
+    pub fn shell_name(&self) -> &str {
+        &self.shell.shell_name
+    }
+
     pub fn glyph_w(&self) -> f32 {
         self.glyph_w
     }

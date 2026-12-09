@@ -20,11 +20,15 @@ use crate::{
 /// Shared state for the GUI and renderer.
 pub struct Context {
     pub config: Config,
+    /// Dropped BEFORE `window` so all PTY worker threads (which hold an
+    /// `Arc<Box<dyn Window>>` clone) join while the main thread still owns a
+    /// strong reference to `window`. Otherwise the last `NSWindow` ref drops
+    /// on a worker thread and deadlocks AppKit during shutdown.
+    pub pty_pool: Arc<ThreadPool>,
     pub window: Arc<Box<dyn Window>>,
     pub screen: Screen,
     pub is_dark: bool,
     pub key_modifiers: ModifiersState,
-    pub pty_pool: Arc<ThreadPool>,
     pub shell: Arc<Shell>,
     pub keyboard_encoder: KeyboardEncoder,
     /// Current font size in logical pixels (may differ from config on zoom).

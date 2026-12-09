@@ -37,6 +37,64 @@ impl KeyboardInputHandler {
             return;
         };
 
+        // In-place tab title renaming (started by double-clicking a tab).
+        if engine.tab_rename.is_some() {
+            if is_pressed && !Self::is_modifier(key) {
+                use crate::gui::render::{rename_backspace, rename_type};
+                let mods = ctx.key_modifiers;
+                match key {
+                    KeyCode::Enter | KeyCode::NumpadEnter => {
+                        engine.tab_rename_commit(ctx);
+                        ctx.window.request_redraw();
+                    },
+                    KeyCode::Escape => {
+                        engine.tab_rename_cancel(ctx);
+                        ctx.window.request_redraw();
+                    },
+                    KeyCode::Backspace => {
+                        if let Some(ref mut rename) = engine.tab_rename {
+                            rename_backspace(rename, mods.meta_key() || mods.control_key());
+                        }
+                        engine.tab_rename_sync_display(ctx);
+                        ctx.window.request_redraw();
+                    },
+                    KeyCode::KeyU if mods.control_key() => {
+                        if let Some(ref mut rename) = engine.tab_rename {
+                            rename_backspace(rename, true);
+                        }
+                        engine.tab_rename_sync_display(ctx);
+                        ctx.window.request_redraw();
+                    },
+                    KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End => {
+                        // Collapse the select-all without moving (cursor is
+                        // conceptually at the end of the buffer).
+                        if let Some(ref mut rename) = engine.tab_rename {
+                            rename.selected = false;
+                        }
+                        engine.tab_rename_sync_display(ctx);
+                        ctx.window.request_redraw();
+                    },
+                    _ => {
+                        if !mods.control_key()
+                            && !mods.meta_key()
+                            && let Some(text) = event.text.as_deref()
+                        {
+                            let filtered: String =
+                                text.chars().filter(|c| !c.is_control()).collect();
+                            if !filtered.is_empty() {
+                                if let Some(ref mut rename) = engine.tab_rename {
+                                    rename_type(rename, &filtered);
+                                }
+                                engine.tab_rename_sync_display(ctx);
+                                ctx.window.request_redraw();
+                            }
+                        }
+                    },
+                }
+            }
+            return;
+        }
+
         // Searchable keyboard-shortcuts browser.
         if is_pressed && !Self::is_modifier(key) {
             let shortcuts_open = {

@@ -36,6 +36,8 @@ pub struct SavedTab {
     pub title: String,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub custom_title: bool,
     pub layout: SavedLayout,
     #[serde(default)]
     pub focused_leaf: usize,
@@ -128,11 +130,18 @@ pub fn capture_session(engine: &Engine, hist_dir: Option<&Path>) -> SessionState
         if tab.id == selected_id {
             selected_tab = tab_idx;
         }
-        let title = tab
-            .history_loading
+        let title = if let Some(rename) = engine
+            .tab_rename
             .as_ref()
-            .map(|(orig, _)| orig.clone())
-            .unwrap_or_else(|| tab.title.clone());
+            .filter(|r| r.tab_id == tab.id)
+        {
+            rename.original_title.clone()
+        } else {
+            tab.history_loading
+                .as_ref()
+                .map(|(orig, _)| orig.clone())
+                .unwrap_or_else(|| tab.title.clone())
+        };
         let mut leaf_order = Vec::new();
         let save_hist = if tab.pinned { hist_dir } else { None };
         let layout = capture_layout(
@@ -149,6 +158,7 @@ pub fn capture_session(engine: &Engine, hist_dir: Option<&Path>) -> SessionState
         tabs.push(SavedTab {
             title,
             pinned: tab.pinned,
+            custom_title: tab.custom_title,
             layout,
             focused_leaf,
         });
@@ -319,6 +329,19 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
             .state
             .selected;
         created_ids.push((tab_id, saved_tab.pinned));
+        if saved_tab.custom_title
+            && let Some(tab) = engine
+                .renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tab_bar
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+        {
+            tab.custom_title = true;
+        }
 
         let mut leaf_history: Vec<(NodeId, Vec<Option<String>>)> = Vec::new();
         if let Some(pane_state) = engine
@@ -497,6 +520,7 @@ mod tests {
                 SavedTab {
                     title: "main".into(),
                     pinned: true,
+                    custom_title: true,
                     layout: SavedLayout::Split {
                         orientation: SavedSplit::Vertical,
                         ratio: 0.35,
@@ -525,6 +549,7 @@ mod tests {
                 SavedTab {
                     title: "logs".into(),
                     pinned: false,
+                    custom_title: false,
                     layout: SavedLayout::Leaf {
                         stack_count: 1,
                         active_stack: 0,

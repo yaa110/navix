@@ -76,7 +76,9 @@ impl FloatingPaneUniform {
     }
 
     fn background_color(theme: &Theme) -> [f32; 4] {
-        (&theme.surface.primary.background).into()
+        let mut c: [f32; 4] = (&theme.surface.primary.background).into();
+        c[3] = 1.0;
+        c
     }
 
     fn border_color(is_dark: bool) -> [f32; 4] {

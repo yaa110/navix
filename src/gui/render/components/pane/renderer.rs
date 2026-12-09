@@ -76,7 +76,7 @@ impl PaneRenderer {
         device: &Device,
         queue: &Queue,
         pane_state: &PaneState,
-        title_width: f32,
+        title_widths: &rustc_hash::FxHashMap<(zepix_bsp_tree::NodeId, usize), f32>,
     ) {
         let border = self.pipeline.bindings.border;
 
@@ -148,7 +148,7 @@ impl PaneRenderer {
         vertices.clear();
 
         let gap_x_physical = (PANE_BORDER_THICKNESS + 8.0) * ctx.screen.scale_factor;
-        let gap_w_physical = title_width + 2.0 * PANE_TITLE_GAP_PADDING * ctx.screen.scale_factor;
+        let gap_pad_physical = 2.0 * PANE_TITLE_GAP_PADDING * ctx.screen.scale_factor;
         let stack_offset = PANE_STACK_OFFSET;
 
         let bcast_icon_w = (BROADCAST_ICON_SIZE + BROADCAST_ICON_PADDING) * ctx.screen.scale_factor;
@@ -196,12 +196,11 @@ impl PaneRenderer {
                         continue;
                     }
 
-                    let (gap_x, gap_w) =
-                        if matches!(border, PaneBorderStyle::Frame | PaneBorderStyle::Outline) {
-                            (gap_x_physical, gap_w_physical)
-                        } else {
-                            (0.0, 0.0)
-                        };
+                    let title_gap_w = |idx: usize| -> f32 {
+                        let w = title_widths.get(&(*node_id, idx)).copied().unwrap_or(0.0);
+                        let max_w = (box_w * ctx.screen.scale_factor - gap_x_physical * 2.0).max(0.0);
+                        (w + gap_pad_physical).min(max_w)
+                    };
 
                     let target_vertices: &mut Vec<_> = if is_focused {
                         &mut focused_vertices
@@ -212,12 +211,12 @@ impl PaneRenderer {
                     let outer_gap_x = if matches!(border, PaneBorderStyle::Outline) {
                         0.0
                     } else {
-                        gap_x
+                        gap_x_physical
                     };
                     let outer_gap_w = if matches!(border, PaneBorderStyle::Outline) {
                         0.0
                     } else {
-                        gap_w
+                        title_gap_w(0)
                     };
 
                     let bcast_main_x = if broadcast_active {
@@ -272,7 +271,7 @@ impl PaneRenderer {
                             ],
                             state: [is_focused.into(), 1.0, 1.0, 1.0],
                             edges: [1.0, 2.0],
-                            title_gap: [gap_x, gap_w],
+                            title_gap: [gap_x_physical, title_gap_w(i)],
                             broadcast_icon: bcast_icon_off,
                             _padding: [0.0; 2],
                         });
@@ -355,7 +354,11 @@ impl PaneRenderer {
                             ],
                             state: [is_focused.into(), 0.0, 1.0, 0.0],
                             edges: [0.0, 2.0],
-                            title_gap: [gap_x_physical, gap_w_physical],
+                            title_gap: [
+                                gap_x_physical,
+                                title_widths.get(&(*node_id, i)).copied().unwrap_or(0.0)
+                                    + gap_pad_physical,
+                            ],
                             broadcast_icon: bcast_icon_off,
                             _padding: [0.0; 2],
                         });

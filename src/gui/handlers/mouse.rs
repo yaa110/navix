@@ -1006,8 +1006,33 @@ impl PointerButtonHandler {
                 engine.tab_scrollbar_jump(ctx, logical_mouse_x);
                 true
             },
-            HitObject::Tab(id, _) => engine.tab_drag_begin(ctx, id, logical_mouse_x),
+            HitObject::Tab(id, _) => {
+                let is_double = if engine.tab_double_click.0 == Some(id) {
+                    engine
+                        .tab_double_click
+                        .1
+                        .check(logical_mouse_x, logical_mouse_y)
+                } else {
+                    engine.tab_double_click.0 = Some(id);
+                    engine.tab_double_click.1.reset();
+                    engine
+                        .tab_double_click
+                        .1
+                        .check(logical_mouse_x, logical_mouse_y);
+                    false
+                };
+                if is_double {
+                    engine.tab_double_click.1.reset();
+                    engine.tab_rename_begin(ctx, id)
+                } else {
+                    if engine.tab_rename.as_ref().is_some_and(|r| r.tab_id != id) {
+                        engine.tab_rename_cancel(ctx);
+                    }
+                    engine.tab_drag_begin(ctx, id, logical_mouse_x)
+                }
+            },
             HitObject::Pane(id) => {
+                engine.tab_rename_cancel(ctx);
                 let dirty = engine.pane_focus(ctx, id);
                 Self::start_selection(ctx, engine, logical_mouse_x, logical_mouse_y);
                 dirty
@@ -1323,14 +1348,16 @@ fn scroll_pty_wheel(
         // event). Never clamp sub-row trackpad deltas up to 1 event per tick or
         // multiply discrete wheel notches by 3x.
         let steps = match delta {
-            MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 4.0) as usize,
+            MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 8.0) as usize,
             MouseScrollDelta::PixelDelta(_) => {
-                // Accumulate trackpad pixels in units of ~3 cell heights per
-                // wheel event so 3-line-per-event apps like Helix track ~1:1.
-                let accum = pty.scroll_accum.get() + raw_dy / 3.0;
+                // Standard ~2.5 wheel events per cell height of pixel travel
+                // (accumulated smoothly across 120Hz trackpad ticks), matching
+                // Ghostty/Alacritty responsiveness in Helix/Neovim/tmux while
+                // letting the app apply its own `scroll-lines` setting.
+                let accum = pty.scroll_accum.get() + raw_dy * 2.5;
                 let whole = accum.trunc() as i32;
                 pty.scroll_accum.set(accum - whole as f32);
-                whole.unsigned_abs().min(4) as usize
+                whole.unsigned_abs().min(8) as usize
             },
         };
         if steps > 0 {

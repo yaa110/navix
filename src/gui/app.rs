@@ -22,9 +22,14 @@ use crate::{
 };
 
 /// Main application handler for the GUI event loop.
+///
+/// Field order matters for Drop: `engine` MUST drop before `ctx` so all
+/// `PtyHandle`s and `Arc<ThreadPool>` clones held by panes are released before
+/// `ctx.pty_pool` runs `ThreadPool::shutdown()` while `ctx.window` is still
+/// alive on the main thread.
 pub struct App {
-    ctx: Option<Context>,
     engine: Option<Engine>,
+    ctx: Option<Context>,
     conf_path: String,
 }
 
@@ -256,6 +261,9 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if event_loop.exiting() {
+            return;
+        }
         let (Some(ctx), Some(engine)) = (self.ctx.as_ref(), self.engine.as_mut()) else {
             return;
         };

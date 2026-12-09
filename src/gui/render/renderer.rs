@@ -26,6 +26,11 @@ pub struct Renderer {
     /// Fingerprint of the last rendered pane chrome so `render_panes` skips
     /// redundant border/title vertex rebuilds and GPU uploads on every keypress.
     last_pane_chrome: Option<PaneChromeFingerprint>,
+    /// Latest OSC 0/2 title published by the floating pane PTY.
+    floating_title: Option<String>,
+    /// Generation counter of `floating_title`; refreshed when the floating
+    /// pane PTY publishes a new title.
+    floating_title_gen: u64,
 }
 
 impl Renderer {
@@ -49,6 +54,8 @@ impl Renderer {
             text,
             term,
             last_pane_chrome: None,
+            floating_title: None,
+            floating_title_gen: 0,
         }
     }
 
@@ -121,13 +128,11 @@ impl Renderer {
                 fp.height.to_bits(),
             ],
         );
-        self.pane.render(
-            ctx,
-            device,
-            queue,
-            pane_state,
-            self.text.measure_pane_title_width(ctx.screen.scale_factor),
-        );
+        let title_widths = self
+            .text
+            .measure_pane_title_widths(ctx.screen.scale_factor, pane_state);
+        self.pane
+            .render(ctx, device, queue, pane_state, &title_widths);
         self.text
             .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
         self.term.invalidate();
@@ -170,13 +175,11 @@ impl Renderer {
         );
         let chrome_changed = self.last_pane_chrome != Some(chrome_fp);
         if chrome_changed {
-            self.pane.render(
-                ctx,
-                device,
-                queue,
-                pane_state,
-                self.text.measure_pane_title_width(ctx.screen.scale_factor),
-            );
+            let title_widths = self
+                .text
+                .measure_pane_title_widths(ctx.screen.scale_factor, pane_state);
+            self.pane
+                .render(ctx, device, queue, pane_state, &title_widths);
             self.text
                 .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
         }
@@ -190,11 +193,58 @@ impl Renderer {
         }
     }
 
+    /// Updates the floating pane title and re-renders its title bar text.
+    pub fn set_floating_pane_title(
+        &mut self,
+        ctx: &Context,
+        queue: &Queue,
+        title: Option<String>,
+        title_gen: u64,
+    ) {
+        self.floating_title = title;
+        self.floating_title_gen = title_gen;
+        self.render_floating_pane_text(ctx, queue);
+    }
+
+    /// Polls the floating pane PTY for OSC 0/2 title changes.
+    ///
+    /// Pass `None` when the floating pane is hidden or has no PTY so a
+    /// freshly opened pane always publishes its (possibly empty) title.
+    pub fn poll_floating_pane_title(
+        &mut self,
+        ctx: &Context,
+        queue: &Queue,
+        pty: Option<&crate::term::pty::PtyHandle>,
+    ) {
+        use std::sync::atomic::Ordering;
+        let Some(pty) = pty else {
+            if self.floating_title.is_some() || self.floating_title_gen != 0 {
+                self.floating_title = None;
+                self.floating_title_gen = 0;
+                self.render_floating_pane_text(ctx, queue);
+            }
+            return;
+        };
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let gen_now = sb.title_gen.load(Ordering::Acquire);
+        if gen_now == self.floating_title_gen {
+            return;
+        }
+        let title = sb.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        drop(sb);
+        let title = if title.is_empty() { None } else { Some(title) };
+        self.set_floating_pane_title(ctx, queue, title, gen_now);
+    }
+
     /// Renders the text associated with the floating pane.
     pub fn render_floating_pane_text(&mut self, ctx: &Context, queue: &Queue) {
         let scale_factor = ctx.screen.scale_factor;
-        self.text
-            .render_floating_pane(queue, &mut self.floating_pane, scale_factor);
+        self.text.render_floating_pane(
+            queue,
+            &mut self.floating_pane,
+            self.floating_title.as_deref(),
+            scale_factor,
+        );
     }
 
     /// Finalizes tab dragging and re-renders tabs.

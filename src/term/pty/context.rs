@@ -23,6 +23,8 @@ pub struct PtyContext {
     /// Last published `extra_table.len()` so high-throughput output skips
     /// `RwLock::write` + `Vec::clone_from` whenever `extra_table` is unchanged.
     pub published_extra_len: usize,
+    /// Last published OSC 0/2 window title so title changes only lock on delta.
+    pub published_title: String,
     /// Unsent input bytes buffered when the PTY write queue returns WouldBlock.
     pub pending_write: Vec<u8>,
 }
