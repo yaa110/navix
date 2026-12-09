@@ -22,14 +22,28 @@ end
 
 status --is-interactive || return
 
+# Zepix reflows wrapped lines natively on resize (like VTE, WezTerm, Alacritty).
+# Disable Fish's SIGWINCH `commandline -f repaint` by default so Fish does not
+# race against Zepix's reflow and duplicate prompt lines when shrinking panes.
+# Set before `__fish_config_interactive` runs; users may still override in config.fish.
+if not set -q fish_handle_reflow
+    set -g fish_handle_reflow 0
+end
+
 function __zepix_setup --on-event fish_prompt
     functions -e __zepix_setup
 
     set -l features (string split , $ZEPIX_SHELL_FEATURES)
 
-    # Fish handles its own prompt reflow on resize (fish_handle_reflow = 1),
-    # so inform the terminal via redraw=0 (matching Ghostty / OSC 133).
-    set -g __zepix_prompt_start_mark "\e]133;A;redraw=0\a"
+    # Match OSC 133 redraw semantics to `$fish_handle_reflow`:
+    # - 0 (default): Zepix reflows the prompt; Fish does not repaint on SIGWINCH.
+    # - 1 (user override): Fish repaints on SIGWINCH, so ask Zepix to preserve
+    #   the prompt's physical row count (redraw=1) so CUU+ED0 lands cleanly.
+    if test "$fish_handle_reflow" = "1" 2>/dev/null
+        set -g __zepix_prompt_start_mark "\e]133;A\a"
+    else
+        set -g __zepix_prompt_start_mark "\e]133;A;redraw=0\a"
+    end
 
     function __zepix_urlencode
         set -l input $argv[1]
@@ -143,8 +157,6 @@ function __zepix_setup --on-event fish_prompt
         test -z "$host" && set host localhost
         printf \e\]7\;file://%s%s\a $host (__zepix_urlencode "$PWD")
     end
-
-    set --global fish_handle_reflow 1
 
     if string match -q 'cursor*' -- $features
         __zepix_set_cursor_beam

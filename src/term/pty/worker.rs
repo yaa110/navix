@@ -54,8 +54,6 @@ struct Runner {
     needs_redraw: bool,
     dirty_ptys: FxHashSet<PtyId>,
     last_redraw_request: Instant,
-    last_winsize_update: FxHashMap<PtyId, Instant>,
-    pending_winsize_update: FxHashMap<PtyId, (u16, u16)>,
 }
 
 impl Worker {
@@ -203,8 +201,6 @@ impl Runner {
             needs_redraw: false,
             dirty_ptys: FxHashSet::default(),
             last_redraw_request: Instant::now() - Duration::from_secs(1),
-            last_winsize_update: FxHashMap::default(),
-            pending_winsize_update: FxHashMap::default(),
         }
     }
 
@@ -223,7 +219,6 @@ impl Runner {
         loop {
             self.process_request(&mut event_loop);
             self.process_data(&mut event_loop, &mut buf);
-            self.flush_pending_winsize_updates(&mut event_loop);
 
             if self.should_exit.load(Ordering::Acquire) {
                 break;
@@ -241,9 +236,6 @@ impl Runner {
             }
 
             let mut poll_override: Option<Duration> = None;
-            if !self.pending_winsize_update.is_empty() {
-                poll_override = Some(Duration::from_millis(8));
-            }
             if self.needs_redraw || !self.dirty_ptys.is_empty() {
                 let rem = REDRAW_MIN_INTERVAL
                     .saturating_sub(self.last_redraw_request.elapsed());
@@ -364,30 +356,6 @@ impl Runner {
         }
     }
 
-    fn flush_pending_winsize_updates(&mut self, event_loop: &mut EventLoop) {
-        const WINSIZE_INTERVAL: Duration = Duration::from_millis(8);
-        let now = Instant::now();
-
-        let to_update: Vec<(PtyId, u16, u16)> = self
-            .pending_winsize_update
-            .iter()
-            .filter(|(pty_id, _)| {
-                self.last_winsize_update
-                    .get(pty_id)
-                    .is_none_or(|last| now.duration_since(*last) >= WINSIZE_INTERVAL)
-            })
-            .map(|(&pty_id, &(cols, rows))| (pty_id, cols, rows))
-            .collect();
-
-        for (pty_id, cols, rows) in to_update {
-            if let Err(err) = event_loop.resize(pty_id, cols, rows) {
-                tracing::error!(id = pty_id.0, error = %err, cols, rows, "failed to resize pty");
-            }
-            self.last_winsize_update.insert(pty_id, now);
-            self.pending_winsize_update.remove(&pty_id);
-        }
-    }
-
     fn process_request(&mut self, event_loop: &mut EventLoop) {
         let mut pending_resizes = FxHashMap::default();
         while let Some(req) = self.queue.pop() {
@@ -451,8 +419,6 @@ impl Runner {
                 PtyRequest::Close(pty_id) => {
                     pending_resizes.remove(&pty_id);
                     self.dirty_ptys.remove(&pty_id);
-                    self.last_winsize_update.remove(&pty_id);
-                    self.pending_winsize_update.remove(&pty_id);
                     if let Some(ctx) = self.contexts.remove(&pty_id) {
                         // Move the PtyContext to a background thread for Drop.
                         // The terminal grid + scrollback can be tens of MB; freeing
@@ -523,16 +489,21 @@ impl Runner {
         let _num_resizes = pending_resizes.len();
 
         for (pty_id, payload) in pending_resizes {
+            let mut resized = false;
             if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                let target_cols = (payload.cols as usize).max(1);
+                let target_rows = (payload.rows as usize).max(1);
+                if ctx.handler.grid.cols() == target_cols && ctx.handler.grid.rows() == target_rows
+                {
+                    continue;
+                }
                 let was_closed = ctx
                     .handler
                     .grid
                     .scrollback()
                     .is_closed
                     .load(Ordering::Acquire);
-                ctx.handler
-                    .grid
-                    .resize(payload.cols as usize, payload.rows as usize);
+                ctx.handler.grid.resize(target_cols, target_rows);
                 let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
                 if was_closed {
                     new_sb.is_closed.store(true, Ordering::Release);
@@ -542,25 +513,15 @@ impl Runner {
                     .unwrap_or_else(|e| e.into_inner()) = new_sb;
                 Self::publish_context_state(ctx);
                 self.needs_redraw = true;
+                resized = true;
             }
 
-            // Live resize: send SIGWINCH/winsize updates at ~120 Hz instead of
-            // waiting for the drag to settle. The grid reflow itself has
-            // already been applied above.
-            const WINSIZE_INTERVAL: Duration = Duration::from_millis(8);
-            let now = Instant::now();
-            self.pending_winsize_update
-                .insert(pty_id, (payload.cols, payload.rows));
-            let should_send = self
-                .last_winsize_update
-                .get(&pty_id)
-                .is_none_or(|last| now.duration_since(*last) >= WINSIZE_INTERVAL);
-            if should_send {
-                if let Err(err) = event_loop.resize(pty_id, payload.cols, payload.rows) {
-                    tracing::error!(id = pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
-                }
-                self.last_winsize_update.insert(pty_id, now);
-                self.pending_winsize_update.remove(&pty_id);
+            // Apply kernel TIOCSWINSZ / SIGWINCH synchronously with grid.resize
+            // so the shell never redraws for a stale column width into an
+            // already-shrunk grid (which causes extra wraps and duplicated
+            // prompt lines during pane drags).
+            if resized && let Err(err) = event_loop.resize(pty_id, payload.cols, payload.rows) {
+                tracing::error!(id = pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
             }
         }
     }

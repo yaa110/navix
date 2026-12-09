@@ -29,6 +29,7 @@ pub enum DirtyResult {
 /// must do a full redraw instead of an incremental one.
 pub struct DirtyTracker {
     last_cols: usize,
+    last_visible_rows: usize,
     last_epoch: u64,
     last_viewport_start: usize,
     last_len: usize,
@@ -50,6 +51,7 @@ impl Default for DirtyTracker {
     fn default() -> Self {
         Self {
             last_cols: 0,
+            last_visible_rows: 0,
             last_epoch: u64::MAX,
             last_viewport_start: usize::MAX,
             last_len: 0,
@@ -72,6 +74,7 @@ impl DirtyTracker {
         origin: (f32, f32, f32, f32),
     ) -> DirtyResult {
         let cols = sb.cols();
+        let visible_rows = viewport_end.saturating_sub(viewport_start);
         let epoch = sb.epoch();
         let len = sb.len();
         let end = viewport_end.min(len);
@@ -94,6 +97,7 @@ impl DirtyTracker {
         // text rebuild. Selection, pane identity, alt-screen transitions,
         // sub-pixel scroll offset, and pane position do.
         let structural_force_all = cols != self.last_cols
+            || visible_rows != self.last_visible_rows
             || epoch != self.last_epoch
             || len < self.last_len
             || is_alt != self.last_is_alt
@@ -105,6 +109,7 @@ impl DirtyTracker {
         let prev_len = self.last_len;
 
         self.last_cols = cols;
+        self.last_visible_rows = visible_rows;
         self.last_epoch = epoch;
         self.last_len = len;
         self.last_viewport_start = viewport_start;
