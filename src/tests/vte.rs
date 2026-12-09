@@ -657,3 +657,157 @@ fn test_keyboard_encoder_and_keymap_shell_editing_shortcuts() {
         );
     }
 }
+
+#[test]
+fn test_scrollback_epoch_ignores_page_append_detects_eviction_and_clear() {
+    use crate::term::scrollback::{Cell, PAGE_ROWS, ScrollbackBuffer};
+
+    let sb = ScrollbackBuffer::new(10, 5, PAGE_ROWS * 2);
+    sb.push_blanks(10, Cell::BLANK);
+    let initial_epoch = sb.epoch();
+
+    // Appending across a page boundary without eviction must NOT change epoch
+    // (existing logical indices did not shift).
+    sb.push_blanks(PAGE_ROWS, Cell::BLANK);
+    assert_eq!(sb.epoch(), initial_epoch);
+
+    // Pushing past max_rows triggers eviction (first_row advances), which MUST change epoch.
+    sb.push_blanks(PAGE_ROWS, Cell::BLANK);
+    let after_evict = sb.epoch();
+    assert_ne!(after_evict, initial_epoch);
+
+    // Clearing history resets first_row to 0; clear_gen must still make epoch distinct.
+    sb.clear_history();
+    let after_clear = sb.epoch();
+    assert_ne!(after_clear, after_evict);
+    assert_ne!(after_clear, initial_epoch);
+}
+
+#[test]
+fn test_page_metadata_noop_does_not_dirty_row() {
+    use crate::term::scrollback::{Cell, LINE_DWL, LINE_NORMAL, ScrollbackBuffer};
+
+    let sb = ScrollbackBuffer::new(10, 5, 64);
+    sb.push_blanks(3, Cell::BLANK);
+    let _ = sb.flush_dirty_range(0, 3);
+
+    // No-op metadata writes must not mark a clean row dirty.
+    sb.set_wrapped(0, false);
+    sb.set_line_type(0, LINE_NORMAL);
+    assert!(sb.flush_dirty_range(0, 3).is_empty());
+
+    // Actual changes must mark the row dirty.
+    sb.set_wrapped(1, true);
+    assert_eq!(sb.flush_dirty_range(0, 3), vec![1]);
+
+    sb.set_line_type(2, LINE_DWL);
+    assert_eq!(sb.flush_dirty_range(0, 3), vec![2]);
+}
+
+#[test]
+fn test_exit_alt_screen_1049_preserves_main_cursor_and_content() {
+    use crate::term::scrollback::{Cell, ScrollbackBuffer};
+
+    let row_str = |sb: &ScrollbackBuffer, row: usize| -> String {
+        let mut buf = vec![Cell::BLANK; sb.cols()];
+        sb.read_row(row, &mut buf);
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Print 4 lines of shell history on main screen.
+    parser = zepix_vte::parse(&parser, b"line1\r\nline2\r\nline3\r\nprompt$ ", &mut handler);
+    assert_eq!(handler.grid.cursor.row, 3);
+    assert_eq!(handler.grid.cursor.col, 8);
+
+    // Enter alt screen like htop (CSI ?1049h), save cursor inside alt screen,
+    // draw something, then exit alt screen (CSI ?1049l).
+    parser = zepix_vte::parse(
+        &parser,
+        b"\x1b[?1049h\x1b[1;1Hhtop\x1b7\x1b[5;5Hcpu\x1b8\x1b[?1049l",
+        &mut handler,
+    );
+
+    assert!(!handler.grid.is_alt);
+    // Main screen cursor must be restored to row 3, col 8 (NOT 0, 0!).
+    assert_eq!(handler.grid.cursor.row, 3);
+    assert_eq!(handler.grid.cursor.col, 8);
+
+    // Even if the shell immediately emits CSI J (erase to end of screen) to
+    // redraw its prompt, previous lines 0..3 must remain intact!
+    let _ = zepix_vte::parse(&parser, b"\x1b[J", &mut handler);
+    let sb = handler.grid.scrollback();
+    assert_eq!(row_str(&sb, 0), "line1");
+    assert_eq!(row_str(&sb, 1), "line2");
+    assert_eq!(row_str(&sb, 2), "line3");
+    assert_eq!(row_str(&sb, 3), "prompt$");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn test_macos_cmd_delete_works_with_application_cursor_smkx() {
+    use winit::keyboard::{KeyCode, ModifiersState};
+    use crate::term::KeyboardEncoder;
+
+    let mut enc = KeyboardEncoder::default();
+    enc.application_cursor = true; // zsh/fish with smkx active
+    assert_eq!(
+        enc.encode_press(KeyCode::Backspace, None, ModifiersState::META, false),
+        "\x15"
+    );
+    assert_eq!(
+        enc.encode_press(KeyCode::Delete, None, ModifiersState::META, false),
+        "\x0b"
+    );
+    assert_eq!(
+        enc.encode_press(KeyCode::ArrowLeft, None, ModifiersState::META, false),
+        "\x01"
+    );
+    assert_eq!(
+        enc.encode_press(KeyCode::ArrowRight, None, ModifiersState::META, false),
+        "\x05"
+    );
+
+    // Fish 4 enables Kitty keyboard protocol (CSI > 1 u) by default:
+    // Cmd+Backspace must still emit Ctrl+U (\x15), while Alt+Arrow uses Kitty encoding.
+    enc.kitty.flags.disambiguate = true;
+    assert_eq!(
+        enc.encode_press(KeyCode::Backspace, None, ModifiersState::META, false),
+        "\x15"
+    );
+    assert_eq!(
+        enc.encode_press(KeyCode::ArrowLeft, None, ModifiersState::ALT, false),
+        "\x1b[1;3D"
+    );
+}
+
+#[test]
+fn test_dirty_cell_column_range_tracking() {
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    parser = zepix_vte::parse(&parser, b"hello world", &mut handler);
+    let sb = handler.grid.scrollback();
+    let _ = sb.flush_dirty_range_with_cols(0, sb.len());
+
+    // Typing a single char at col 11 should dirty ONLY [11, 12).
+    parser = zepix_vte::parse(&parser, b"!", &mut handler);
+    let dirty = sb.flush_dirty_range_with_cols(0, sb.len());
+    assert_eq!(dirty, vec![(0, 11, 12)]);
+
+    // Typing 3 chars at cols 12..15 widens the span to [12, 15).
+    let _ = zepix_vte::parse(&parser, b"abc", &mut handler);
+    let dirty = sb.flush_dirty_range_with_cols(0, sb.len());
+    assert_eq!(dirty, vec![(0, 12, 15)]);
+
+    // Next flush is clean.
+    assert!(sb.flush_dirty_range_with_cols(0, sb.len()).is_empty());
+}

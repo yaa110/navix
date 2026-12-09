@@ -29,11 +29,26 @@ use crate::{
 /// duration, then invisible for the same duration.
 pub const BLINK_HALF_PERIOD_MS: u128 = 600;
 
+/// GPU texture-to-texture scroll copy performed before `term.accum.pass`.
+#[derive(Clone, Copy)]
+pub struct ScrollBlit {
+    pub x: u32,
+    pub src_y: u32,
+    pub dst_y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub struct TermRenderer {
     pub pipeline: TermPipeline,
     pub accum_texture: Texture,
     pub accum_view: TextureView,
     pub accum_load_op: LoadOp<Color>,
+    /// Lazily allocated scratch texture used for VRAM-to-VRAM scroll blits
+    /// (`accum -> scroll_scratch -> accum`), avoiding full-viewport CPU
+    /// reshapes on scroll-by-N.
+    pub scroll_scratch: Option<Texture>,
+    pub scroll_blits: Vec<ScrollBlit>,
     pub bg_count: usize,
     pub glyph_count: usize,
     pub composite_count: usize,
@@ -79,6 +94,13 @@ pub struct TermRenderer {
     prewarmed: bool,
 }
 
+struct PaneFrameSnapshot {
+    dirty: DirtyResult,
+    visible_rows: usize,
+    viewport_start: usize,
+    subpixel_y: f32,
+}
+
 struct Vertices {
     bg: Vec<BgVertex>,
     glyph: Vec<GlyphVertex>,
@@ -121,7 +143,8 @@ impl TermRenderer {
             format,
             usage: TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::TEXTURE_BINDING
-                | TextureUsages::COPY_SRC,
+                | TextureUsages::COPY_SRC
+                | TextureUsages::COPY_DST,
             view_formats: &[format],
         });
         let accum_view = accum_texture.create_view(&TextureViewDescriptor::default());
@@ -130,6 +153,8 @@ impl TermRenderer {
             pipeline: TermPipeline::new(ctx, device, &accum_view, format, &atlas),
             shaper: TermShaper::default(),
             accum_load_op: LoadOp::Clear(Color::TRANSPARENT),
+            scroll_scratch: None,
+            scroll_blits: Vec::new(),
             vertices: Vertices::new(),
             bg_count: 0,
             glyph_count: 0,
@@ -164,6 +189,28 @@ impl TermRenderer {
     /// recorded into the GPU command encoder.
     pub fn mark_accum_drawn(&mut self) {
         self.pending_accum_draw = false;
+        self.scroll_blits.clear();
+    }
+
+    fn ensure_scroll_scratch(&mut self, device: &Device) {
+        if self.scroll_scratch.is_some() {
+            return;
+        }
+        let format = self.accum_texture.format();
+        self.scroll_scratch = Some(device.create_texture(&TextureDescriptor {
+            label: Some("term.scroll.scratch"),
+            size: Extent3d {
+                width: self.accum_texture.width().max(1),
+                height: self.accum_texture.height().max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+            view_formats: &[format],
+        }));
     }
 
     // floating_pty: optional (pty, body_x, body_y, body_w, body_h) for the floating pane.
@@ -202,7 +249,7 @@ impl TermRenderer {
         self.last_tab = Some(tab_id);
         self.last_pane_count = pane_state.stacks.len();
         self.last_zoomed = pane_state.zoomed;
-        let mut pane_dirty: FxHashMap<u64, DirtyResult> = FxHashMap::default();
+        let mut pane_snaps: FxHashMap<u64, PaneFrameSnapshot> = FxHashMap::default();
         for (node_id, stack) in &pane_state.stacks {
             if let Some(zoomed) = pane_state.zoomed
                 && *node_id != zoomed
@@ -217,11 +264,21 @@ impl TermRenderer {
             };
 
             let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
-            let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+            let reader = if is_alt {
+                0
+            } else {
+                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+            };
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
             let viewport_end = viewport_start + visible_rows;
+            let subpixel_y = if is_alt {
+                0.0
+            } else {
+                (pty.scroll_accum.get().clamp(0.0, 0.9999) * glyph_wh.1).round()
+            };
             let inner_x = stack.bounds.x * scale_factor + padding;
             let inner_y = stack.bounds.y * scale_factor + padding;
             let origin = (
@@ -236,7 +293,15 @@ impl TermRenderer {
             if !matches!(dirty, DirtyResult::Clean) {
                 any_dirty = true;
             }
-            pane_dirty.insert(*node_id, dirty);
+            pane_snaps.insert(
+                *node_id,
+                PaneFrameSnapshot {
+                    dirty,
+                    visible_rows,
+                    viewport_start,
+                    subpixel_y,
+                },
+            );
         }
 
         // Also check the floating pane PTY for dirtiness.
@@ -246,9 +311,14 @@ impl TermRenderer {
             .unwrap_or((0.0, 0.0, 0.0, 0.0));
         if let Some((fp_pty, _, _, _, _)) = &floating_pty {
             let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
-            let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+            let reader = if is_alt {
+                0
+            } else {
+                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+            };
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
             let viewport_end = viewport_start + visible_rows;
             // Use a stable NodeId (sentinel u64::MAX) for the floating pane's dirty tracker.
@@ -264,7 +334,15 @@ impl TermRenderer {
             if !matches!(dirty, DirtyResult::Clean) {
                 any_dirty = true;
             }
-            pane_dirty.insert(fp_node_id, dirty);
+            pane_snaps.insert(
+                fp_node_id,
+                PaneFrameSnapshot {
+                    dirty,
+                    visible_rows,
+                    viewport_start,
+                    subpixel_y: 0.0,
+                },
+            );
         }
 
         // Force a full rebuild when the floating pane visibility/rect changes.
@@ -277,16 +355,12 @@ impl TermRenderer {
         if floating_changed {
             any_dirty = true;
             full_rebuild = true;
-            // Also invalidate the floating-pane dirty tracker so it does a
-            // full redraw next time the pane is opened (rather than thinking
-            // the buffer is clean because nothing has changed since hide).
-            self.dirty_trackers.remove(&(u64::MAX as NodeId));
-            // And invalidate the regular-pane trackers so the pane area
-            // previously covered by the floating pane gets fully repainted
-            // (otherwise its dirty tracker may report "clean" and leave the
-            // accum in its previous state).
-            for tracker in self.dirty_trackers.values_mut() {
-                *tracker = DirtyTracker::default();
+            if !fp_present {
+                // Remove the floating-pane dirty tracker on close so reopening
+                // starts fresh. Regular pane trackers were already updated above
+                // and this frame runs a full rebuild, so do NOT reset them (that
+                // would trigger a spurious second full rebuild on the next frame).
+                self.dirty_trackers.remove(&(u64::MAX as NodeId));
             }
         }
         self.prev_had_floating = fp_present;
@@ -300,6 +374,7 @@ impl TermRenderer {
         // blinking cheap (no full viewport reshape per keystroke/tick).
         if !any_dirty && self.composite_count > 0 {
             self.accum_load_op = LoadOp::Load;
+            self.scroll_blits.clear();
             self.bg_count = 0;
             self.glyph_count = 0;
             self.is_dirty = false;
@@ -324,19 +399,19 @@ impl TermRenderer {
             return;
         }
 
-        // Several panes only had individual dirty rows: repaint just those
-        // rows over the existing accumulation texture (opaque cell backgrounds
-        // cover the old glyphs). If a floating pane is visible and a background
-        // pane has dirty rows, do a full rebuild so background rows cannot paint
-        // over the floating pane.
-        let any_full = pane_dirty
-            .values()
-            .any(|dirty| matches!(dirty, DirtyResult::All));
+        // Incremental path: repaint only dirty rows (or only the single pane
+        // whose viewport shifted) over the existing accumulation texture,
+        // leaving all other clean panes untouched. Requires an opaque primary
+        // background so new cell/pane backgrounds cleanly replace old pixels.
+        // If a floating pane is visible and a background pane is dirty, do a
+        // full rebuild so background rows cannot paint over the floating pane.
+        let bg_rgba: [f32; 4] = (&ctx.config.theme(ctx.is_dark).surface.primary.background).into();
+        let opaque_bg = bg_rgba[3] >= 0.999;
         let bg_dirty_under_floating = fp_present
-            && pane_dirty
+            && pane_snaps
                 .iter()
-                .any(|(&id, dirty)| id != u64::MAX && !matches!(dirty, DirtyResult::Clean));
-        if !full_rebuild && !any_full && !bg_dirty_under_floating {
+                .any(|(&id, snap)| id != u64::MAX && !matches!(snap.dirty, DirtyResult::Clean));
+        if !full_rebuild && opaque_bg && !bg_dirty_under_floating && self.composite_count > 0 {
             self.render_incremental(
                 ctx,
                 device,
@@ -346,14 +421,14 @@ impl TermRenderer {
                 scale_factor,
                 padding,
                 glyph_wh,
-                &pane_dirty,
-                accum_w,
-                accum_h,
+                &pane_snaps,
+                bg_rgba,
             );
             return;
         }
 
         self.vertices.clear();
+        self.scroll_blits.clear();
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
         self.is_dirty = true;
         self.pending_accum_draw = true;
@@ -380,11 +455,15 @@ impl TermRenderer {
 
             let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let cols = sb.cols();
+            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
-            let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+            let reader = if is_alt {
+                0
+            } else {
+                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+            };
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
-            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
             let frac = if is_alt {
                 0.0
             } else {
@@ -408,37 +487,27 @@ impl TermRenderer {
                 None
             };
 
-            // Snapshot all visible rows into a local buffer while holding the lock.
-            // Row buffers are taken from `row_pool` (reused from the previous frame)
-            // to avoid per-frame allocation. Each buffer is moved into the snapshot
-            // rather than cloned, eliminating the previous double-copy.
-            let mut snapshot: Vec<Option<Vec<Cell>>> = Vec::with_capacity(visible_rows);
-            for screen_row in 0..visible_rows {
-                let logical = viewport_start + screen_row;
-                // Take a buffer from the pool or allocate a fresh one.
-                let mut row_buf = self
-                    .row_pool
-                    .pop()
-                    .unwrap_or_else(|| vec![Cell::BLANK; cols]);
-                // Ensure the buffer matches the current column count.
-                row_buf.resize(cols, Cell::BLANK);
-                if sb.read_row(logical, &mut row_buf).is_some() {
-                    snapshot.push(Some(row_buf)); // Move — no clone
-                } else {
-                    self.row_pool.push(row_buf); // Return unused buffer to pool
-                    snapshot.push(None);
-                }
+            // Snapshot all visible rows using a single PageList Mutex lock
+            // (instead of visible_rows locks), then drop the scrollback lock immediately.
+            let (snapshot, mut needs_extra) =
+                sb.read_rows_batched(viewport_start, visible_rows, &mut self.row_pool);
+            if !needs_extra
+                && let Some(ref top) = top_partial_row
+                && top.iter().any(|c| c.extra_index != 0)
+            {
+                needs_extra = true;
             }
             drop(sb); // Drop read lock immediately!
 
-            // Snapshot the extra_table so we can resolve combining characters.
-            // Cloning is intentional: the extra_table is small relative to the
-            // scrollback and we need a stable snapshot for the duration of shaping.
-            let extra_table: Vec<CellExtra> = pty
-                .extra_table
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or_default();
+            // Only lock/clone extra_table when a visible cell actually references it.
+            let extra_table: Vec<CellExtra> = if needs_extra {
+                pty.extra_table
+                    .read()
+                    .map(|g| g.clone())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
 
             let bg_start_idx = self.vertices.bg.len();
             let glyph_start_idx = self.vertices.glyph.len();
@@ -448,7 +517,7 @@ impl TermRenderer {
             // Render incoming partial row above the top when sub-pixel scrolling.
             if let Some(ref top_cells) = top_partial_row {
                 let row_y = inner_y - glyph_wh.1 + subpixel_y;
-                let (bg, glyph) = self.shaper.shape_row(
+                self.shaper.shape_row(
                     ctx,
                     queue,
                     &mut self.atlas,
@@ -458,9 +527,9 @@ impl TermRenderer {
                     glyph_wh,
                     sel_ref,
                     viewport_start - 1,
+                    &mut self.vertices.bg,
+                    &mut self.vertices.glyph,
                 );
-                self.vertices.bg.extend(bg);
-                self.vertices.glyph.extend(glyph);
             }
             if let Some(buf) = top_partial_row.take() {
                 self.row_pool.push(buf);
@@ -475,7 +544,7 @@ impl TermRenderer {
                     break;
                 }
                 let logical_row = viewport_start + screen_row;
-                let (bg, glyph) = self.shaper.shape_row(
+                self.shaper.shape_row(
                     ctx,
                     queue,
                     &mut self.atlas,
@@ -485,9 +554,9 @@ impl TermRenderer {
                     glyph_wh,
                     sel_ref,
                     logical_row,
+                    &mut self.vertices.bg,
+                    &mut self.vertices.glyph,
                 );
-                self.vertices.bg.extend(bg);
-                self.vertices.glyph.extend(glyph);
             }
 
             // ALWAYS clip this pane's bg & glyph vertices to its own bounding
@@ -512,7 +581,7 @@ impl TermRenderer {
             {
                 let cells = snapshot.get(screen_row).and_then(|r| r.as_ref());
                 let mut blinking = false;
-                let vertices = cursor_vertices(
+                push_cursor_vertices(
                     ctx,
                     cursor,
                     cells.map(|v| v.as_slice()),
@@ -525,11 +594,11 @@ impl TermRenderer {
                     blink_phase(self.blink_epoch),
                     pane_bottom,
                     &mut blinking,
+                    &mut self.vertices.cursor,
                 );
                 if blinking {
                     self.has_blinking_cursor = true;
                 }
-                self.vertices.cursor.extend(vertices);
             }
 
             // Return snapshot row buffers to the pool for reuse next frame.
@@ -558,34 +627,29 @@ impl TermRenderer {
 
             let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
             let cols = sb.cols();
+            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
             let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
             let total = sb.len();
-            let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+            let reader = if is_alt {
+                0
+            } else {
+                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+            };
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
-            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
 
-            let mut fp_snapshot: Vec<Option<Vec<Cell>>> = Vec::with_capacity(visible_rows);
-            for screen_row in 0..visible_rows {
-                let logical = viewport_start + screen_row;
-                let mut row_buf = self
-                    .row_pool
-                    .pop()
-                    .unwrap_or_else(|| vec![Cell::BLANK; cols]);
-                row_buf.resize(cols, Cell::BLANK);
-                if sb.read_row(logical, &mut row_buf).is_some() {
-                    fp_snapshot.push(Some(row_buf));
-                } else {
-                    self.row_pool.push(row_buf);
-                    fp_snapshot.push(None);
-                }
-            }
+            let (fp_snapshot, fp_needs_extra) =
+                sb.read_rows_batched(viewport_start, visible_rows, &mut self.row_pool);
             drop(sb);
 
-            let fp_extra_table: Vec<CellExtra> = fp_pty
-                .extra_table
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or_default();
+            let fp_extra_table: Vec<CellExtra> = if fp_needs_extra {
+                fp_pty
+                    .extra_table
+                    .read()
+                    .map(|g| g.clone())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
 
             let sel = fp_pty.selection.get();
             let sel_ref = if sel.active { Some(&sel) } else { None };
@@ -600,7 +664,7 @@ impl TermRenderer {
                     break;
                 }
                 let logical_row = viewport_start + screen_row;
-                let (bg, glyph) = self.shaper.shape_row(
+                self.shaper.shape_row(
                     ctx,
                     queue,
                     &mut self.atlas,
@@ -610,9 +674,9 @@ impl TermRenderer {
                     glyph_wh,
                     sel_ref,
                     logical_row,
+                    &mut self.vertices.bg,
+                    &mut self.vertices.glyph,
                 );
-                self.vertices.bg.extend(bg);
-                self.vertices.glyph.extend(glyph);
             }
 
             // Cursor for the floating pane (overlay pass, like regular panes).
@@ -622,7 +686,7 @@ impl TermRenderer {
             {
                 let cells = fp_snapshot.get(screen_row).and_then(|r| r.as_ref());
                 let mut blinking = false;
-                let vertices = cursor_vertices(
+                push_cursor_vertices(
                     ctx,
                     cursor,
                     cells.map(|v| v.as_slice()),
@@ -635,11 +699,11 @@ impl TermRenderer {
                     blink_phase(self.blink_epoch),
                     (fp_body_y + fp_body_h) * scale_factor,
                     &mut blinking,
+                    &mut self.vertices.cursor,
                 );
                 if blinking {
                     self.has_blinking_cursor = true;
                 }
-                self.vertices.cursor.extend(vertices);
             }
 
             for buf in fp_snapshot.into_iter().flatten() {
@@ -713,9 +777,9 @@ impl TermRenderer {
         }
     }
 
-    /// Incremental frame: repaint only dirty rows over the existing
-    /// accumulation texture, then refresh the cursor overlay and composite
-    /// vertices. Clean rows/panes remain untouched in the accum texture.
+    /// Incremental frame: repaint only dirty rows (or only panes whose viewport
+    /// shifted) over the existing accumulation texture, then refresh the cursor
+    /// overlay. Clean rows/panes and GPU composite vertices remain untouched.
     #[allow(clippy::too_many_arguments)]
     fn render_incremental(
         &mut self,
@@ -727,19 +791,30 @@ impl TermRenderer {
         scale_factor: f32,
         padding: f32,
         glyph_wh: (f32, f32),
-        pane_dirty: &FxHashMap<u64, DirtyResult>,
-        accum_w: f32,
-        accum_h: f32,
+        pane_snaps: &FxHashMap<u64, PaneFrameSnapshot>,
+        bg_rgba: [f32; 4],
     ) {
-        self.vertices.clear();
+        self.vertices.bg.clear();
+        self.vertices.glyph.clear();
+        self.vertices.cursor.clear();
+        self.scroll_blits.clear();
         self.accum_load_op = LoadOp::Load;
         self.is_dirty = true;
         self.pending_accum_draw = true;
+        let accum_w_u32 = self.accum_texture.width();
+        let accum_h_u32 = self.accum_texture.height();
+        let row_h_exact = (glyph_wh.1 - glyph_wh.1.round()).abs() < 0.01 && glyph_wh.1 >= 1.0;
 
         for (node_id, stack) in &pane_state.stacks {
             if let Some(zoomed) = pane_state.zoomed
                 && *node_id != zoomed
             {
+                continue;
+            }
+            let Some(snap) = pane_snaps.get(node_id) else {
+                continue;
+            };
+            if matches!(snap.dirty, DirtyResult::Clean) {
                 continue;
             }
             let Some(pane) = stack.panes.get(stack.active) else {
@@ -755,125 +830,304 @@ impl TermRenderer {
             let pane_top = stack.bounds.y * scale_factor;
             let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
 
-            let (cols, visible_rows, viewport_start) = {
-                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
-                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
-                (sb.cols(), visible_rows, viewport_start)
-            };
+            let bg_start_idx = self.vertices.bg.len();
+            let glyph_start_idx = self.vertices.glyph.len();
+            let sel = pty.selection.get();
+            let sel_ref = if sel.active { Some(&sel) } else { None };
 
-            if let Some(DirtyResult::Partial(rows)) = pane_dirty.get(node_id) {
-                let bg_start_idx = self.vertices.bg.len();
-                let glyph_start_idx = self.vertices.glyph.len();
-                let extra_table: Vec<CellExtra> = pty
-                    .extra_table
-                    .read()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                let sel = pty.selection.get();
-                let sel_ref = if sel.active { Some(&sel) } else { None };
-
-                for &logical_row in rows {
-                    let Some(screen_row) = logical_row.checked_sub(viewport_start) else {
-                        continue;
+            // For Scroll, attempt a GPU VRAM-to-VRAM blit of the surviving rows
+            // so we only shape the newly revealed row(s). Fall back to per-pane
+            // All if row height is fractional or bounds don't permit blitting.
+            let mut scroll_fallback_all = false;
+            if let DirtyResult::Scroll { delta, .. } = &snap.dirty {
+                let row_h = glyph_wh.1.round() as u32;
+                let x = pane_left.round().clamp(0.0, accum_w_u32 as f32) as u32;
+                let right = pane_right.round().clamp(0.0, accum_w_u32 as f32) as u32;
+                let w = right.saturating_sub(x);
+                let top_y = inner_y.round().clamp(0.0, accum_h_u32 as f32) as u32;
+                let bottom_y = pane_bottom.round().clamp(0.0, accum_h_u32 as f32) as u32;
+                let visible_h = (snap.visible_rows as u32 * row_h)
+                    .min(bottom_y.saturating_sub(top_y));
+                let shift_px = (delta.unsigned_abs() as u32).saturating_mul(row_h);
+                if row_h_exact
+                    && snap.subpixel_y == 0.0
+                    && w > 0
+                    && shift_px > 0
+                    && shift_px < visible_h
+                {
+                    let copy_h = visible_h - shift_px;
+                    let (src_y, dst_y) = if *delta > 0 {
+                        (top_y + shift_px, top_y)
+                    } else {
+                        (top_y, top_y + shift_px)
                     };
-                    if screen_row >= visible_rows {
-                        continue;
+                    if x + w <= accum_w_u32
+                        && src_y + copy_h <= accum_h_u32
+                        && dst_y + copy_h <= accum_h_u32
+                    {
+                        self.ensure_scroll_scratch(device);
+                        self.scroll_blits.push(ScrollBlit {
+                            x,
+                            src_y,
+                            dst_y,
+                            width: w,
+                            height: copy_h,
+                        });
+                    } else {
+                        scroll_fallback_all = true;
                     }
-                    let mut row_buf = self
-                        .row_pool
-                        .pop()
-                        .unwrap_or_else(|| vec![Cell::BLANK; cols]);
-                    row_buf.resize(cols, Cell::BLANK);
-                    let loaded = {
+                } else {
+                    scroll_fallback_all = true;
+                }
+            }
+
+            match &snap.dirty {
+                DirtyResult::Clean => continue,
+                DirtyResult::Partial(rows) | DirtyResult::Scroll { dirty_rows: rows, .. }
+                    if !scroll_fallback_all =>
+                {
+                    let mut dirty_rows: Vec<(usize, usize, usize, usize, Vec<Cell>)> =
+                        Vec::with_capacity(rows.len());
+                    let mut needs_extra = false;
+                    {
                         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                        sb.read_row(logical_row, &mut row_buf).is_some()
+                        let cols = sb.cols();
+                        for &(logical_row, col_start, col_end) in rows {
+                            let Some(screen_row) = logical_row.checked_sub(snap.viewport_start)
+                            else {
+                                continue;
+                            };
+                            if screen_row >= snap.visible_rows {
+                                continue;
+                            }
+                            let mut row_buf = self
+                                .row_pool
+                                .pop()
+                                .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                            row_buf.resize(cols, Cell::BLANK);
+                            if sb.read_row(logical_row, &mut row_buf).is_some() {
+                                if !needs_extra && row_buf.iter().any(|c| c.extra_index != 0) {
+                                    needs_extra = true;
+                                }
+                                dirty_rows.push((screen_row, logical_row, col_start, col_end, row_buf));
+                            } else {
+                                self.row_pool.push(row_buf);
+                            }
+                        }
+                    }
+
+                    let extra_table: Vec<CellExtra> = if needs_extra {
+                        pty.extra_table
+                            .read()
+                            .map(|g| g.clone())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
                     };
-                    if loaded {
-                        let row_y = inner_y + screen_row as f32 * glyph_wh.1;
-                        let (bg, glyph) = self.shaper.shape_row(
+
+                    for (screen_row, logical_row, col_start, col_end, row_buf) in dirty_rows {
+                        let row_y = inner_y + screen_row as f32 * glyph_wh.1 + snap.subpixel_y;
+                        if row_y < pane_bottom {
+                            self.shaper.shape_row_range(
+                                ctx,
+                                queue,
+                                &mut self.atlas,
+                                &row_buf,
+                                &extra_table,
+                                (inner_x, row_y),
+                                glyph_wh,
+                                sel_ref,
+                                logical_row,
+                                Some((col_start, col_end)),
+                                &mut self.vertices.bg,
+                                &mut self.vertices.glyph,
+                            );
+                        }
+                        self.row_pool.push(row_buf);
+                    }
+                    self.row_pool.truncate(64);
+                },
+                DirtyResult::All | DirtyResult::Scroll { .. } | DirtyResult::Partial(_) => {
+                    // Repaint only this pane's region over the existing accum
+                    // texture, leaving other clean panes untouched.
+                    self.vertices.bg.push(BgVertex {
+                        origin: [pane_left, pane_top],
+                        size: [
+                            (pane_right - pane_left).max(0.0),
+                            (pane_bottom - pane_top).max(0.0),
+                        ],
+                        color: bg_rgba,
+                    });
+
+                    let has_top_partial = snap.subpixel_y > 0.0 && snap.viewport_start > 0;
+                    let (mut top_partial_row, snapshot, needs_extra) = {
+                        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        let cols = sb.cols();
+                        let mut needs_extra = false;
+                        let top = if has_top_partial {
+                            let mut row_buf = self
+                                .row_pool
+                                .pop()
+                                .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                            row_buf.resize(cols, Cell::BLANK);
+                            if sb.read_row(snap.viewport_start - 1, &mut row_buf).is_some() {
+                                if row_buf.iter().any(|c| c.extra_index != 0) {
+                                    needs_extra = true;
+                                }
+                                Some(row_buf)
+                            } else {
+                                self.row_pool.push(row_buf);
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        let (snapshot, batch_extra) = sb.read_rows_batched(
+                            snap.viewport_start,
+                            snap.visible_rows,
+                            &mut self.row_pool,
+                        );
+                        (top, snapshot, needs_extra || batch_extra)
+                    };
+
+                    let extra_table: Vec<CellExtra> = if needs_extra {
+                        pty.extra_table
+                            .read()
+                            .map(|g| g.clone())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+
+                    if let Some(ref top_cells) = top_partial_row {
+                        let row_y = inner_y - glyph_wh.1 + snap.subpixel_y;
+                        self.shaper.shape_row(
                             ctx,
                             queue,
                             &mut self.atlas,
-                            &row_buf,
+                            top_cells,
+                            &extra_table,
+                            (inner_x, row_y),
+                            glyph_wh,
+                            sel_ref,
+                            snap.viewport_start - 1,
+                            &mut self.vertices.bg,
+                            &mut self.vertices.glyph,
+                        );
+                    }
+                    if let Some(buf) = top_partial_row.take() {
+                        self.row_pool.push(buf);
+                    }
+
+                    for (screen_row, row_opt) in snapshot.iter().enumerate().take(snap.visible_rows)
+                    {
+                        let Some(sliced_cells) = row_opt else {
+                            continue;
+                        };
+                        let row_y = inner_y + screen_row as f32 * glyph_wh.1 + snap.subpixel_y;
+                        if row_y >= pane_bottom {
+                            break;
+                        }
+                        let logical_row = snap.viewport_start + screen_row;
+                        self.shaper.shape_row(
+                            ctx,
+                            queue,
+                            &mut self.atlas,
+                            sliced_cells,
                             &extra_table,
                             (inner_x, row_y),
                             glyph_wh,
                             sel_ref,
                             logical_row,
+                            &mut self.vertices.bg,
+                            &mut self.vertices.glyph,
                         );
-                        self.vertices.bg.extend(bg);
-                        self.vertices.glyph.extend(glyph);
                     }
-                    self.row_pool.push(row_buf);
-                }
-                self.row_pool.truncate(64);
-                clip_pane_vertices(
-                    &mut self.vertices.bg,
-                    bg_start_idx,
-                    &mut self.vertices.glyph,
-                    glyph_start_idx,
-                    pane_left,
-                    pane_top,
-                    pane_right,
-                    pane_bottom,
-                );
+
+                    for buf in snapshot.into_iter().flatten() {
+                        self.row_pool.push(buf);
+                    }
+                    self.row_pool.truncate(64);
+                },
             }
 
-            let dst_x = (stack.bounds.x * scale_factor).round();
-            let dst_y = (stack.bounds.y * scale_factor).round();
-            let dst_w = ((stack.bounds.x + stack.bounds.w) * scale_factor).round() - dst_x;
-            let dst_h = ((stack.bounds.y + stack.bounds.h) * scale_factor).round() - dst_y;
-            self.vertices.composite.push(CompositeVertex {
-                dst_origin: [dst_x, dst_y],
-                dst_size: [dst_w, dst_h],
-                src_uv_origin: [dst_x / accum_w, dst_y / accum_h],
-                src_uv_size: [dst_w / accum_w, dst_h / accum_h],
-            });
+            clip_pane_vertices(
+                &mut self.vertices.bg,
+                bg_start_idx,
+                &mut self.vertices.glyph,
+                glyph_start_idx,
+                pane_left,
+                pane_top,
+                pane_right,
+                pane_bottom,
+            );
         }
 
-        if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty {
+        if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
+            && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
+            && !matches!(snap.dirty, DirtyResult::Clean)
+        {
             let inner_x = fp_body_x * scale_factor + padding;
             let inner_y = fp_body_y * scale_factor + padding;
-            let (cols, visible_rows, viewport_start) = {
-                let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
-                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
-                (sb.cols(), visible_rows, viewport_start)
-            };
+            let fp_left = fp_body_x * scale_factor;
+            let fp_top = fp_body_y * scale_factor;
+            let fp_right = (fp_body_x + fp_body_w) * scale_factor;
+            let fp_bottom = (fp_body_y + fp_body_h) * scale_factor;
+            let bg_start_idx = self.vertices.bg.len();
+            let glyph_start_idx = self.vertices.glyph.len();
+            let sel = fp_pty.selection.get();
+            let sel_ref = if sel.active { Some(&sel) } else { None };
 
-            if let Some(DirtyResult::Partial(rows)) = pane_dirty.get(&(u64::MAX as NodeId)) {
-                let extra_table: Vec<CellExtra> = fp_pty
-                    .extra_table
-                    .read()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                let sel = fp_pty.selection.get();
-                let sel_ref = if sel.active { Some(&sel) } else { None };
-                for &logical_row in rows {
-                    let Some(screen_row) = logical_row.checked_sub(viewport_start) else {
-                        continue;
-                    };
-                    if screen_row >= visible_rows {
-                        continue;
-                    }
-                    let row_y = inner_y + screen_row as f32 * glyph_wh.1;
-                    if row_y + glyph_wh.1 > (fp_body_y + fp_body_h) * scale_factor {
-                        break;
-                    }
-                    let mut row_buf = self
-                        .row_pool
-                        .pop()
-                        .unwrap_or_else(|| vec![Cell::BLANK; cols]);
-                    row_buf.resize(cols, Cell::BLANK);
-                    let loaded = {
+            match &snap.dirty {
+                DirtyResult::Clean => {},
+                DirtyResult::Partial(rows) => {
+                    let mut dirty_rows: Vec<(usize, usize, usize, usize, Vec<Cell>)> =
+                        Vec::with_capacity(rows.len());
+                    let mut needs_extra = false;
+                    {
                         let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                        sb.read_row(logical_row, &mut row_buf).is_some()
+                        let cols = sb.cols();
+                        for &(logical_row, col_start, col_end) in rows {
+                            let Some(screen_row) = logical_row.checked_sub(snap.viewport_start)
+                            else {
+                                continue;
+                            };
+                            if screen_row >= snap.visible_rows {
+                                continue;
+                            }
+                            let row_y = inner_y + screen_row as f32 * glyph_wh.1;
+                            if row_y + glyph_wh.1 > fp_bottom {
+                                break;
+                            }
+                            let mut row_buf = self
+                                .row_pool
+                                .pop()
+                                .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                            row_buf.resize(cols, Cell::BLANK);
+                            if sb.read_row(logical_row, &mut row_buf).is_some() {
+                                if !needs_extra && row_buf.iter().any(|c| c.extra_index != 0) {
+                                    needs_extra = true;
+                                }
+                                dirty_rows.push((screen_row, logical_row, col_start, col_end, row_buf));
+                            } else {
+                                self.row_pool.push(row_buf);
+                            }
+                        }
+                    }
+
+                    let extra_table: Vec<CellExtra> = if needs_extra {
+                        fp_pty
+                            .extra_table
+                            .read()
+                            .map(|g| g.clone())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
                     };
-                    if loaded {
-                        let (bg, glyph) = self.shaper.shape_row(
+
+                    for (screen_row, logical_row, col_start, col_end, row_buf) in dirty_rows {
+                        let row_y = inner_y + screen_row as f32 * glyph_wh.1;
+                        self.shaper.shape_row_range(
                             ctx,
                             queue,
                             &mut self.atlas,
@@ -883,27 +1137,81 @@ impl TermRenderer {
                             glyph_wh,
                             sel_ref,
                             logical_row,
+                            Some((col_start, col_end)),
+                            &mut self.vertices.bg,
+                            &mut self.vertices.glyph,
                         );
-                        self.vertices.bg.extend(bg);
-                        self.vertices.glyph.extend(glyph);
+                        self.row_pool.push(row_buf);
                     }
-                    self.row_pool.push(row_buf);
-                }
-                self.row_pool.truncate(64);
+                    self.row_pool.truncate(64);
+                },
+                DirtyResult::All | DirtyResult::Scroll { .. } => {
+                    self.vertices.bg.push(BgVertex {
+                        origin: [fp_left, fp_top],
+                        size: [
+                            (fp_right - fp_left).max(0.0),
+                            (fp_bottom - fp_top).max(0.0),
+                        ],
+                        color: bg_rgba,
+                    });
+                    let (snapshot, needs_extra) = {
+                        let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                        sb.read_rows_batched(
+                            snap.viewport_start,
+                            snap.visible_rows,
+                            &mut self.row_pool,
+                        )
+                    };
+                    let extra_table: Vec<CellExtra> = if needs_extra {
+                        fp_pty
+                            .extra_table
+                            .read()
+                            .map(|g| g.clone())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    for (screen_row, row_opt) in snapshot.iter().enumerate().take(snap.visible_rows)
+                    {
+                        let Some(sliced_cells) = row_opt else {
+                            continue;
+                        };
+                        let row_y = inner_y + screen_row as f32 * glyph_wh.1;
+                        if row_y + glyph_wh.1 > fp_bottom {
+                            break;
+                        }
+                        let logical_row = snap.viewport_start + screen_row;
+                        self.shaper.shape_row(
+                            ctx,
+                            queue,
+                            &mut self.atlas,
+                            sliced_cells,
+                            &extra_table,
+                            (inner_x, row_y),
+                            glyph_wh,
+                            sel_ref,
+                            logical_row,
+                            &mut self.vertices.bg,
+                            &mut self.vertices.glyph,
+                        );
+                    }
+                    for buf in snapshot.into_iter().flatten() {
+                        self.row_pool.push(buf);
+                    }
+                    self.row_pool.truncate(64);
+                },
             }
 
-            let dst_x = (fp_body_x * scale_factor).round();
-            let dst_y = (fp_body_y * scale_factor).round();
-            let dst_w = (fp_body_w * scale_factor).round();
-            let dst_h = (fp_body_h * scale_factor).round();
-            if dst_w > 0.0 && dst_h > 0.0 {
-                self.vertices.composite.push(CompositeVertex {
-                    dst_origin: [dst_x, dst_y],
-                    dst_size: [dst_w, dst_h],
-                    src_uv_origin: [dst_x / accum_w, dst_y / accum_h],
-                    src_uv_size: [dst_w / accum_w, dst_h / accum_h],
-                });
-            }
+            clip_pane_vertices(
+                &mut self.vertices.bg,
+                bg_start_idx,
+                &mut self.vertices.glyph,
+                glyph_start_idx,
+                fp_left,
+                fp_top,
+                fp_right,
+                fp_bottom,
+            );
         }
 
         self.rebuild_cursor_only(
@@ -917,13 +1225,12 @@ impl TermRenderer {
 
         self.bg_count = self.vertices.bg.len();
         self.glyph_count = self.vertices.glyph.len();
-        self.composite_count = self.vertices.composite.len();
 
         self.pipeline.buffers.ensure_capacity(
             device,
             self.bg_count,
             self.glyph_count,
-            self.composite_count,
+            0,
             self.cursor_count,
         );
         if self.bg_count > 0 {
@@ -938,13 +1245,6 @@ impl TermRenderer {
                 &self.pipeline.buffers.glyph,
                 0,
                 bytemuck::cast_slice(&self.vertices.glyph),
-            );
-        }
-        if self.composite_count > 0 {
-            queue.write_buffer(
-                &self.pipeline.buffers.composite,
-                0,
-                bytemuck::cast_slice(&self.vertices.composite),
             );
         }
         if self.cursor_count > 0 {
@@ -1114,13 +1414,33 @@ impl TermRenderer {
             let inner_x = stack.bounds.x * scale_factor + padding;
             let inner_y = stack.bounds.y * scale_factor + padding;
             let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
-            let (visible_rows, viewport_start, cols, is_alt) = {
+            let cursor = pty.cursor_state();
+            let (cols, is_alt, screen_row, row_buf, loaded) = {
                 let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
-                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
                 let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-                (visible_rows, viewport_start, sb.cols(), is_alt)
+                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                let reader = if is_alt {
+                    0
+                } else {
+                    sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+                };
+                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
+                let cols = sb.cols();
+                let Some(screen_row) =
+                    cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
+                else {
+                    continue;
+                };
+                // Reuse a pooled row buffer instead of allocating per pane per frame.
+                let mut row_buf = self
+                    .row_pool
+                    .pop()
+                    .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                row_buf.resize(cols, Cell::BLANK);
+                let loaded = sb
+                    .read_row(viewport_start + screen_row, &mut row_buf)
+                    .is_some();
+                (cols, is_alt, screen_row, row_buf, loaded)
             };
             let subpixel_y = if is_alt {
                 0.0
@@ -1128,24 +1448,11 @@ impl TermRenderer {
                 (pty.scroll_accum.get().clamp(0.0, 0.9999) * glyph_wh.1).round()
             };
 
-            let cursor = pty.cursor_state();
-            let Some(screen_row) = cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
-            else {
-                continue;
-            };
-
-            let mut row_buf = vec![Cell::BLANK; cols];
-            let cells = {
-                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                sb.read_row(viewport_start + screen_row, &mut row_buf)
-                    .is_some()
-                    .then_some(row_buf)
-            };
             let mut blinking = false;
-            let vertices = cursor_vertices(
+            push_cursor_vertices(
                 ctx,
                 cursor,
-                cells.as_deref(),
+                loaded.then(|| row_buf.as_slice()),
                 screen_row,
                 cols,
                 inner_x,
@@ -1155,41 +1462,49 @@ impl TermRenderer {
                 phase,
                 pane_bottom,
                 &mut blinking,
+                &mut self.vertices.cursor,
             );
             if blinking {
                 self.has_blinking_cursor = true;
             }
-            self.vertices.cursor.extend(vertices);
+            self.row_pool.push(row_buf);
+            self.row_pool.truncate(64);
         }
 
         if let Some((fp_pty, fp_body_x, fp_body_y, _fp_body_w, fp_body_h)) = floating_pty {
             let inner_x = fp_body_x * scale_factor + padding;
             let inner_y = fp_body_y * scale_factor + padding;
-            let (visible_rows, viewport_start, cols, is_alt) = {
+            let cursor = fp_pty.cursor_state();
+            let fp_row = {
                 let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
-                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
                 let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-                (visible_rows, viewport_start, sb.cols(), is_alt)
+                let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                let reader = if is_alt {
+                    0
+                } else {
+                    sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+                };
+                let viewport_start = sb.len().saturating_sub(visible_rows).saturating_sub(reader);
+                let cols = sb.cols();
+                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows).map(|screen_row| {
+                    let mut row_buf = self
+                        .row_pool
+                        .pop()
+                        .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                    row_buf.resize(cols, Cell::BLANK);
+                    let loaded = sb
+                        .read_row(viewport_start + screen_row, &mut row_buf)
+                        .is_some();
+                    (cols, screen_row, row_buf, loaded)
+                })
             };
 
-            let cursor = fp_pty.cursor_state();
-            if let Some(screen_row) =
-                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
-            {
-                let mut row_buf = vec![Cell::BLANK; cols];
-                let cells = {
-                    let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                    sb.read_row(viewport_start + screen_row, &mut row_buf)
-                        .is_some()
-                        .then_some(row_buf)
-                };
+            if let Some((cols, screen_row, row_buf, loaded)) = fp_row {
                 let mut blinking = false;
-                let vertices = cursor_vertices(
+                push_cursor_vertices(
                     ctx,
                     cursor,
-                    cells.as_deref(),
+                    loaded.then(|| row_buf.as_slice()),
                     screen_row,
                     cols,
                     inner_x,
@@ -1199,11 +1514,13 @@ impl TermRenderer {
                     phase,
                     (fp_body_y + fp_body_h) * scale_factor,
                     &mut blinking,
+                    &mut self.vertices.cursor,
                 );
                 if blinking {
                     self.has_blinking_cursor = true;
                 }
-                self.vertices.cursor.extend(vertices);
+                self.row_pool.push(row_buf);
+                self.row_pool.truncate(64);
             }
         }
 
@@ -1305,7 +1622,7 @@ fn clip_pane_vertices(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cursor_vertices(
+fn push_cursor_vertices(
     ctx: &Context,
     cursor: crate::term::pty::CursorRenderState,
     cursor_cells: Option<&[Cell]>,
@@ -1318,9 +1635,10 @@ fn cursor_vertices(
     phase_ms: u128,
     clip_bottom: f32,
     blinking: &mut bool,
-) -> Vec<BgVertex> {
+    out: &mut Vec<BgVertex>,
+) {
     if cols == 0 {
-        return Vec::new();
+        return;
     }
     let clamped_col = cursor.col.min(cols - 1);
     let visual_col = cursor_cells
@@ -1330,7 +1648,7 @@ fn cursor_vertices(
     let cursor_x = inner_x + visual_col as f32 * glyph_wh.0;
     let cursor_y = inner_y + screen_row as f32 * glyph_wh.1;
     if cursor_y >= clip_bottom {
-        return Vec::new();
+        return;
     }
 
     let theme = ctx.config.theme(ctx.is_dark);
@@ -1357,7 +1675,7 @@ fn cursor_vertices(
         true
     };
     if !blink_visible {
-        return Vec::new();
+        return;
     }
 
     let vertex = match render_shape {
@@ -1387,7 +1705,7 @@ fn cursor_vertices(
             }
         },
     };
-    vec![vertex]
+    out.push(vertex);
 }
 
 impl EventListener for TermRenderer {
@@ -1420,9 +1738,12 @@ impl EventListener for TermRenderer {
             format,
             usage: TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::TEXTURE_BINDING
-                | TextureUsages::COPY_SRC,
+                | TextureUsages::COPY_SRC
+                | TextureUsages::COPY_DST,
             view_formats: &[format],
         });
+        self.scroll_scratch = None;
+        self.scroll_blits.clear();
         self.accum_view = self
             .accum_texture
             .create_view(&TextureViewDescriptor::default());

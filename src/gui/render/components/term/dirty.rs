@@ -8,8 +8,16 @@ use crate::term::{
 pub enum DirtyResult {
     /// Full viewport rebuild needed.
     All,
-    /// Only the listed logical rows changed.
-    Partial(Vec<usize>),
+    /// Viewport shifted vertically by `delta` rows (`> 0` = scrolled down /
+    /// new lines at bottom, `< 0` = scrolled up / older lines at top).
+    /// After GPU-blitting the surviving rows, only `dirty_rows`
+    /// `(logical_row, col_start, col_end_exclusive)` need repainting.
+    Scroll {
+        delta: isize,
+        dirty_rows: Vec<(usize, usize, usize)>,
+    },
+    /// Only the listed `(logical_row, col_start, col_end_exclusive)` spans changed.
+    Partial(Vec<(usize, usize, usize)>),
     /// Nothing changed since last check.
     Clean,
 }
@@ -85,15 +93,15 @@ impl DirtyTracker {
         // the final compositing pass), so `cursor_gen` must NOT force a full
         // text rebuild. Selection, pane identity, alt-screen transitions,
         // sub-pixel scroll offset, and pane position do.
-        let force_all = cols != self.last_cols
+        let structural_force_all = cols != self.last_cols
             || epoch != self.last_epoch
-            || viewport_start != self.last_viewport_start
             || len < self.last_len
             || is_alt != self.last_is_alt
             || scroll_subpixel != self.last_scroll_subpixel
             || self.last_selection != active_selection
             || self.last_pty_id != Some(pty.pty_id.0)
             || self.last_origin != Some(origin);
+        let prev_viewport_start = self.last_viewport_start;
 
         self.last_cols = cols;
         self.last_epoch = epoch;
@@ -105,7 +113,50 @@ impl DirtyTracker {
         self.last_pty_id = Some(pty.pty_id.0);
         self.last_origin = Some(origin);
 
-        if force_all {
+        if structural_force_all {
+            // Consume dirty bits even on full rebuilds. Otherwise the stale
+            // bits fire a spurious Partial upload on the next frame right
+            // after the full rebuild (perpetual redraw / double work).
+            if viewport_start < end {
+                let _ = sb.flush_dirty_range(viewport_start, end);
+            }
+            return DirtyResult::All;
+        }
+
+        if viewport_start != prev_viewport_start {
+            let visible_rows = viewport_end.saturating_sub(viewport_start);
+            let delta = if prev_viewport_start == usize::MAX {
+                isize::MAX
+            } else {
+                viewport_start as isize - prev_viewport_start as isize
+            };
+            if scroll_subpixel == 0
+                && !is_alt
+                && prev_viewport_start != usize::MAX
+                && delta != 0
+                && delta.unsigned_abs() < visible_rows
+                && viewport_start < end
+            {
+                let mut dirty_rows = sb.flush_dirty_range_with_cols(viewport_start, end);
+                let shift = delta.unsigned_abs();
+                let revealed = if delta > 0 {
+                    end.saturating_sub(shift)..end
+                } else {
+                    viewport_start..(viewport_start + shift).min(end)
+                };
+                for r in revealed {
+                    if let Some(existing) = dirty_rows.iter_mut().find(|(row, _, _)| *row == r) {
+                        existing.1 = 0;
+                        existing.2 = cols;
+                    } else {
+                        dirty_rows.push((r, 0, cols));
+                    }
+                }
+                return DirtyResult::Scroll { delta, dirty_rows };
+            }
+            if viewport_start < end {
+                let _ = sb.flush_dirty_range(viewport_start, end);
+            }
             return DirtyResult::All;
         }
 
@@ -113,7 +164,7 @@ impl DirtyTracker {
             return DirtyResult::Clean;
         }
 
-        let dirty = sb.flush_dirty_range(viewport_start, end);
+        let dirty = sb.flush_dirty_range_with_cols(viewport_start, end);
         if dirty.is_empty() {
             return DirtyResult::Clean;
         }

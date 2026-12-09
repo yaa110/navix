@@ -174,12 +174,16 @@ impl KeyboardEncoder {
         mods: ModifiersState,
         repeat: bool,
     ) -> String {
-        // macOS Natural Text Editing shortcuts in legacy shell mode (matching
-        // Ghostty, iTerm2, and Terminal.app). When an app enables Kitty keyboard
-        // protocol or application cursor mode (e.g. Helix, Neovim), fall through
-        // to the standard protocol encoder.
+        // macOS Natural Text Editing shortcuts (matching Ghostty, iTerm2, and
+        // Terminal.app).
+        //
+        // Command (Meta) line-editing shortcuts apply even when Kitty keyboard
+        // protocol is active (e.g. Fish 4 enables CSI > 1 u by default, but
+        // binds Ctrl+U / Ctrl+K / Ctrl+A / Ctrl+E rather than Super+Backspace).
+        // Option (Alt) word-movement shortcuts yield to Kitty keyboard protocol
+        // so editors like Helix/Neovim receive structured Alt+Arrow sequences.
         #[cfg(target_os = "macos")]
-        if !self.kitty.flags.is_set() && !self.application_cursor {
+        {
             if mods == ModifiersState::META {
                 match key {
                     KeyCode::Backspace => return "\x15".to_string(),
@@ -188,18 +192,21 @@ impl KeyboardEncoder {
                     KeyCode::ArrowRight => return "\x05".to_string(),
                     _ => {},
                 }
-            } else if mods == ModifiersState::ALT {
-                match key {
-                    KeyCode::ArrowLeft => return "\x1bb".to_string(),
-                    KeyCode::ArrowRight => return "\x1bf".to_string(),
-                    KeyCode::Backspace => return "\x1b\x7f".to_string(),
-                    KeyCode::Delete => return "\x1bd".to_string(),
-                    _ => {},
-                }
             }
-            // Do not leak unbound Command+<key> combos as bogus ESC sequences on macOS.
-            if mods.meta_key() && !mods.control_key() {
-                return String::new();
+            if !self.kitty.flags.is_set() {
+                if mods == ModifiersState::ALT {
+                    match key {
+                        KeyCode::ArrowLeft => return "\x1bb".to_string(),
+                        KeyCode::ArrowRight => return "\x1bf".to_string(),
+                        KeyCode::Backspace => return "\x1b\x7f".to_string(),
+                        KeyCode::Delete => return "\x1bd".to_string(),
+                        _ => {},
+                    }
+                }
+                // Do not leak unbound Command+<key> combos as bogus ESC sequences on macOS.
+                if mods.meta_key() && !mods.control_key() {
+                    return String::new();
+                }
             }
         }
 

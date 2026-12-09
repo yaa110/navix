@@ -190,7 +190,6 @@ impl TerminalGrid {
                 self.auto_wrap,
                 self.insert_mode,
             );
-            self.mark_row_dirty(self.cursor.row);
         }
     }
 
@@ -260,7 +259,6 @@ impl TerminalGrid {
                 self.auto_wrap,
                 self.insert_mode,
             );
-            self.mark_row_dirty(self.cursor.row);
         }
     }
 
@@ -612,7 +610,8 @@ impl TerminalGrid {
 
     pub fn save_cursor(&mut self) {
         if self.is_alt {
-            self.cursor.save();
+            // Save only in the alternate screen so alt-screen DECSC/DECRC
+            // never clobbers the main screen's saved cursor (used by ?1049h/l).
             self.alt.save_cursor();
         } else {
             let sb_len = self.state.scrollback.len().max(self.cursor.row + 1);
@@ -624,8 +623,9 @@ impl TerminalGrid {
 
     pub fn restore_cursor(&mut self) {
         if self.is_alt {
-            self.cursor.restore();
             self.alt.restore_cursor();
+            self.cursor.col = self.alt.state.cursor_col;
+            self.cursor.row = self.alt.state.cursor_row;
         } else {
             self.cursor.col = self.cursor.saved_col;
             let sb_len = self.state.scrollback.len().max(self.cursor.row + 1);
@@ -661,8 +661,6 @@ impl TerminalGrid {
         self.alt = AlternateScreen::new(self.state.cols, self.state.rows);
         self.cursor.col = 0;
         self.cursor.row = 0;
-        self.cursor.saved_col = 0;
-        self.cursor.saved_row = 0;
     }
 
     pub fn exit_alt(&mut self) {
@@ -1109,10 +1107,19 @@ impl TerminalGrid {
             current.fill(Cell::BLANK);
             let _ = self.state.scrollback.read_alt_row(r, &mut current);
             if current != alt_row {
+                let cols = current.len().min(alt_row.len());
+                let first_diff = (0..cols).find(|&c| current[c] != alt_row[c]).unwrap_or(0);
+                let last_diff = (0..cols)
+                    .rev()
+                    .find(|&c| current[c] != alt_row[c])
+                    .map(|c| c + 1)
+                    .unwrap_or(cols);
                 self.state.scrollback.write_alt_row(r, alt_row);
                 let logical = start_logical + r;
                 if logical < sb_len {
-                    self.mark_row_dirty(logical);
+                    self.state
+                        .scrollback
+                        .mark_row_dirty_cols(logical, first_diff, last_diff);
                 }
             }
         }

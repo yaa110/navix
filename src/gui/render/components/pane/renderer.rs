@@ -135,8 +135,10 @@ impl PaneRenderer {
                 (rect.h + exp_top + exp_bottom) * ctx.screen.scale_factor,
             ];
         }
-        self.pipeline.bindings.pane.focused_rect = focused_rect_physical;
-        self.update_pane(queue);
+        if self.pipeline.bindings.pane.focused_rect != focused_rect_physical {
+            self.pipeline.bindings.pane.focused_rect = focused_rect_physical;
+            self.update_pane(queue);
+        }
 
         self.pipeline
             .buffers

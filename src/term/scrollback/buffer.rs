@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use crate::term::scrollback::{Cell, LINE_NORMAL, Page};
+use crate::term::scrollback::{Cell, LINE_NORMAL, PAGE_ROWS, Page};
 
 /// Grow-only list of fixed-size pages backed by `Arc<Page>` so the lock is
 /// released before any per-page lock-free row access.
@@ -20,6 +20,9 @@ struct PageList {
     /// Absolute row index of the first row in the front page. Pages are only
     /// dropped whole, so this stays aligned with `pages.front()`.
     first_page_abs_start: usize,
+    /// Incremented whenever history is cleared so `epoch()` detects resets even
+    /// if `first_row` stays 0 and `len` is subsequently restored.
+    clear_gen: u64,
     max_rows: usize,
 }
 
@@ -30,6 +33,7 @@ impl PageList {
             total_rows: 0,
             first_row: 0,
             first_page_abs_start: 0,
+            clear_gen: 0,
             max_rows,
         }
     }
@@ -40,20 +44,24 @@ impl PageList {
     }
 
     /// Convert a 0-based *logical* row (relative to `first_row`) into
-    /// a page and its 0-based local row number.
+    /// a page and its 0-based local row number in O(1) time.
+    ///
+    /// Invariant: every non-final page in `pages` has exactly `PAGE_ROWS` rows
+    /// (pages are only pushed when the back page is full, and only popped whole).
     fn locate(&self, logical: usize) -> Option<(usize, &Arc<Page>, usize)> {
         if logical >= self.len() {
             return None;
         }
         let absolute = self.first_row + logical;
-        let mut offset = self.first_page_abs_start;
-        for (i, page) in self.pages.iter().enumerate() {
-            if absolute < offset + page.row_count() {
-                return Some((i, page, absolute - offset));
-            }
-            offset += page.row_count();
+        let rel = absolute.checked_sub(self.first_page_abs_start)?;
+        let page_idx = rel / PAGE_ROWS;
+        let row_in_page = rel % PAGE_ROWS;
+        let page = self.pages.get(page_idx)?;
+        if row_in_page < page.row_count() {
+            Some((page_idx, page, row_in_page))
+        } else {
+            None
         }
-        None
     }
 
     /// Evict the oldest rows so that `len()` ≤ `max_rows`.
@@ -89,19 +97,22 @@ impl PageList {
         let abs_start = self.first_row + logical_start;
         let abs_end = self.first_row + end;
 
-        let mut offset = self.first_page_abs_start;
+        let start_page = abs_start
+            .saturating_sub(self.first_page_abs_start)
+            / PAGE_ROWS;
+        let mut offset = self.first_page_abs_start + start_page * PAGE_ROWS;
         let mut result = Vec::new();
 
-        for page in self.pages.iter() {
+        for page in self.pages.iter().skip(start_page) {
             let page_start = offset;
             let page_end = offset + page.row_count();
 
+            if page_start >= abs_end {
+                break;
+            }
             if page_end <= abs_start {
                 offset = page_end;
                 continue;
-            }
-            if page_start >= abs_end {
-                break;
             }
 
             let local_start = abs_start.saturating_sub(page_start);
@@ -131,6 +142,62 @@ impl PageList {
         if !result.is_empty() {
             for r in &mut result {
                 *r = r.saturating_sub(self.first_row);
+            }
+        }
+        result
+    }
+
+    fn flush_dirty_range_with_cols(
+        &self,
+        logical_start: usize,
+        logical_end: usize,
+    ) -> Vec<(usize, usize, usize)> {
+        let len = self.len();
+        if logical_start >= logical_end || logical_start >= len {
+            return Vec::new();
+        }
+        let end = logical_end.min(len);
+        let abs_start = self.first_row + logical_start;
+        let abs_end = self.first_row + end;
+
+        let start_page = abs_start
+            .saturating_sub(self.first_page_abs_start)
+            / PAGE_ROWS;
+        let mut offset = self.first_page_abs_start + start_page * PAGE_ROWS;
+        let mut result = Vec::new();
+
+        for page in self.pages.iter().skip(start_page) {
+            let page_start = offset;
+            let page_end = offset + page.row_count();
+
+            if page_start >= abs_end {
+                break;
+            }
+            if page_end <= abs_start {
+                offset = page_end;
+                continue;
+            }
+
+            let local_start = abs_start.saturating_sub(page_start);
+            let local_end = if abs_end < page_end {
+                abs_end - page_start
+            } else {
+                page.row_count()
+            };
+
+            if local_start < local_end {
+                page.flush_dirty_with_cols(
+                    local_start,
+                    local_end,
+                    page_start,
+                    self.first_row,
+                    &mut result,
+                );
+            }
+
+            offset = page_end;
+            if offset >= abs_end {
+                break;
             }
         }
         result
@@ -203,14 +270,12 @@ impl ScrollbackBuffer {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
-    /// Opaque epoch – changes when pages are added/removed.  Callers use
-    /// this to detect structural shifts (like the old circular-buffer
-    /// head pointer).
+    /// Opaque epoch – changes when existing logical row indices shift (eviction)
+    /// or history is cleared. Appending new pages at the back does NOT shift
+    /// existing logical indices, so scrolled-back viewports stay clean.
     pub fn epoch(&self) -> u64 {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        // Include both page count (growth) and first_row (eviction) so a
-        // full-page eviction that keeps the page count constant is detected.
-        (inner.first_row as u64) ^ ((inner.pages.len() as u64) << 48)
+        (inner.first_row as u64) ^ (inner.clear_gen.wrapping_shl(48))
     }
 
     pub fn max_rows(&self) -> usize {
@@ -381,6 +446,126 @@ impl ScrollbackBuffer {
         page.read_row(row_in_page, out)
     }
 
+    /// Snapshot `count` contiguous logical rows starting at `logical_start`
+    /// using at most ONE `PageList` Mutex lock (instead of `count` locks),
+    /// then reading cells lock-free via per-row seqlocks.
+    ///
+    /// Returns `(snapshot, has_extra)` where `has_extra` is true if any cell
+    /// references `extra_table`.
+    pub fn read_rows_batched(
+        &self,
+        logical_start: usize,
+        count: usize,
+        pool: &mut Vec<Vec<Cell>>,
+    ) -> (Vec<Option<Vec<Cell>>>, bool) {
+        let cols = self.cols;
+        let mut snapshot: Vec<Option<Vec<Cell>>> = Vec::with_capacity(count);
+        let mut has_extra = false;
+        if count == 0 || cols == 0 {
+            return (snapshot, false);
+        }
+
+        if self.is_alt.load(Ordering::Acquire) {
+            let len = self.len();
+            let alt_rows = self.alt_rows.load(Ordering::Acquire);
+            let base = len.saturating_sub(alt_rows);
+            let guard = self.alt_cells.read().unwrap_or_else(|e| e.into_inner());
+            for screen_row in 0..count {
+                let logical = logical_start + screen_row;
+                let mut row_buf = pool.pop().unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                row_buf.resize(cols, Cell::BLANK);
+                let ok = if logical >= base && logical < len {
+                    let alt_row = logical - base;
+                    if alt_row < alt_rows {
+                        let start = alt_row * cols;
+                        let end = start + cols;
+                        if end <= guard.len() {
+                            row_buf.copy_from_slice(&guard[start..end]);
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if ok {
+                    if !has_extra && row_buf.iter().any(|c| c.extra_index != 0) {
+                        has_extra = true;
+                    }
+                    snapshot.push(Some(row_buf));
+                } else {
+                    pool.push(row_buf);
+                    snapshot.push(None);
+                }
+            }
+            return (snapshot, has_extra);
+        }
+
+        // Main screen: acquire PageList Mutex ONCE to clone the 1-2 Arc<Page>s
+        // covering [logical_start, logical_start + count), then drop the lock
+        // before copying any cells.
+        let (pages, first_row, first_page_abs_start, len) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let len = inner.len();
+            if logical_start >= len {
+                return (vec![None; count], false);
+            }
+            let end = (logical_start + count).min(len);
+            let abs_start = inner.first_row + logical_start;
+            let abs_end = inner.first_row + end;
+            let start_page = abs_start.saturating_sub(inner.first_page_abs_start) / PAGE_ROWS;
+            let end_page = (abs_end.saturating_sub(1))
+                .saturating_sub(inner.first_page_abs_start)
+                / PAGE_ROWS;
+            let mut cloned: Vec<(usize, Arc<Page>)> =
+                Vec::with_capacity(end_page.saturating_sub(start_page) + 1);
+            for p_idx in start_page..=end_page {
+                if let Some(p) = inner.pages.get(p_idx) {
+                    cloned.push((p_idx, Arc::clone(p)));
+                }
+            }
+            (cloned, inner.first_row, inner.first_page_abs_start, len)
+        };
+
+        let base_page_idx = pages.first().map(|(i, _)| *i).unwrap_or(0);
+        for screen_row in 0..count {
+            let logical = logical_start + screen_row;
+            if logical >= len {
+                snapshot.push(None);
+                continue;
+            }
+            let abs = first_row + logical;
+            let Some(rel) = abs.checked_sub(first_page_abs_start) else {
+                snapshot.push(None);
+                continue;
+            };
+            let p_idx = rel / PAGE_ROWS;
+            let row_in_page = rel % PAGE_ROWS;
+            let Some((_, page)) = p_idx
+                .checked_sub(base_page_idx)
+                .and_then(|off| pages.get(off))
+            else {
+                snapshot.push(None);
+                continue;
+            };
+            let mut row_buf = pool.pop().unwrap_or_else(|| vec![Cell::BLANK; cols]);
+            row_buf.resize(cols, Cell::BLANK);
+            if page.read_row(row_in_page, &mut row_buf).is_some() {
+                if !has_extra && row_buf.iter().any(|c| c.extra_index != 0) {
+                    has_extra = true;
+                }
+                snapshot.push(Some(row_buf));
+            } else {
+                pool.push(row_buf);
+                snapshot.push(None);
+            }
+        }
+        (snapshot, has_extra)
+    }
+
     pub fn with_row<F, R>(&self, logical: usize, mut f: F) -> Option<R>
     where
         F: FnMut(&[Cell]) -> R,
@@ -405,6 +590,24 @@ impl ScrollbackBuffer {
         page.with_row_mut(row_in_page, f)
     }
 
+    pub fn with_row_mut_range<F, R>(
+        &self,
+        logical: usize,
+        dirty_start: usize,
+        dirty_end: usize,
+        f: F,
+    ) -> Option<R>
+    where
+        F: FnOnce(&mut [Cell]) -> R,
+    {
+        let (page, row_in_page) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let (_, p, r) = inner.locate(logical)?;
+            (Arc::clone(p), r)
+        };
+        page.with_row_mut_range(row_in_page, dirty_start, dirty_end, f)
+    }
+
     /// Read all rows from the page containing `logical_row` into a local
     /// buffer using a **single** Mutex lock.  Subsequent accesses to rows
     /// in the same page can read from the returned `Vec` lock-free.
@@ -417,13 +620,7 @@ impl ScrollbackBuffer {
             // in logical coordinates, so convert it. Pages may begin before
             // `first_row` (partial eviction), in which case the leading rows are
             // stale and must be skipped.
-            let mut absolute_start = inner.first_page_abs_start;
-            for (i, _) in inner.pages.iter().enumerate() {
-                if i == page_idx {
-                    break;
-                }
-                absolute_start += inner.pages[i].row_count();
-            }
+            let absolute_start = inner.first_page_abs_start + page_idx * PAGE_ROWS;
             let skip = inner.first_row.saturating_sub(absolute_start);
             let logical_start = absolute_start.saturating_sub(inner.first_row);
             (Arc::clone(p), logical_start, skip)
@@ -472,7 +669,14 @@ impl ScrollbackBuffer {
     pub fn mark_row_dirty(&self, logical: usize) {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, page, row)) = inner.locate(logical) {
-            page.dirty.fetch_or(1u64 << row, Ordering::Release);
+            page.mark_dirty_full(row);
+        }
+    }
+
+    pub fn mark_row_dirty_cols(&self, logical: usize, start_col: usize, end_col: usize) {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, page, row)) = inner.locate(logical) {
+            page.mark_dirty_cols(row, start_col, end_col);
         }
     }
 
@@ -485,12 +689,26 @@ impl ScrollbackBuffer {
             .flush_dirty_range(start, end)
     }
 
+    /// Atomically read and clear dirty bits and per-row dirty column spans in
+    /// `[start, end)`, returning `(logical_row, col_start, col_end_exclusive)`.
+    pub fn flush_dirty_range_with_cols(
+        &self,
+        start: usize,
+        end: usize,
+    ) -> Vec<(usize, usize, usize)> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flush_dirty_range_with_cols(start, end)
+    }
+
     pub fn clear_history(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.pages.clear();
         inner.total_rows = 0;
         inner.first_row = 0;
         inner.first_page_abs_start = 0;
+        inner.clear_gen = inner.clear_gen.wrapping_add(1);
         drop(inner);
         self.reader.store(0, Ordering::Release);
     }

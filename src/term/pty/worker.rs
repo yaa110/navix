@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use zepix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper};
 use zepix_vte::parser::ParserState;
 
@@ -52,6 +52,7 @@ struct Runner {
     wake_rx: OwnedFd,
     window: Arc<Box<dyn winit::window::Window>>,
     needs_redraw: bool,
+    dirty_ptys: FxHashSet<PtyId>,
     last_redraw_request: Instant,
     last_winsize_update: FxHashMap<PtyId, Instant>,
     pending_winsize_update: FxHashMap<PtyId, (u16, u16)>,
@@ -200,6 +201,7 @@ impl Runner {
             next_pty_id,
             window,
             needs_redraw: false,
+            dirty_ptys: FxHashSet::default(),
             last_redraw_request: Instant::now() - Duration::from_secs(1),
             last_winsize_update: FxHashMap::default(),
             pending_winsize_update: FxHashMap::default(),
@@ -227,26 +229,58 @@ impl Runner {
                 break;
             }
 
-            // Request a redraw immediately when new PTY output is ready;
-            // winit/AppKit/Wayland coalesce multiple redraw requests per vsync.
-            if self.needs_redraw {
+            // Cap redraw wakeups to ~120Hz during flood output (e.g. `yes`,
+            // `cat`, `cargo build`) so the AppKit main thread is never starved
+            // of keyboard/mouse events, while firing immediately (0ms delay)
+            // after any idle gap (interactive typing).
+            const REDRAW_MIN_INTERVAL: Duration = Duration::from_millis(8);
+            if self.needs_redraw && self.last_redraw_request.elapsed() >= REDRAW_MIN_INTERVAL {
                 self.window.request_redraw();
                 self.last_redraw_request = Instant::now();
                 self.needs_redraw = false;
             }
 
+            let mut poll_override: Option<Duration> = None;
             if !self.pending_winsize_update.is_empty() {
-                event_loop.poll_timeout_override = Some(Some(Duration::from_millis(8)));
-            } else {
-                event_loop.poll_timeout_override = None;
+                poll_override = Some(Duration::from_millis(8));
             }
+            if self.needs_redraw || !self.dirty_ptys.is_empty() {
+                let rem = REDRAW_MIN_INTERVAL
+                    .saturating_sub(self.last_redraw_request.elapsed());
+                poll_override = Some(poll_override.map_or(rem, |cur| cur.min(rem)));
+            }
+            event_loop.poll_timeout_override = poll_override.map(Some);
 
             if let Err(err) = event_loop.poll(self) {
                 tracing::error!(error = %err, "failed to poll event loop");
             }
             event_loop.poll_timeout_override = None;
 
-            if self.needs_redraw && self.last_redraw_request.elapsed() >= Duration::from_millis(1) {
+            // Publish state once per dirty PTY per poll batch rather than on
+            // every 4KB chunk. Single keystrokes still publish immediately on
+            // return from poll(), while burst output (htop, ls, cargo) avoids
+            // redundant alt-screen syncs and duplicate main-thread redraws.
+            if !self.dirty_ptys.is_empty() {
+                let elapsed = self.last_redraw_request.elapsed();
+                let mut still_syncing = Vec::new();
+                for pty_id in self.dirty_ptys.drain() {
+                    if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                        if !ctx.handler.grid.sync_output
+                            || elapsed >= Duration::from_millis(16)
+                        {
+                            Self::publish_context_state(ctx);
+                            self.needs_redraw = true;
+                        } else {
+                            still_syncing.push(pty_id);
+                        }
+                    }
+                }
+                for pty_id in still_syncing {
+                    self.dirty_ptys.insert(pty_id);
+                }
+            }
+
+            if self.needs_redraw && self.last_redraw_request.elapsed() >= REDRAW_MIN_INTERVAL {
                 self.window.request_redraw();
                 self.last_redraw_request = Instant::now();
                 self.needs_redraw = false;
@@ -415,6 +449,7 @@ impl Runner {
                 },
                 PtyRequest::Close(pty_id) => {
                     pending_resizes.remove(&pty_id);
+                    self.dirty_ptys.remove(&pty_id);
                     self.last_winsize_update.remove(&pty_id);
                     self.pending_winsize_update.remove(&pty_id);
                     if let Some(ctx) = self.contexts.remove(&pty_id) {
@@ -437,6 +472,12 @@ impl Runner {
                 },
                 PtyRequest::Clear(pty_id) => {
                     if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                        let was_closed = ctx
+                            .handler
+                            .grid
+                            .scrollback()
+                            .is_closed
+                            .load(Ordering::Acquire);
                         ctx.handler.grid.erase_display(2);
                         ctx.handler.grid.erase_display(3);
                         ctx.handler
@@ -444,21 +485,33 @@ impl Runner {
                             .scrollback()
                             .reader
                             .store(0, Ordering::Release);
+                        let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
+                        if was_closed {
+                            new_sb.is_closed.store(true, Ordering::Release);
+                        }
                         *ctx.scrollback_source
                             .write()
-                            .unwrap_or_else(|e| e.into_inner()) =
-                            Arc::clone(&ctx.handler.grid.scrollback());
+                            .unwrap_or_else(|e| e.into_inner()) = new_sb;
                         Self::publish_context_state(ctx);
                         self.needs_redraw = true;
                     }
                 },
                 PtyRequest::Reset(pty_id) => {
                     if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                        let was_closed = ctx
+                            .handler
+                            .grid
+                            .scrollback()
+                            .is_closed
+                            .load(Ordering::Acquire);
                         crate::term::vte::reset::hard(&mut ctx.handler);
+                        let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
+                        if was_closed {
+                            new_sb.is_closed.store(true, Ordering::Release);
+                        }
                         *ctx.scrollback_source
                             .write()
-                            .unwrap_or_else(|e| e.into_inner()) =
-                            Arc::clone(&ctx.handler.grid.scrollback());
+                            .unwrap_or_else(|e| e.into_inner()) = new_sb;
                         Self::publish_context_state(ctx);
                         self.needs_redraw = true;
                     }
@@ -470,13 +523,22 @@ impl Runner {
 
         for (pty_id, payload) in pending_resizes {
             if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                let was_closed = ctx
+                    .handler
+                    .grid
+                    .scrollback()
+                    .is_closed
+                    .load(Ordering::Acquire);
                 ctx.handler
                     .grid
                     .resize(payload.cols as usize, payload.rows as usize);
+                let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
+                if was_closed {
+                    new_sb.is_closed.store(true, Ordering::Release);
+                }
                 *ctx.scrollback_source
                     .write()
-                    .unwrap_or_else(|e| e.into_inner()) =
-                    Arc::clone(&ctx.handler.grid.scrollback());
+                    .unwrap_or_else(|e| e.into_inner()) = new_sb;
                 Self::publish_context_state(ctx);
                 self.needs_redraw = true;
             }
@@ -558,17 +620,7 @@ impl PtyHandler for Runner {
         if let Some(ctx) = self.contexts.get_mut(&id) {
             ctx.handler.grid.reset_dirty_cache();
             ctx.parser_state = zepix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
-            // Respect Synchronized Output (CSI ? 2026 h/l): defer publishing & redrawing
-            // while an app (Helix, Neovim, Fish, tmux) is mid-frame, with a 16ms safety
-            // timeout so a misbehaving app cannot add noticeable latency.
-            if !ctx.handler.grid.sync_output
-                || self.last_redraw_request.elapsed() >= Duration::from_millis(16)
-            {
-                Self::publish_context_state(ctx);
-                self.window.request_redraw();
-                self.last_redraw_request = Instant::now();
-                self.needs_redraw = false;
-            }
+            self.dirty_ptys.insert(id);
         }
         true
     }

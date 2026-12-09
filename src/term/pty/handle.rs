@@ -152,7 +152,16 @@ impl PtyHandle {
     /// log and move on rather than tell the caller the write failed, because
     /// dropping the keystroke would be incorrect — it's already in the ring.
     pub fn write(&self, data: &[u8]) {
-        self.writer.write(data);
+        let n = self.writer.write(data);
+        if n != data.len() {
+            // Ring full: input bytes beyond capacity are dropped (non-blocking
+            // design). Log so paste/hold-key loss is visible instead of silent.
+            tracing::warn!(
+                written = n,
+                total = data.len(),
+                "pty input ring full, dropped bytes"
+            );
+        }
         let buf = [1u8; 1];
         loop {
             let n = unsafe { libc::write(self.waker, buf.as_ptr() as *const libc::c_void, 1) };
@@ -271,12 +280,16 @@ impl PtyHandle {
 
     /// Clears the visible screen and scrollback history (emulator-side).
     pub fn clear(&self) {
-        let _ = self.pool.clear(self);
+        if let Err(err) = self.pool.clear(self) {
+            tracing::warn!(error = %err, "pty clear dropped (queue full)");
+        }
     }
 
     /// Performs a hard terminal reset (emulator-side).
     pub fn reset_terminal(&self) {
-        let _ = self.pool.reset(self);
+        if let Err(err) = self.pool.reset(self) {
+            tracing::warn!(error = %err, "pty reset dropped (queue full)");
+        }
     }
 }
 

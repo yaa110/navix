@@ -336,11 +336,18 @@ impl Buffers {
         composite_count: usize,
         cursor_count: usize,
     ) {
+        let grow = |current: u64, required: u64, min_bytes: u64| -> u64 {
+            required
+                .max(current.saturating_mul(2))
+                .max(min_bytes)
+                .next_power_of_two()
+        };
+
         let bg_required = BgVertex::SIZE * bg_count as u64;
         if bg_required > self.bg.size() {
             self.bg = device.create_buffer(&BufferDescriptor {
                 label: Some("term.bg.buffer"),
-                size: bg_required,
+                size: grow(self.bg.size(), bg_required, BgVertex::SIZE * 256),
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
@@ -350,7 +357,7 @@ impl Buffers {
         if glyph_required > self.glyph.size() {
             self.glyph = device.create_buffer(&BufferDescriptor {
                 label: Some("term.glyph.buffer"),
-                size: glyph_required,
+                size: grow(self.glyph.size(), glyph_required, GlyphVertex::SIZE * 512),
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -360,7 +367,11 @@ impl Buffers {
         if composite_required > self.composite.size() {
             self.composite = device.create_buffer(&BufferDescriptor {
                 label: Some("term.composite.buffer"),
-                size: composite_required,
+                size: grow(
+                    self.composite.size(),
+                    composite_required,
+                    CompositeVertex::SIZE * 8,
+                ),
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -370,7 +381,7 @@ impl Buffers {
         if cursor_required > self.cursor.size() {
             self.cursor = device.create_buffer(&BufferDescriptor {
                 label: Some("term.cursor.buffer"),
-                size: cursor_required,
+                size: grow(self.cursor.size(), cursor_required, BgVertex::SIZE * 8),
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });

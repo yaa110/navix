@@ -131,7 +131,7 @@ impl Engine {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
                 config.present_mode = present_mode;
-                config.desired_maximum_frame_latency = 1;
+                config.desired_maximum_frame_latency = 2;
                 if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
                     config.usage |= wgpu::TextureUsages::COPY_SRC;
                 }
@@ -150,7 +150,7 @@ impl Engine {
                     present_mode,
                     alpha_mode,
                     view_formats: vec![],
-                    desired_maximum_frame_latency: 1,
+                    desired_maximum_frame_latency: 2,
                 }
             });
 

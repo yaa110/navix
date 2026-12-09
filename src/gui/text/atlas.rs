@@ -51,10 +51,13 @@ pub struct Atlas {
     pub texture: Texture,
     size: u32,
     access_counter: u64,
+    /// Incremented whenever an entry is evicted from the atlas so external
+    /// fast-path caches (e.g. `TermShaper::ascii_cache`) can invalidate safely.
+    generation: u64,
 }
 
 /// Metadata for a rasterized glyph in the atlas.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Glyph {
     pub uv: [f32; 4],
     pub offset: [i32; 2],
@@ -92,7 +95,13 @@ impl Atlas {
             cache: FxHashMap::with_capacity_and_hasher(512, Default::default()),
             lru_heap: BinaryHeap::new(),
             access_counter: 0,
+            generation: 0,
         }
+    }
+
+    #[inline]
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Retrieves a glyph from the atlas, rasterizing it if necessary.
@@ -107,7 +116,7 @@ impl Atlas {
 
         if let Some(glyph) = self.cache.get_mut(&key) {
             glyph.last_used = counter;
-            return Some(glyph.clone());
+            return Some(*glyph);
         }
 
         self.insert(queue, font_system, key, counter)
@@ -210,7 +219,7 @@ impl Atlas {
         };
 
         self.lru_heap.push(Reverse(LruEntry::new(key, access_time)));
-        self.cache.insert(key, glyph.clone());
+        self.cache.insert(key, glyph);
         Some(glyph)
     }
 
@@ -220,6 +229,7 @@ impl Atlas {
                 if glyph.last_used == entry.last_used {
                     if let Some(removed) = self.cache.remove(&entry.key) {
                         self.alloc.deallocate(removed.alloc_id);
+                        self.generation = self.generation.wrapping_add(1);
                         return true;
                     }
                 } else {

@@ -91,20 +91,27 @@ impl GridState {
         if wc == 0 && !was_wrapped {
             self.scrollback.set_wrapped(wr, false);
         }
-        self.scrollback.with_row_mut(wr, |row| {
-            row[wc] = cell;
-            if w == 2 && wc + 1 < self.cols {
-                row[wc + 1] = Cell {
-                    ch: WIDE_CONT,
-                    ..cell
-                };
-            }
-            if ul != 0 || hyperlink_id != 0 {
-                let extra = Cell::extra_mut(extra_table, &mut row[wc]);
-                extra.underline_color = ul;
-                extra.hyperlink_id = hyperlink_id;
-            }
-        });
+        let dirty_start = wc;
+        let dirty_end = if insert_mode {
+            self.cols
+        } else {
+            (wc + w).min(self.cols)
+        };
+        self.scrollback
+            .with_row_mut_range(wr, dirty_start, dirty_end, |row| {
+                row[wc] = cell;
+                if w == 2 && wc + 1 < self.cols {
+                    row[wc + 1] = Cell {
+                        ch: WIDE_CONT,
+                        ..cell
+                    };
+                }
+                if ul != 0 || hyperlink_id != 0 {
+                    let extra = Cell::extra_mut(extra_table, &mut row[wc]);
+                    extra.underline_color = ul;
+                    extra.hyperlink_id = hyperlink_id;
+                }
+            });
         cursor.col = wc + w;
         if cursor.col >= self.cols {
             if auto_wrap {
@@ -155,20 +162,27 @@ impl GridState {
         if wc == 0 && !was_wrapped {
             self.scrollback.set_wrapped(wr, false);
         }
-        self.scrollback.with_row_mut(wr, |row| {
-            row[wc] = Cell {
-                ch,
-                fg,
-                bg,
-                flags,
-                extra_index: 0,
-            };
-            if ul != 0 || hyperlink_id != 0 {
-                let extra = Cell::extra_mut(extra_table, &mut row[wc]);
-                extra.underline_color = ul;
-                extra.hyperlink_id = hyperlink_id;
-            }
-        });
+        let dirty_start = wc;
+        let dirty_end = if insert_mode {
+            self.cols
+        } else {
+            (wc + 1).min(self.cols)
+        };
+        self.scrollback
+            .with_row_mut_range(wr, dirty_start, dirty_end, |row| {
+                row[wc] = Cell {
+                    ch,
+                    fg,
+                    bg,
+                    flags,
+                    extra_index: 0,
+                };
+                if ul != 0 || hyperlink_id != 0 {
+                    let extra = Cell::extra_mut(extra_table, &mut row[wc]);
+                    extra.underline_color = ul;
+                    extra.hyperlink_id = hyperlink_id;
+                }
+            });
         cursor.col = wc + 1;
         if cursor.col >= self.cols {
             if auto_wrap {
@@ -251,7 +265,7 @@ impl GridState {
         let col = cursor.col.min(self.cols.saturating_sub(1));
         let end = (col + n).min(self.cols);
         let ec = formatting.erase_cell();
-        self.scrollback.with_row_mut(row_idx, |row| {
+        self.scrollback.with_row_mut_range(row_idx, col, end, |row| {
             row[col..end].fill(ec);
         });
     }

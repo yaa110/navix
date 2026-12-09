@@ -21,6 +21,9 @@ pub struct Renderer {
     pub tab: TabRenderer,
     pub text: TextRenderer,
     pub term: TermRenderer,
+    /// Fingerprint of the last rendered pane chrome so `render_panes` skips
+    /// redundant border/title vertex rebuilds and GPU uploads on every keypress.
+    last_pane_chrome: Option<(u64, u64, Option<u64>, bool, usize, bool, [u32; 4])>,
 }
 
 impl Renderer {
@@ -43,6 +46,7 @@ impl Renderer {
             floating_pane: FloatingPaneRenderer::new(ctx, device, config.format),
             text,
             term,
+            last_pane_chrome: None,
         }
     }
 
@@ -95,10 +99,26 @@ impl Renderer {
         let Some(pane_state) = tab_bar.panes.get(&selected) else {
             self.pane.instance_count = 0;
             self.text.pipeline.bindings.pane.count = 0;
+            self.last_pane_chrome = None;
             self.term.invalidate();
             return;
         };
 
+        let fp = &self.floating_pane.pipeline.bindings.floating_pane;
+        let chrome_fp = (
+            selected,
+            pane_state.focused,
+            pane_state.zoomed,
+            pane_state.broadcast,
+            pane_state.total_panes(),
+            fp.is_visible,
+            [
+                fp.x.to_bits(),
+                fp.y.to_bits(),
+                fp.width.to_bits(),
+                fp.height.to_bits(),
+            ],
+        );
         self.pane.render(
             ctx,
             device,
@@ -110,6 +130,7 @@ impl Renderer {
             .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
         self.term.invalidate();
         self.render_floating_pane_text(ctx, queue);
+        self.last_pane_chrome = Some(chrome_fp);
     }
 
     /// Renders the panes and their associated text.
@@ -126,21 +147,45 @@ impl Renderer {
         let Some(pane_state) = tab_bar.panes.get(&selected) else {
             self.pane.instance_count = 0;
             self.text.pipeline.bindings.pane.count = 0;
+            self.last_pane_chrome = None;
             return;
         };
 
-        self.pane.render(
-            ctx,
-            device,
-            queue,
-            pane_state,
-            self.text.measure_pane_title_width(ctx.screen.scale_factor),
+        let fp = &self.floating_pane.pipeline.bindings.floating_pane;
+        let chrome_fp = (
+            selected,
+            pane_state.focused,
+            pane_state.zoomed,
+            pane_state.broadcast,
+            pane_state.total_panes(),
+            fp.is_visible,
+            [
+                fp.x.to_bits(),
+                fp.y.to_bits(),
+                fp.width.to_bits(),
+                fp.height.to_bits(),
+            ],
         );
-        self.text
-            .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
+        let chrome_changed = self.last_pane_chrome != Some(chrome_fp);
+        if chrome_changed {
+            self.pane.render(
+                ctx,
+                device,
+                queue,
+                pane_state,
+                self.text.measure_pane_title_width(ctx.screen.scale_factor),
+            );
+            self.text
+                .render_panes(ctx, queue, pane_state, &self.pane.pipeline.bindings.pane);
+        }
+
         self.term
             .render(ctx, device, queue, pane_state, floating_pty, selected);
-        self.render_floating_pane_text(ctx, queue);
+
+        if chrome_changed {
+            self.render_floating_pane_text(ctx, queue);
+            self.last_pane_chrome = Some(chrome_fp);
+        }
     }
 
     /// Renders the text associated with the floating pane.

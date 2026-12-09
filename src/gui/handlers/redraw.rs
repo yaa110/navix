@@ -28,8 +28,13 @@ impl RedrawRequestedHandler {
         static BLINK_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
         // Advance any active smooth mouse-wheel scroll animations (~120fps).
+        // Collect the active PTYs once and reuse for both smooth-scroll ticks
+        // and clipboard drains: active_ptys() allocates + takes RwLocks, and
+        // calling it twice per frame doubles that cost on every keypress.
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let active: Vec<_> = tab_bar.active_ptys();
         let mut smooth_scrolling = false;
-        for pty in engine.renderer.chrome.pipeline.bindings.tab_bar.active_ptys() {
+        for pty in &active {
             if pty.tick_smooth_scroll() {
                 smooth_scrolling = true;
             }
@@ -61,8 +66,8 @@ impl RedrawRequestedHandler {
         }
 
         // Drain any clipboard data written by OSC 52 from worker threads
-        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-        for pty in tab_bar.active_ptys() {
+        // (reuses the cached active list above — no second alloc/lock pass).
+        for pty in &active {
             pty.drain_clipboard();
         }
         if let Some(ref fp_pty) = engine.floating_pane_pty {
@@ -126,6 +131,57 @@ impl RedrawRequestedHandler {
 
         {
             let term = &engine.renderer.term;
+            // Perform any GPU VRAM-to-VRAM scroll blits before painting newly
+            // revealed rows over the accumulation texture.
+            if !term.scroll_blits.is_empty()
+                && let Some(ref scratch) = term.scroll_scratch
+            {
+                for blit in &term.scroll_blits {
+                    let extent = wgpu::Extent3d {
+                        width: blit.width,
+                        height: blit.height,
+                        depth_or_array_layers: 1,
+                    };
+                    encoder.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &term.accum_texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: blit.x,
+                                y: blit.src_y,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: scratch,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        extent,
+                    );
+                    encoder.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: scratch,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &term.accum_texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: blit.x,
+                                y: blit.dst_y,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        extent,
+                    );
+                }
+            }
             let needs_accum_pass = !matches!(term.accum_load_op, LoadOp::Load)
                 || term.bg_count > 0
                 || term.glyph_count > 0;
