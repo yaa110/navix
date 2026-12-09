@@ -277,8 +277,9 @@ impl TerminalGrid {
             let sb_rows = self.state.rows;
             let viewport_start = self.state.scrollback.len().saturating_sub(sb_rows);
             let max_bottom = sb_rows.saturating_sub(1);
+            let screen_bottom = viewport_start + max_bottom;
             let region_bottom = viewport_start + self.scroll_region_bottom.min(max_bottom);
-            if self.cursor.row >= region_bottom {
+            if self.cursor.row == region_bottom {
                 let ec = self.erase_cell();
                 if self.scroll_region_top == 0 && self.scroll_region_bottom >= max_bottom {
                     // Full-screen scroll: append a new row so history scrolls into scrollback.
@@ -293,7 +294,7 @@ impl TerminalGrid {
                     );
                     self.cursor.row = region_bottom;
                 }
-            } else {
+            } else if self.cursor.row < screen_bottom {
                 self.cursor.row += 1;
                 self.ensure_row();
             }
@@ -310,7 +311,15 @@ impl TerminalGrid {
     }
 
     pub fn backspace(&mut self) {
-        self.cursor.col = self.cursor.col.saturating_sub(1);
+        let max_col = self.state.cols.saturating_sub(1);
+        let left = if self.use_margins && self.cursor.col >= self.margin_left {
+            self.margin_left
+        } else {
+            0
+        };
+        // VT100/Ghostty: if pending_wrap is set (cursor.col == cols), clamp to
+        // the right margin before stepping left so BS moves from col N to N-1.
+        self.cursor.col = self.cursor.col.min(max_col).saturating_sub(1).max(left);
         self.cursor.pending_wrap = false;
         if self.is_alt {
             self.alt.state.cursor_col = self.cursor.col;
@@ -778,14 +787,24 @@ impl TerminalGrid {
         let n = n.max(1);
         if self.is_alt {
             let top = self.alt.state.scroll_region_top;
-            self.alt.state.cursor_row = self.alt.state.cursor_row.saturating_sub(n).max(top);
+            let limit = if self.alt.state.cursor_row >= top {
+                top
+            } else {
+                0
+            };
+            self.alt.state.cursor_row = self.alt.state.cursor_row.saturating_sub(n).max(limit);
             self.cursor.row = self.alt.state.cursor_row;
             self.alt.state.pending_wrap = false;
         } else {
             let sb_len = self.state.scrollback.len().max(self.cursor.row + 1);
             let viewport_top = sb_len.saturating_sub(self.state.rows);
             let top = viewport_top + self.scroll_region_top;
-            self.cursor.row = self.cursor.row.saturating_sub(n).max(top);
+            let limit = if self.cursor.row >= top {
+                top
+            } else {
+                viewport_top
+            };
+            self.cursor.row = self.cursor.row.saturating_sub(n).max(limit);
         }
         self.cursor.pending_wrap = false;
     }
@@ -796,16 +815,26 @@ impl TerminalGrid {
         if self.is_alt {
             self.alt.state.pending_wrap = false;
             let bottom = self.alt.state.scroll_region_bottom;
-            self.alt.state.cursor_row = (self.alt.state.cursor_row + n).min(bottom);
+            let screen_bottom = self.alt.rows.saturating_sub(1);
+            let limit = if self.alt.state.cursor_row <= bottom {
+                bottom
+            } else {
+                screen_bottom
+            };
+            self.alt.state.cursor_row = (self.alt.state.cursor_row + n).min(limit);
             self.cursor.row = self.alt.state.cursor_row;
         } else {
             let sb_len = self.state.scrollback.len().max(self.cursor.row + 1);
             let viewport_start = sb_len.saturating_sub(self.state.rows);
-            let bottom = viewport_start
-                + self
-                    .scroll_region_bottom
-                    .min(self.state.rows.saturating_sub(1));
-            self.cursor.row = (self.cursor.row + n).min(bottom);
+            let max_bottom = self.state.rows.saturating_sub(1);
+            let bottom = viewport_start + self.scroll_region_bottom.min(max_bottom);
+            let screen_bottom = viewport_start + max_bottom;
+            let limit = if self.cursor.row <= bottom {
+                bottom
+            } else {
+                screen_bottom
+            };
+            self.cursor.row = (self.cursor.row + n).min(limit);
             self.ensure_row();
         }
     }
@@ -813,12 +842,13 @@ impl TerminalGrid {
     pub fn move_cursor_forward(&mut self, n: usize) {
         let n = n.max(1);
         self.cursor.pending_wrap = false;
-        let right = if self.use_margins {
+        let max_col = self.state.cols.saturating_sub(1);
+        let right = if self.use_margins && self.cursor.col <= self.margin_right {
             self.margin_right
         } else {
-            self.state.cols.saturating_sub(1)
+            max_col
         };
-        let new = (self.cursor.col + n).min(right);
+        let new = (self.cursor.col.min(max_col) + n).min(right);
         self.cursor.col = new;
         if self.is_alt {
             self.alt.state.cursor_col = new;
@@ -828,17 +858,14 @@ impl TerminalGrid {
 
     pub fn move_cursor_backward(&mut self, n: usize) {
         let n = n.max(1);
-        let left = if self.use_margins {
+        let max_col = self.state.cols.saturating_sub(1);
+        let left = if self.use_margins && self.cursor.col >= self.margin_left {
             self.margin_left
         } else {
             0
         };
-        let right = if self.use_margins {
-            self.margin_right
-        } else {
-            self.state.cols.saturating_sub(1)
-        };
-        self.cursor.col = self.cursor.col.saturating_sub(n).max(left).min(right);
+        let start_col = self.cursor.col.min(max_col);
+        self.cursor.col = start_col.saturating_sub(n).max(left);
         self.cursor.pending_wrap = false;
         if self.is_alt {
             self.alt.state.cursor_col = self.cursor.col;
@@ -861,13 +888,30 @@ impl TerminalGrid {
     }
 
     pub fn alignment_test(&mut self) {
+        // VT100 DECALN: reset scroll margins, home cursor, and fill screen with 'E'.
+        self.scroll_region_top = 0;
+        self.scroll_region_bottom = self.state.rows.saturating_sub(1);
+        self.margin_left = 0;
+        self.margin_right = self.state.cols.saturating_sub(1);
+        self.use_margins = false;
         if self.is_alt {
+            self.alt.set_scroll_region(0, self.alt.rows.saturating_sub(1));
             self.alt.alignment_test();
+            self.move_cursor_row(0);
+            self.move_cursor_col(0);
             return;
+        }
+        // Ensure at least `rows` rows exist in scrollback so the entire screen fills.
+        let needed = self.state.rows.saturating_sub(self.state.scrollback.len());
+        if needed > 0 {
+            let ec = self.erase_cell();
+            self.state.scrollback.push_blanks(needed, ec);
         }
         for row in self.state.alignment_test(&self.formatting) {
             self.mark_row_dirty(row);
         }
+        self.move_cursor_row(0);
+        self.move_cursor_col(0);
     }
 
     pub fn rect_fill(&mut self, ch: char, top: usize, left: usize, bottom: usize, right: usize) {

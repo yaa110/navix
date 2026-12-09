@@ -153,13 +153,13 @@ impl Atlas {
         }
 
         let is_color = matches!(rasterized.content, SwashContent::Color);
-        let data = match rasterized.content {
+        let (width, height, data) = match rasterized.content {
             SwashContent::Mask => {
                 let mut rgba = Vec::with_capacity(rasterized.data.len() * 4);
                 for alpha in rasterized.data {
                     rgba.extend_from_slice(&[255, 255, 255, alpha]);
                 }
-                rgba
+                (width, height, rgba)
             },
             SwashContent::SubpixelMask => {
                 let mut rgba = Vec::with_capacity((rasterized.data.len() / 3) * 4);
@@ -167,12 +167,36 @@ impl Atlas {
                     let alpha = ((chunk[0] as u16 + chunk[1] as u16 + chunk[2] as u16) / 3) as u8;
                     rgba.extend_from_slice(&[255, 255, 255, alpha]);
                 }
-                rgba
+                (width, height, rgba)
             },
-            SwashContent::Color => rasterized.data,
+            SwashContent::Color => {
+                // Resize Apple Color Emoji `sbix` strikes ONCE with a sharp
+                // Lanczos-3 kernel directly to the exact physical font pixel
+                // size so the GPU draws them 1:1 with zero bilinear blur.
+                let target_px = f32::from_bits(key.font_size_bits)
+                    .round()
+                    .clamp(12.0, 256.0) as u32;
+                if width != target_px || height != target_px {
+                    let scale =
+                        (target_px as f32 / width as f32).min(target_px as f32 / height as f32);
+                    let dst_w = ((width as f32 * scale).round() as u32).max(1);
+                    let dst_h = ((height as f32 * scale).round() as u32).max(1);
+                    if dst_w != width || dst_h != height {
+                        let resized =
+                            resize_rgba_lanczos3(&rasterized.data, width, height, dst_w, dst_h);
+                        (dst_w, dst_h, resized)
+                    } else {
+                        (width, height, rasterized.data)
+                    }
+                } else {
+                    (width, height, rasterized.data)
+                }
+            },
         };
 
-        let padded = Size::new((width + 2) as _, (height + 2) as _);
+        let padded_w = width + 2;
+        let padded_h = height + 2;
+        let padded = Size::new(padded_w as _, padded_h as _);
         let alloc = loop {
             if let Some(a) = self.alloc.allocate(padded) {
                 break a;
@@ -182,27 +206,46 @@ impl Atlas {
             }
         };
 
-        let x = alloc.rectangle.min.x as u32 + 1;
-        let y = alloc.rectangle.min.y as u32 + 1;
+        // Upload with a 1px transparent zero border so bilinear filtering never
+        // bleeds stale pixels from neighboring or previously evicted glyphs.
+        let mut bordered = vec![0u8; (padded_w * padded_h * 4) as usize];
+        let src_row_bytes = (width * 4) as usize;
+        let dst_row_bytes = (padded_w * 4) as usize;
+        for row in 0..height as usize {
+            let src_off = row * src_row_bytes;
+            let dst_off = (row + 1) * dst_row_bytes + 4;
+            bordered[dst_off..dst_off + src_row_bytes]
+                .copy_from_slice(&data[src_off..src_off + src_row_bytes]);
+        }
+
+        let alloc_x = alloc.rectangle.min.x as u32;
+        let alloc_y = alloc.rectangle.min.y as u32;
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
-                origin: Origin3d { x, y, z: 0 },
+                origin: Origin3d {
+                    x: alloc_x,
+                    y: alloc_y,
+                    z: 0,
+                },
                 aspect: TextureAspect::All,
             },
-            &data,
+            &bordered,
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
+                bytes_per_row: Some(padded_w * 4),
+                rows_per_image: Some(padded_h),
             },
             Extent3d {
-                width,
-                height,
+                width: padded_w,
+                height: padded_h,
                 depth_or_array_layers: 1,
             },
         );
+
+        let x = alloc_x + 1;
+        let y = alloc_y + 1;
 
         let glyph = Glyph {
             uv: [
@@ -240,4 +283,109 @@ impl Atlas {
         }
         false
     }
+}
+
+#[inline]
+fn lanczos3_weight(x: f32) -> f32 {
+    let ax = x.abs();
+    if ax < 1e-6 {
+        1.0
+    } else if ax >= 3.0 {
+        0.0
+    } else {
+        let pi_x = std::f32::consts::PI * ax;
+        let pi_x_3 = pi_x / 3.0;
+        (pi_x.sin() / pi_x) * (pi_x_3.sin() / pi_x_3)
+    }
+}
+
+/// Separable Lanczos-3 resampler in premultiplied RGBA space for razor-sharp
+/// color emoji scaling at exact 1:1 physical pixel dimensions.
+fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
+    let sw = src_w as usize;
+    let sh = src_h as usize;
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+
+    // Pass 1: horizontal resample src (sw × sh) -> tmp (dw × sh) in premultiplied f32 RGBA.
+    let mut tmp = vec![0.0f32; dw * sh * 4];
+    let x_scale = sw as f32 / dw as f32;
+    let x_support = 3.0 * x_scale.max(1.0);
+    let x_inv = 1.0 / x_scale.max(1.0);
+
+    for dx in 0..dw {
+        let center = (dx as f32 + 0.5) * x_scale - 0.5;
+        let left = (center - x_support).floor().max(0.0) as usize;
+        let right = (center + x_support).ceil().min((sw - 1) as f32) as usize;
+
+        for y in 0..sh {
+            let mut r = 0.0f32;
+            let mut g = 0.0f32;
+            let mut b = 0.0f32;
+            let mut a = 0.0f32;
+            let mut w_sum = 0.0f32;
+            for sx in left..=right {
+                let w = lanczos3_weight((sx as f32 - center) * x_inv);
+                let off = (y * sw + sx) * 4;
+                let sa = src[off + 3] as f32 / 255.0;
+                r += (src[off] as f32 / 255.0) * sa * w;
+                g += (src[off + 1] as f32 / 255.0) * sa * w;
+                b += (src[off + 2] as f32 / 255.0) * sa * w;
+                a += sa * w;
+                w_sum += w;
+            }
+            let dst_off = (y * dw + dx) * 4;
+            if w_sum.abs() > 1e-6 {
+                let inv = 1.0 / w_sum;
+                tmp[dst_off] = r * inv;
+                tmp[dst_off + 1] = g * inv;
+                tmp[dst_off + 2] = b * inv;
+                tmp[dst_off + 3] = a * inv;
+            }
+        }
+    }
+
+    // Pass 2: vertical resample tmp (dw × sh) -> dst (dw × dh) and un-premultiply.
+    let mut dst = vec![0u8; dw * dh * 4];
+    let y_scale = sh as f32 / dh as f32;
+    let y_support = 3.0 * y_scale.max(1.0);
+    let y_inv = 1.0 / y_scale.max(1.0);
+
+    for dy in 0..dh {
+        let center = (dy as f32 + 0.5) * y_scale - 0.5;
+        let top = (center - y_support).floor().max(0.0) as usize;
+        let bottom = (center + y_support).ceil().min((sh - 1) as f32) as usize;
+
+        for dx in 0..dw {
+            let mut r = 0.0f32;
+            let mut g = 0.0f32;
+            let mut b = 0.0f32;
+            let mut a = 0.0f32;
+            let mut w_sum = 0.0f32;
+            for sy in top..=bottom {
+                let w = lanczos3_weight((sy as f32 - center) * y_inv);
+                let off = (sy * dw + dx) * 4;
+                r += tmp[off] * w;
+                g += tmp[off + 1] * w;
+                b += tmp[off + 2] * w;
+                a += tmp[off + 3] * w;
+                w_sum += w;
+            }
+            let out_off = (dy * dw + dx) * 4;
+            if w_sum.abs() > 1e-6 {
+                let inv = 1.0 / w_sum;
+                let pa = (a * inv).clamp(0.0, 1.0);
+                if pa > 1e-4 {
+                    let ur = ((r * inv) / pa).clamp(0.0, 1.0);
+                    let ug = ((g * inv) / pa).clamp(0.0, 1.0);
+                    let ub = ((b * inv) / pa).clamp(0.0, 1.0);
+                    dst[out_off] = (ur * 255.0).round() as u8;
+                    dst[out_off + 1] = (ug * 255.0).round() as u8;
+                    dst[out_off + 2] = (ub * 255.0).round() as u8;
+                    dst[out_off + 3] = (pa * 255.0).round() as u8;
+                }
+            }
+        }
+    }
+    dst
 }

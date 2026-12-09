@@ -811,3 +811,141 @@ fn test_dirty_cell_column_range_tracking() {
     // Next flush is clean.
     assert!(sb.flush_dirty_range_with_cols(0, sb.len()).is_empty());
 }
+
+#[test]
+fn test_fe0f_emoji_cluster_widens_to_two_cells() {
+    use crate::term::scrollback::{Cell, WIDE_CONT};
+
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // U+1F6E1 (shield) + U+FE0F (VS16) followed by "\n" literal text.
+    parser = zepix_vte::parse(&parser, "A\u{1F6E1}\u{FE0F}\\n".as_bytes(), &mut handler);
+
+    // Col 0: 'A', Col 1: shield, Col 2: WIDE_CONT, Col 3: '\', Col 4: 'n' -> cursor at col 5.
+    assert_eq!(handler.grid.cursor.col, 5);
+    let sb = handler.grid.scrollback();
+    let mut row = vec![Cell::BLANK; 40];
+    sb.read_row(0, &mut row);
+    assert_eq!(row[0].ch, 'A');
+    assert_eq!(row[1].ch, '\u{1F6E1}');
+    assert_eq!(row[2].ch, WIDE_CONT);
+    assert_eq!(row[3].ch, '\\');
+    assert_eq!(row[4].ch, 'n');
+    let extra = Cell::extra(&handler.grid.extra_table, &row[1]).expect("VS16 suffix present");
+    assert_eq!(extra.suffix_len, 1);
+    assert_eq!(extra.suffix[0], '\u{FE0F}');
+
+    // Also verify alt-screen path widens U+1F6E1 + U+FE0F to 2 cells.
+    let _ = zepix_vte::parse(
+        &parser,
+        "\x1b[?1049h\u{1F6E1}\u{FE0F}X".as_bytes(),
+        &mut handler,
+    );
+    assert!(handler.grid.is_alt);
+    assert_eq!(handler.grid.cursor.col, 3);
+    let alt_row = handler.grid.alt.row(0);
+    assert_eq!(alt_row[0].ch, '\u{1F6E1}');
+    assert_eq!(alt_row[1].ch, WIDE_CONT);
+    assert_eq!(alt_row[2].ch, 'X');
+}
+
+#[test]
+fn test_resize_in_alt_screen_then_exit_swaps_and_continues_scrolling() {
+    use std::sync::Arc;
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Write initial main screen lines, enter alt screen, resize while in alt screen.
+    parser = zepix_vte::parse(&parser, b"before1\r\nbefore2\r\n\x1b[?1049h\x1b[Halt-row", &mut handler);
+    assert!(handler.grid.is_alt);
+    let sb_before = handler.grid.scrollback();
+
+    handler.grid.resize(60, 12);
+    assert!(handler.grid.is_alt);
+
+    // Exit alt screen: triggers deferred reflow and replaces grid.scrollback().
+    parser = zepix_vte::parse(&parser, b"\x1b[?1049l", &mut handler);
+    assert!(!handler.grid.is_alt);
+    let sb_after = handler.grid.scrollback();
+    assert!(!Arc::ptr_eq(&sb_before, &sb_after));
+    assert!(!sb_after.is_alt.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(sb_after.cols(), 60);
+
+    // Subsequent output must land in the new scrollback buffer and scroll normally.
+    let len_before = sb_after.len();
+    let _ = zepix_vte::parse(&parser, b"after-exit\r\nnext-line", &mut handler);
+    assert!(sb_after.len() >= len_before);
+    let mut buf = vec![Cell::BLANK; 60];
+    let last_row = handler.grid.cursor.row;
+    assert!(sb_after.read_row(last_row, &mut buf).is_some());
+    let text: String = buf.iter().map(|c| c.ch).collect();
+    assert!(text.trim_end().contains("next-line"));
+}
+
+#[test]
+fn test_vttest_cursor_scroll_region_pending_wrap_decsc_and_cpr() {
+    let grid = TerminalGrid::new(10, 8, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // 1. Backspace & CUB from right margin with pending_wrap must move left to col 8 (0-indexed).
+    parser = zepix_vte::parse(&parser, b"0123456789\x08", &mut handler);
+    assert_eq!(handler.grid.cursor.col, 8);
+    assert!(!handler.grid.cursor.pending_wrap);
+
+    // 2. Scroll region rows 3..=6 (1-indexed -> 2..=5 0-indexed).
+    // Cursor placed ABOVE region (row 1 = index 0): CUU must stay at 0 (not jump down to 2!),
+    // RI must stay at 0 without scrolling.
+    parser = zepix_vte::parse(&parser, b"\x1b[3;6r\x1b[1;1H\x1b[A\x1bM", &mut handler);
+    assert_eq!(handler.grid.cursor.row, 0);
+
+    // Cursor placed BELOW region (row 8 = index 7): CUD must stay at 7 (not jump up to 5!),
+    // LF must stay at 7 without scrolling.
+    parser = zepix_vte::parse(&parser, b"\x1b[8;1H\x1b[B\n", &mut handler);
+    assert_eq!(handler.grid.cursor.row, 7);
+
+    // 3. DECSC / DECRC must save & restore DEC Special Graphics charset and DECOM.
+    parser = zepix_vte::parse(&parser, b"\x1b[?6h\x1b(0\x1b7\x1b[?6l\x1b(B\x1b8", &mut handler);
+    assert_eq!(
+        handler.charset.current_gl(),
+        crate::term::Charset::DecSpecialGraphics
+    );
+    assert_ne!(handler.modes & crate::term::vte::types::MODE_ORIGIN, 0);
+
+    // 4. DSR 6 (CPR) under DECOM reports row relative to scroll_region_top (row 1).
+    parser = zepix_vte::parse(&parser, b"\x1b[1;3H\x1b[6n", &mut handler);
+    let responses = handler.flush_responses();
+    assert_eq!(responses, vec![b"\x1b[1;3R".to_vec()]);
+
+    // 5. DECALN (ESC # 8) resets margins, clears DECOM, and homes cursor to (0, 0).
+    let _ = zepix_vte::parse(&parser, b"\x1b#8", &mut handler);
+    assert_eq!(handler.modes & crate::term::vte::types::MODE_ORIGIN, 0);
+    assert_eq!(handler.grid.scroll_region_top, 0);
+    assert_eq!(handler.grid.scroll_region_bottom, 7);
+    assert_eq!(handler.grid.cursor.col, 0);
+}
+
+#[test]
+fn test_sgr_mouse_motion_encoding_for_helix() {
+    use crate::term::KeyboardEncoder;
+
+    let mut enc = KeyboardEncoder::default();
+    enc.mouse_tracking_mode = 4; // CSI ?1003h (Any-Event, used by Helix)
+    enc.mouse_encoding = 2; // CSI ?1006h (SGR)
+
+    // Hover motion (no button held) must encode as button 35 (32 | 3), NOT 0 (left click)!
+    assert_eq!(
+        enc.encode_mouse(5, 3, 35, true, 0, (8, 16)).as_deref(),
+        Some("\x1b[<35;6;4M")
+    );
+    // Left-button drag motion must encode as button 32 (32 | 0).
+    assert_eq!(
+        enc.encode_mouse(5, 3, 32, true, 0, (8, 16)).as_deref(),
+        Some("\x1b[<32;6;4M")
+    );
+}

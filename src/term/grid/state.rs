@@ -3,6 +3,8 @@ use std::sync::Arc;
 use super::{cursor::CursorState, formatting::FormattingState};
 use crate::term::scrollback::{Cell, CellExtra, Page, ScrollbackBuffer, WIDE_CONT};
 
+type WritePageCacheEntry = (usize, u64, usize, Arc<Page>);
+
 pub struct GridState {
     pub cols: usize,
     pub rows: usize,
@@ -12,7 +14,7 @@ pub struct GridState {
     /// Single-writer page cache `(sb_ptr, epoch, page_logical_start, Arc<Page>)`.
     /// Eliminates `PageList` RwLock acquisitions and `Arc::clone` on 99%+ of
     /// character writes (`write_ascii`, `place_cell`, `erase_chars`).
-    write_page_cache: std::cell::RefCell<Option<(usize, u64, usize, Arc<Page>)>>,
+    write_page_cache: std::cell::RefCell<Option<WritePageCacheEntry>>,
 }
 
 impl GridState {

@@ -49,6 +49,9 @@ pub struct TermShaper {
     /// Tracks `atlas.generation()` so `ascii_cache` invalidates if the atlas
     /// ever evicts an entry.
     atlas_gen: u64,
+    /// Primary monospace font baseline (`run.line_y`) so fallback fonts (CJK,
+    /// symbols) share the exact same vertical baseline as ASCII.
+    primary_baseline_y: Option<f32>,
     /// Per-character glyph cache for non-ASCII simple LTR rows.
     cell_cache: LruCache<CellCacheKey, CachedCell>,
 }
@@ -59,6 +62,7 @@ impl Default for TermShaper {
             cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
             ascii_cache: [None; ASCII_CACHE_LEN],
             atlas_gen: 0,
+            primary_baseline_y: None,
             cell_cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
         }
     }
@@ -477,15 +481,19 @@ impl TermShaper {
                 pane_x,
                 row_y,
                 glyph_wh,
+                ctx.screen.scale_factor,
+                self.primary_baseline_y,
                 selection,
                 logical_row,
                 theme,
+                bg_vertices,
                 glyph_vertices,
             );
         } else if fast_cells {
             let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
             let mut font_system: Option<std::cell::RefMut<'_, cosmic_text::FontSystem>> = None;
             let mut lazy_base_attrs: Option<cosmic_text::Attrs<'_>> = None;
+            let primary_baseline = self.primary_baseline_y;
 
             for (col, cell) in cells[range_start..end].iter().enumerate() {
                 let col = range_start + col;
@@ -496,6 +504,38 @@ impl TermShaper {
                 {
                     continue;
                 }
+                let selected = selection
+                    .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col));
+                let fg_color = if selected {
+                    sel_fg
+                } else {
+                    let is_inverse = cell.flags & FLAG_INVERSE != 0;
+                    let mut c = Self::resolve_color(
+                        theme,
+                        if is_inverse { cell.bg } else { cell.fg },
+                        true,
+                    );
+                    if cell.flags & FLAG_DIM != 0 {
+                        c[3] = 0.5;
+                    }
+                    c
+                };
+                let cell_x = pane_x + col as f32 * glyph_wh.0;
+
+                // Render standard box-drawing characters geometrically so they
+                // align cleanly to exact cell bounds with zero row bleed.
+                if Self::draw_box_char(
+                    cell.ch,
+                    cell_x,
+                    row_y,
+                    glyph_wh,
+                    ctx.screen.scale_factor,
+                    fg_color,
+                    bg_vertices,
+                ) {
+                    continue;
+                }
+
                 let style_flags = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
                 let resolved: Option<(Glyph, f32)> =
                     if let Some(idx) = ascii_cache_index(cell.ch, style_flags) {
@@ -523,6 +563,9 @@ impl TermShaper {
                                     baseline_y: shaped.baseline_y,
                                 };
                                 self.ascii_cache[idx] = Some(entry);
+                                if self.primary_baseline_y.is_none() {
+                                    self.primary_baseline_y = Some(shaped.baseline_y);
+                                }
                                 self.atlas_gen = atlas.generation();
                                 Some((meta, shaped.baseline_y))
                             } else {
@@ -559,36 +602,26 @@ impl TermShaper {
                             }
                         };
                         cached.and_then(|c| {
-                            atlas.get(queue, fs, c.cache_key).map(|m| (m, c.baseline_y))
+                            atlas
+                                .get(queue, fs, c.cache_key)
+                                .map(|m| (m, primary_baseline.unwrap_or(c.baseline_y)))
                         })
                     };
 
                 if let Some((meta, baseline_y)) = resolved {
-                    let selected = selection
-                        .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col));
-                    let color = if selected {
-                        sel_fg
-                    } else {
-                        let is_inverse = cell.flags & FLAG_INVERSE != 0;
-                        let mut c = Self::resolve_color(
-                            theme,
-                            if is_inverse { cell.bg } else { cell.fg },
-                            true,
-                        );
-                        if cell.flags & FLAG_DIM != 0 {
-                            c[3] = 0.5;
-                        }
-                        c
-                    };
-                    let gx = (pane_x + col as f32 * glyph_wh.0 + meta.offset[0] as f32).round();
-                    let gy = (row_y + baseline_y - meta.offset[1] as f32).round();
-                    glyph_vertices.push(GlyphVertex {
-                        origin: [gx, gy],
-                        size: [meta.size[0] as f32, meta.size[1] as f32],
-                        uv: meta.uv,
-                        color,
-                        flags: [if meta.is_color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-                    });
+                    let is_wide = cells
+                        .get(col + 1)
+                        .is_some_and(|next| next.ch == WIDE_CONT);
+                    Self::emit_glyph_quad(
+                        meta,
+                        baseline_y,
+                        cell_x,
+                        row_y,
+                        glyph_wh,
+                        is_wide,
+                        fg_color,
+                        glyph_vertices,
+                    );
                 }
             }
         } else if !global_text.is_empty() {
@@ -682,9 +715,12 @@ impl TermShaper {
                 pane_x,
                 row_y,
                 glyph_wh,
+                ctx.screen.scale_factor,
+                self.primary_baseline_y,
                 selection,
                 logical_row,
                 theme,
+                bg_vertices,
                 glyph_vertices,
             );
         }
@@ -729,6 +765,254 @@ impl TermShaper {
         })
     }
 
+    /// Emit a single glyph quad aligned to the terminal cell grid:
+    /// - Color emoji bitmaps: aspect-ratio-preserved fit centered inside the
+    ///   1- or 2-cell box with 1px inner margin so borders are never clipped.
+    /// - Wide non-color glyphs (CJK): centered horizontally inside `2 * cell_w`
+    ///   (scaled down only if oversized) and clamped vertically to the row.
+    /// - Narrow non-color glyphs (ASCII/Latin): positioned on the baseline.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_glyph_quad(
+        meta: Glyph,
+        baseline_y: f32,
+        cell_x: f32,
+        row_y: f32,
+        glyph_wh: (f32, f32),
+        is_wide: bool,
+        fg_color: [f32; 4],
+        out: &mut Vec<GlyphVertex>,
+    ) {
+        let src_w = meta.size[0] as f32;
+        let src_h = meta.size[1] as f32;
+        if src_w <= 0.0 || src_h <= 0.0 {
+            return;
+        }
+        let box_w = if is_wide {
+            glyph_wh.0 * 2.0
+        } else {
+            glyph_wh.0
+        };
+        let box_h = glyph_wh.1;
+
+        if meta.is_color {
+            // Color emoji bitmaps are pre-resized by Lanczos-3 in `Atlas::insert`
+            // to the exact physical font size. Draw 1:1 with zero GPU resampling
+            // whenever they fit inside the cell box; only scale down if line_height
+            // is unusually tight.
+            let (draw_w, draw_h) = if src_w <= box_w && src_h <= box_h {
+                (src_w, src_h)
+            } else {
+                let scale = (box_w / src_w).min(box_h / src_h);
+                (
+                    (src_w * scale).round().max(1.0),
+                    (src_h * scale).round().max(1.0),
+                )
+            };
+            let gx = (cell_x + (box_w - draw_w) * 0.5).round();
+            let gy = (row_y + (box_h - draw_h) * 0.5).round();
+            out.push(GlyphVertex {
+                origin: [gx, gy],
+                size: [draw_w, draw_h],
+                uv: meta.uv,
+                color: [1.0, 1.0, 1.0, fg_color[3]],
+                flags: [1.0, 0.0, 0.0, 0.0],
+            });
+            return;
+        }
+
+        if is_wide {
+            let scale = (box_w / src_w).min(box_h / src_h).min(1.0);
+            let draw_w = (src_w * scale).round().max(1.0);
+            let draw_h = (src_h * scale).round().max(1.0);
+            let gx = (cell_x + (box_w - draw_w) * 0.5).round();
+            let raw_gy = (row_y + baseline_y - meta.offset[1] as f32 * scale).round();
+            let min_gy = row_y.round();
+            let max_gy = (row_y + box_h - draw_h).round().max(min_gy);
+            let gy = raw_gy.clamp(min_gy, max_gy);
+            out.push(GlyphVertex {
+                origin: [gx, gy],
+                size: [draw_w, draw_h],
+                uv: meta.uv,
+                color: fg_color,
+                flags: [0.0, 0.0, 0.0, 0.0],
+            });
+            return;
+        }
+
+        let gx = (cell_x + meta.offset[0] as f32).round();
+        let gy = (row_y + baseline_y - meta.offset[1] as f32).round();
+        out.push(GlyphVertex {
+            origin: [gx, gy],
+            size: [src_w, src_h],
+            uv: meta.uv,
+            color: fg_color,
+            flags: [0.0, 0.0, 0.0, 0.0],
+        });
+    }
+
+    /// Draw standard Unicode box-drawing characters (`U+2500..=U+257F`) as
+    /// pixel-exact geometric quads strictly inside `[cell_x, cell_x + cell_w] ×
+    /// [row_y, row_y + cell_h]` so lines connect seamlessly across cells and
+    /// never bleed into adjacent rows.
+    fn draw_box_char(
+        ch: char,
+        cell_x: f32,
+        row_y: f32,
+        glyph_wh: (f32, f32),
+        scale_factor: f32,
+        color: [f32; 4],
+        bg_vertices: &mut Vec<BgVertex>,
+    ) -> bool {
+        // Segment weights: 0 = none, 1 = light, 2 = heavy, 3 = double.
+        // Order: (left, right, up, down)
+        let (l, r, u, d): (u8, u8, u8, u8) = match ch {
+            '─' => (1, 1, 0, 0),
+            '━' => (2, 2, 0, 0),
+            '│' => (0, 0, 1, 1),
+            '┃' => (0, 0, 2, 2),
+            '┌' | '╭' => (0, 1, 0, 1),
+            '┍' => (0, 2, 0, 1),
+            '┎' => (0, 1, 0, 2),
+            '┏' => (0, 2, 0, 2),
+            '┐' | '╮' => (1, 0, 0, 1),
+            '┑' => (2, 0, 0, 1),
+            '┒' => (1, 0, 0, 2),
+            '┓' => (2, 0, 0, 2),
+            '└' | '╰' => (0, 1, 1, 0),
+            '┕' => (0, 2, 1, 0),
+            '┖' => (0, 1, 2, 0),
+            '┗' => (0, 2, 2, 0),
+            '┘' | '╯' => (1, 0, 1, 0),
+            '┙' => (2, 0, 1, 0),
+            '┚' => (1, 0, 2, 0),
+            '┛' => (2, 0, 2, 0),
+            '├' => (0, 1, 1, 1),
+            '┝' => (0, 2, 1, 1),
+            '┞' => (0, 1, 2, 1),
+            '┟' => (0, 1, 1, 2),
+            '┠' => (0, 1, 2, 2),
+            '┡' => (0, 2, 2, 1),
+            '┢' => (0, 2, 1, 2),
+            '┣' => (0, 2, 2, 2),
+            '┤' => (1, 0, 1, 1),
+            '┥' => (2, 0, 1, 1),
+            '┦' => (1, 0, 2, 1),
+            '┧' => (1, 0, 1, 2),
+            '┨' => (1, 0, 2, 2),
+            '┩' => (2, 0, 2, 1),
+            '┪' => (2, 0, 1, 2),
+            '┫' => (2, 0, 2, 2),
+            '┬' => (1, 1, 0, 1),
+            '┭' => (2, 1, 0, 1),
+            '┮' => (1, 2, 0, 1),
+            '┯' => (2, 2, 0, 1),
+            '┰' => (1, 1, 0, 2),
+            '┱' => (2, 1, 0, 2),
+            '┲' => (1, 2, 0, 2),
+            '┳' => (2, 2, 0, 2),
+            '┴' => (1, 1, 1, 0),
+            '┵' => (2, 1, 1, 0),
+            '┶' => (1, 2, 1, 0),
+            '┷' => (2, 2, 1, 0),
+            '┸' => (1, 1, 2, 0),
+            '┹' => (2, 1, 2, 0),
+            '┺' => (1, 2, 2, 0),
+            '┻' => (2, 2, 2, 0),
+            '┼' => (1, 1, 1, 1),
+            '╋' => (2, 2, 2, 2),
+            '═' => (3, 3, 0, 0),
+            '║' => (0, 0, 3, 3),
+            '╔' => (0, 3, 0, 3),
+            '╗' => (3, 0, 0, 3),
+            '╚' => (0, 3, 3, 0),
+            '╝' => (3, 0, 3, 0),
+            '╠' => (0, 3, 3, 3),
+            '╣' => (3, 0, 3, 3),
+            '╦' => (3, 3, 0, 3),
+            '╩' => (3, 3, 3, 0),
+            '╬' => (3, 3, 3, 3),
+            '╴' => (1, 0, 0, 0),
+            '╵' => (0, 0, 1, 0),
+            '╶' => (0, 1, 0, 0),
+            '╷' => (0, 0, 0, 1),
+            '╸' => (2, 0, 0, 0),
+            '╹' => (0, 0, 2, 0),
+            '╺' => (0, 2, 0, 0),
+            '╻' => (0, 0, 0, 2),
+            _ => return false,
+        };
+
+        let x0 = cell_x.round();
+        let x1 = (cell_x + glyph_wh.0).round();
+        let y0 = row_y.round();
+        let y1 = (row_y + glyph_wh.1).round();
+        let light = scale_factor.round().max(1.0);
+        let heavy = (light * 2.0).round();
+        let cx = ((x0 + x1 - light) * 0.5).round();
+        let cy = ((y0 + y1 - light) * 0.5).round();
+
+        let mut push_rect = |rx0: f32, ry0: f32, rx1: f32, ry1: f32| {
+            let w = (rx1 - rx0).max(0.0);
+            let h = (ry1 - ry0).max(0.0);
+            if w > 0.0 && h > 0.0 {
+                bg_vertices.push(BgVertex {
+                    origin: [rx0, ry0],
+                    size: [w, h],
+                    color,
+                });
+            }
+        };
+
+        let thick = |w: u8| if w == 2 { heavy } else { light };
+        let gap = (light * 2.0).round();
+
+        // Horizontal segments
+        if l == 3 || r == 3 {
+            let top_y = (cy - gap * 0.5).round();
+            let bot_y = (top_y + gap).round();
+            let start = if l == 3 { x0 } else { cx };
+            let end = if r == 3 { x1 } else { cx + light };
+            push_rect(start, top_y, end, top_y + light);
+            push_rect(start, bot_y, end, bot_y + light);
+        } else {
+            if l > 0 {
+                let t = thick(l);
+                let y = (cy - (t - light) * 0.5).round();
+                let end = cx + thick(u.max(d).max(1));
+                push_rect(x0, y, end.min(x1), y + t);
+            }
+            if r > 0 {
+                let t = thick(r);
+                let y = (cy - (t - light) * 0.5).round();
+                push_rect(cx, y, x1, y + t);
+            }
+        }
+
+        // Vertical segments
+        if u == 3 || d == 3 {
+            let left_x = (cx - gap * 0.5).round();
+            let right_x = (left_x + gap).round();
+            let start = if u == 3 { y0 } else { cy };
+            let end = if d == 3 { y1 } else { cy + light };
+            push_rect(left_x, start, left_x + light, end);
+            push_rect(right_x, start, right_x + light, end);
+        } else {
+            if u > 0 {
+                let t = thick(u);
+                let x = (cx - (t - light) * 0.5).round();
+                let end = cy + thick(l.max(r).max(1));
+                push_rect(x, y0, x + t, end.min(y1));
+            }
+            if d > 0 {
+                let t = thick(d);
+                let x = (cx - (t - light) * 0.5).round();
+                push_rect(x, cy, x + t, y1);
+            }
+        }
+
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_cached_glyphs(
         cached: &CachedGlyphs,
@@ -740,17 +1024,18 @@ impl TermShaper {
         pane_x: f32,
         row_y: f32,
         glyph_wh: (f32, f32),
+        scale_factor: f32,
+        primary_baseline_y: Option<f32>,
         selection: Option<&Selection>,
         logical_row: usize,
         theme: &Theme,
+        bg_vertices: &mut Vec<BgVertex>,
         out: &mut Vec<GlyphVertex>,
     ) {
         let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
+        let baseline_y = primary_baseline_y.unwrap_or(cached.baseline_y);
 
-        for (logical_col, cache_key, is_color) in cached.glyphs.iter() {
-            let Some(meta) = atlas.get(queue, font_system, *cache_key) else {
-                continue;
-            };
+        for (logical_col, cache_key, _is_color) in cached.glyphs.iter() {
             let abs_col = *logical_col;
             let visual_col = bidi_map.logical_to_visual_col(abs_col);
             let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
@@ -767,20 +1052,35 @@ impl TermShaper {
                 fg[3] = 0.5;
             }
             let cell_x = pane_x + visual_col as f32 * glyph_wh.0;
-            out.push(GlyphVertex {
-                origin: [
-                    (cell_x + meta.offset[0] as f32).round(),
-                    (row_y + cached.baseline_y - meta.offset[1] as f32).round(),
-                ],
-                size: [meta.size[0] as f32, meta.size[1] as f32],
-                uv: meta.uv,
-                color: if *is_color {
-                    [1.0, 1.0, 1.0, fg[3]]
-                } else {
-                    fg
-                },
-                flags: [if *is_color { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-            });
+
+            if Self::draw_box_char(
+                cell.ch,
+                cell_x,
+                row_y,
+                glyph_wh,
+                scale_factor,
+                fg,
+                bg_vertices,
+            ) {
+                continue;
+            }
+
+            let Some(meta) = atlas.get(queue, font_system, *cache_key) else {
+                continue;
+            };
+            let is_wide = cells
+                .get(abs_col + 1)
+                .is_some_and(|next| next.ch == WIDE_CONT);
+            Self::emit_glyph_quad(
+                meta,
+                baseline_y,
+                cell_x,
+                row_y,
+                glyph_wh,
+                is_wide,
+                fg,
+                out,
+            );
         }
     }
 
@@ -972,6 +1272,7 @@ impl TermShaper {
     pub fn clear(&mut self) {
         self.cache.clear();
         self.ascii_cache.fill(None);
+        self.primary_baseline_y = None;
         self.cell_cache.clear();
     }
 
@@ -1005,6 +1306,9 @@ impl TermShaper {
                     atlas,
                 ) && let Some(meta) = atlas.get(queue, &mut font_system, cached.cache_key)
                 {
+                    if flags == 0 && ch == 'M' {
+                        self.primary_baseline_y = Some(cached.baseline_y);
+                    }
                     self.ascii_cache[idx] = Some(CachedAscii {
                         glyph: meta,
                         baseline_y: cached.baseline_y,

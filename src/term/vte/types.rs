@@ -13,6 +13,10 @@ pub struct SavedState {
     pub col: usize,
     pub row: usize,
     pub sgr: SgrState,
+    pub charset: crate::term::charset::CharsetState,
+    pub origin_mode: bool,
+    pub auto_wrap: bool,
+    pub pending_wrap: bool,
 }
 
 #[derive(Default)]

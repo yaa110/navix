@@ -414,6 +414,15 @@ fn pty_under_cursor<'a>(
     Some((pty, pane_x, pane_y))
 }
 
+/// Currently held mouse button (0 = left, 1 = middle, 2 = right, `u8::MAX` = none)
+/// for XTerm/SGR button-event (1002) and any-event (1003) motion reporting.
+static HELD_MOUSE_BUTTON: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(u8::MAX);
+/// Last motion event `(button << 32) | (col << 16) | row` sent to a PTY so
+/// sub-cell pointer jitter does not spam duplicate motion sequences.
+static LAST_MOTION_KEY: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(u64::MAX);
+
 #[allow(clippy::too_many_arguments)]
 fn send_mouse_event(
     ctx: &Context,
@@ -443,6 +452,14 @@ fn send_mouse_event(
     let cell_h = ctx.glyph_size.1.max(1.0);
     let cell_col = (pane_x.max(0.0) / cell_w) as u16;
     let cell_row = (pane_y.max(0.0) / cell_h) as u16;
+
+    // Deduplicate motion events (bit 32 set) within the same cell.
+    if button & 32 != 0 {
+        let key = ((button as u64) << 32) | ((cell_col as u64) << 16) | (cell_row as u64);
+        if LAST_MOTION_KEY.swap(key, std::sync::atomic::Ordering::Relaxed) == key {
+            return;
+        }
+    }
 
     if let Some(seq) = encoder.encode_mouse(
         cell_col,
@@ -503,15 +520,24 @@ impl PointerMovedHandler {
         }
 
         let mods = mouse_mods(ctx);
+        let held = HELD_MOUSE_BUTTON.load(std::sync::atomic::Ordering::Relaxed);
+        // XTerm/SGR mouse motion encoding:
+        // - Drag with button held (modes 1002 & 1003): button = 32 | held_btn
+        // - Hover with no button held (mode 1003 only): button = 35 (32 | 3)
+        let (motion_btn, min_mode) = if held != u8::MAX {
+            (32u8 | (held & 3), 3u8)
+        } else {
+            (35u8, 4u8)
+        };
         send_mouse_event(
             ctx,
             engine,
             logical_mouse_x,
             logical_mouse_y,
-            0u8,
+            motion_btn,
             true,
             mods,
-            4,
+            min_mode,
         );
 
         if engine.floating_pane_is_dragging() {
@@ -722,6 +748,12 @@ impl PointerButtonHandler {
                     1,
                 );
             } else if !suppress_pty_mouse {
+                if is_pressed {
+                    HELD_MOUSE_BUTTON.store(btn, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    HELD_MOUSE_BUTTON.store(u8::MAX, std::sync::atomic::Ordering::Relaxed);
+                }
+                LAST_MOTION_KEY.store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
                 send_mouse_event(
                     ctx,
                     engine,
@@ -732,6 +764,9 @@ impl PointerButtonHandler {
                     mods,
                     1,
                 );
+            } else if !is_pressed {
+                HELD_MOUSE_BUTTON.store(u8::MAX, std::sync::atomic::Ordering::Relaxed);
+                LAST_MOTION_KEY.store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
             }
         }
 

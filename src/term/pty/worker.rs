@@ -568,7 +568,29 @@ impl Runner {
 impl Runner {
     fn publish_context_state(ctx: &mut PtyContext) {
         ctx.handler.grid.sync_alt_to_scrollback();
-        ctx.handler.grid.scrollback().keyboard_state.store(
+        let grid_sb = ctx.handler.grid.scrollback();
+        // `exit_alt()` can replace `grid.state.scrollback` with a freshly
+        // reflowed buffer when the window was resized while in alt screen.
+        // Keep `ctx.scrollback_source` synced so the GUI never stays pinned to
+        // the old dead scrollback buffer.
+        let needs_swap = {
+            let current = ctx
+                .scrollback_source
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            !Arc::ptr_eq(&current, &grid_sb)
+        };
+        if needs_swap {
+            let mut source = ctx
+                .scrollback_source
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            if source.is_closed.load(Ordering::Acquire) {
+                grid_sb.is_closed.store(true, Ordering::Release);
+            }
+            *source = Arc::clone(&grid_sb);
+        }
+        grid_sb.keyboard_state.store(
             ctx.handler.build_keyboard_encoder().pack(),
             Ordering::Release,
         );

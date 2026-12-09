@@ -72,7 +72,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_color = step(0.5, in.flags.x);
 
     let normal_rgb = in.color.rgb * sampled.a;
-    let color_rgb = sampled.rgb * in.color.a;
+    // Color emoji bitmaps are uploaded as straight (non-premultiplied) RGBA
+    // into an sRGB texture; multiply by sampled.a in linear light for
+    // PREMULTIPLIED_ALPHA_BLENDING to eliminate halo/fringe artifacts.
+    let color_rgb = sampled.rgb * sampled.a * in.color.a;
     let rgb = mix(normal_rgb, color_rgb, is_color);
     let alpha = sampled.a * in.color.a;
 

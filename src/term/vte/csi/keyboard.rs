@@ -59,6 +59,10 @@ pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams) {
         col: handler.grid.cursor.col,
         row,
         sgr: handler.sgr.clone(),
+        charset: handler.charset.clone(),
+        origin_mode: handler.modes & crate::term::vte::types::MODE_ORIGIN != 0,
+        auto_wrap: handler.grid.auto_wrap,
+        pending_wrap: handler.grid.cursor.pending_wrap,
     });
     handler.grid.save_cursor();
 }

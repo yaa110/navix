@@ -12,6 +12,8 @@ use crate::gui::{
     text::TextRenderer,
 };
 
+type PaneChromeFingerprint = (u64, u64, Option<u64>, bool, usize, bool, [u32; 4]);
+
 /// Aggregates all specialized UI component renderers.
 pub struct Renderer {
     pub chrome: ChromeRenderer,
@@ -23,7 +25,7 @@ pub struct Renderer {
     pub term: TermRenderer,
     /// Fingerprint of the last rendered pane chrome so `render_panes` skips
     /// redundant border/title vertex rebuilds and GPU uploads on every keypress.
-    last_pane_chrome: Option<(u64, u64, Option<u64>, bool, usize, bool, [u32; 4])>,
+    last_pane_chrome: Option<PaneChromeFingerprint>,
 }
 
 impl Renderer {

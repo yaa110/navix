@@ -60,8 +60,9 @@ pub fn respond_dsr(handler: &mut TermHandler, mode: u16) {
     match mode {
         5 => queue(handler, b"\x1b[0n"),
         6 => {
-            let row = if handler.grid.is_alt {
-                handler.grid.cursor.row + 1
+            use crate::term::vte::types::MODE_ORIGIN;
+            let screen_row = if handler.grid.is_alt {
+                handler.grid.cursor.row
             } else {
                 let sb_len = handler
                     .grid
@@ -70,9 +71,19 @@ pub fn respond_dsr(handler: &mut TermHandler, mode: u16) {
                     .len()
                     .max(handler.grid.cursor.row + 1);
                 let viewport_top = sb_len.saturating_sub(handler.grid.rows());
-                handler.grid.cursor.row.saturating_sub(viewport_top) + 1
+                handler.grid.cursor.row.saturating_sub(viewport_top)
             };
-            let col = handler.grid.cursor.col + 1;
+            let row = if handler.modes & MODE_ORIGIN != 0 {
+                screen_row.saturating_sub(handler.grid.scroll_region_top) + 1
+            } else {
+                screen_row + 1
+            };
+            let col = handler
+                .grid
+                .cursor
+                .col
+                .min(handler.grid.cols().saturating_sub(1))
+                + 1;
             let mut response = String::new();
             let _ = write!(&mut response, "\x1b[{};{}R", row, col);
             queue(handler, response.as_bytes());

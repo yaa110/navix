@@ -4,7 +4,7 @@ use crate::term::{
     vte::{
         handler::TermHandler,
         reset, response,
-        types::{MODE_APP_KEYPAD, MODE_PROTECT, SavedState},
+        types::{MODE_APP_KEYPAD, MODE_AUTO_WRAP, MODE_ORIGIN, MODE_PROTECT, SavedState},
     },
 };
 
@@ -40,6 +40,7 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
                         handler.grid.set_line_type(LINE_DWL);
                     },
                     '8' => {
+                        handler.modes &= !MODE_ORIGIN;
                         handler.grid.alignment_test();
                     },
                     _ => {},
@@ -68,22 +69,39 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
                 col: handler.grid.cursor.col,
                 row,
                 sgr: handler.sgr.clone(),
+                charset: handler.charset.clone(),
+                origin_mode: handler.modes & MODE_ORIGIN != 0,
+                auto_wrap: handler.grid.auto_wrap,
+                pending_wrap: handler.grid.cursor.pending_wrap,
             });
             handler.grid.save_cursor();
         },
         '8' => {
             if let Some(s) = handler.saved.last().cloned() {
                 handler.sgr = s.sgr;
+                handler.charset = s.charset;
+                if s.origin_mode {
+                    handler.modes |= MODE_ORIGIN;
+                } else {
+                    handler.modes &= !MODE_ORIGIN;
+                }
+                handler.grid.auto_wrap = s.auto_wrap;
+                handler.grid.alt.state.auto_wrap = s.auto_wrap;
+                if s.auto_wrap {
+                    handler.modes |= MODE_AUTO_WRAP;
+                } else {
+                    handler.modes &= !MODE_AUTO_WRAP;
+                }
                 handler.grid.set_erase_bg(handler.sgr.bg);
                 let col = s.col.min(handler.grid.cols().saturating_sub(1));
                 handler.grid.cursor.col = col;
-                handler.grid.cursor.pending_wrap = false;
+                handler.grid.cursor.pending_wrap = s.pending_wrap;
                 if handler.grid.is_alt {
                     let row = s.row.min(handler.grid.alt.rows.saturating_sub(1));
                     handler.grid.cursor.row = row;
                     handler.grid.alt.state.cursor_col = col;
                     handler.grid.alt.state.cursor_row = row;
-                    handler.grid.alt.state.pending_wrap = false;
+                    handler.grid.alt.state.pending_wrap = s.pending_wrap;
                 } else {
                     let sb_len = handler
                         .grid
@@ -103,22 +121,8 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
         '=' => handler.modes |= MODE_APP_KEYPAD,
         '>' => handler.modes &= !MODE_APP_KEYPAD,
         'D' => {
-            let sb_len = handler.grid.scrollback().len();
-            let region_bottom = if handler.grid.is_alt {
-                handler.grid.alt.state.scroll_region_bottom
-            } else {
-                let vs = sb_len.saturating_sub(handler.grid.rows());
-                (vs + handler
-                    .grid
-                    .scroll_region_bottom
-                    .min(handler.grid.rows().saturating_sub(1)))
-                .min(sb_len.saturating_sub(1))
-            };
-            if handler.grid.cursor.row >= region_bottom {
-                handler.grid.scroll_up(1);
-            } else {
-                handler.grid.cursor.row += 1;
-            }
+            // IND (Index): identical to LF — scrolls only when cursor == region_bottom.
+            handler.grid.newline();
         },
         'E' => {
             handler.grid.newline();
@@ -166,17 +170,17 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
     }
 }
 
-/// Reverse Index (RI): move cursor up one line within the active scroll region,
-/// or scroll the region down by 1 when already at the top of the region.
+/// Reverse Index (RI): move cursor up one line, or scroll the scroll region
+/// down by 1 ONLY when cursor is exactly at the top of the active scroll region.
 pub fn reverse_index(handler: &mut TermHandler) {
     handler.grid.clear_pending_wrap();
     if handler.grid.is_alt {
         let top = handler.grid.alt.state.scroll_region_top;
-        if handler.grid.alt.state.cursor_row > top {
+        if handler.grid.alt.state.cursor_row == top {
+            handler.grid.scroll_down(1);
+        } else if handler.grid.alt.state.cursor_row > 0 {
             handler.grid.alt.state.cursor_row -= 1;
             handler.grid.cursor.row = handler.grid.alt.state.cursor_row;
-        } else {
-            handler.grid.scroll_down(1);
         }
     } else {
         let sb_len = handler
@@ -187,10 +191,10 @@ pub fn reverse_index(handler: &mut TermHandler) {
             .max(handler.grid.cursor.row + 1);
         let viewport_top = sb_len.saturating_sub(handler.grid.rows());
         let region_top = viewport_top + handler.grid.scroll_region_top;
-        if handler.grid.cursor.row > region_top {
-            handler.grid.cursor.row -= 1;
-        } else {
+        if handler.grid.cursor.row == region_top {
             handler.grid.scroll_down(1);
+        } else if handler.grid.cursor.row > viewport_top {
+            handler.grid.cursor.row -= 1;
         }
     }
 }

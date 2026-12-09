@@ -1,5 +1,5 @@
 use crate::term::{
-    scrollback::{self, Cell},
+    scrollback::{self, Cell, WIDE_CONT},
     vte::{handler::TermHandler, types::MODE_NEWLINE},
 };
 
@@ -119,35 +119,89 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
     }
     if handler.grid.cursor.col > 0 && handler.grid.scrollback().len() > 0 {
         let prev_col = handler.grid.cursor.col - 1;
+        let is_vs16 = c == '\u{FE0F}';
         if handler.grid.is_alt {
-            let row = handler.grid.alt.row_mut(handler.grid.cursor.row);
+            let cols = handler.grid.alt.cols;
+            let row_idx = handler.grid.cursor.row;
+            let row = handler.grid.alt.row_mut(row_idx);
             if prev_col < row.len() {
-                let cell = &mut row[prev_col];
+                let base_col = if row[prev_col].ch == WIDE_CONT && prev_col > 0 {
+                    prev_col - 1
+                } else {
+                    prev_col
+                };
+                let was_narrow = base_col == prev_col;
+                let cell = &mut row[base_col];
                 let extra = Cell::extra_mut(&mut handler.grid.extra_table, cell);
                 let idx = extra.suffix_len as usize;
                 if idx < 3 {
                     extra.suffix[idx] = c;
                     extra.suffix_len = idx as u8 + 1;
-                    return true;
                 }
+                // U+FE0F (VS16) promotes a narrow emoji base (e.g. U+1F6E1) to
+                // 2-cell emoji presentation: insert WIDE_CONT and advance cursor.
+                if is_vs16 && was_narrow && base_col + 1 < cols {
+                    let base_cell = row[base_col];
+                    row[base_col + 1] = Cell {
+                        ch: WIDE_CONT,
+                        ..base_cell
+                    };
+                    handler.grid.alt.state.cursor_col = base_col + 2;
+                    if handler.grid.alt.state.cursor_col >= cols {
+                        if handler.grid.alt.state.auto_wrap {
+                            handler.grid.alt.state.pending_wrap = true;
+                        } else {
+                            handler.grid.alt.state.cursor_col = cols.saturating_sub(1);
+                        }
+                    }
+                    handler.grid.cursor.col = handler.grid.alt.state.cursor_col;
+                    handler.grid.cursor.pending_wrap = handler.grid.alt.state.pending_wrap;
+                }
+                return true;
             }
         } else {
+            let cols = handler.grid.cols();
             let scrollback = handler.grid.scrollback();
             let row_idx = handler.grid.cursor.row;
             let extra_table = &mut handler.grid.extra_table;
+            let mut widened_base: Option<usize> = None;
             let mut success = false;
             scrollback.with_row_mut(row_idx, |row| {
                 if prev_col < row.len() {
-                    let cell = &mut row[prev_col];
+                    let base_col = if row[prev_col].ch == WIDE_CONT && prev_col > 0 {
+                        prev_col - 1
+                    } else {
+                        prev_col
+                    };
+                    let was_narrow = base_col == prev_col;
+                    let cell = &mut row[base_col];
                     let extra = Cell::extra_mut(extra_table, cell);
                     let idx = extra.suffix_len as usize;
                     if idx < 3 {
                         extra.suffix[idx] = c;
                         extra.suffix_len = idx as u8 + 1;
-                        success = true;
                     }
+                    if is_vs16 && was_narrow && base_col + 1 < cols {
+                        let base_cell = row[base_col];
+                        row[base_col + 1] = Cell {
+                            ch: WIDE_CONT,
+                            ..base_cell
+                        };
+                        widened_base = Some(base_col);
+                    }
+                    success = true;
                 }
             });
+            if let Some(base_col) = widened_base {
+                handler.grid.cursor.col = base_col + 2;
+                if handler.grid.cursor.col >= cols {
+                    if handler.grid.auto_wrap {
+                        handler.grid.cursor.pending_wrap = true;
+                    } else {
+                        handler.grid.cursor.col = cols.saturating_sub(1);
+                    }
+                }
+            }
             if success {
                 return true;
             }

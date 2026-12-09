@@ -417,9 +417,13 @@ fn rewrap_line(
             continue;
         }
 
-        let w = match cell.ch.width() {
-            Some(2) => 2,
-            _ => 1,
+        let followed_by_wide = cells
+            .get(cell_pos + 1)
+            .is_some_and(|next| next.ch == WIDE_CONT);
+        let w = if followed_by_wide || cell.ch.width() == Some(2) {
+            2
+        } else {
+            1
         };
 
         // Wrap before placing if the character doesn't fit on the current row.

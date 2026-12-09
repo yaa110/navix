@@ -1429,7 +1429,7 @@ impl TermRenderer {
             push_cursor_vertices(
                 ctx,
                 cursor,
-                loaded.then(|| row_buf.as_slice()),
+                loaded.then_some(row_buf.as_slice()),
                 screen_row,
                 cols,
                 inner_x,
@@ -1471,7 +1471,7 @@ impl TermRenderer {
                 push_cursor_vertices(
                     ctx,
                     cursor,
-                    loaded.then(|| row_buf.as_slice()),
+                    loaded.then_some(row_buf.as_slice()),
                     screen_row,
                     cols,
                     inner_x,
