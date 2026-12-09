@@ -79,9 +79,11 @@ pub fn soft(h: &mut TermHandler) {
 
 pub fn hard(h: &mut TermHandler) {
     soft(h);
+    let cols = h.grid.cols();
     let rows = h.grid.rows();
     let ec = h.grid.erase_cell();
     h.grid.scrollback().clear_history();
+    h.grid.reset_dirty_cache();
     h.grid.scrollback().push_blanks(rows.max(1), ec);
     h.grid
         .scrollback()
@@ -91,12 +93,22 @@ pub fn hard(h: &mut TermHandler) {
         .scrollback()
         .alt_rows
         .store(rows, std::sync::atomic::Ordering::Release);
+    h.grid
+        .scrollback()
+        .is_alt
+        .store(false, std::sync::atomic::Ordering::Release);
+    h.grid.scrollback().bump_epoch();
     h.grid.is_alt = false;
-    h.grid.alt = AlternateScreen::new(h.grid.cols(), h.grid.rows());
-    h.grid.enter_alt();
-    h.grid.exit_alt();
+    h.grid.alt = AlternateScreen::new(cols, rows);
+    h.grid.state.viewport_top = 0;
+    h.grid.prompt_active = false;
+    h.grid.prompt_start_row = None;
+    h.grid.saved_main_col = 0;
+    h.grid.saved_main_row = 0;
     h.grid.cursor.col = 0;
     h.grid.cursor.row = 0;
+    h.grid.cursor.pending_wrap = false;
+    h.grid.tab_stops = (0..cols).map(|c| c % 8 == 0 && c != 0).collect();
     h.charset = CharsetState::default();
     h.window.title_stack.clear();
     h.saved_modes.clear();

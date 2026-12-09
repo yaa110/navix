@@ -409,6 +409,7 @@ impl PaneRenderer {
 impl EventListener for PaneRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
         let theme = ctx.config.theme(ctx.is_dark);
+        self.pipeline.bindings.pane.inner_padding = ctx.config.pane.padding;
         self.update_appearance(queue, theme, &ctx.config.pane.focused_color, ctx.is_dark);
         self.update_border_style(queue, ctx.config.pane.border);
     }

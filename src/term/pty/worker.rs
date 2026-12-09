@@ -471,6 +471,7 @@ impl Runner {
                             .scrollback()
                             .is_closed
                             .load(Ordering::Acquire);
+                        ctx.parser_state = zepix_vte::parser::ParserState::new();
                         crate::term::vte::reset::hard(&mut ctx.handler);
                         let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
                         if was_closed {

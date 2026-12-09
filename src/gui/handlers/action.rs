@@ -801,9 +801,33 @@ impl ActionHandler {
                 false
             },
             Action::Reset => {
-                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-                for pty in tab_bar.active_ptys() {
+                let fp = &engine
+                    .renderer
+                    .floating_pane
+                    .pipeline
+                    .bindings
+                    .floating_pane;
+                if fp.is_visible
+                    && let Some(pty) = engine.floating_pane_pty.as_ref()
+                {
+                    let mut sel = pty.selection.get();
+                    sel.active = false;
+                    pty.selection.set(sel);
+                    pty.scroll_accum.set(0.0);
+                    pty.scroll_target.set(None);
                     pty.reset_terminal();
+                    pty.write(b"\x0c");
+                } else {
+                    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                    for pty in tab_bar.active_ptys() {
+                        let mut sel = pty.selection.get();
+                        sel.active = false;
+                        pty.selection.set(sel);
+                        pty.scroll_accum.set(0.0);
+                        pty.scroll_target.set(None);
+                        pty.reset_terminal();
+                        pty.write(b"\x0c");
+                    }
                 }
                 ctx.window.request_redraw();
                 true

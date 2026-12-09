@@ -162,7 +162,7 @@ impl PaneState {
 
     pub fn set_padding(&mut self, padding: f32) {
         self.padding = padding;
-        self.sync_rects();
+        self.sync_rects_inner(true);
     }
 
     pub fn padding(&self) -> f32 {
