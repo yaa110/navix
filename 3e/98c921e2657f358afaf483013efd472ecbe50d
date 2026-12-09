@@ -1,0 +1,36 @@
+src/gui/context.rs
+  h_20fc4d483d1064 70,126,162-168,174-179
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 628-632
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 106-121,123-136,154-166,168-181,183-184,186,215,219-220,232,236,239,669,918,928-962,1096
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 234-235,287-288,459-460,628-629,822-823,1066-1067,1294-1295,1407-1408,1454-1455
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 246,458,719-736,812-814,817,836-838,843-844,857-862,971,1129-1130,1146-1150,1155-1159,1163,1166-1168,1174-1175,1178,1180,1188,1191-1193,1195,1198-1200,1211,1223,1235,1243,1246,1248
+src/gui/render/engine.rs
+  h_20fc4d483d1064 54-57,184
+src/gui/shaders/term/glyph.wgsl
+  h_20fc4d483d1064 83,87,89-90,93
+src/gui/text/atlas.rs
+  h_20fc4d483d1064 133-156,182-188,191-196,198,294-352,367-368,375,396-398,413,444-446
+src/term/grid.rs
+  h_20fc4d483d1064 444,470-509,512-521
+src/term/scrollback/cell.rs
+  h_20fc4d483d1064 80-81,86
+src/term/vte/print.rs
+  h_20fc4d483d1064 2,6-43,155,170-174,179,183,185,210,218-222,227,231,239,252,257
+src/tests/vte.rs
+  h_20fc4d483d1064 952-1071
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3e98c921e2657f358afaf483013efd472ecbe50d",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
