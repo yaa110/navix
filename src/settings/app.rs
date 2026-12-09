@@ -79,6 +79,8 @@ impl App {
         }
         let mut field_state = ListState::default();
         field_state.select(Some(0));
+        let status = startup_status(conf_path)
+            .unwrap_or_else(|| "↑↓ navigate · Enter edit · Ctrl+S save · q quit".to_owned());
         Self {
             conf_path: conf_path.to_owned(),
             fields: fields.to_vec(),
@@ -87,7 +89,7 @@ impl App {
             field_state,
             values,
             editing: None,
-            status: "↑↓ navigate · Enter edit · Ctrl+S save · q quit".to_owned(),
+            status,
             saved: false,
         }
     }
@@ -224,12 +226,16 @@ impl App {
         f.render_stateful_widget(cats, body[0], &mut self.cat_state);
 
         let vis = self.visible_fields();
+        let edit_path = self.selected_path();
         let items = vis
             .iter()
             .map(|m| {
-                let v = self.values.get(m.path).cloned().unwrap_or_default();
-                let edit_mark = self.editing.as_ref().map_or("", |_| "");
-                ListItem::new(format!("{}: {v}{edit_mark}", m.display_name))
+                let stored = self.values.get(m.path).cloned().unwrap_or_default();
+                let shown = match (self.editing.as_ref(), edit_path.as_deref()) {
+                    (Some(buf), Some(sel)) => render_value(m.path, &stored, Some((sel, buf))),
+                    _ => stored,
+                };
+                ListItem::new(format!("{}: {shown}", m.display_name))
             })
             .collect::<Vec<_>>();
         let detail = self.selected_path().and_then(|p| {
@@ -285,6 +291,34 @@ fn scalar_to_string(v: &serde_json::Value) -> String {
         serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+/// Value shown for a row: the in-progress edit buffer when this row is being
+/// edited, otherwise the stored value.
+pub(crate) fn render_value(path: &str, stored: &str, editing: Option<(&str, &str)>) -> String {
+    if let Some((edit_path, buf)) = editing
+        && edit_path == path
+    {
+        return buf.to_owned();
+    }
+    stored.to_owned()
+}
+
+/// Banner shown at startup when the config file exists but cannot be parsed.
+/// `None` means "no banner" (missing file is fine — defaults apply).
+pub(crate) fn startup_status(conf_path: &str) -> Option<String> {
+    match std::fs::read_to_string(conf_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(format!("config unreadable ({e}); showing defaults")),
+        Ok(raw) => {
+            let parsed: Result<serde_json::Value, _> = serde_saphyr::from_str(&raw);
+            if parsed.is_err() {
+                Some("config is corrupt; showing defaults — saving overwrites it".to_owned())
+            } else {
+                None
+            }
+        },
     }
 }
 
