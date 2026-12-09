@@ -1368,3 +1368,108 @@ fn test_adversarial_vte_edge_cases() {
     let _ = zepix_vte::parse(&parser, b"\x1bc", &mut handler);
     assert!(handler.grid.extra_dirty);
 }
+
+#[test]
+fn test_osc_9_4_progress_all_states_terminators_clamping_and_reset() {
+    let grid = TerminalGrid::new(80, 24, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // State 3 (indeterminate) with omitted progress and 7-bit ST (`ESC \`).
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;3\x1b\\", &mut handler);
+    assert_eq!(handler.shell.progress, Some((3, 0)));
+
+    // State 3 with explicit optional progress and BEL (`\x07`).
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;3;0\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((3, 0)));
+
+    // State 1 (normal) with BEL terminator.
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;1;42\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((1, 42)));
+
+    // State 2 (error) with 7-bit ST and clamping > 100 (including > 255).
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;2;150\x1b\\", &mut handler);
+    assert_eq!(handler.shell.progress, Some((2, 100)));
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;2;999\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((2, 100)));
+
+    // State 4 (paused/warning) with 8-bit C1 OSC (0x9d) and C1 ST (0x9c).
+    parser = zepix_vte::parse(&parser, b"\x9d9;4;4;65\x9c", &mut handler);
+    assert_eq!(handler.shell.progress, Some((4, 65)));
+
+    // Malformed / unknown states must NOT corrupt or clear active progress.
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;99;50\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((4, 65)));
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;abc;10\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((4, 65)));
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;1;notanumber\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((4, 65)));
+
+    // State 0 clears progress (both `9;4;0` and `9;4;0;0`).
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;0\x1b\\", &mut handler);
+    assert_eq!(handler.shell.progress, None);
+
+    // DECSTR (`CSI ! p`) and RIS (`ESC c`) both clear active progress.
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;1;80\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((1, 80)));
+    parser = zepix_vte::parse(&parser, b"\x1b[!p", &mut handler);
+    assert_eq!(handler.shell.progress, None);
+
+    parser = zepix_vte::parse(&parser, b"\x1b]9;4;3\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((3, 0)));
+    let _ = zepix_vte::parse(&parser, b"\x1bc", &mut handler);
+    assert_eq!(handler.shell.progress, None);
+}
+
+#[test]
+fn test_sync_output_mode_2026_decrqm_dectcem_and_el_wide_chars() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // 1. Synchronized Output Mode 2026 + DECRQM (`CSI ? 2026 $ p`).
+    parser = zepix_vte::parse(&parser, b"\x1b[?2026$p", &mut handler);
+    assert_eq!(handler.flush_responses(), vec![b"\x1b[?2026;2$y".to_vec()]);
+    assert!(!handler.grid.sync_output);
+    assert!(handler.grid.sync_output_since.is_none());
+
+    parser = zepix_vte::parse(&parser, b"\x1b[?2026h\x1b[?2026$p", &mut handler);
+    assert!(handler.grid.sync_output);
+    assert!(handler.grid.sync_output_since.is_some());
+    assert_eq!(handler.flush_responses(), vec![b"\x1b[?2026;1$y".to_vec()]);
+
+    parser = zepix_vte::parse(&parser, b"\x1b[?2026l\x1b[?2026$p", &mut handler);
+    assert!(!handler.grid.sync_output);
+    assert!(handler.grid.sync_output_since.is_none());
+    assert_eq!(handler.flush_responses(), vec![b"\x1b[?2026;2$y".to_vec()]);
+
+    // 2. DECTCEM (`CSI ? 25 l` / `CSI ? 25 h`) + reset restoration.
+    assert!(handler.cursor.visible);
+    parser = zepix_vte::parse(&parser, b"\x1b[?25l", &mut handler);
+    assert!(!handler.cursor.visible);
+    parser = zepix_vte::parse(&parser, b"\x1b[?25h", &mut handler);
+    assert!(handler.cursor.visible);
+    // Hiding cursor and issuing DECSTR restores visibility to true.
+    parser = zepix_vte::parse(&parser, b"\x1b[?25l\x1b[!p", &mut handler);
+    assert!(handler.cursor.visible);
+
+    // 3. CR + EL (`\r\x1b[K`) overwriting wide UTF-8 spinner status line.
+    parser = zepix_vte::parse(&parser, "🚀 Loading 日本語...".as_bytes(), &mut handler);
+    parser = zepix_vte::parse(&parser, b"\r\x1b[KDone!", &mut handler);
+    let mut row0 = vec![Cell::BLANK; 40];
+    handler.grid.scrollback().read_row(0, &mut row0);
+    let text: String = row0.iter().map(|c| c.ch).collect();
+    assert_eq!(text.trim_end(), "Done!");
+
+    // 4. EL mode 0 starting on the trailing half of a wide char blanks its
+    // orphaned leading half too.
+    parser = zepix_vte::parse(&parser, "\r\n日本語".as_bytes(), &mut handler);
+    // Move to col 1 (second half of '日') and erase to end of line.
+    let _ = zepix_vte::parse(&parser, b"\x1b[2;2H\x1b[0K", &mut handler);
+    let mut row1 = vec![Cell::BLANK; 40];
+    handler.grid.scrollback().read_row(1, &mut row1);
+    assert!(row1[0].is_blank(), "leading half of split wide char must be blanked");
+    assert!(row1[1].is_blank(), "trailing half of split wide char must be blanked");
+}

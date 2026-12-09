@@ -235,11 +235,28 @@ impl Runner {
                 self.needs_redraw = false;
             }
 
+            // Synchronized Output (DEC 2026) safety timeout: if a hung app
+            // leaves mode 2026 enabled without sending `CSI ? 2026 l`, flush
+            // after 1s so rendering never freezes permanently.
+            const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(1000);
             let mut poll_override: Option<Duration> = None;
-            if self.needs_redraw || !self.dirty_ptys.is_empty() {
+            if self.needs_redraw {
                 let rem = REDRAW_MIN_INTERVAL
                     .saturating_sub(self.last_redraw_request.elapsed());
                 poll_override = Some(poll_override.map_or(rem, |cur| cur.min(rem)));
+            }
+            if !self.dirty_ptys.is_empty() {
+                let mut soonest = REDRAW_MIN_INTERVAL;
+                for &pty_id in &self.dirty_ptys {
+                    if let Some(ctx) = self.contexts.get(&pty_id)
+                        && ctx.handler.grid.sync_output
+                        && let Some(since) = ctx.handler.grid.sync_output_since
+                    {
+                        let rem = SYNC_OUTPUT_TIMEOUT.saturating_sub(since.elapsed());
+                        soonest = soonest.max(rem).min(SYNC_OUTPUT_TIMEOUT);
+                    }
+                }
+                poll_override = Some(poll_override.map_or(soonest, |cur| cur.min(soonest)));
             }
             event_loop.poll_timeout_override = poll_override.map(Some);
 
@@ -249,17 +266,23 @@ impl Runner {
             event_loop.poll_timeout_override = None;
 
             // Publish state once per dirty PTY per poll batch rather than on
-            // every 4KB chunk. Single keystrokes still publish immediately on
-            // return from poll(), while burst output (htop, ls, cargo) avoids
-            // redundant alt-screen syncs and duplicate main-thread redraws.
+            // every 4KB chunk. While DEC 2026 Synchronized Output is active,
+            // hold publication until `CSI ? 2026 l` arrives (or the 1s safety
+            // timeout expires).
             if !self.dirty_ptys.is_empty() {
-                let elapsed = self.last_redraw_request.elapsed();
                 let mut still_syncing = Vec::new();
                 for pty_id in self.dirty_ptys.drain() {
                     if let Some(ctx) = self.contexts.get_mut(&pty_id) {
-                        if !ctx.handler.grid.sync_output
-                            || elapsed >= Duration::from_millis(16)
-                        {
+                        let sync_timed_out = ctx
+                            .handler
+                            .grid
+                            .sync_output_since
+                            .is_none_or(|since| since.elapsed() >= SYNC_OUTPUT_TIMEOUT);
+                        if !ctx.handler.grid.sync_output || sync_timed_out {
+                            if sync_timed_out && ctx.handler.grid.sync_output {
+                                ctx.handler.grid.sync_output = false;
+                                ctx.handler.grid.sync_output_since = None;
+                            }
                             Self::publish_context_state(ctx);
                             self.needs_redraw = true;
                         } else {
@@ -606,6 +629,11 @@ impl Runner {
                 0
             });
         let sb = ctx.handler.grid.scrollback();
+        let progress_packed: u16 = match ctx.handler.shell.progress {
+            Some((state, pct)) => ((state as u16) << 8) | ((pct.min(100) as u16) & 0x7f),
+            None => 0,
+        };
+        sb.progress_state.store(progress_packed, Ordering::Release);
         let previous = sb.cursor_state.swap(cursor_packed, Ordering::Release);
         if previous != cursor_packed {
             sb.cursor_gen.fetch_add(1, Ordering::Release);
@@ -638,11 +666,12 @@ impl PtyHandler for Runner {
 
     fn exit(&mut self, id: PtyId) {
         if let Some(ctx) = self.contexts.get_mut(&id) {
-            ctx.handler
-                .grid
-                .scrollback()
-                .is_closed
-                .store(true, Ordering::Release);
+            ctx.handler.shell.progress = None;
+            ctx.handler.grid.sync_output = false;
+            ctx.handler.grid.sync_output_since = None;
+            let sb = ctx.handler.grid.scrollback();
+            sb.progress_state.store(0, Ordering::Release);
+            sb.is_closed.store(true, Ordering::Release);
             self.needs_redraw = true;
         }
     }

@@ -403,8 +403,22 @@ impl GridState {
         let col = cursor.col.min(self.cols - 1);
         let ec = formatting.erase_cell();
         self.scrollback.with_row_mut(row_idx, |row| match mode {
-            0 => row[col..].fill(ec),
-            1 => row[..=col].fill(ec),
+            0 => {
+                // If erasing starts on the trailing half of a wide character,
+                // blank its orphaned leading half too.
+                if col > 0 && row[col].ch == crate::term::scrollback::WIDE_CONT {
+                    row[col - 1] = ec;
+                }
+                row[col..].fill(ec);
+            },
+            1 => {
+                // If erasing ends on the leading half of a wide character,
+                // blank its orphaned trailing half too.
+                if col + 1 < row.len() && row[col + 1].ch == crate::term::scrollback::WIDE_CONT {
+                    row[col + 1] = ec;
+                }
+                row[..=col].fill(ec);
+            },
             _ => row.fill(ec),
         });
     }

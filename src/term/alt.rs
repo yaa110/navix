@@ -214,11 +214,19 @@ impl AlternateScreen {
         let ec = self.erase_cell();
         match mode {
             0 => {
+                if col > 0 && self.get(col, row).ch == crate::term::scrollback::WIDE_CONT {
+                    self.set(col - 1, row, ec);
+                }
                 for c in col..self.cols {
                     self.set(c, row, ec);
                 }
             },
             1 => {
+                if col + 1 < self.cols
+                    && self.get(col + 1, row).ch == crate::term::scrollback::WIDE_CONT
+                {
+                    self.set(col + 1, row, ec);
+                }
                 for c in 0..=col {
                     self.set(c, row, ec);
                 }

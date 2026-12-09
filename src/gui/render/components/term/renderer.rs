@@ -1404,10 +1404,29 @@ impl TermRenderer {
             let Some(snap) = pane_snaps.get(node_id) else {
                 continue;
             };
+            let pane_left = (stack.bounds.x * scale_factor).round();
+            let pane_top = (stack.bounds.y * scale_factor).round();
+            let pane_w = (stack.bounds.w * scale_factor).round();
             let inner_x = (stack.bounds.x * scale_factor + padding).round();
             let inner_y = (stack.bounds.y * scale_factor + padding).round();
             let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
             let sb = &snap.sb;
+            let mut progress_animating = false;
+            push_progress_bar_vertices(
+                ctx,
+                sb.progress_state
+                    .load(std::sync::atomic::Ordering::Acquire),
+                pane_left,
+                pane_top,
+                pane_w,
+                scale_factor,
+                self.blink_epoch,
+                &mut progress_animating,
+                &mut self.vertices.cursor,
+            );
+            if progress_animating {
+                self.has_blinking_cursor = true;
+            }
             let cursor = CursorRenderState::from_scrollback(sb);
             let cols = sb.cols();
             let Some(screen_row) =
@@ -1448,12 +1467,28 @@ impl TermRenderer {
             self.row_pool.truncate(64);
         }
 
-        if let Some((_fp_pty, fp_body_x, fp_body_y, _fp_body_w, fp_body_h)) = floating_pty
+        if let Some((_fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
             let inner_x = (fp_body_x * scale_factor + padding).round();
             let inner_y = (fp_body_y * scale_factor + padding).round();
             let sb = &snap.sb;
+            let mut progress_animating = false;
+            push_progress_bar_vertices(
+                ctx,
+                sb.progress_state
+                    .load(std::sync::atomic::Ordering::Acquire),
+                (fp_body_x * scale_factor).round(),
+                (fp_body_y * scale_factor).round(),
+                (fp_body_w * scale_factor).round(),
+                scale_factor,
+                self.blink_epoch,
+                &mut progress_animating,
+                &mut self.vertices.cursor,
+            );
+            if progress_animating {
+                self.has_blinking_cursor = true;
+            }
             let cursor = CursorRenderState::from_scrollback(sb);
             let cols = sb.cols();
             if let Some(screen_row) =
@@ -1673,6 +1708,57 @@ fn push_cursor_vertices(
         },
     };
     out.push(vertex);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_progress_bar_vertices(
+    ctx: &Context,
+    packed: u16,
+    pane_x: f32,
+    pane_y: f32,
+    pane_w: f32,
+    scale_factor: f32,
+    epoch: std::time::Instant,
+    animating: &mut bool,
+    out: &mut Vec<BgVertex>,
+) {
+    let state = (packed >> 8) as u8;
+    if state == 0 || pane_w <= 0.0 {
+        return;
+    }
+    let progress = (packed & 0x7f).min(100) as f32 / 100.0;
+    let theme = ctx.config.theme(ctx.is_dark);
+    let bar_h = (3.0 * scale_factor).round().max(2.0);
+    let color: [f32; 4] = match state {
+        2 => (&theme.palettes.normal.red).into(),
+        4 => (&theme.palettes.normal.yellow).into(),
+        _ => (&theme.palettes.normal.green).into(),
+    };
+    if state == 3 {
+        *animating = true;
+        // Smooth 1.2s pulsing/sliding bar across the pane top edge.
+        let t = (epoch.elapsed().as_millis() % 1200) as f32 / 1200.0;
+        let seg_w = (pane_w * 0.28).max(16.0).min(pane_w);
+        let travel = pane_w + seg_w;
+        let x0 = (pane_x - seg_w + t * travel).clamp(pane_x, pane_x + pane_w);
+        let x1 = (pane_x - seg_w + t * travel + seg_w).clamp(pane_x, pane_x + pane_w);
+        if x1 > x0 {
+            out.push(BgVertex {
+                origin: [x0, pane_y],
+                size: [x1 - x0, bar_h],
+                color,
+            });
+        }
+    } else {
+        let w = (pane_w * progress).round().clamp(0.0, pane_w);
+        if w > 0.0 {
+            out.push(BgVertex {
+                origin: [pane_x, pane_y],
+                size: [w, bar_h],
+                color,
+            });
+        }
+    }
 }
 
 impl EventListener for TermRenderer {

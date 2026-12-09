@@ -135,6 +135,16 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
         },
         2026 => {
             handler.grid.sync_output = state;
+            handler.grid.sync_output_since = if state {
+                Some(
+                    handler
+                        .grid
+                        .sync_output_since
+                        .unwrap_or_else(std::time::Instant::now),
+                )
+            } else {
+                None
+            };
         },
         _ => {},
     }

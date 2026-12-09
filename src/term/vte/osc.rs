@@ -98,16 +98,42 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 }
             },
             9 => {
-                // OSC 9;4 is the ConEmu/Windows Terminal progress bar protocol.
+                // OSC 9;4 is the ConEmu/Windows Terminal progress bar protocol:
+                //   OSC 9 ; 4 ; <state> [; <progress>] <ST>
+                // States:
+                //   0 = hidden/clear
+                //   1 = normal (0..=100)
+                //   2 = error (0..=100)
+                //   3 = indeterminate / pulsing
+                //   4 = paused / warning (0..=100)
                 if let Some(rest) = payload.strip_prefix("4;") {
                     let mut parts = rest.split(';');
-                    let state = parts.next().and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
-                    let progress = parts.next().and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
-                    handler.shell.progress = if state == 0 {
-                        None
-                    } else {
-                        Some((state, progress))
+                    let Some(state_str) = parts.next() else {
+                        return;
                     };
+                    let Ok(state) = state_str.trim().parse::<u8>() else {
+                        return;
+                    };
+                    match state {
+                        0 => {
+                            handler.shell.progress = None;
+                        },
+                        3 => {
+                            handler.shell.progress = Some((3, 0));
+                        },
+                        1 | 2 | 4 => {
+                            let prev = handler.shell.progress.map(|(_, p)| p).unwrap_or(0);
+                            let progress = match parts.next() {
+                                Some(s) if !s.trim().is_empty() => match s.trim().parse::<u16>() {
+                                    Ok(v) => v.min(100) as u8,
+                                    Err(_) => return,
+                                },
+                                _ => prev,
+                            };
+                            handler.shell.progress = Some((state, progress));
+                        },
+                        _ => {},
+                    }
                 } else if let Some(semicolon) = payload.find(';') {
                     let kind = &payload[..semicolon];
                     let body = &payload[semicolon + 1..];

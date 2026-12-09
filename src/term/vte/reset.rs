@@ -49,6 +49,8 @@ pub fn soft(h: &mut TermHandler) {
     h.keyboard = KeyboardState::default();
     h.grid.use_margins = false;
     h.grid.sync_output = false;
+    h.grid.sync_output_since = None;
+    h.shell.progress = None;
     h.grid.formatting.erase_bg = 0;
     h.grid.alt.state.erase_bg = 0;
     h.grid.auto_wrap = true;

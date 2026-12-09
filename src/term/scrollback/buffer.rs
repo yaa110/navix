@@ -242,6 +242,9 @@ pub struct ScrollbackBuffer {
     pub clipboard_pending: AtomicBool,
     pub clipboard_data: Mutex<String>,
     pub cursor_state: AtomicU64,
+    /// Packed OSC 9;4 progress bar state: `(state << 8) | (progress & 0x7f)`.
+    /// `0` means hidden/cleared.
+    pub progress_state: std::sync::atomic::AtomicU16,
     pub cursor_gen: AtomicU64,
 }
 
@@ -265,6 +268,7 @@ impl ScrollbackBuffer {
             clipboard_pending: AtomicBool::new(false),
             clipboard_data: Mutex::new(String::new()),
             cursor_state: AtomicU64::new(0),
+            progress_state: std::sync::atomic::AtomicU16::new(0),
             cursor_gen: AtomicU64::new(0),
         }
     }
