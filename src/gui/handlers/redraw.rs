@@ -341,12 +341,25 @@ impl RedrawRequestedHandler {
 
         let screenshot_path = engine.pending_screenshot.take();
         if let Some(path) = screenshot_path {
-            // Capture the terminal accumulation texture rather than the final
-            // surface so the screenshot contains only terminal content (no
-            // toolbar, tab bar, pane borders, menus, or window chrome).
-            let accum_texture = engine.renderer.term.accum_texture.clone();
-            let full_w = accum_texture.width();
-            let full_h = accum_texture.height();
+            // Capture the final composed surface (minus the toolbar/tab strip)
+            // so screenshots include pane borders, pane titles and floating
+            // pane chrome. Falls back to the terminal accumulation texture
+            // on adapters without surface COPY_SRC support.
+            let (src_texture, full_w, full_h, format) = if engine
+                .config
+                .usage
+                .contains(wgpu::TextureUsages::COPY_SRC)
+            {
+                let t = frame.texture.clone();
+                let (w, h) = (t.width(), t.height());
+                let f = t.format();
+                (t, w, h, f)
+            } else {
+                let t = engine.renderer.term.accum_texture.clone();
+                let (w, h) = (t.width(), t.height());
+                let f = t.format();
+                (t, w, h, f)
+            };
             let scale = ctx.screen.scale_factor;
             let decorations = ctx.config.window.decorations_state();
             let top_logical = crate::gui::widgets::PaneState::top(
@@ -356,7 +369,6 @@ impl RedrawRequestedHandler {
             let top = ((top_logical * scale).round() as u32).min(full_h.saturating_sub(1));
             let width = full_w;
             let height = full_h.saturating_sub(top);
-            let format = accum_texture.format();
             let bg = &ctx.config.theme(ctx.is_dark).surface.primary.background;
             let bg_rgb = [
                 (bg.red * 255.0).round().clamp(0.0, 255.0) as u8,
@@ -378,7 +390,7 @@ impl RedrawRequestedHandler {
                 });
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
-                        texture: &accum_texture,
+                        texture: &src_texture,
                         mip_level: 0,
                         origin: wgpu::Origin3d { x: 0, y: top, z: 0 },
                         aspect: wgpu::TextureAspect::All,
