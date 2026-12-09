@@ -1,0 +1,27 @@
+src/settings/validate.rs
+  s_f4785744b8843d::t_4aff9b75d91f6b 75-91
+src/settings/validate_tests.rs
+  s_f4785744b8843d::t_2a4017acefe18f 32-42
+  s_f4785744b8843d::t_92e8bb560c945f 43
+  s_f4785744b8843d::t_c30ba8ed2f1a75 3,31
+src/settings/tests.rs
+  s_f4785744b8843d::t_b571ebca8f4f5b 50
+  s_f4785744b8843d::t_b7dc596304a3fc 32-49
+  s_f4785744b8843d::t_0baf3acfa34a3b 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "64159958854e93f19e924fe377f58636766d8808",
+  "prompts": {},
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
