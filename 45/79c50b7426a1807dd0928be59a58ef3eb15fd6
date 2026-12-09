@@ -1,0 +1,58 @@
+src/term/grid.rs
+  h_20fc4d483d1064 449,475-514,517-526
+  h_20fc4d483d1064 35-38,78
+src/tests/vte.rs
+  h_20fc4d483d1064 939-941,956-1074,1131
+  h_20fc4d483d1064 759-762,942-943,1075-1130
+src/gui/text/atlas.rs
+  h_20fc4d483d1064 133-156,182-188,191-196,198,294-352,367-368,375,396-398,413,444-446
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 628-632
+src/gui/shaders/term/glyph.wgsl
+  h_20fc4d483d1064 83,87,89-90,93
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 246,458,719-731,734-738,814-816,819,838-840,845-846,859-864,973,1131-1132,1151-1155,1163-1166,1171,1174-1176,1182-1183,1186,1188,1196,1199-1201,1203,1206-1208,1219,1231,1243,1251,1254,1256
+  h_20fc4d483d1064 732-733,1135-1136,1139,1143,1159-1162
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 106-121,123-136,154-166,168-181,183-184,186,215,219-220,232,236,239,669,918,928-962,1096
+src/term/scrollback/cell.rs
+  h_20fc4d483d1064 80-81,86
+src/gui/context.rs
+  h_20fc4d483d1064 70,126,162-168,174-179
+src/term/vte/print.rs
+  h_20fc4d483d1064 4,8-21,25-50,162,177-181,186,191,193,218,227-231,236,241,249,265,270
+  h_20fc4d483d1064 1-2,22-24,161,189,219,239,252-254
+src/gui/render/components/term/renderer.rs
+  s_70501c2a65aabb::t_52d822abef9f3f 1455
+  h_20fc4d483d1064 234-235,287-288,459-460,628-629,822-823,1066-1067,1294-1295,1407-1408
+  s_70501c2a65aabb::t_7a5d6b5f3c4335 1454
+src/gui/render/engine.rs
+  h_20fc4d483d1064 54-57,184
+src/term/alt.rs
+  h_20fc4d483d1064 428-435
+src/term/pty/context.rs
+  h_20fc4d483d1064 23-25
+src/term/pty/worker.rs
+  h_20fc4d483d1064 433,631-634,640-641
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4579c50b7426a1807dd0928be59a58ef3eb15fd6",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_70501c2a65aabb": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da797f15fffeeX5LOfWtp1gLSd",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
