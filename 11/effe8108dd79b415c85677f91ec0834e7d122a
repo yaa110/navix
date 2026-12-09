@@ -1,0 +1,43 @@
+src/term/grid.rs
+  h_20fc4d483d1064 513-518,599,619
+  h_20fc4d483d1064 512,519
+crates/pty/src/integrations/scripts/nushell.nu
+  h_20fc4d483d1064 62-74
+src/term/pty/shell.rs
+  h_20fc4d483d1064 63-72,79,155-162,168-189,198-205,211-216,218-226,229-231,239-242,244,256,260,264,267-275,281-283,292-302,304-316,323-331,333-345,352,408-409,411,416,418
+crates/pty/src/integrations/scripts/bash.sh
+  h_20fc4d483d1064 81,145,172-189
+src/term/vte/types.rs
+  h_20fc4d483d1064 143,172
+src/tests/vte.rs
+  h_20fc4d483d1064 1132-1207
+  h_20fc4d483d1064 1208-1312
+crates/pty/src/integrations/scripts/fish.fish
+  h_20fc4d483d1064 4-22,30-32,36-41,44,47-49
+src/term/vte/mode.rs
+  h_20fc4d483d1064 34
+src/term/vte/handler.rs
+  h_20fc4d483d1064 60-65
+src/term/vte/reset.rs
+  h_20fc4d483d1064 12,23,46
+src/term/grid/state.rs
+  h_20fc4d483d1064 369,373,382,389-390,571,616
+  h_20fc4d483d1064 398-399,406-407,411-413,435-436,443-444,448-450,575-576,583-584,588-590,593,620-621,628-629,633-635,638
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 105,137,139
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 751-759
+src/term/vte/csi/cursor.rs
+  h_20fc4d483d1064 49,51-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "11effe8108dd79b415c85677f91ec0834e7d122a",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
