@@ -1,0 +1,35 @@
+src/gui/render/engine.rs
+  s_f4785744b8843d::t_d54dba12699f27 69-71
+  s_f4785744b8843d::t_d41e85d7c2fb61 202
+src/gui/handlers/action.rs
+  s_f4785744b8843d::t_bbdcceb1a4302e 1101-1108,1124,1128-1153
+  s_f4785744b8843d::t_1b40a85a97e140 1123
+README.md
+  s_f4785744b8843d::t_505bb4e02131c1 66-75
+src/gui/app.rs
+  s_f4785744b8843d::t_4ee75e19a98efc 161-162,164-166
+  s_f4785744b8843d::t_b28d89eb519e77 230-237
+  s_f4785744b8843d::t_308c2e88898f81 139-140,146-157,163,167-174
+  s_f4785744b8843d::t_1b40a85a97e140 158-160
+  s_f4785744b8843d::t_7a520097c302a2 175
+src/tests/settings_reload.rs
+  s_f4785744b8843d::t_0baf6fc7a6c170 1-33
+src/lib.rs
+  s_f4785744b8843d::t_5840bc9f7d1eb5 278
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8aa2c6ee68521adcd89a8050aa64f2d14c10aea7",
+  "prompts": {},
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
