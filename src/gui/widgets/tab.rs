@@ -77,6 +77,8 @@ pub struct Tab {
     pub id: TabId,
     pub title: String,
     pub pinned: bool,
+    /// True for the singleton `Settings` tab running `zepix config`.
+    pub is_settings: bool,
 }
 
 /// Layout bounds for the tab bar.
@@ -445,6 +447,21 @@ impl TabBar {
     where
         S: Into<String>,
     {
+        self.create_with_flag(source_id, title, position, pane, false)
+    }
+
+    /// Spawns a new tab, marking settings tabs for singleton lookup.
+    pub fn create_with_flag<S>(
+        &mut self,
+        source_id: Option<TabId>,
+        title: S,
+        position: TabPosition,
+        pane: PaneState,
+        is_settings: bool,
+    ) -> TabId
+    where
+        S: Into<String>,
+    {
         let id = self.state.next_id;
         self.state.next_id = self.state.next_id.wrapping_add(1);
 
@@ -475,6 +492,7 @@ impl TabBar {
                 id,
                 title: title.into(),
                 pinned: false,
+                is_settings,
             },
         );
 
@@ -482,6 +500,11 @@ impl TabBar {
 
         self.dirty = true;
         id
+    }
+
+    /// Returns the singleton settings tab id, if open.
+    pub fn find_settings(&self) -> Option<TabId> {
+        self.tabs.iter().find(|t| t.is_settings).map(|t| t.id)
     }
 
     /// Toggles the pinned state of a tab.

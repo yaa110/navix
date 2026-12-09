@@ -1053,20 +1053,48 @@ impl ActionHandler {
                 true
             },
             Action::SettingsOpen => {
-                // Open the configuration file in the system's default editor/handler.
+                // Singleton `Settings` tab running `zepix config`.
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(id) = tab_bar.find_settings() {
+                    return engine.tab_select(ctx, id);
+                }
                 let path = std::path::Path::new(conf_path);
                 if !path.exists()
                     && let Some(parent) = path.parent()
                 {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                #[cfg(target_os = "macos")]
-                let _ = std::process::Command::new("open").arg(conf_path).spawn();
-                #[cfg(target_os = "linux")]
-                let _ = std::process::Command::new("xdg-open")
-                    .arg(conf_path)
-                    .spawn();
-                false
+                let exe = std::env::current_exe().map_err(|err| {
+                    tracing::error!(error = %err, "failed to resolve current exe for settings tab");
+                    err
+                });
+                let Ok(exe) = exe else {
+                    // Degraded fallback: open externally like before.
+                    #[cfg(target_os = "macos")]
+                    let _ = std::process::Command::new("open").arg(conf_path).spawn();
+                    #[cfg(target_os = "linux")]
+                    let _ = std::process::Command::new("xdg-open")
+                        .arg(conf_path)
+                        .spawn();
+                    return false;
+                };
+                let mut envs = std::collections::HashMap::new();
+                envs.insert("ZEPIX_SETTINGS".to_owned(), "1".to_owned());
+                envs.insert("ZEPIX_CONFIG_PATH".to_owned(), conf_path.to_owned());
+                let args = vec![
+                    "config".to_owned(),
+                    "--config".to_owned(),
+                    conf_path.to_owned(),
+                ];
+                engine.tab_create_with_program(
+                    ctx,
+                    None,
+                    "Settings",
+                    ctx.config.tab.new_position,
+                    &exe.to_string_lossy(),
+                    &args,
+                    &envs,
+                )
             },
             Action::TabClose(id) => {
                 let target = id.unwrap_or_else(|| engine.tab_selected_id());
