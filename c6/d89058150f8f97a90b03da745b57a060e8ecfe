@@ -1,0 +1,19 @@
+src/gui/render/operators/pane.rs
+  s_70501c2a65aabb::t_d859ac4af6945e 491-497
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c6d89058150f8f97a90b03da745b57a060e8ecfe",
+  "prompts": {},
+  "sessions": {
+    "s_70501c2a65aabb": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da797f15fffeeX5LOfWtp1gLSd",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
