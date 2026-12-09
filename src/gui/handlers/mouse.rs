@@ -599,30 +599,10 @@ impl PointerMovedHandler {
 
         if engine.floating_pane_is_resizing() {
             engine.floating_pane_resize_to(ctx, x / scale_factor, y / scale_factor);
+            engine.set_cursor_icon(ctx, CursorIcon::NwseResize);
             ctx.window.request_redraw();
             engine.update_mouse_position(ctx, x, y);
             return;
-        }
-
-        {
-            let fp = &engine
-                .renderer
-                .floating_pane
-                .pipeline
-                .bindings
-                .floating_pane;
-            if fp.is_visible
-                && matches!(
-                    fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
-                    HitObject::FloatingPaneResize
-                )
-            {
-                ctx.window
-                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::NwseResize));
-            } else {
-                ctx.window
-                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::Default));
-            }
         }
 
         if engine.tab_is_dragging() {
@@ -1338,16 +1318,26 @@ fn scroll_pty_wheel(
 
     let encoder = pty.keyboard_encoder();
     if encoder.mouse_tracking_mode > 0 {
-        // Mouse tracking on: send wheel as mouse event(s) based on magnitude.
-        pty.scroll_accum.set(0.0);
-        let (btn, count_f) = if raw_dy > 0.0 {
-            (4u8, raw_dy * 3.0)
-        } else {
-            (5u8, -raw_dy * 3.0)
+        // Mouse tracking on: TUI apps (Helix, Neovim, tmux, htop) already apply
+        // their own per-event line multiplier (typically 3 lines per wheel
+        // event). Never clamp sub-row trackpad deltas up to 1 event per tick or
+        // multiply discrete wheel notches by 3x.
+        let steps = match delta {
+            MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 4.0) as usize,
+            MouseScrollDelta::PixelDelta(_) => {
+                // Accumulate trackpad pixels in units of ~3 cell heights per
+                // wheel event so 3-line-per-event apps like Helix track ~1:1.
+                let accum = pty.scroll_accum.get() + raw_dy / 3.0;
+                let whole = accum.trunc() as i32;
+                pty.scroll_accum.set(accum - whole as f32);
+                whole.unsigned_abs().min(4) as usize
+            },
         };
-        let count = count_f.round().clamp(1.0, 12.0) as usize;
-        for _ in 0..count {
-            send_mouse_event(ctx, engine, x, y, btn, true, mods, 1);
+        if steps > 0 {
+            let btn = if raw_dy > 0.0 { 4u8 } else { 5u8 };
+            for _ in 0..steps {
+                send_mouse_event(ctx, engine, x, y, btn, true, mods, 1);
+            }
         }
         return;
     }

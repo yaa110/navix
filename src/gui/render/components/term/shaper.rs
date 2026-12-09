@@ -301,24 +301,6 @@ impl TermShaper {
                 c
             };
 
-            // Detect if this span is predominantly RTL (Arabic/Persian/Hebrew).
-            // Skip scanning completely on pure-LTR rows (the 99.9% common case).
-            let span_is_rtl = if has_rtl {
-                let non_space_rtl = cells[span_start..span_end]
-                    .iter()
-                    .filter(|c| c.ch != WIDE_CONT && c.ch != ' ')
-                    .map(|c| c.ch)
-                    .filter(|&ch| crate::term::scrollback::is_rtl_char(ch))
-                    .count();
-                let non_space_total = cells[span_start..span_end]
-                    .iter()
-                    .filter(|c| c.ch != WIDE_CONT && c.ch != ' ')
-                    .count();
-                non_space_total > 0 && non_space_rtl * 2 >= non_space_total
-            } else {
-                false
-            };
-
             let bg_y = row_y.round();
             let bg_h = ((row_y + glyph_wh.1).round() - bg_y).max(1.0);
             // Determine whether the span occupies contiguous visual columns.
@@ -401,38 +383,74 @@ impl TermShaper {
                     continue;
                 }
 
-                // Pick the right font family for the span.  RTL spans use the
-                // configured perso-arabic font (Vazir Code by default).  Without
-                // this, cosmic-text's per-glyph fallback can pick a system font
-                // (e.g. Menlo) that has minimal Arabic glyph quality.
-                let base_ref = base_attrs.as_ref().expect("base_attrs initialized for non-fast path");
-                let mut attrs = if span_is_rtl {
-                    base_ref.clone().family(Family::Name(
-                        ctx.config
-                            .terminal
-                            .font_family
-                            .perso_arabic
-                            .as_deref()
-                            .unwrap_or("Vazir Code FD-WOL"),
-                    ))
-                } else {
-                    base_ref.clone()
-                };
+                // Pick the right font family per script sub-run so Persian/Arabic
+                // glyphs ALWAYS use the configured perso-arabic font (Vazir Code
+                // by default), even inside mixed Latin+Persian lines like
+                // `echo "سلام"` where Latin characters outnumber RTL characters.
+                let base_ref = base_attrs
+                    .as_ref()
+                    .expect("base_attrs initialized for non-fast path");
+                let mut latin_attrs = base_ref.clone();
                 if anchor.flags & FLAG_BOLD != 0 {
-                    attrs = attrs.weight(Weight::BOLD);
+                    latin_attrs = latin_attrs.weight(Weight::BOLD);
                 } else if anchor.flags & FLAG_DIM != 0 {
-                    attrs = attrs.weight(Weight::THIN);
+                    latin_attrs = latin_attrs.weight(Weight::THIN);
                 }
                 if anchor.flags & FLAG_ITALIC != 0 {
-                    attrs = attrs.style(Style::Italic);
+                    latin_attrs = latin_attrs.style(Style::Italic);
                 }
 
                 // Collect this span for row-level rich-text shaping.
                 let span_start_byte = global_text.len();
                 global_text.push_str(&text);
                 let span_end_byte = global_text.len();
-                span_ranges.push((span_start_byte, span_end_byte));
-                span_attrs_list.push(attrs.clone());
+
+                if text.chars().any(is_perso_arabic_char) {
+                    let fa_family = ctx
+                        .config
+                        .terminal
+                        .font_family
+                        .perso_arabic
+                        .as_deref()
+                        .unwrap_or("Vazir Code FD-WOL");
+                    let fa_attrs = latin_attrs.clone().family(Family::Name(fa_family));
+
+                    let mut run_start = 0usize;
+                    let mut run_is_fa: Option<bool> = None;
+                    for (byte_idx, ch) in text.char_indices() {
+                        let ch_is_fa = if is_perso_arabic_char(ch) {
+                            true
+                        } else if matches!(ch, '\u{200C}' | '\u{200D}') {
+                            // Keep ZWNJ/ZWJ in the active Persian/Arabic run so
+                            // half-space words like "می‌خواهم" shape with Vazir.
+                            run_is_fa.unwrap_or(false)
+                        } else {
+                            false
+                        };
+                        match run_is_fa {
+                            None => {
+                                run_start = byte_idx;
+                                run_is_fa = Some(ch_is_fa);
+                            },
+                            Some(cur) if cur != ch_is_fa => {
+                                span_ranges
+                                    .push((span_start_byte + run_start, span_start_byte + byte_idx));
+                                span_attrs_list
+                                    .push(if cur { fa_attrs.clone() } else { latin_attrs.clone() });
+                                run_start = byte_idx;
+                                run_is_fa = Some(ch_is_fa);
+                            },
+                            _ => {},
+                        }
+                    }
+                    if let Some(cur) = run_is_fa {
+                        span_ranges.push((span_start_byte + run_start, span_end_byte));
+                        span_attrs_list.push(if cur { fa_attrs } else { latin_attrs });
+                    }
+                } else {
+                    span_ranges.push((span_start_byte, span_end_byte));
+                    span_attrs_list.push(latin_attrs);
+                }
 
                 // Map byte offsets (global) to absolute logical cell columns.
                 let mut current_byte = span_start_byte;
@@ -1366,4 +1384,20 @@ impl TermShaper {
         }
         self.atlas_gen = atlas.generation();
     }
+}
+
+/// Returns `true` for Persian and Arabic script characters (letters, marks,
+/// Persian/Arabic digits, punctuation, presentation forms) so they always shape
+/// with the configured `perso_arabic` font (`Vazir Code FD-WOL` by default).
+#[inline]
+fn is_perso_arabic_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x0600..=0x06FF
+            | 0x0750..=0x077F
+            | 0x0870..=0x089F
+            | 0x08A0..=0x08FF
+            | 0xFB50..=0xFDFF
+            | 0xFE70..=0xFEFF
+    )
 }

@@ -48,7 +48,7 @@
   <rect x="104" y="104" width="816" height="816" rx="174" ry="174" fill="none" stroke="url(#innerRimGrad)" stroke-width="3" />
 
   
-  <g filter="url(#glyphShadow)">
+  <g filter="url(#glyphShadow)" transform="translate(512 512) scale(0.74) translate(-512 -512)">
     <path d="M 380 305 C 365 290 340 290 325 305 C 310 320 310 345 325 360 L 465 500 L 325 640 C 310 655 310 680 325 695 C 340 710 365 710 380 695 L 548 527 C 563 512 563 488 548 473 Z" fill="#4ADE80" stroke="#86EFAC" stroke-width="2.5" stroke-linejoin="round" />
     <rect x="556" y="672" width="184" height="32" rx="10" ry="10" fill="#4ADE80" stroke="#86EFAC" stroke-width="2.5" />
   </g>
