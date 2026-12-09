@@ -1,0 +1,22 @@
+Cargo.lock
+  h_20fc4d483d1064 3492,3496-3498
+Cargo.toml
+  h_20fc4d483d1064 53-60
+assets/icon.svg
+  h_20fc4d483d1064 1-55
+assets/zepix.desktop
+  h_20fc4d483d1064 1-9
+src/gui/context.rs
+  h_20fc4d483d1064 46-65,189-219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "55cc8b8f6cf7696a2169cea476557ddcc31dc560",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
