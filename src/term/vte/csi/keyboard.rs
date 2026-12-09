@@ -24,7 +24,8 @@ pub fn modify_other_keys(handler: &mut TermHandler, params: &[u16]) {
 
 pub fn set_cursor_shape(handler: &mut TermHandler, params: &CsiParams) {
     handler.cursor.shape = match params.get(0, 0) {
-        0 | 1 => CursorShape::BlinkingBlock,
+        0 => CursorShape::Default,
+        1 => CursorShape::BlinkingBlock,
         2 => CursorShape::SteadyBlock,
         3 => CursorShape::BlinkingUnderline,
         4 => CursorShape::SteadyUnderline,
