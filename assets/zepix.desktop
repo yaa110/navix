@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Zepix
+Comment=High-performance GPU-accelerated terminal emulator
+Exec=zepix
+Icon=zepix
+Type=Application
+Categories=System;TerminalEmulator;
+StartupWMClass=zepix
+Keywords=terminal;shell;console;pty;

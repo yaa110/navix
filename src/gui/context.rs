@@ -43,18 +43,26 @@ pub struct Screen {
 impl Context {
     /// Creates a new context, including the application window.
     pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
-        let window = Arc::new(
-            event_loop.create_window(
-                WindowAttributes::default()
-                    .with_title(env!("CARGO_PKG_NAME"))
-                    .with_transparent(true)
-                    .with_resizable(true)
-                    .with_visible(false)
-                    .with_maximized(conf.window.maximized)
-                    .with_enabled_buttons(WindowButtons::all())
-                    .with_decorations(matches!(conf.window.decorations, Decorations::Native)),
-            )?,
-        );
+        Self::apply_app_icon();
+
+        #[allow(unused_mut)]
+        let mut attrs = WindowAttributes::default()
+            .with_title(env!("CARGO_PKG_NAME"))
+            .with_transparent(true)
+            .with_resizable(true)
+            .with_visible(false)
+            .with_maximized(conf.window.maximized)
+            .with_enabled_buttons(WindowButtons::all())
+            .with_decorations(matches!(conf.window.decorations, Decorations::Native));
+
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(icon) = Self::load_linux_window_icon() {
+                attrs = attrs.with_window_icon(Some(icon));
+            }
+        }
+
+        let window = Arc::new(event_loop.create_window(attrs)?);
 
         let screen = Screen {
             scale_factor: (window.scale_factor() * conf.scale_factor) as _,
@@ -177,6 +185,37 @@ impl Context {
             (w * sf).round().max(1.0) / sf,
             (h * sf).round().max(1.0) / sf,
         )
+    }
+
+    /// Sets the macOS Dock icon directly from the embedded PNG so even bare
+    /// binaries (`cargo run`) display the Zepix icon.
+    #[cfg(target_os = "macos")]
+    fn apply_app_icon() {
+        use objc2::AnyThread;
+        use objc2_app_kit::{NSApplication, NSImage};
+        use objc2_foundation::{MainThreadMarker, NSData};
+
+        const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
+        if let Some(mtm) = MainThreadMarker::new() {
+            let data = NSData::with_bytes(ICON_PNG);
+            if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+                let app = NSApplication::sharedApplication(mtm);
+                unsafe { app.setApplicationIconImage(Some(&image)) };
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn apply_app_icon() {}
+
+    #[cfg(target_os = "linux")]
+    fn load_linux_window_icon() -> Option<winit::icon::Icon> {
+        const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
+        let img = image::load_from_memory(ICON_PNG).ok()?.into_rgba8();
+        let (w, h) = img.dimensions();
+        winit::icon::RgbaIcon::new(img.into_raw(), w, h)
+            .ok()
+            .map(Into::into)
     }
 }
 

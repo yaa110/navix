@@ -50,6 +50,14 @@ zepix-macros = {path = "./crates/macros"}
 zepix-pty = {path = "./crates/pty"}
 zepix-vte = {path = "./crates/vte"}
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = {version = "0.3", default-features = false, features = ["NSApplication", "NSImage"]}
+objc2-foundation = {version = "0.3", default-features = false, features = ["NSData"]}
+
+[target.'cfg(target_os = "linux")'.dependencies]
+image = {version = "0.25", default-features = false, features = ["png"]}
+
 [build-dependencies]
 anyhow = "1"
 askama = "0.16"

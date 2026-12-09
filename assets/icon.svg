@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#272A2E" />
+      <stop offset="50%" stop-color="#1C1F22" />
+      <stop offset="100%" stop-color="#131518" />
+    </linearGradient>
+
+    
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6A7078" stop-opacity="0.7" />
+      <stop offset="50%" stop-color="#373B40" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#555A62" stop-opacity="0.65" />
+    </linearGradient>
+
+    
+    <linearGradient id="innerRimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#484D54" stop-opacity="0.6" />
+      <stop offset="100%" stop-color="#141619" stop-opacity="0.8" />
+    </linearGradient>
+
+    
+    <filter id="glyphShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#090A0C" flood-opacity="0.8" />
+    </filter>
+
+    
+    <radialGradient id="ambientLight" cx="50%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#9CA3AF" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#1C1F22" stop-opacity="0" />
+    </radialGradient>
+
+    
+    <clipPath id="squircleClip">
+      <rect x="80" y="80" width="864" height="864" rx="196" ry="196" />
+    </clipPath>
+  </defs>
+
+  
+  <g clip-path="url(#squircleClip)">
+    <rect x="80" y="80" width="864" height="864" fill="url(#bgGrad)" />
+    <rect x="80" y="80" width="864" height="864" fill="url(#ambientLight)" />
+  </g>
+
+  
+  <rect x="80" y="80" width="864" height="864" rx="196" ry="196" fill="none" stroke="url(#rimGrad)" stroke-width="6" />
+  <rect x="104" y="104" width="816" height="816" rx="174" ry="174" fill="none" stroke="url(#innerRimGrad)" stroke-width="3" />
+
+  
+  <g filter="url(#glyphShadow)">
+    <path d="M 380 305 C 365 290 340 290 325 305 C 310 320 310 345 325 360 L 465 500 L 325 640 C 310 655 310 680 325 695 C 340 710 365 710 380 695 L 548 527 C 563 512 563 488 548 473 Z" fill="#4ADE80" stroke="#86EFAC" stroke-width="2.5" stroke-linejoin="round" />
+    <rect x="556" y="672" width="184" height="32" rx="10" ry="10" fill="#4ADE80" stroke="#86EFAC" stroke-width="2.5" />
+  </g>
+</svg>
