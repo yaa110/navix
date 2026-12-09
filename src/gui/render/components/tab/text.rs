@@ -111,12 +111,17 @@ impl TabText {
                 continue;
             }
 
-            let buf = self.cache.get_or_insert_ref(&tab.title, || {
-                Self::build_cache(
+            let left_pad = TAB_PADDING_LEFT * scale_factor;
+            let right_reserved = (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
+            let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
+            let max_title_px = max_title_w.floor() as u32;
+            let cache_key = format!("t:{max_title_px}:{}", tab.title);
+            let buf = self.cache.get_or_insert_ref(&cache_key, || {
+                Self::build_fitted_title(
                     font_system,
                     &tab.title,
                     TAB_FONT_SIZE * scale_factor,
-                    &FONT_UI,
+                    max_title_w,
                 )
             });
 
@@ -131,14 +136,44 @@ impl TabText {
                 uniform.title_normal_rgba
             };
 
-            vertices.extend(TextVertex::new(
-                buf,
-                atlas,
-                queue,
-                font_system,
-                (tab_x + TAB_PADDING_LEFT * scale_factor, y + baseline_offset),
-                color,
-            ));
+            if max_title_w > 0.0 {
+                let title_x = tab_x + left_pad;
+                let max_x = title_x + max_title_w;
+                if tab_bar.rename_selected == Some(tab.id) {
+                    let text_w = buf
+                        .layout_runs()
+                        .next()
+                        .map(|r| r.line_w)
+                        .unwrap_or(0.0)
+                        .min(max_title_w);
+                    if text_w > 0.0 {
+                        let pad_x = 2.0 * scale_factor;
+                        let sel_h = (TAB_FONT_SIZE + 5.0) * scale_factor;
+                        let sel_y = y + (TAB_HEIGHT * scale_factor - sel_h) * 0.5;
+                        let sel_x = (title_x - pad_x).max(tab_x);
+                        let sel_w = (text_w + pad_x * 2.0).min((max_x - sel_x).max(0.0));
+                        // Crisp translucent blue selection highlight behind selected text.
+                        Self::push_quad(
+                            &mut vertices,
+                            sel_x,
+                            sel_y,
+                            sel_w,
+                            sel_h,
+                            [0.24, 0.48, 0.90, 0.45],
+                        );
+                    }
+                }
+                Self::emit_clipped_text(
+                    &mut vertices,
+                    buf,
+                    atlas,
+                    queue,
+                    font_system,
+                    (title_x, y + baseline_offset),
+                    max_x,
+                    color,
+                );
+            }
 
             if !is_selected && !is_hovered && index < 9 {
                 let index_text = std::char::from_u32(0x2780 + index as u32)
@@ -203,12 +238,18 @@ impl TabText {
                     ),
                 );
             } else {
-                let buf = self.cache.get_or_insert_ref(&tab.title, || {
-                    Self::build_cache(
+                let left_pad = TAB_PADDING_LEFT * scale_factor;
+                let right_reserved =
+                    (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
+                let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
+                let max_title_px = max_title_w.floor() as u32;
+                let cache_key = format!("t:{max_title_px}:{}", tab.title);
+                let buf = self.cache.get_or_insert_ref(&cache_key, || {
+                    Self::build_fitted_title(
                         font_system,
                         &tab.title,
                         TAB_FONT_SIZE * scale_factor,
-                        &FONT_UI,
+                        max_title_w,
                     )
                 });
 
@@ -220,17 +261,20 @@ impl TabText {
                     uniform.title_normal_rgba
                 };
 
-                vertices.extend(TextVertex::new(
-                    buf,
-                    atlas,
-                    queue,
-                    font_system,
-                    (
-                        drag_x + TAB_PADDING_LEFT * scale_factor,
-                        y + baseline_offset,
-                    ),
-                    color,
-                ));
+                if max_title_w > 0.0 {
+                    let title_x = drag_x + left_pad;
+                    let max_x = title_x + max_title_w;
+                    Self::emit_clipped_text(
+                        &mut vertices,
+                        buf,
+                        atlas,
+                        queue,
+                        font_system,
+                        (title_x, y + baseline_offset),
+                        max_x,
+                        color,
+                    );
+                }
             }
         }
 
@@ -342,5 +386,134 @@ impl TabText {
         buf.set_text(text, font, Shaping::Advanced, None);
         buf.shape_until_scroll(font_system, false);
         buf
+    }
+
+    /// Shapes `title` so its rendered width never exceeds `max_width`,
+    /// truncating with an ellipsis (`…`) when necessary so it cannot overlap
+    /// the close `(x)` button or adjacent tabs.
+    fn build_fitted_title(
+        font_system: &mut FontSystem,
+        title: &str,
+        font_size: f32,
+        max_width: f32,
+    ) -> TextBuffer {
+        if max_width <= 0.0 || title.is_empty() {
+            return Self::build_cache(font_system, "", font_size, &FONT_UI);
+        }
+        let full = Self::build_cache(font_system, title, font_size, &FONT_UI);
+        let full_w = full.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
+        if full_w <= max_width {
+            return full;
+        }
+
+        // Binary-search the longest char prefix whose `"{prefix}…"` fits.
+        let char_indices: Vec<usize> = title.char_indices().map(|(i, _)| i).collect();
+        let mut lo = 0usize;
+        let mut hi = char_indices.len();
+        let mut best: Option<TextBuffer> = None;
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let end_byte = if mid < char_indices.len() {
+                char_indices[mid]
+            } else {
+                title.len()
+            };
+            let candidate = format!("{}…", &title[..end_byte]);
+            let buf = Self::build_cache(font_system, &candidate, font_size, &FONT_UI);
+            let w = buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
+            if w <= max_width {
+                best = Some(buf);
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        best.unwrap_or_else(|| {
+            let ell = Self::build_cache(font_system, "…", font_size, &FONT_UI);
+            let w = ell.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
+            if w <= max_width {
+                ell
+            } else {
+                Self::build_cache(font_system, "", font_size, &FONT_UI)
+            }
+        })
+    }
+
+    /// Emits `TextVertex` quads while discarding any glyph quad whose right
+    /// edge extends past `max_x` (hard guard against font overhang into the
+    /// close button).
+    #[allow(clippy::too_many_arguments)]
+    fn emit_clipped_text(
+        out: &mut Vec<TextVertex>,
+        buf: &TextBuffer,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        origin: (f32, f32),
+        max_x: f32,
+        color: [f32; 4],
+    ) {
+        let verts = TextVertex::new(buf, atlas, queue, font_system, origin, color);
+        for quad in verts.as_chunks::<6>().0 {
+            let right = quad
+                .iter()
+                .map(|v| v.position[0])
+                .fold(f32::NEG_INFINITY, f32::max);
+            if right <= max_x + 1.0 {
+                out.extend_from_slice(quad);
+            }
+        }
+    }
+    fn push_quad(out: &mut Vec<TextVertex>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+        let solid = [-1.0, -1.0];
+        let tl = TextVertex {
+            position: [x, y],
+            uv: solid,
+            color,
+        };
+        let bl = TextVertex {
+            position: [x, y + h],
+            uv: solid,
+            color,
+        };
+        let br = TextVertex {
+            position: [x + w, y + h],
+            uv: solid,
+            color,
+        };
+        let tr = TextVertex {
+            position: [x + w, y],
+            uv: solid,
+            color,
+        };
+        out.extend_from_slice(&[tl, bl, br, tl, br, tr]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_tab_title_truncates_with_ellipsis_within_max_width() {
+        let mut fs = FontSystem::new();
+        let db = fs.db_mut();
+        db.load_font_data(include_bytes!("../../../../../fonts/inter/normal.ttf").into());
+
+        let long = "/Users/developer/Projects/very/deep/nested/directory/name/for/testing/overflow";
+        let max_w = 120.0;
+        let fitted = TabText::build_fitted_title(&mut fs, long, 26.0, max_w);
+        let width = fitted.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
+        assert!(
+            width <= max_w,
+            "fitted title width {width} must not exceed max_w {max_w}"
+        );
+        let rendered: String = fitted.lines.iter().map(|l| l.text()).collect();
+        assert!(rendered.ends_with('…'), "expected ellipsis, got: {rendered}");
+
+        // Zero width produces empty buffer cleanly.
+        let empty = TabText::build_fitted_title(&mut fs, long, 26.0, 0.0);
+        let empty_text: String = empty.lines.iter().map(|l| l.text()).collect();
+        assert!(empty_text.is_empty());
     }
 }

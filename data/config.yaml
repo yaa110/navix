@@ -6,7 +6,7 @@ spec:
     border: frame
     equalize_mode: axis
     focused_color: foreground
-    padding: 16
+    padding: 8
     resize_step: 16
   scale_factor: 1.0
   tab:

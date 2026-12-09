@@ -13,7 +13,9 @@ fn main() -> ExitCode {
     match args.command {
         Some(zepix::cmd::Commands::Config { config }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = zepix::settings::run_config_tui(&conf_path) {
+            if let Err(err) =
+                zepix_settings::run_config_tui::<zepix::manifest::Config>(&conf_path)
+            {
                 eprintln!("failed to run settings editor: {err}");
                 return ExitCode::FAILURE;
             }

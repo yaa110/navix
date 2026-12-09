@@ -50,6 +50,6 @@
   
   <g filter="url(#glyphShadow)" transform="translate(225 220) scale(0.58) translate(-314 -294)">
     <path d="M 380 305 C 365 290 340 290 325 305 C 310 320 310 345 325 360 L 465 500 L 325 640 C 310 655 310 680 325 695 C 340 710 365 710 380 695 L 548 527 C 563 512 563 488 548 473 Z" fill="#4ADE80" stroke="#86EFAC" stroke-width="2.5" stroke-linejoin="round" />
-    <rect x="556" y="672" width="368" height="32" rx="10" ry="10" fill="#4ADE80" stroke="#86EFAC" stroke-width="2.5" />
+    <path d="M 564 652 Q 740 726 916 652 A 17 17 0 0 1 929 683 Q 740 762 551 683 A 17 17 0 0 1 564 652 Z" fill="#4ADE80" stroke="#86EFAC" stroke-width="2.5" stroke-linejoin="round" />
   </g>
 </svg>

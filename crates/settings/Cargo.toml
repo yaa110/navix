@@ -1,0 +1,21 @@
+[package]
+authors = ["Navid <yaa110@gmail.com>"]
+description = "Fullscreen TUI settings editor for Zepix"
+edition = "2024"
+license = "MIT"
+name = "zepix-settings"
+repository = "https://github.com/zepixterm/zepix"
+version = "1.0.0"
+
+[dependencies]
+anyhow = "1"
+crossterm = "0.28"
+duration-str = {version = "0.21", default-features = false, features = ["serde"]}
+fuzzy-matcher = "0.3"
+ratatui = "0.29"
+serde-saphyr = "0.0"
+serde_json = "1"
+zepix-schema = {path = "../schema"}
+
+[dev-dependencies]
+tempfile = "3"

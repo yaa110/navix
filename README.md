@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/icon-256.png" alt="Zepix icon" width="72" height="72" />
+</p>
+
 # Zepix
 
 A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.

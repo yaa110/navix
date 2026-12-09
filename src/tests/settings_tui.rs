@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
-use crate::{
-    manifest::{Config, Spec as _},
-    settings::{
-        app::{render_value, startup_status},
-        save_config,
-    },
+use zepix_schema::ConfigMeta as _;
+use zepix_settings::{
+    app::{render_value, startup_status},
+    filter::rank_fields,
+    save_config,
 };
+
+use crate::manifest::{Config, Spec as _};
 
 #[test]
 fn test_save_preserves_unknown_keys_and_applies_edit() {
@@ -99,4 +100,25 @@ fn test_corrupt_file_falls_back_without_panic() {
     )
     .unwrap();
     assert!(Config::new(&path).is_ok());
+}
+
+#[test]
+fn test_fuzzy_filter_ranks_display_name_matches_first() {
+    let fields = Config::fields();
+    let hits = rank_fields(&fields, "font size");
+    assert!(!hits.is_empty());
+    assert_eq!(hits[0].1.path, "terminal.font_size");
+}
+
+#[test]
+fn test_fuzzy_filter_matches_description_and_path() {
+    let fields = Config::fields();
+    assert!(
+        rank_fields(&fields, "arabic")
+            .iter()
+            .any(|(_, f)| f.path.contains("font_family"))
+    );
+    assert!(rank_fields(&fields, "zzz-no-such-setting").is_empty());
+    // Empty query returns everything, unranked but stable.
+    assert_eq!(rank_fields(&fields, "").len(), fields.len());
 }

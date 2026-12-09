@@ -3810,12 +3810,10 @@ dependencies = [
  "bytemuck",
  "clap",
  "cosmic-text",
- "crossterm",
  "cursor-icon",
  "directories",
  "duration-str",
  "etagere",
- "fuzzy-matcher",
  "image",
  "libc",
  "lru 0.18.0",
@@ -3824,7 +3822,6 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "pollster",
- "ratatui",
  "rolling-file",
  "rustc-hash 2.1.2",
  "serde",
@@ -3845,6 +3842,7 @@ dependencies = [
  "zepix-macros",
  "zepix-pty",
  "zepix-schema",
+ "zepix-settings",
  "zepix-vte",
 ]
 
@@ -3880,6 +3878,21 @@ dependencies = [
 [[package]]
 name = "zepix-schema"
 version = "1.0.0"
+
+[[package]]
+name = "zepix-settings"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "duration-str",
+ "fuzzy-matcher",
+ "ratatui",
+ "serde-saphyr",
+ "serde_json",
+ "tempfile",
+ "zepix-schema",
+]
 
 [[package]]
 name = "zepix-vte"

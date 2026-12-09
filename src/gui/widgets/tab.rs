@@ -46,6 +46,9 @@ pub struct TabBar {
     pub panes: FxHashMap<TabId, PaneState>,
     pub tab_width: f32,
     pub dirty: bool,
+    /// Tab ID whose in-place rename text is currently selected-all (draws a
+    /// visible selection highlight rectangle behind the title text).
+    pub rename_selected: Option<TabId>,
 }
 
 /// Dynamic state for the tab bar.
@@ -127,6 +130,7 @@ impl TabBar {
                 next_id: 1,
             },
             dirty: true,
+            rename_selected: None,
         }
     }
 

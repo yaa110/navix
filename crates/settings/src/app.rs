@@ -21,7 +21,7 @@ use ratatui::{
 };
 use zepix_schema::{FieldKind, FieldMeta};
 
-use crate::settings::{
+use crate::{
     filter::rank_fields,
     save::save_config,
     validate::{validate_pending_edit, validate_scalar},

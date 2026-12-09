@@ -372,13 +372,15 @@ impl Engine {
             .map(|(orig, _)| orig.clone())
             .unwrap_or_else(|| tab.title.clone());
         let buffer = original.clone();
-        tab.title = rename_display(&buffer, true, true);
+        let selected = !buffer.is_empty();
+        tab.title = rename_display(&buffer, selected, true);
+        tab_bar.rename_selected = selected.then_some(tab_id);
         tab_bar.dirty = true;
         self.tab_rename = Some(TabRenameState {
             tab_id,
             buffer,
             original_title: original,
-            selected: true,
+            selected,
             blink_epoch: std::time::Instant::now(),
         });
         self.renderer.render_tabs(ctx, &self.queue);
@@ -394,6 +396,8 @@ impl Engine {
                 rename_blink_on(rename.blink_epoch, std::time::Instant::now()),
             );
             let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            tab_bar.rename_selected =
+                (rename.selected && !rename.buffer.is_empty()).then_some(rename.tab_id);
             if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
                 tab.title = display;
                 tab_bar.dirty = true;
@@ -413,6 +417,8 @@ impl Engine {
                 rename_blink_on(rename.blink_epoch, now),
             );
             let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            tab_bar.rename_selected =
+                (rename.selected && !rename.buffer.is_empty()).then_some(rename.tab_id);
             if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
                 if tab.title != display {
                     tab.title = display;
@@ -442,6 +448,7 @@ impl Engine {
         };
         let trimmed = rename.buffer.trim();
         let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        tab_bar.rename_selected = None;
         let fallback_shell = if trimmed.is_empty() {
             tab_bar.current_shell_title(rename.tab_id)
         } else {
@@ -469,6 +476,7 @@ impl Engine {
             return false;
         };
         let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        tab_bar.rename_selected = None;
         if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
             tab.title = rename.original_title;
             tab_bar.dirty = true;

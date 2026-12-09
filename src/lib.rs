@@ -173,7 +173,7 @@ pub mod gui {
     pub use self::{app::*, context::*, fonts::*};
 }
 
-pub mod settings;
+pub use zepix_settings as settings;
 
 mod utils {
     pub mod click;
@@ -279,5 +279,6 @@ mod tests {
     mod settings_reload;
     mod settings_schema;
     mod settings_tab;
+    mod settings_tui;
     mod vte;
 }

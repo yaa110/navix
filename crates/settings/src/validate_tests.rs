@@ -1,6 +1,6 @@
 use zepix_schema::FieldKind;
 
-use crate::settings::validate::{validate_pending_edit, validate_scalar};
+use crate::validate::{validate_pending_edit, validate_scalar};
 
 #[test]
 fn test_validate_int_float_bounds() {
