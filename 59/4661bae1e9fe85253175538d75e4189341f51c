@@ -1,0 +1,40 @@
+crates/macros/tests/config_meta_snapshot.rs
+  s_f4785744b8843d::t_d8b9d9295b8aa5 5
+  s_f4785744b8843d::t_482ac66b32346b 1,3-4,6-13,15-33,35-37
+  s_f4785744b8843d::t_b57ca876dcc014 14
+  s_f4785744b8843d::t_246e582d4d0878 2,34
+crates/macros/src/config_meta.rs
+  s_f4785744b8843d::t_305831c50f06d8 97-98,107,117-118,195,207,211,217,220,222-224,226,229,231
+  s_f4785744b8843d::t_a09f623ffcaec9 1-96,99-106,108-116,119-194,196-206,208-210,212-216,218-219,221,225,227-228,230,232-251
+crates/macros/src/lib.rs
+  s_f4785744b8843d::t_cb595b5bb0b974 6
+  s_f4785744b8843d::t_2661f6eafaf49c 25
+  s_f4785744b8843d::t_3c86529506e548 21-24,26-30
+Cargo.toml
+  s_f4785744b8843d::t_1377243f30415d 16
+crates/schema/src/lib.rs
+  s_f4785744b8843d::t_18af473486a286 1-53
+crates/macros/Cargo.toml
+  s_f4785744b8843d::t_ea09613000882c 14
+  s_f4785744b8843d::t_494d56d7d10f45 20
+crates/schema/Cargo.toml
+  s_f4785744b8843d::t_4ea122bcd0a679 1-10
+Cargo.lock
+  s_f4785744b8843d::t_f53311380afc02 3531,3535,3548-3551
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "594661bae1e9fe85253175538d75e4189341f51c",
+  "prompts": {},
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
