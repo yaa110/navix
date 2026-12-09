@@ -82,6 +82,8 @@ pub struct Engine {
     /// Last observed config file mtime while the settings tab is open.
     /// `None` means "not yet sampled".
     pub settings_config_mtime: Option<std::time::SystemTime>,
+    /// Last observed OSC 0/2 `title_gen` of the floating pane PTY.
+    pub last_floating_title_gen: u64,
 }
 
 /// Active in-place tab rename state.
@@ -100,8 +102,8 @@ pub struct TabRenameState {
 /// Display text for the rename editor: the buffer plus a thin `│` cursor
 /// that blinks. While everything is selected no cursor is shown — typing
 /// replaces the whole buffer.
-pub(crate) fn rename_display(buffer: &str, selected: bool, blink_on: bool) -> String {
-    if selected || blink_on {
+pub(crate) fn rename_display(buffer: &str, _selected: bool, blink_on: bool) -> String {
+    if blink_on {
         format!("{buffer}│")
     } else {
         buffer.to_owned()
@@ -147,7 +149,12 @@ pub struct ToastState {
     pub expires_at: std::time::Instant,
 }
 
-/// How long a toast stays visible without interaction.
+/// Bottom-right toast frame origin: right and bottom edges flush with the
+/// viewport, only the top-left corner rounded (see `corner_radii_for`).
+/// Clamped so the bar stays on-screen in tiny viewports.
+pub(crate) fn toast_frame(screen_w: f32, screen_h: f32, width: f32, height: f32) -> (f32, f32) {
+    ((screen_w - width).max(0.0), (screen_h - height).max(0.0))
+}
 ///
 /// Five seconds: the common actionable-toast middle ground (Material
 /// snackbars run 4s without action, up to 10s with one) — long enough to
@@ -315,6 +322,7 @@ impl Engine {
             toast: None,
             tab_double_click: (None, crate::click::DoubleClick::new()),
             settings_config_mtime: None,
+            last_floating_title_gen: u64::MAX,
         })
     }
 
@@ -634,7 +642,8 @@ mod tab_rename_tests {
     fn test_display_cursor_blink() {
         assert_eq!(rename_display("ab", false, true), "ab│");
         assert_eq!(rename_display("ab", false, false), "ab");
-        assert_eq!(rename_display("ab", true, false), "ab│");
+        assert_eq!(rename_display("ab", true, false), "ab");
+        assert_eq!(rename_display("ab", true, true), "ab│");
     }
 
     #[test]
@@ -682,5 +691,25 @@ mod toast_tests {
         let msg = toast_error_message();
         assert!(msg.to_lowercase().contains("fail"), "{msg}");
         assert!(msg.to_lowercase().contains("click"), "{msg}");
+    }
+}
+
+#[cfg(test)]
+mod toast_placement_tests {
+    use super::toast_frame;
+
+    #[test]
+    fn test_toast_flush_with_right_and_bottom_edges() {
+        // 800x600 viewport, 300x36 bar: right and bottom edges meet the viewport.
+        let (x, y) = toast_frame(800.0, 600.0, 300.0, 36.0);
+        assert_eq!((x, y), (500.0, 564.0));
+        assert_eq!(x + 300.0, 800.0);
+        assert_eq!(y + 36.0, 600.0);
+    }
+
+    #[test]
+    fn test_toast_clamps_to_tiny_viewports() {
+        let (x, y) = toast_frame(100.0, 50.0, 300.0, 36.0);
+        assert!(x >= 0.0 && y >= 0.0);
     }
 }

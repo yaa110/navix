@@ -41,6 +41,31 @@ impl RedrawRequestedHandler {
                 .render_pane_chrome(ctx, &engine.device, &engine.queue);
         }
 
+        // Sync floating pane OSC 0/2 shell title into the floating pane top bar.
+        if let Some(ref fp_pty) = engine.floating_pane_pty {
+            let (title_gen, title) = {
+                let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                let g = sb.title_gen.load(std::sync::atomic::Ordering::Acquire);
+                if g != engine.last_floating_title_gen {
+                    let t = sb.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    (Some(g), if t.is_empty() { None } else { Some(t) })
+                } else {
+                    (None, None)
+                }
+            };
+            if let Some(g) = title_gen {
+                engine.last_floating_title_gen = g;
+                engine
+                    .renderer
+                    .set_floating_pane_title(ctx, &engine.queue, title, g);
+            }
+        }
+
+        // Drive blinking cursor while in-place tab renaming is active.
+        if engine.tab_rename.is_some() {
+            engine.tab_rename_tick(ctx);
+        }
+
         // Advance the in-place tab-rename cursor blink while editing.
         if engine.tab_rename.is_some() {
             engine.tab_rename_tick(ctx);
@@ -300,6 +325,8 @@ impl RedrawRequestedHandler {
             let term = &engine.renderer.term;
             let tiled_comp_end = term.fp_composite_start.min(term.composite_count) as u32;
             let total_comp = term.composite_count as u32;
+            let tiled_cursor_end = term.fp_cursor_start.min(term.cursor_count) as u32;
+            let total_cursor = term.cursor_count as u32;
             if tiled_comp_end > 0 {
                 pass.draw_term_composite(&term.pipeline, 0..tiled_comp_end);
             }
@@ -315,8 +342,15 @@ impl RedrawRequestedHandler {
                 );
             }
 
-            // Composite the floating pane body *above* tiled panes and tiled
-            // pane borders, then draw its chrome/top bar/shadow around it.
+            // Draw tiled pane cursors & progress bars *below* the floating pane
+            // so cursors from background panes (e.g. Helix) never bleed on top
+            // of the opaque floating pane.
+            if tiled_cursor_end > 0 {
+                pass.draw_term_cursor(&term.pipeline, 0..tiled_cursor_end);
+            }
+
+            // Composite the floating pane body *above* tiled panes, tiled
+            // cursors, and tiled pane borders, then draw its chrome/top bar.
             if tiled_comp_end < total_comp {
                 pass.draw_term_composite(&term.pipeline, tiled_comp_end..total_comp);
             }
@@ -331,9 +365,11 @@ impl RedrawRequestedHandler {
                 );
             }
 
-            // Cursor & progress bar overlay drawn above both tiled and floating
-            // panes so it refreshes without rebuilding accumulated text.
-            pass.draw_term_cursor(&term.pipeline, 0..term.cursor_count as u32);
+            // Floating pane cursor & progress bar overlay drawn on top of the
+            // floating pane body.
+            if tiled_cursor_end < total_cursor {
+                pass.draw_term_cursor(&term.pipeline, tiled_cursor_end..total_cursor);
+            }
 
             pass.draw_menu(&engine.renderer.menu.pipeline);
 
