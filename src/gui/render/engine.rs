@@ -9,13 +9,13 @@ use wgpu::{
 use winit::event_loop::OwnedDisplayHandle;
 
 use crate::{
-    color::SRGB_SUPPORTED,
+    color::{Color, SRGB_SUPPORTED},
     gui::{
         Context,
         render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
         widgets::{
             MENU_FONT_SIZE, MENU_HEADER_HEIGHT, MENU_PADDING, MENU_TEXT_PADDING_X, MENU_WIDTH,
-            MenuCacheKey, MenuItem,
+            MenuCacheKey, MenuItem, TOAST_ACTION_LABEL,
         },
     },
     term::pty::PtyHandle,
@@ -155,6 +155,33 @@ pub struct ToastState {
 pub(crate) fn toast_frame(screen_w: f32, screen_h: f32, width: f32, height: f32) -> (f32, f32) {
     ((screen_w - width).max(0.0), (screen_h - height).max(0.0))
 }
+
+/// Geometry of the toast's trailing action button in absolute logical
+/// pixels: right-aligned with a 16px outer margin, vertically filling the
+/// single text row.
+pub(crate) fn toast_button_rect(
+    menu_x: f32,
+    menu_y: f32,
+    menu_w: f32,
+    label_w: f32,
+) -> [f32; 4] {
+    let w = label_w + TOAST_BUTTON_PAD_X * 2.0;
+    [
+        menu_x + menu_w - TOAST_BUTTON_OUTER_PAD - w,
+        menu_y + MENU_PADDING,
+        w,
+        MENU_HEADER_HEIGHT,
+    ]
+}
+
+/// Horizontal padding inside the toast action button.
+const TOAST_BUTTON_PAD_X: f32 = 12.0;
+/// Outer margin between the toast button and the bar edge.
+const TOAST_BUTTON_OUTER_PAD: f32 = 16.0;
+/// Gap between the message text and the action button.
+const TOAST_BUTTON_GAP: f32 = 16.0;
+
+/// How long a toast stays visible without interaction.
 ///
 /// Five seconds: the common actionable-toast middle ground (Material
 /// snackbars run 4s without action, up to 10s with one) — long enough to
@@ -175,14 +202,14 @@ impl ToastState {
 }
 
 /// Success text naming the saved file (basename only — full Desktop paths
-/// would blow out the bar) plus the click affordance.
+/// would blow out the bar). The trailing Open button carries the affordance.
 pub fn toast_success_message(path: &std::path::Path) -> String {
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
-    format!("Screenshot saved to {name} — click to open")
+    format!("Screenshot saved to {name}")
 }
 
 /// Failure text; details stay in the tracing logs. Click only dismisses.
@@ -529,25 +556,39 @@ impl Engine {
     /// [`TOAST_DURATION`] via the normal redraw wakeup.
     pub fn show_toast(&mut self, ctx: &Context, message: String, path: Option<std::path::PathBuf>) {
         let now = std::time::Instant::now();
-        let text_w = self
-            .renderer
-            .text
-            .measure_text(&message, MENU_FONT_SIZE * ctx.screen.scale_factor)
-            / ctx.screen.scale_factor.max(f32::EPSILON);
+        let scale = ctx.screen.scale_factor;
+        let mut measure = |text: &str| {
+            self.renderer.text.measure_text(text, MENU_FONT_SIZE * scale) / scale.max(f32::EPSILON)
+        };
         let screen_w = ctx.screen.logical_width();
         let screen_h = ctx.screen.logical_height();
-        let width = (text_w + MENU_TEXT_PADDING_X * 2.0 + 8.0)
-            .clamp(MENU_WIDTH, (screen_w - 32.0).max(MENU_WIDTH));
+        // Success toasts get a trailing action button; error toasts don't.
+        let button_label_w = path
+            .as_ref()
+            .map(|_| measure(TOAST_ACTION_LABEL));
+        let button_w = button_label_w.map(|w| w + TOAST_BUTTON_PAD_X * 2.0);
+        let width = (measure(&message)
+            + MENU_TEXT_PADDING_X
+            + button_w.map_or(0.0, |bw| TOAST_BUTTON_GAP + bw)
+            + MENU_TEXT_PADDING_X)
+            .clamp(MENU_WIDTH.min(screen_w), screen_w.max(MENU_WIDTH));
         let menu = &mut self.renderer.menu.pipeline.bindings.menu;
         menu.set_items(
             MenuCacheKey::Toast,
             vec![MenuItem::Header { text: message }],
         );
         menu.set_width(width);
-        let x = ((screen_w - width) * 0.5).max(0.0);
         // Single Header row: padding above and below the text.
         let height = MENU_PADDING * 2.0 + MENU_HEADER_HEIGHT;
-        let y = (screen_h - height - 16.0).max(0.0);
+        let (x, y) = toast_frame(screen_w, screen_h, width, height);
+        if let (Some(label_w), Some(_)) = (button_label_w, &path) {
+            let [bx, by, bw, bh] = toast_button_rect(x, y, width, label_w);
+            menu.uniform.button_bounds = [bx, by, bw, bh];
+            menu.uniform.button_rgba = Color::new(74, 222, 128, 1.0).into();
+        } else {
+            menu.uniform.button_bounds = [0.0; 4];
+            menu.uniform.button_rgba = [0.0; 4];
+        }
         menu.show(ctx, x, y);
         self.renderer.render_menu(ctx, &self.queue);
         self.toast = Some(ToastState::new(path, now));
@@ -659,7 +700,7 @@ mod tab_rename_tests {
 mod toast_tests {
     use std::time::{Duration, Instant};
 
-    use super::{TOAST_DURATION, ToastState, toast_error_message, toast_success_message};
+    use super::{TOAST_DURATION, ToastState, toast_button_rect, toast_error_message, toast_success_message};
 
     #[test]
     fn test_toast_expires_after_duration() {
@@ -672,11 +713,12 @@ mod toast_tests {
     }
 
     #[test]
-    fn test_success_message_shows_basename_and_hint() {
+    fn test_success_message_shows_basename_without_click_hint() {
+        // The Open button carries the affordance now; the text stays clean.
         let msg = toast_success_message(std::path::Path::new("/tmp/Desktop/zepix-shot.png"));
         assert!(msg.contains("zepix-shot.png"), "{msg}");
         assert!(!msg.contains("/tmp/Desktop"), "{msg}");
-        assert!(msg.to_lowercase().contains("click"), "{msg}");
+        assert!(!msg.to_lowercase().contains("click"), "{msg}");
     }
 
     #[test]
@@ -691,6 +733,13 @@ mod toast_tests {
         let msg = toast_error_message();
         assert!(msg.to_lowercase().contains("fail"), "{msg}");
         assert!(msg.to_lowercase().contains("click"), "{msg}");
+    }
+
+    #[test]
+    fn test_toast_button_rect_aligns_to_right_edge() {
+        let [bx, by, bw, bh] = toast_button_rect(500.0, 700.0, 300.0, 36.0);
+        assert!(bx > 500.0 && bx + bw < 800.0);
+        assert!(by > 700.0 && bh > 0.0);
     }
 }
 
@@ -711,5 +760,26 @@ mod toast_placement_tests {
     fn test_toast_clamps_to_tiny_viewports() {
         let (x, y) = toast_frame(100.0, 50.0, 300.0, 36.0);
         assert!(x >= 0.0 && y >= 0.0);
+    }
+}
+
+#[cfg(test)]
+mod toast_button_tests {
+    use super::toast_button_rect;
+
+    #[test]
+    fn test_button_docks_to_bar_end() {
+        // 300px-wide bar at x=500: 16px outer pad, 150px label, right edge flush.
+        let r = toast_button_rect(500.0, 564.0, 300.0, 150.0);
+        assert_eq!(r[0] + r[2], 500.0 + 300.0 - 16.0);
+        assert!(r[2] > 0.0 && r[3] > 0.0);
+    }
+
+    #[test]
+    fn test_button_vertically_centered_in_row() {
+        // Row starts after the top padding and is MENU_HEADER_HEIGHT tall.
+        let r = toast_button_rect(0.0, 100.0, 400.0, 200.0);
+        let row_top = 100.0 + super::MENU_PADDING;
+        assert!((r[1] - (row_top + (20.0 - r[3]) / 2.0)).abs() < 1e-4);
     }
 }

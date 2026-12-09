@@ -8,7 +8,7 @@ use crate::gui::{
     widgets::{
         MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT,
         MENU_LABEL_CAP_HEIGHT, MENU_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS,
-        MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem,
+        MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem, TOAST_ACTION_LABEL,
     },
 };
 
@@ -172,8 +172,7 @@ impl MenuText {
                         let mut muted = menu.uniform.text_rgba;
                         muted[3] *= 0.55;
 
-                        let icon_baseline =
-                            box_y + (box_h + MENU_ICON_SIZE * scale_factor) * 0.5;
+                        let icon_baseline = box_y + (box_h + MENU_ICON_SIZE * scale_factor) * 0.5;
                         let text_baseline =
                             box_y + (box_h + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
 
@@ -285,7 +284,9 @@ impl MenuText {
                         let baseline = item_top
                             + (MENU_HEADER_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
                         let mut header_color = menu.uniform.text_rgba;
-                        header_color[3] *= 0.58;
+                        if menu.cache_key != MenuCacheKey::Toast {
+                            header_color[3] *= 0.58;
+                        }
                         vertices.extend(TextVertex::new(
                             header,
                             atlas,
@@ -313,6 +314,36 @@ impl MenuText {
                     },
                     _ => {},
                 }
+            }
+
+            // Render the toast's trailing "Open" button label centered inside its
+            // accent pill when enabled (`button_rgba[3] > 0.0`).
+            if menu.cache_key == MenuCacheKey::Toast && menu.uniform.button_rgba[3] > 0.0 {
+                let [bx, by, bw, bh] = menu.uniform.button_bounds;
+                let btn_buf = Self::shape(
+                    font_system,
+                    TOAST_ACTION_LABEL,
+                    &FONT_UI,
+                    (MENU_FONT_SIZE - 1.0).max(9.0) * scale_factor,
+                );
+                let text_w = btn_buf
+                    .layout_runs()
+                    .next()
+                    .map(|run| run.line_w)
+                    .unwrap_or(0.0);
+                let tx = bx * scale_factor + ((bw * scale_factor) - text_w) * 0.5;
+                let ty = by * scale_factor
+                    + (bh * scale_factor + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
+                // Dark high-contrast text on the bright green accent pill.
+                let btn_text_color = [0.04, 0.08, 0.05, 1.0];
+                vertices.extend(TextVertex::new(
+                    &btn_buf,
+                    atlas,
+                    queue,
+                    font_system,
+                    (tx, ty),
+                    btn_text_color,
+                ));
             }
 
             vertices
@@ -374,8 +405,12 @@ impl MenuText {
                         &FONT_ICON,
                         (MENU_ICON_SIZE - 1.0).max(10.0) * scale_factor,
                     );
-                    let text =
-                        Self::shape(font_system, &display, &FONT_UI, MENU_FONT_SIZE * scale_factor);
+                    let text = Self::shape(
+                        font_system,
+                        &display,
+                        &FONT_UI,
+                        MENU_FONT_SIZE * scale_factor,
+                    );
                     let badge_buf = Self::shape(
                         font_system,
                         badge,
@@ -411,7 +446,10 @@ impl MenuText {
                             (buf, w)
                         })
                         .collect();
-                    CachedShape::Shortcut(Box::new(CachedShortcut { label: label_buf, keycaps }))
+                    CachedShape::Shortcut(Box::new(CachedShortcut {
+                        label: label_buf,
+                        keycaps,
+                    }))
                 },
                 MenuItem::Header { text } => CachedShape::Header(Self::shape(
                     font_system,

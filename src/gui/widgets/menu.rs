@@ -17,6 +17,9 @@ pub const MENU_FONT_SIZE: f32 = 13.0;
 pub const MENU_ICON_SIZE: f32 = 14.0;
 pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73;
 
+/// Label of the toast bar's trailing action button.
+pub const TOAST_ACTION_LABEL: &str = "Open";
+
 /// Identifies the type of menu for caching purposes.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum MenuCacheKey {
@@ -100,6 +103,8 @@ impl Menu {
         self.items = items;
         self.width = MENU_WIDTH;
         self.scroll = 0.0;
+        self.uniform.button_bounds = [0.0; 4];
+        self.uniform.button_rgba = [0.0; 4];
         self.generation = self.generation.wrapping_add(1);
         self
     }

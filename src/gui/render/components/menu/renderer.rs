@@ -36,6 +36,12 @@ impl MenuRenderer {
 
     /// Synchronizes the menu uniform buffer with the CPU state.
     pub fn update_menu(&mut self, queue: &Queue) {
+        let cache_key = self.pipeline.bindings.menu.cache_key;
+        self.pipeline
+            .bindings
+            .menu
+            .uniform
+            .sync_corner_radii(cache_key);
         queue.write_buffer(
             &self.pipeline.buffers.menu,
             0,

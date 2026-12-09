@@ -1,10 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use zepix_macros::Std140;
 
-use crate::{
-    color::Color,
-    gui::widgets::MenuCacheKey,
-};
+use crate::{color::Color, gui::widgets::MenuCacheKey};
 
 /// GPU uniform for context menus.
 #[repr(C)]
@@ -25,6 +22,10 @@ pub struct MenuUniform {
     /// bottom-right, bottom-left). Synced from `radius` (or the toast
     /// override) before every uniform upload.
     pub corner_radii: [f32; 4],
+    /// Toast action-button rect `[x, y, w, h]` in logical pixels, plus its
+    /// fill color. Alpha 0 disables the button (all non-toast menus).
+    pub button_bounds: [f32; 4],
+    pub button_rgba: [f32; 4],
 }
 
 impl MenuUniform {
@@ -43,6 +44,8 @@ impl MenuUniform {
             border_thickness: 1.0,
             shadow_softness: 16.0,
             corner_radii: [10.0; 4],
+            button_bounds: [0.0; 4],
+            button_rgba: [0.0; 4],
         }
     }
 
@@ -132,9 +135,12 @@ mod menu_uniform_tests {
     #[test]
     fn test_toast_rounds_only_top_left() {
         // Order: (top-left, top-right, bottom-right, bottom-left).
-        assert_eq!(corner_radii_for(&MenuCacheKey::Toast, 10.0), [10.0, 0.0, 0.0, 0.0]);
         assert_eq!(
-            corner_radii_for(&MenuCacheKey::ContextMenu, 10.0),
+            corner_radii_for(MenuCacheKey::Toast, 10.0),
+            [10.0, 0.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            corner_radii_for(MenuCacheKey::ContextMenu, 10.0),
             [10.0, 10.0, 10.0, 10.0]
         );
     }

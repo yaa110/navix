@@ -16,6 +16,9 @@ struct MenuUniform {
     radius: f32,
     border_thickness: f32,
     shadow_softness: f32,
+    corner_radii: vec4<f32>,
+    button_bounds: vec4<f32>,
+    button_rgba: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -31,6 +34,16 @@ const AA: f32 = 0.5;
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + r;
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - r;
+}
+
+// Per-corner variant: r = (top-left, top-right, bottom-right, bottom-left).
+// Framebuffer y grows downward.
+fn sd_rounded_box_corners(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
+    let rx = select(r.x, r.y, p.x > 0.0);
+    let rb = select(r.w, r.z, p.x > 0.0);
+    let rad = select(rx, rb, p.y > 0.0);
+    let q = abs(p) - b + rad;
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - rad;
 }
 
 // Composite src over dst (both premultiplied alpha). Returns premultiplied.
@@ -61,15 +74,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let bounds = menu.bounds * scale;
     let center = bounds.xy + bounds.zw * 0.5;
     let half_ext = bounds.zw * 0.5;
-    let radius = menu.radius * scale;
+    let corner_radii = menu.corner_radii * scale;
     let local_pos = pos - center;
-    let dist = sd_rounded_box(local_pos, half_ext, radius);
+    let dist = sd_rounded_box_corners(local_pos, half_ext, corner_radii);
     let visibility = menu.is_visible;
 
     // Fill
     let fill_mask = coverage(dist, aa);
     let fill_a = fill_mask * menu.rgba.a * visibility;
     var color = composite(vec4<f32>(0.0), menu.rgba.rgb, fill_a);
+
+    // Toast action button (accent pill; hidden when alpha is 0).
+    let btn = menu.button_bounds * scale;
+    let btn_center = btn.xy + btn.zw * 0.5;
+    let btn_dist = sd_rounded_box(pos - btn_center, btn.zw * 0.5, 6.0 * scale);
+    let btn_mask = coverage(btn_dist, aa) * menu.button_rgba.a * visibility;
+    color = composite(color, menu.button_rgba.rgb, btn_mask);
 
     // Hover
     let hover_bounds = menu.hover_bounds * scale;
