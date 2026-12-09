@@ -1,0 +1,16 @@
+src/gui/handlers/scale_factor.rs
+  h_20fc4d483d1064 3-6,20-28
+src/gui/text/atlas.rs
+  h_20fc4d483d1064 139,144,157,187-201,203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "50d050bf9d11007b79dcfb60130c6887132c0372",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
