@@ -63,6 +63,16 @@ cargo run -- run --config /path/to/zepix.yaml
 
 If the configured file cannot be loaded, Zepix falls back to its default configuration and logs the error.
 
+```bash
+# Open the interactive settings editor (also available via the settings
+# button / shortcut inside the app, which opens it in a new tab)
+cargo run -- config
+cargo run -- config --config /path/to/zepix.yaml
+```
+
+`Ctrl+S` saves, `R` resets the field to its default, `q`/`Esc` closes.
+Saving (or closing the settings tab) live-reloads the running GUI.
+
 ## Configuration
 
 Zepix uses versioned YAML manifests (`version`, `kind`, `spec`). Example files live in `data/` and `themes/`.

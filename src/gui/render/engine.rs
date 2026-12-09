@@ -66,6 +66,9 @@ pub struct Engine {
     pub term_scrollbar_drag: Option<(u64, u64)>,
     pub shortcuts: ShortcutsState,
     pub search: SearchState,
+    /// Last observed config file mtime while the settings tab is open.
+    /// `None` means "not yet sampled".
+    pub settings_config_mtime: Option<std::time::SystemTime>,
 }
 
 impl Engine {
@@ -196,6 +199,7 @@ impl Engine {
             term_scrollbar_drag: None,
             shortcuts: ShortcutsState::default(),
             search: SearchState::default(),
+            settings_config_mtime: None,
         })
     }
 

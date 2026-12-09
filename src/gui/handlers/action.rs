@@ -1098,6 +1098,14 @@ impl ActionHandler {
             },
             Action::TabClose(id) => {
                 let target = id.unwrap_or_else(|| engine.tab_selected_id());
+                let closed_settings = engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .find_settings()
+                    .is_some_and(|sid| sid == target);
                 if engine.tab_is_pinned(target) && id.is_none() {
                     if engine.tab_pending_close_id() == Some(target) {
                         engine.tab_reset_pending_close();
@@ -1112,10 +1120,37 @@ impl ActionHandler {
 
                 if engine.tab_is_empty() {
                     close_window(ctx, event_loop);
+                } else if closed_settings && let Err(err) = ctx.reload_config(engine, conf_path) {
+                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
                 }
                 true
             },
-            Action::TabCloseOthers(id) => engine.tab_close_others(ctx, id),
+            Action::TabCloseOthers(id) => {
+                let had_settings = engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .find_settings()
+                    .is_some();
+                let out = engine.tab_close_others(ctx, id);
+                if had_settings
+                    && engine
+                        .renderer
+                        .chrome
+                        .pipeline
+                        .bindings
+                        .tab_bar
+                        .find_settings()
+                        .is_none()
+                    && !engine.tab_is_empty()
+                    && let Err(err) = ctx.reload_config(engine, conf_path)
+                {
+                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
+                }
+                out
+            },
             Action::TabGoto1 => engine.tab_select_index(ctx, 0),
             Action::TabGoto2 => engine.tab_select_index(ctx, 1),
             Action::TabGoto3 => engine.tab_select_index(ctx, 2),
