@@ -1,0 +1,20 @@
+docs/superpowers/specs/2026-12-09-settings-tui-design.md
+  s_f4785744b8843d::t_ff47a77764248b 4,6
+  s_f4785744b8843d::t_9e5dca0961b0d0 1-3,5,7-208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e9876ebd66f58e4b3404bfb2788bc7738e89cfb4",
+  "prompts": {},
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
