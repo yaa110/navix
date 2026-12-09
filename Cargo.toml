@@ -13,6 +13,7 @@ members = [
   ".",
   "crates/bsp-tree",
   "crates/macros",
+  "crates/schema",
   "crates/vte",
   "crates/pty",
 ]
