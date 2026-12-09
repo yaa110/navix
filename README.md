@@ -1,126 +1,58 @@
 # Zepix
 
-Zepix is a high-performance, GPU-accelerated terminal emulator written in Rust.
+A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.
 
-It combines a modern rendering stack (`winit` + `wgpu`) with a dedicated PTY/VTE pipeline, pane and tab management, configurable themes/keymaps, and shell integration hooks.
+## Why another terminal?
 
-> **Platform support:** Linux and macOS. Windows is not currently supported.
+I started Zepix because I wanted to learn how terminal emulators and GPU rendering actually work under the hood — PTYs, VT escape sequence parsing, text shaping, glyph atlases, and GPU render pipelines.
+
+Once I had learned those pieces and built the core foundation of the terminal, I ran out of time and lost the momentum to push everything across the finish line on my own. To finish the project, I brought in multiple AI agents to help with code completion while keeping the chrome design and architectural decisions in my own hands.
+
+Even with that help, Zepix is not a toy project — it is my daily-driver terminal. Issues reported by users will genuinely be looked at and fixed, though please keep in mind that I only work on Zepix outside of working hours in my free time.
 
 ## Features
 
-- **GPU-accelerated rendering** via `wgpu` (Metal on macOS, Vulkan/OpenGL backends on Linux).
-- **Terminal emulation core** with VTE parsing/handling, scrollback, selection, and clipboard integration.
-- **Tabs, panes, and layouts** including split panes, pane navigation/resizing, stacking, zoom, and floating pane workflows.
-- **Configurable experience** through YAML manifests for config, themes, and keymaps.
-- **Shell integration hooks** for common shells (Bash, Zsh, Fish, Nushell, POSIX/ash-style flows) to improve terminal UX.
-- **Built-in productivity actions** such as search, copy/paste, screenshot capture, scrollback save, font sizing, and fullscreen/minimize/maximize.
-- **Performance-oriented internals** including worker-based PTY I/O, lock-free primitives, and cached text/glyph rendering.
-
-## Build
-
-### Prerequisites
-
-- A recent Rust toolchain (Rust 2024 edition compatible).
-- Platform graphics/runtime dependencies required by `wgpu`/`winit` on your OS.
-
-### Commands
-
-```bash
-# Build (debug)
-make build
-# or: cargo build
-
-# Build (release)
-make release
-# or: cargo build --release
-
-# Run
-make run
-# or: cargo run -- run
-
-# Test
-make test
-# or: cargo test
-
-# Format
-make fmt
-# or: cargo fmt --all
-
-# Lint
-make lint
-# or: cargo clippy
-```
-
-## Usage
-
-```bash
-# Run with the default config path
-cargo run -- run
-
-# Run with an explicit config file
-cargo run -- run --config /path/to/zepix.yaml
-```
-
-If the configured file cannot be loaded, Zepix falls back to its default configuration and logs the error.
-
-```bash
-# Open the interactive settings editor (also available via the settings
-# button / shortcut inside the app, which opens it in a new tab)
-cargo run -- config
-cargo run -- config --config /path/to/zepix.yaml
-```
-
-`Ctrl+S` saves, `R` resets the field to its default, `q`/`Esc` closes.
-Saving (or closing the settings tab) live-reloads the running GUI.
+- **GPU-accelerated rendering**: Built on `wgpu` with an offscreen accumulation texture, VRAM-to-VRAM scroll blits, per-row column-range dirty tracking, and a dedicated cursor/scrollbar overlay pass.
+- **Tabs & pinned tabs**: Reorderable tabs, pinned tabs with double-close protection, overflow menu, and tab search/navigation.
+- **Split & stacked panes**: Binary Space Partitioning (BSP) horizontal/vertical splits, linked-border mouse resizing, keyboard navigation, pane zooming, pane stacking, and broadcast input across panes.
+- **Persistent floating pane**: A toggleable, draggable, resizable scratchpad pane that persists across all tabs.
+- **Session restore**: Tabs, pinned state, and per-tab BSP pane layouts are saved on exit and restored on restart.
+- **Built-in Settings TUI**: Open settings right inside a singleton tab (`zepix config`) with fuzzy search, live validation, inline sliders/toggles/color pickers, atomic YAML saves, and instant live reload.
+- **Modern terminal emulation**: SIMD-accelerated `zepix-vte` parser, TrueColor (24-bit RGB), 256-color, curly/double/colored underlines, strikethrough, synchronized output (`DEC 2026`), alternate screen, and logical-line reflow on resize.
+- **Rich text & Unicode**: Full UTF-8, CJK wide characters, color emoji & ZWJ clusters (`Mode 2027`), box-drawing alignment, Unicode BiDi (RTL), and built-in `Vazir Code` shaping for Persian/Arabic alongside `Source Code Pro`.
+- **Input & shell integration**: Kitty keyboard protocol, `modifyOtherKeys`, SGR mouse tracking, smooth trackpad scrolling, bracketed paste, and automatic shell integration (`OSC 7` / `OSC 133`) for Fish, Zsh, Bash, and Nushell.
+- **Themes & keymaps**: Built-in dark and light themes with automatic system appearance switching, configurable padding/fonts/cursor, and customizable direct or prefix-mode keybindings.
 
 ## Configuration
 
-Zepix uses versioned YAML manifests (`version`, `kind`, `spec`). Example files live in `data/` and `themes/`.
+Zepix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) for configuration, custom themes, and custom keymaps. See the [`example/`](example/) directory for ready-to-use manifests:
 
-Example `config.yaml` shape:
+- [`example/config.yaml`](example/config.yaml) — `kind: Config` (appearance, window, tabs, panes, padding, fonts, cursor, shell)
+- [`example/theme.yaml`](example/theme.yaml) — `kind: Theme` (16-color ANSI palette + primary, selection, and cursor surfaces)
+- [`example/keymap.yaml`](example/keymap.yaml) — `kind: Keymap` (direct or prefix-mode keybinding overrides)
 
-```yaml
-version: v1
-kind: Config
-spec:
-  keymap: "data/keymap.yaml"
-  theme:
-    dark: "data/theme-dark.yaml"
-    light: "data/theme-light.yaml"
-  appearance: system
-  terminal:
-    font_size: 15.0
-    cursor:
-      shape: beam
-      blink: true
+## Documentation
+
+For technical details on how Zepix handles its performance-critical hot paths, see the [`docs/`](docs/) directory:
+
+- [VTE Parser](docs/vte-parser.md) — SIMD ASCII/UTF-8 scanning, inline CSI fast path, and transition table fallback.
+- [Grid & Scrollback](docs/grid-and-scrollback.md) — Paged scrollback, per-row seqlocks, bulk ASCII row writes, and logical-line reflow.
+- [Dirty Tracking & GPU Rendering](docs/dirty-tracking-and-rendering.md) — Column-range dirty tracking, `accum_texture`, `ScrollBlit`, and frame pacing.
+- [Text Shaping & Glyph Atlas](docs/text-shaping-and-atlas.md) — ASCII fast-path cache, Persian/Arabic sub-run shaping, and dual R8/RGBA8 glyph atlases.
+- [PTY I/O & Input](docs/pty-and-input.md) — Dedicated worker pool, redraw coalescing, lock-free input mode state, and synchronized resize.
+
+## Building & Running
+
+```bash
+cargo run --release
 ```
 
-### Production/configuration notes
+To open the standalone configuration TUI from any terminal:
 
-- Manifest files are validated as regular files and limited to a reasonable maximum size to avoid accidental resource exhaustion from oversized inputs.
-- Treat configuration files as trusted local input; do not load untrusted manifests from unknown sources.
-- Review shell integration behavior for your environment, especially when using custom shell startup files.
-
-## Architecture (high level)
-
-- `src/gui/` — window/app lifecycle, rendering, widgets, input handlers.
-- `src/term/` — terminal state, PTY integration, VTE handling, scrollback/selection.
-- `src/manifest/` — config/theme/keymap manifest loading and validation.
-- `crates/pty` — PTY device/event-loop/driver abstractions.
-- `crates/vte` — VTE parsing primitives.
-- `crates/bsp-tree` — layout data structures for pane management.
-- `crates/macros` — internal proc-macro/helpers.
-
-## Security & robustness
-
-Zepix processes untrusted escape-sequence data from programs running inside the terminal and local user configuration. The project includes hardening measures such as bounded parser/action buffers, safer PTY argument/environment validation, config size checks, and defensive handling for poisoned shared-state locks in critical paths.
-
-If you discover a security issue, please report it responsibly. See [`SECURITY.md`](SECURITY.md).
-
-## Development status
-
-Zepix is under active development. Some advanced terminal graphics/protocol features may be parsed or queued but not fully rendered yet. Contributions, bug reports, and platform-specific testing are welcome.
+```bash
+cargo run -- config
+```
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MIT — see [LICENSE](LICENSE).

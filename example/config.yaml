@@ -1,0 +1,66 @@
+# Zepix Configuration Manifest
+# Place at ~/.config/zepix/zepix.yaml (Linux) or
+# ~/Library/Application Support/org.zepix.term/zepix.yaml (macOS).
+version: v1
+kind: Config
+spec:
+  # Appearance mode: system | dark | light
+  appearance: system
+  # UI scale multiplier (0.5 - 4.0)
+  scale_factor: 1.0
+
+  theme:
+    # Built-in theme name (from `themes/`) or path to a custom Theme manifest
+    dark: Monokai Classic
+    light: GitHub Light Default
+
+  # Optional path to a custom Keymap manifest (empty = built-in defaults)
+  # keymap: /path/to/keymap.yaml
+
+  window:
+    # custom | hidden | native
+    decorations: custom
+    toolbar: true
+    maximized: true
+
+  tab:
+    # last | next | previous | first
+    new_position: next
+
+  pane:
+    # frame | outline | compact | borderless
+    border: compact
+    # Named tint (foreground, black, red, green, yellow, blue, magenta, cyan, white)
+    focused_color: green
+    resize_step: 4
+    # Inner viewport padding in logical pixels (0.0 - 64.0)
+    padding: 8.0
+    # area | axis
+    equalize_mode: axis
+
+  terminal:
+    # Scrollback buffer budget in bytes
+    scrollback_size: 16777216
+    font_size: 14.0
+    font_family:
+      # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
+      # latin: Source Code Pro
+      # perso_arabic: Vazir Code FD-WOL
+      # cjk: Hiragino Sans
+    cursor:
+      # block | beam | underline
+      shape: beam
+      blink: true
+      blink_interval: 530ms
+      thickness: 2.0
+      # hidden | hollow | steady
+      unfocused: hollow
+    # Optional custom shell override (omit to use $SHELL)
+    # shell:
+    #   command: /opt/homebrew/bin/fish
+    #   args: []
+    #   envs:
+    #     EDITOR: hx
+    #   # ash | bash | fish | nushell | posix | zsh | none
+    #   integration: fish
+    #   login: true

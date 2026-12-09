@@ -1,0 +1,18 @@
+# Zepix Custom Keymap Manifest
+# Reference this file path from `spec.keymap` in config.yaml.
+version: v1
+kind: Keymap
+spec:
+  # Inherit built-in default bindings and override only the actions listed below
+  inherit: true
+  # direct | prefix | none
+  mapping: direct
+  # Used when mapping is `prefix`
+  prefix_key: "Ctrl KeyB"
+  bindings:
+    pane-open-floating: "Cmd Shift KeyP"
+    font-size-increase: "Cmd Equal"
+    font-size-decrease: "Cmd Minus"
+    font-size-reset: "Cmd Digit0"
+    settings-open: "Cmd Comma"
+    reset: "Cmd Alt KeyR"

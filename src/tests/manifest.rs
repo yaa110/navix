@@ -130,3 +130,12 @@ fn test_key_binding_modifiers() {
     binding.modifiers.insert(ModifiersState::CONTROL);
     assert!(binding.modifiers.contains(ModifiersState::CONTROL));
 }
+
+#[test]
+fn test_example_manifests_parse_cleanly() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("example");
+    Config::new(root.join("config.yaml")).expect("example/config.yaml must parse");
+    ThemeSpec::new(root.join("theme.yaml")).expect("example/theme.yaml must parse");
+    crate::manifest::KeymapSpec::new(root.join("keymap.yaml"))
+        .expect("example/keymap.yaml must parse");
+}
