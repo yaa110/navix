@@ -79,21 +79,48 @@ pub enum PaneCloseResult {
 impl PaneState {
     /// Creates a new pane state, initializing the BSP tree.
     pub fn new(ctx: &Context) -> Self {
-        let decorations = ctx.config.window.decorations_state();
-        let pool = Arc::clone(&ctx.pty_pool);
-        let shell = Arc::clone(&ctx.shell);
-        let scrollback_size = ctx.config.terminal.scrollback_size;
-        let glyph_w = ctx.glyph_size.0;
-        let glyph_h = ctx.glyph_size.1;
-        let padding = ctx.config.pane.padding;
-
-        let top = Self::top(decorations.toolbar, decorations.custom_buttons);
-        let bsp = BspTree::new(
-            0.0,
-            top,
+        Self::new_inner(
+            Arc::clone(&ctx.pty_pool),
+            Arc::clone(&ctx.shell),
+            ctx.config.terminal.scrollback_size,
+            ctx.glyph_size.0,
+            ctx.glyph_size.1,
+            ctx.config.pane.padding,
+            ctx.config.window.decorations_state(),
             ctx.screen.logical_width(),
-            ctx.screen.logical_height() - top,
-        );
+            ctx.screen.logical_height(),
+        )
+    }
+
+    /// Creates a pane state running an explicit program instead of the user shell.
+    pub fn new_with_shell(ctx: &Context, shell: Arc<Shell>) -> Self {
+        Self::new_inner(
+            Arc::clone(&ctx.pty_pool),
+            shell,
+            ctx.config.terminal.scrollback_size,
+            ctx.glyph_size.0,
+            ctx.glyph_size.1,
+            ctx.config.pane.padding,
+            ctx.config.window.decorations_state(),
+            ctx.screen.logical_width(),
+            ctx.screen.logical_height(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_inner(
+        pool: Arc<ThreadPool>,
+        shell: Arc<Shell>,
+        scrollback_size: u64,
+        glyph_w: f32,
+        glyph_h: f32,
+        padding: f32,
+        decorations: crate::manifest::DecorationsState,
+        logical_width: f32,
+        logical_height: f32,
+    ) -> Self {
+        let top = Self::top(decorations.toolbar, decorations.custom_buttons);
+        let bsp = BspTree::new(0.0, top, logical_width, logical_height - top);
 
         let mut stacks = FxHashMap::default();
         for (id, rect) in bsp.iter() {

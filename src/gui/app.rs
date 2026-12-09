@@ -136,11 +136,42 @@ impl ApplicationHandler for App {
                 CloseRequestedHandler::handle(ctx, event_loop)
             },
             WindowEvent::RedrawRequested => {
-                let ctx = self.ctx.as_ref().expect("context not initialized");
+                let conf_path = self.conf_path.clone();
+                let ctx = self.ctx.as_mut().expect("context not initialized");
                 let engine = self.engine.as_mut().expect("engine not initialized");
 
                 use crate::gui::render::operators::PaneOperator;
                 engine.close_exited_panes(ctx, event_loop);
+
+                // Live-reload while the singleton settings tab is open: the
+                // `zepix config` child writes the file, the parent notices the
+                // mtime change on the next frame and applies it immediately.
+                let settings_open = engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .find_settings()
+                    .is_some();
+                if settings_open {
+                    let mtime = std::fs::metadata(&conf_path)
+                        .and_then(|m| m.modified())
+                        .ok();
+                    let prev = engine.settings_config_mtime;
+                    if mtime != prev {
+                        engine.settings_config_mtime = mtime;
+                        // Only reload after a baseline exists (first sample just records).
+                        // The close-hook below guarantees eventual consistency.
+                        if prev.is_some()
+                            && let Err(err) = ctx.reload_config(engine, &conf_path)
+                        {
+                            tracing::error!(error = %err, path = conf_path.as_str(), "failed to reload config after settings save");
+                        }
+                    }
+                } else {
+                    engine.settings_config_mtime = None;
+                }
 
                 if engine.renderer.chrome.pipeline.bindings.tab_bar.is_empty() {
                     return;
@@ -196,7 +227,14 @@ impl ApplicationHandler for App {
                     if fp_visible && let Some(ref pty) = engine.floating_pane_pty {
                         pty.write(escaped.as_bytes());
                     } else {
-                        for pty in engine.renderer.chrome.pipeline.bindings.tab_bar.active_ptys() {
+                        for pty in engine
+                            .renderer
+                            .chrome
+                            .pipeline
+                            .bindings
+                            .tab_bar
+                            .active_ptys()
+                        {
                             pty.write(escaped.as_bytes());
                         }
                     }

@@ -172,6 +172,8 @@ pub mod gui {
     pub use self::{app::*, context::*, fonts::*};
 }
 
+pub mod settings;
+
 mod utils {
     pub mod click;
     pub mod color;
@@ -273,5 +275,8 @@ mod tests {
     mod pty;
     mod queue;
     mod ring;
+    mod settings_reload;
+    mod settings_schema;
+    mod settings_tab;
     mod vte;
 }

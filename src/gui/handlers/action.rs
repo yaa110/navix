@@ -1053,23 +1053,59 @@ impl ActionHandler {
                 true
             },
             Action::SettingsOpen => {
-                // Open the configuration file in the system's default editor/handler.
+                // Singleton `Settings` tab running `zepix config`.
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(id) = tab_bar.find_settings() {
+                    return engine.tab_select(ctx, id);
+                }
                 let path = std::path::Path::new(conf_path);
                 if !path.exists()
                     && let Some(parent) = path.parent()
                 {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                #[cfg(target_os = "macos")]
-                let _ = std::process::Command::new("open").arg(conf_path).spawn();
-                #[cfg(target_os = "linux")]
-                let _ = std::process::Command::new("xdg-open")
-                    .arg(conf_path)
-                    .spawn();
-                false
+                let exe = std::env::current_exe().map_err(|err| {
+                    tracing::error!(error = %err, "failed to resolve current exe for settings tab");
+                    err
+                });
+                let Ok(exe) = exe else {
+                    // Degraded fallback: open externally like before.
+                    #[cfg(target_os = "macos")]
+                    let _ = std::process::Command::new("open").arg(conf_path).spawn();
+                    #[cfg(target_os = "linux")]
+                    let _ = std::process::Command::new("xdg-open")
+                        .arg(conf_path)
+                        .spawn();
+                    return false;
+                };
+                let mut envs = std::collections::HashMap::new();
+                envs.insert("ZEPIX_SETTINGS".to_owned(), "1".to_owned());
+                envs.insert("ZEPIX_CONFIG_PATH".to_owned(), conf_path.to_owned());
+                let args = vec![
+                    "config".to_owned(),
+                    "--config".to_owned(),
+                    conf_path.to_owned(),
+                ];
+                engine.tab_create_with_program(
+                    ctx,
+                    None,
+                    "Settings",
+                    ctx.config.tab.new_position,
+                    &exe.to_string_lossy(),
+                    &args,
+                    &envs,
+                )
             },
             Action::TabClose(id) => {
                 let target = id.unwrap_or_else(|| engine.tab_selected_id());
+                let closed_settings = engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .find_settings()
+                    .is_some_and(|sid| sid == target);
                 if engine.tab_is_pinned(target) && id.is_none() {
                     if engine.tab_pending_close_id() == Some(target) {
                         engine.tab_reset_pending_close();
@@ -1084,10 +1120,37 @@ impl ActionHandler {
 
                 if engine.tab_is_empty() {
                     close_window(ctx, event_loop);
+                } else if closed_settings && let Err(err) = ctx.reload_config(engine, conf_path) {
+                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
                 }
                 true
             },
-            Action::TabCloseOthers(id) => engine.tab_close_others(ctx, id),
+            Action::TabCloseOthers(id) => {
+                let had_settings = engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .find_settings()
+                    .is_some();
+                let out = engine.tab_close_others(ctx, id);
+                if had_settings
+                    && engine
+                        .renderer
+                        .chrome
+                        .pipeline
+                        .bindings
+                        .tab_bar
+                        .find_settings()
+                        .is_none()
+                    && !engine.tab_is_empty()
+                    && let Err(err) = ctx.reload_config(engine, conf_path)
+                {
+                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
+                }
+                out
+            },
             Action::TabGoto1 => engine.tab_select_index(ctx, 0),
             Action::TabGoto2 => engine.tab_select_index(ctx, 1),
             Action::TabGoto3 => engine.tab_select_index(ctx, 2),

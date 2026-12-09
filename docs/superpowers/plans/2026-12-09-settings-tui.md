@@ -28,20 +28,18 @@
 
 ---
 
-### Task 1: `ConfigMeta` derive macro + runtime schema types
+### Task 1: `ConfigMeta` derive macro + schema types
 
 **Files:**
-- Create: `crates/macros/src/config_meta.rs`, `src/settings/schema.rs`
-- Modify: `crates/macros/src/lib.rs`, `src/settings/mod.rs`, `src/lib.rs`
-- Test: `src/tests/settings_schema.rs` (unit tests for derive output on a sample struct + real `Config`)
+- Create: `crates/macros/src/config_meta.rs`
+- Modify: `crates/macros/src/lib.rs`, `crates/macros/Cargo.toml`
+- Test: `crates/macros/tests/config_meta_snapshot.rs`
 
 **Interfaces:**
 - Consumes: `syn 2`, `quote 1` (already in `crates/macros/Cargo.toml`).
-- Produces:
-  - Runtime schema in `src/settings/schema.rs` (because `crates/macros` is `proc-macro = true` and cannot export non-macro types): `pub struct FieldMeta { path: &'static str, display_name: &'static str, description: &'static str, kind: FieldKind }`, `pub enum FieldKind { Bool, Int{min,max}, Float{min,max}, Str{placeholder,secret}, OptionalStr{placeholder}, Enum{variants}, Duration, Color, ThemeRef, KeymapPath, StringList, StringMap, Nested }`, `pub struct CategoryMeta { title: &'static str, prefixes: &'static [&'static str] }`, `pub trait ConfigMeta { fn fields() -> Vec<FieldMeta>; }`.
-  - Proc-macro in `crates/macros`: `#[derive(ConfigMeta)]` + `#[config(display_name, description, min, max, placeholder, secret, skip, kind)]` emitting `impl crate::settings::schema::ConfigMeta for ...`.
+- Produces: `#[derive(ConfigMeta)]` + `#[config(display_name, description, min, max, placeholder, secret)]`; `pub struct FieldMeta { path: &'static str, display_name: &'static str, description: &'static str, kind: FieldKind }`, `pub enum FieldKind { Bool, Int{..}, Float{..}, Str{..}, Enum{variants}, Duration, Color, Nested(&'static str) }`, `trait ConfigMeta { fn fields() -> Vec<FieldMeta>; fn categories() -> Vec<CategoryMeta> }`.
 
-- [ ] **Step 1: Write failing schema unit test**
+- [ ] **Step 1: Write failing snapshot test**
 
 ```rust
 #[test]
@@ -57,34 +55,34 @@ fn test_config_meta_snapshot_has_expected_paths() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test settings_schema 2>&1 | head -30`
-Expected: FAIL — `ConfigMeta`, `FieldMeta` not defined.
+Run: `cargo test -p zepix-macros --test config_meta_snapshot 2>&1 | head -30`
+Expected: FAIL — `TestConfig`, `ConfigMeta`, `FieldMeta` not defined.
 
-- [ ] **Step 3: Implement `src/settings/schema.rs` + `crates/macros/src/config_meta.rs` + export `ConfigMeta` derive in `crates/macros/src/lib.rs`**
+- [ ] **Step 3: Implement `config_meta.rs` + export `ConfigMeta` derive in `crates/macros/src/lib.rs`**
 
-Parse `#[config(...)]` attrs (`syn 2` `parse_nested_meta`), support `skip` and explicit `kind` override, fallback `display_name` = Title Case of field ident, infer `FieldKind` from type (`bool→Bool`, `f32/f64→Float`, integer types→Int, `String→Str`, `Option<String>→OptionalStr`, `Vec<String>→StringList`, `HashMap<String, String>→StringMap`, `Duration→Duration`, `Color/Tint→Color`, `Theme→ThemeRef`, `Keymap→KeymapPath`, `Option<T>` / nested structs → flatten recursively via `<T as ConfigMeta>::fields()`, enums via `strum::VariantNames`).
+Parse `#[config(...)]` attrs, fallback `display_name` = Title Case of field ident, infer `FieldKind` from type ident (`bool→Bool`, `f32/f64→Float`, integer types→Int, `String→Str`, `Duration→Duration`, enums→Enum via `strum::VariantNames` bound or explicit `variants` attr, `Color/Tint→Color`, else `Nested`). Emit `impl ConfigMeta`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test settings_schema 2>&1 | tail -5`
+Run: `cargo test -p zepix-macros 2>&1 | tail -5`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/macros/src/config_meta.rs crates/macros/src/lib.rs src/settings/schema.rs src/settings/mod.rs src/lib.rs src/tests/settings_schema.rs
-git commit -m "feat: add ConfigMeta derive and runtime settings schema"
+git add crates/macros/src/config_meta.rs crates/macros/src/lib.rs crates/macros/tests/config_meta_snapshot.rs
+git commit -m "feat: add ConfigMeta derive for settings schema"
 ```
 
 ### Task 2: Annotate Config tree + schema coverage test
 
 **Files:**
-- Modify: `src/manifest/config.rs`, `src/manifest/theme_impl.rs` (expose `default_dark_name()` / `default_light_name()`), `src/tests/settings_schema.rs`
-- Verify: `zepix-macros` and `strum` / `strum_macros` already present in `Cargo.toml`
+- Modify: `src/manifest/config.rs`, `src/manifest/theme.rs`, `src/manifest/keymap.rs`, `Cargo.toml` (add `zepix-macros` already present — verify)
+- Test: `src/tests/settings_schema.rs` (new, wired in `src/lib.rs:268-277`)
 
 **Interfaces:**
-- Consumes: `ConfigMeta`, `FieldMeta`, `CategoryMeta` from Task 1.
-- Produces: `impl ConfigMeta for Config` + nested structs (`ColorTheme`, `Window`, `Tab`, `Pane`, `Terminal`, `Cursor`, `FontFamily`, `Shell`); `strum::VariantNames` on config enums (`Appearance`, `Decorations`, `TabPosition`, `PaneBorderStyle`, `PaneEqualizeMode`, `CursorShape`, `UnfocusedCursorShape`, `ShellIntegrationName`); `Config::categories()` in the 8-category order from spec §4.2 (Appearance, Window, Tabs, Panes, Terminal, Shell, Theme, Keymap).
+- Consumes: `ConfigMeta`, `FieldMeta` from Task 1.
+- Produces: `impl ConfigMeta for Config + nested types`; `Config::categories() -> Vec<(title, Vec<field_path>)>` in the 8-category order from spec §4.2.
 
 - [ ] **Step 1: Write failing coverage test**
 
@@ -97,7 +95,7 @@ fn test_every_leaf_has_description_and_category() {
     }
     let cats = Config::categories();
     assert_eq!(cats.len(), 8);
-    assert!(cats.iter().any(|c| c.title == "Theme"));
+    assert!(cats.iter().any(|(t, _)| t == "Theme Dark"));
 }
 ```
 
@@ -106,9 +104,9 @@ fn test_every_leaf_has_description_and_category() {
 Run: `cargo test settings_schema 2>&1 | tail -10`
 Expected: FAIL — `Config::fields` / descriptions missing.
 
-- [ ] **Step 3: Implement `#[derive(ConfigMeta)]` + `#[config(display_name, description, ...)]` on every struct field in `src/manifest/config.rs` and `#[derive(strum_macros::VariantNames)]` + `#[strum(serialize_all = "lowercase")]` on config enums; add `categories()` mapping**
+- [ ] **Step 3: Implement `#[derive(ConfigMeta)]` + `#[config(display_name, description, ...)]` on every struct/enum field in `src/manifest/config.rs`, `theme.rs`, `keymap.rs`; add `categories()` mapping**
 
-Keep existing `Deserialize/Default` derives untouched. `FontFamily.font_system` skipped via `#[config(skip)]`. Note `theme.dark`, `theme.light` are `ThemeRef` strings and `keymap` is a `KeymapPath` string matching `Theme::deserialize` and `Keymap::deserialize`.
+Keep existing `Deserialize/Default` derives untouched; only add metadata attrs with user-facing copy. `FontFamily.font_system` skipped via `#[config(skip)]`.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -118,7 +116,7 @@ Expected: PASS both; `cargo clippy -- -D warnings` clean.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/manifest/config.rs src/manifest/theme_impl.rs src/tests/settings_schema.rs
+git add src/manifest/config.rs src/manifest/theme.rs src/manifest/keymap.rs src/tests/settings_schema.rs src/lib.rs
 git commit -m "feat: annotate Config tree with settings metadata"
 ```
 
@@ -131,7 +129,7 @@ git commit -m "feat: annotate Config tree with settings metadata"
 
 **Interfaces:**
 - Consumes: `Config::fields()/categories()`, `Config::new(path)`, `Config::default()`.
-- Produces: `pub fn run_config_tui(conf_path: &str) -> anyhow::Result<()>`; `save_config(path: &str, edits: &BTreeMap<String, YamlValue>) -> anyhow::Result<()>` (atomic tmp+rename, unknown-key merge via a lightweight untagged `YamlValue` enum serialized/deserialized with `serde_saphyr`, since `serde-saphyr 0.0.26` does not ship a `Value` type).
+- Produces: `pub fn run_config_tui(conf_path: &str) -> anyhow::Result<()>`; `save_config(path: &str, edits: &BTreeMap<String,String>) -> anyhow::Result<()>` (atomic tmp+rename, unknown-key merge via `serde_saphyr::Value`).
 
 - [ ] **Step 1: Write failing round-trip test**
 
@@ -141,7 +139,7 @@ fn test_save_preserves_unknown_keys_and_applies_edit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("zepix.yaml");
     std::fs::write(&path, "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n  future_key_xyz: 42\n").unwrap();
-    save_config(path.to_str().unwrap(), &BTreeMap::from([("appearance".into(), YamlValue::Str("light".into()))])).unwrap();
+    save_config(path.to_str().unwrap(), &BTreeMap::from([("appearance".into(), "light".into())])).unwrap();
     let raw = std::fs::read_to_string(&path).unwrap();
     assert!(raw.contains("future_key_xyz"));
     assert!(raw.contains("light"));
@@ -199,7 +197,7 @@ fn test_find_settings_returns_singleton_id() {
 Run: `cargo test settings_tab 2>&1 | tail -8`
 Expected: FAIL — `find_settings` / `is_settings` missing.
 
-- [ ] **Step 3: Implement `is_settings` on `Tab`, `find_settings()`, `PaneState::new_with_command` (clone of `new` in `src/gui/widgets/pane.rs:81` with explicit `(command, args, envs)` instead of `ctx.shell`), `tab_create_with_program` (bypassing the `!ctx.config.window.toolbar` guard for settings tabs), rewrite `Action::SettingsOpen` to focus-or-create with `std::env::current_exe + ["config","--config",conf_path]` + `ZEPIX_SETTINGS=1`; fallback to old `open/xdg-open` on `current_exe` error**
+- [ ] **Step 3: Implement `is_settings` on `Tab`, `find_settings()`, `PaneState::new_with_command` (clone of `new` in `src/gui/widgets/pane.rs:81` with explicit `(command, args, envs)` instead of `ctx.shell`), `tab_create_with_program`, rewrite `Action::SettingsOpen` to focus-or-create with `std::env::current_exe + ["config","--config",conf_path]` + `ZEPIX_SETTINGS=1`; fallback to old `open/xdg-open` on `current_exe` error**
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -221,32 +219,32 @@ git commit -m "feat: singleton Settings tab running zepix config"
 
 **Interfaces:**
 - Consumes: `Context::reload_config(engine, conf_path)` (exists), `conf_path` mtime.
-- Produces: `ConfigMtimeWatcher` checked on redraw while `find_settings().is_some()` (woken immediately by child's PTY output / OSC 1337); close-hook returning `closed_settings: bool` from tab/pane close paths (checked *before* removing the tab) so callers holding `&mut Context` + `conf_path` invoke `reload_config` unconditionally.
+- Produces: mtime poll while settings tab open (per-frame check in `RedrawRequestedHandler` or `Engine::update`); unconditional `reload_config` on settings-tab `tab_close`.
 
-- [ ] **Step 1: Write failing reload + mtime watcher test**
+- [ ] **Step 1: Write failing reload test**
 
 ```rust
 #[test]
-fn test_mtime_watcher_detects_save_and_reload_updates_font_size() {
+fn test_reload_after_external_save_changes_font_size() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("zepix.yaml");
     std::fs::write(&path, "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_size: 14.0\n").unwrap();
-    let mut watcher = ConfigMtimeWatcher::from_path(&path);
-    assert!(!watcher.changed(&path));
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    let mut cfg = Config::new(&path).unwrap();
+    assert!((cfg.terminal.font_size - 14.0).abs() < f32::EPSILON);
     std::fs::write(&path, "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_size: 18.0\n").unwrap();
-    assert!(watcher.changed(&path));
-    let cfg = Config::new(&path).unwrap();
+    cfg = Config::new(&path).unwrap();
     assert!((cfg.terminal.font_size - 18.0).abs() < f32::EPSILON);
 }
 ```
 
+(Plus mocked `reload_config` invocation on settings-tab close — assert hook exists.)
+
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `cargo test settings_reload 2>&1 | tail -8`
-Expected: FAIL — `ConfigMtimeWatcher` missing.
+Expected: FAIL — test file missing (parse part passes trivially, hook assertion fails until close-hook wired).
 
-- [ ] **Step 3: Implement `ConfigMtimeWatcher` checked in `RedrawRequestedHandler` when `find_settings().is_some()`, calling `reload_config` on change with `tracing::error!` on failure; check `is_settings` *before* removing tabs in `tab_close` / `tab_close_others` / `tab_close_to_right` / PTY-exit `PaneCloseResult::CloseTab` and trigger `reload_config` from the caller (`ActionHandler` / `EventHandler`) that owns `&mut Context` and `conf_path`; document `zepix config` in `README.md`**
+- [ ] **Step 3: Implement mtime poll (`Cell<SystemTime>` last-known in `Engine` or `App`; check when `find_settings().is_some()`), call `reload_config` on change with `tracing::error!` on failure; add same call in `tab_close` path when closed id `== find_settings()`; document `zepix config` in `README.md`**
 
 - [ ] **Step 4: Run full suite to verify everything passes**
 

@@ -3,6 +3,7 @@ use std::{cell::RefCell, collections::HashMap, time::Duration};
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 use duration_str::deserialize_duration;
 use serde::Deserialize;
+use zepix_macros::ConfigMeta;
 
 use crate::{
     color::Color,
@@ -10,16 +11,44 @@ use crate::{
 };
 
 /// Root configuration structure.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, ConfigMeta)]
 #[serde(default)]
 pub struct Config {
+    #[config(display_name = "Theme", description = "Dark and light color themes")]
     pub theme: ColorTheme,
+    #[config(
+        display_name = "Keymap",
+        description = "Path to the keymap file or keymap settings"
+    )]
     pub keymap: Keymap,
+    #[config(
+        display_name = "Appearance",
+        description = "System-wide appearance mode"
+    )]
     pub appearance: Appearance,
+    #[config(
+        display_name = "Scale factor",
+        description = "Global UI scale multiplier",
+        min = "0.5",
+        max = "3.0"
+    )]
     pub scale_factor: f64,
+    #[config(
+        display_name = "Window",
+        description = "Window decoration and toolbar settings"
+    )]
     pub window: Window,
+    #[config(display_name = "Tabs", description = "Tab creation and behavior")]
     pub tab: Tab,
+    #[config(
+        display_name = "Panes",
+        description = "Pane borders, padding and layout"
+    )]
     pub pane: Pane,
+    #[config(
+        display_name = "Terminal",
+        description = "Font, shell, cursor and scrollback"
+    )]
     pub terminal: Terminal,
 }
 
@@ -34,19 +63,30 @@ pub enum Appearance {
 }
 
 /// Theme configuration for dark and light modes.
-#[derive(Deserialize, Debug, PartialEq)]
+#[derive(Deserialize, Debug, PartialEq, ConfigMeta)]
 #[serde(default)]
 pub struct ColorTheme {
+    #[config(
+        display_name = "Dark theme",
+        description = "Theme used in dark mode (builtin name or file path)"
+    )]
     pub dark: Theme,
+    #[config(
+        display_name = "Light theme",
+        description = "Theme used in light mode (builtin name or file path)"
+    )]
     pub light: Theme,
 }
 
 /// Window-specific configuration.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, ConfigMeta)]
 #[serde(default)]
 pub struct Window {
+    #[config(display_name = "Decorations", description = "Window decoration style")]
     pub decorations: Decorations,
+    #[config(display_name = "Toolbar", description = "Show the top toolbar")]
     pub toolbar: bool,
+    #[config(display_name = "Maximized", description = "Start maximized")]
     pub maximized: bool,
 }
 
@@ -61,9 +101,13 @@ pub enum Decorations {
 }
 
 /// Tab-specific configuration.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, ConfigMeta)]
 #[serde(default)]
 pub struct Tab {
+    #[config(
+        display_name = "New tab position",
+        description = "Where new tabs are created"
+    )]
     pub new_position: TabPosition,
 }
 
@@ -79,13 +123,34 @@ pub enum TabPosition {
 }
 
 /// Pane-specific configuration.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, ConfigMeta)]
 #[serde(default)]
 pub struct Pane {
+    #[config(display_name = "Border style", description = "Style of pane borders")]
     pub border: PaneBorderStyle,
+    #[config(
+        display_name = "Focused color",
+        description = "Tint for the focused pane border"
+    )]
     pub focused_color: Tint,
+    #[config(
+        display_name = "Resize step",
+        description = "Pane resize step in cells",
+        min = "1",
+        max = "100"
+    )]
     pub resize_step: usize,
+    #[config(
+        display_name = "Padding",
+        description = "Inner pane padding in logical pixels",
+        min = "0.0",
+        max = "64.0"
+    )]
     pub padding: f32,
+    #[config(
+        display_name = "Equalize mode",
+        description = "Mode for equalizing pane sizes"
+    )]
     pub equalize_mode: PaneEqualizeMode,
 }
 
@@ -121,30 +186,72 @@ pub struct DecorationsState {
 }
 
 /// Represents terminal related configs.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, ConfigMeta)]
 #[serde(default)]
 pub struct Terminal {
     /// The shell command to execute for each pane.
+    #[config(
+        display_name = "Shell",
+        description = "Shell command for new panes (empty uses login shell)"
+    )]
     pub shell: Option<Shell>,
     /// Size of scrollback buffer in bytes.
+    #[config(
+        display_name = "Scrollback size",
+        description = "Scrollback buffer size in bytes",
+        min = "65536"
+    )]
     pub scrollback_size: u64,
     /// Monospace fonts for the terminal.
+    #[config(
+        display_name = "Font family",
+        description = "Monospace fonts for the terminal"
+    )]
     pub font_family: FontFamily,
     /// Base font size in logical pixels. Can be temporarily adjusted by
     /// keyboard shortcuts and resets to this value on config reload.
+    #[config(
+        display_name = "Font size",
+        description = "Base font size in logical pixels",
+        min = "6.0",
+        max = "72.0"
+    )]
     pub font_size: f32,
     /// Determines cursor shape and settings.
+    #[config(
+        display_name = "Cursor",
+        description = "Cursor shape and blink settings"
+    )]
     pub cursor: Cursor,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, ConfigMeta)]
 #[serde(default)]
 pub struct Cursor {
+    #[config(
+        display_name = "Cursor shape",
+        description = "Shape of the focused cursor"
+    )]
     pub shape: CursorShape,
+    #[config(display_name = "Blink", description = "Whether the cursor blinks")]
     pub blink: bool,
     #[serde(deserialize_with = "deserialize_duration")]
+    #[config(
+        display_name = "Blink interval",
+        description = "Cursor blink interval (e.g. 530ms)"
+    )]
     pub blink_interval: Duration,
+    #[config(
+        display_name = "Thickness",
+        description = "Cursor thickness in logical pixels",
+        min = "1.0",
+        max = "8.0"
+    )]
     pub thickness: f32,
+    #[config(
+        display_name = "Unfocused shape",
+        description = "Cursor shape when pane is unfocused"
+    )]
     pub unfocused: UnfocusedCursorShape,
 }
 
@@ -167,32 +274,62 @@ pub enum UnfocusedCursorShape {
 }
 
 /// The font families for different languages.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, ConfigMeta)]
 #[serde(default)]
 pub struct FontFamily {
+    #[config(
+        display_name = "Perso-Arabic font",
+        description = "Font for Persian and Arabic glyphs"
+    )]
     pub perso_arabic: Option<String>,
+    #[config(
+        display_name = "Latin font",
+        description = "Primary monospace font (default Source Code Pro)"
+    )]
     pub latin: Option<String>,
+    #[config(display_name = "CJK font", description = "Font for CJK glyphs")]
     pub cjk: Option<String>,
+    #[config(skip)]
     #[serde(skip)]
     font_system: Option<RefCell<FontSystem>>,
 }
 
 /// Shell command and attributes to run on each pane.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, ConfigMeta)]
 #[serde(default)]
 pub struct Shell {
     /// The full path to the executable.
+    #[config(
+        display_name = "Command",
+        description = "Full path to the shell executable"
+    )]
     pub command: String,
     /// List of arguments to run the executable.
+    #[config(
+        display_name = "Arguments",
+        description = "Arguments for the shell executable"
+    )]
     pub args: Vec<String>,
     /// List of environmrnt variables to set in the shell.
+    #[config(
+        display_name = "Environment",
+        description = "Extra environment variables for the shell"
+    )]
     pub envs: HashMap<String, String>,
     /// The integration script to be injected in the command.
+    #[config(
+        display_name = "Integration",
+        description = "Shell integration script to inject"
+    )]
     pub integration: ShellIntegrationName,
     /// Determines whether to prefix the first argument (argv[0]) with a "-"
     /// when launching the executable. This is typically used to signal  to
     /// shells that they are being run as a "login shell."
     /// For example, If true, 'zsh' will be executed with an argv[0] of "-zsh".
+    #[config(
+        display_name = "Login shell",
+        description = "Run the shell as a login shell"
+    )]
     pub login: bool,
 }
 
@@ -347,6 +484,53 @@ impl Default for Config {
                 cursor: Cursor::default(),
             },
         }
+    }
+}
+
+impl Config {
+    /// Sidebar categories for the settings TUI: `(title, field paths)`.
+    pub fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
+        vec![
+            ("Appearance", vec!["appearance", "scale_factor"]),
+            (
+                "Window",
+                vec!["window.decorations", "window.toolbar", "window.maximized"],
+            ),
+            ("Tabs", vec!["tab.new_position"]),
+            (
+                "Panes",
+                vec![
+                    "pane.border",
+                    "pane.focused_color",
+                    "pane.resize_step",
+                    "pane.padding",
+                    "pane.equalize_mode",
+                ],
+            ),
+            (
+                "Terminal",
+                vec![
+                    "terminal.shell.command",
+                    "terminal.shell.args",
+                    "terminal.shell.envs",
+                    "terminal.shell.integration",
+                    "terminal.shell.login",
+                    "terminal.scrollback_size",
+                    "terminal.font_family.perso_arabic",
+                    "terminal.font_family.latin",
+                    "terminal.font_family.cjk",
+                    "terminal.font_size",
+                    "terminal.cursor.shape",
+                    "terminal.cursor.blink",
+                    "terminal.cursor.blink_interval",
+                    "terminal.cursor.thickness",
+                    "terminal.cursor.unfocused",
+                ],
+            ),
+            ("Theme Dark", vec!["theme.dark"]),
+            ("Theme Light", vec!["theme.light"]),
+            ("Keymap", vec!["keymap"]),
+        ]
     }
 }
 

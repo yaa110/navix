@@ -21,6 +21,17 @@ pub trait TabOperator {
         title: &str,
         position: TabPosition,
     );
+    #[allow(clippy::too_many_arguments)]
+    fn tab_create_with_program(
+        &mut self,
+        ctx: &Context,
+        source_id: Option<TabId>,
+        title: &str,
+        position: TabPosition,
+        program: &str,
+        args: &[String],
+        envs: &std::collections::HashMap<String, String>,
+    ) -> bool;
     fn tab_drag_begin(&mut self, ctx: &Context, id: TabId, logical_mouse_x: f32) -> bool;
     fn tab_drag_end(&mut self, ctx: &Context) -> bool;
     fn tab_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool;
@@ -131,8 +142,7 @@ impl TabOperator for Engine {
         title: &str,
         position: TabPosition,
     ) {
-        if !ctx.config.window.toolbar
-            && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
+        if !ctx.config.window.toolbar && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
         {
             return;
         }
@@ -155,6 +165,62 @@ impl TabOperator for Engine {
         self.renderer.render_tabs(ctx, &self.queue);
         self.renderer
             .render_pane_chrome(ctx, &self.device, &self.queue);
+    }
+
+    fn tab_create_with_program(
+        &mut self,
+        ctx: &Context,
+        source_id: Option<TabId>,
+        title: &str,
+        position: TabPosition,
+        program: &str,
+        args: &[String],
+        envs: &std::collections::HashMap<String, String>,
+    ) -> bool {
+        use std::sync::Arc;
+
+        if !ctx.config.window.toolbar && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
+        {
+            return false;
+        }
+
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+
+        let shell = crate::term::pty::Shell::new(
+            program,
+            args,
+            envs,
+            false,
+            crate::manifest::ShellIntegrationName::None,
+        )
+        .map(Arc::new)
+        .map_err(|err| {
+            tracing::error!(error = %err, program, "failed to create settings shell");
+            err
+        })
+        .ok();
+        let Some(shell) = shell else {
+            return false;
+        };
+        let pane = PaneState::new_with_shell(ctx, shell);
+
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let id = bindings
+            .tab_bar
+            .create_with_flag(source_id, title, position, pane, true);
+
+        bindings.update_tab_bar();
+        if let Some(index) = bindings.tab_bar.position(id) {
+            bindings.tab_bar.ensure_visible(index);
+        }
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        self.renderer
+            .render_pane_chrome(ctx, &self.device, &self.queue);
+        true
     }
 
     fn tab_create_new_button(&mut self, ctx: &Context) {

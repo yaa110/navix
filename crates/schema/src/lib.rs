@@ -1,0 +1,53 @@
+//! Runtime schema types for the settings TUI.
+//!
+//! Split from `zepix-macros` because proc-macro crates cannot export
+//! runtime items. The `ConfigMeta` derive in `zepix-macros` generates
+//! `impl ::zepix_schema::ConfigMeta` blocks referring to these types.
+
+/// One settings field in dotted-path form (e.g. `terminal.font_size`).
+#[derive(Clone, Debug)]
+pub struct FieldMeta {
+    pub path: &'static str,
+    pub display_name: &'static str,
+    pub description: &'static str,
+    pub kind: FieldKind,
+}
+
+/// Widget hint for the settings TUI.
+#[derive(Clone, Debug)]
+pub enum FieldKind {
+    Bool,
+    Int { min: Option<i128>, max: Option<i128> },
+    Float { min: Option<f64>, max: Option<f64> },
+    Str { placeholder: &'static str, secret: bool },
+    Enum { variants: &'static [&'static str] },
+    Duration,
+    Color,
+    StringList,
+    StringMap,
+    Nested(&'static str),
+}
+
+/// A settings sidebar category.
+#[derive(Clone, Debug)]
+pub struct CategoryMeta {
+    pub title: &'static str,
+    pub fields: &'static [&'static str],
+}
+
+/// Schema reflection for the settings TUI.
+pub trait ConfigMeta {
+    fn fields() -> Vec<FieldMeta>;
+    fn categories() -> Vec<CategoryMeta> {
+        Vec::new()
+    }
+}
+
+#[doc(hidden)]
+pub mod __private {
+    /// Joins a nested path prefix at runtime (`terminal` + `font_size`).
+    /// Leaks once per schema build; the schema lives for the process lifetime.
+    pub fn join_path(prefix: &'static str, suffix: &'static str) -> &'static str {
+        Box::leak(format!("{prefix}.{suffix}").into_boxed_str())
+    }
+}

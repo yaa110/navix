@@ -21,6 +21,12 @@ pub enum Commands {
         #[arg(short, long, value_name = "PATH")]
         config: Option<String>,
     },
+    /// Edit the configuration in an interactive terminal UI.
+    Config {
+        /// Path to the configuration file.
+        #[arg(short, long, value_name = "PATH")]
+        config: Option<String>,
+    },
 }
 
 impl Args {
