@@ -1,0 +1,59 @@
+src/gui/render/components/term/dirty.rs
+  s_70501c2a65aabb::t_8dec034f70417f 116-122,124-125
+  s_70501c2a65aabb::t_99b09daf641499 123
+  s_70501c2a65aabb::t_6590d9c95e57a3 126-128
+src/term/pty/handle.rs
+  s_70501c2a65aabb::t_bac01c687b2de6 155-164
+  s_70501c2a65aabb::t_48fda44db649d7 283-285,290-292
+src/gui/render/components/term/renderer.rs
+  s_70501c2a65aabb::t_a611ca58d19039 1455,1465,1470-1471
+  s_70501c2a65aabb::t_49438089bd7303 1502,1504,1507,1517,1522-1523
+docs/superpowers/plans/2026-12-09-keypress-lag-fix.md
+  s_70501c2a65aabb::t_11593ce63757e4 1-82
+src/term/pty/worker.rs
+  s_70501c2a65aabb::t_722bfc2d1a6bf4 236,246,269,272-273,276,526-531,535-538,541
+  s_70501c2a65aabb::t_9e79fd6644411d 488-491,494,501-506,508-511,514
+  s_70501c2a65aabb::t_934de6b3ba2713 233-235
+  s_70501c2a65aabb::t_74c18b8d98c7be 237
+  s_70501c2a65aabb::t_e2fbf4e81a68e5 245
+  s_70501c2a65aabb::t_fd3dd79947e3be 247-249
+  s_70501c2a65aabb::t_8f3fe8509721d4 266-268
+  s_70501c2a65aabb::t_e3cfe3a3d42202 270-271
+  s_70501c2a65aabb::t_142b9214bb0ac8 274-275
+  s_70501c2a65aabb::t_b8a1192b18bf34 277-279
+src/term/scrollback/page.rs
+  s_70501c2a65aabb::t_9ee49ed59edcf9 190
+  s_70501c2a65aabb::t_4fb2580e68c518 277-284
+  s_70501c2a65aabb::t_d2aa72063a81db 46,54,61,68,74,77,83,165,232,276,303-305
+  s_70501c2a65aabb::t_b3bdeda33ee1e0 55-60
+  s_70501c2a65aabb::t_207e3d91461b97 62
+  s_70501c2a65aabb::t_8da2b05475cac8 66-67
+  s_70501c2a65aabb::t_76dfe93b927a86 69-73
+  s_70501c2a65aabb::t_4def3be7cdf7ae 75-76
+  s_70501c2a65aabb::t_28c0400d4fd349 78-82
+  s_70501c2a65aabb::t_3d57aadaa32214 229-231
+  s_70501c2a65aabb::t_7c9d2e948b543b 233-235
+  s_70501c2a65aabb::t_029b65eaf74e9d 285-287
+  s_70501c2a65aabb::t_b0ef24dab7cf8a 306-308
+src/gui/render/components/pane/renderer.rs
+  s_70501c2a65aabb::t_a4fe5e249174b0 138-141
+src/gui/handlers/redraw.rs
+  s_70501c2a65aabb::t_a95a945f75e28f 69-70
+  s_70501c2a65aabb::t_8d8d7edac544a1 31-35,37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2ca40a57c56c04aaaced4920ee475baa790a1227",
+  "prompts": {},
+  "sessions": {
+    "s_70501c2a65aabb": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da797f15fffeeX5LOfWtp1gLSd",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
