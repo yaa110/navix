@@ -509,7 +509,12 @@ impl BspTree {
 
     /// Splits a leaf node into two children with an explicit split ratio,
     /// returning `(first_id, second_id)`.
-    pub fn split_with_ratio(&mut self, id: NodeId, split: Split, ratio: f32) -> Option<(NodeId, NodeId)> {
+    pub fn split_with_ratio(
+        &mut self,
+        id: NodeId,
+        split: Split,
+        ratio: f32,
+    ) -> Option<(NodeId, NodeId)> {
         if !self.is_leaf(id) {
             return None;
         }

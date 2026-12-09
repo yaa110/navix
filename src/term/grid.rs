@@ -517,9 +517,7 @@ impl TerminalGrid {
                     let target_len = new_viewport_top + rows;
                     let actual_len = self.state.scrollback.len();
                     for r in new_viewport_top..actual_len {
-                        self.state
-                            .scrollback
-                            .with_row_mut(r, |row| row.fill(ec));
+                        self.state.scrollback.with_row_mut(r, |row| row.fill(ec));
                         self.state.scrollback.set_wrapped(r, false);
                         self.mark_row_dirty(r);
                     }
@@ -537,8 +535,8 @@ impl TerminalGrid {
                         self.mark_row_dirty(r);
                     }
                     self.state.scrollback.bump_epoch();
-                    self.cursor.row = (final_viewport_top + screen_row)
-                        .min(final_len.saturating_sub(1));
+                    self.cursor.row =
+                        (final_viewport_top + screen_row).min(final_len.saturating_sub(1));
                     self.state.viewport_top = final_viewport_top;
                     self.state
                         .scrollback
@@ -546,9 +544,7 @@ impl TerminalGrid {
                         .store(0, std::sync::atomic::Ordering::Release);
                 } else {
                     for r in viewport_top..sb_len {
-                        self.state
-                            .scrollback
-                            .with_row_mut(r, |row| row.fill(ec));
+                        self.state.scrollback.with_row_mut(r, |row| row.fill(ec));
                         self.state.scrollback.set_wrapped(r, false);
                         self.mark_row_dirty(r);
                     }
@@ -978,7 +974,8 @@ impl TerminalGrid {
         self.margin_right = self.state.cols.saturating_sub(1);
         self.use_margins = false;
         if self.is_alt {
-            self.alt.set_scroll_region(0, self.alt.rows.saturating_sub(1));
+            self.alt
+                .set_scroll_region(0, self.alt.rows.saturating_sub(1));
             self.alt.alignment_test();
             self.move_cursor_row(0);
             self.move_cursor_col(0);

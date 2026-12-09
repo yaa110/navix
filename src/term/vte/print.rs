@@ -435,10 +435,14 @@ pub fn dispatch_execute(handler: &mut TermHandler, byte: u8) {
             handler.grid.newline();
             handler.grid.carriage_return();
         },
-        0x88 => handler.grid.tab_set(),                                    // HTS
-        0x8d => crate::term::vte::esc::reverse_index(handler),             // RI
-        0x8e => handler.charset.single_shift(crate::term::charset::GlMap::G2), // SS2
-        0x8f => handler.charset.single_shift(crate::term::charset::GlMap::G3), // SS3
+        0x88 => handler.grid.tab_set(),                        // HTS
+        0x8d => crate::term::vte::esc::reverse_index(handler), // RI
+        0x8e => handler
+            .charset
+            .single_shift(crate::term::charset::GlMap::G2), // SS2
+        0x8f => handler
+            .charset
+            .single_shift(crate::term::charset::GlMap::G3), // SS3
         _ => {},
     }
 }

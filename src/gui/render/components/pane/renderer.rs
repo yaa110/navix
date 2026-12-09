@@ -122,11 +122,7 @@ impl PaneRenderer {
             let exp_left = if is_left_edge { 0.0 } else { half_th_logical };
             let exp_top = if is_top_edge { 0.0 } else { half_th_logical };
             let exp_right = if is_right_edge { 0.0 } else { half_th_logical };
-            let exp_bottom = if is_bottom_edge {
-                0.0
-            } else {
-                half_th_logical
-            };
+            let exp_bottom = if is_bottom_edge { 0.0 } else { half_th_logical };
 
             focused_rect_physical = [
                 (rect.x - exp_left) * ctx.screen.scale_factor,
@@ -198,7 +194,8 @@ impl PaneRenderer {
 
                     let title_gap_w = |idx: usize| -> f32 {
                         let w = title_widths.get(&(*node_id, idx)).copied().unwrap_or(0.0);
-                        let max_w = (box_w * ctx.screen.scale_factor - gap_x_physical * 2.0).max(0.0);
+                        let max_w =
+                            (box_w * ctx.screen.scale_factor - gap_x_physical * 2.0).max(0.0);
                         (w + gap_pad_physical).min(max_w)
                     };
 

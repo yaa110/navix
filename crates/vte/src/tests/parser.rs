@@ -193,7 +193,13 @@ fn test_simd_find_control_or_del_all_offsets() {
     for len in 0..=130 {
         // Printable ASCII + high UTF-8 bytes (>= 0x80) must NOT stop
         let buf: Vec<u8> = (0..len)
-            .map(|i| if i % 2 == 0 { 0x80 + (i as u8 % 0x7f) } else { b'z' })
+            .map(|i| {
+                if i % 2 == 0 {
+                    0x80 + (i as u8 % 0x7f)
+                } else {
+                    b'z'
+                }
+            })
             .collect();
         assert_eq!(find_control_or_del(&buf, 0), len, "all-pass len={len}");
 
@@ -238,8 +244,13 @@ impl Handler for FullRecordHandler {
         ignore: bool,
         final_byte: char,
     ) {
-        self.csi
-            .push((params.to_vec(), subparams, intermediates.to_vec(), ignore, final_byte));
+        self.csi.push((
+            params.to_vec(),
+            subparams,
+            intermediates.to_vec(),
+            ignore,
+            final_byte,
+        ));
     }
     fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _final_byte: char) {}
     fn osc_start(&mut self) {}
@@ -354,13 +365,18 @@ fn bench_vte_throughput() {
     }
 
     // 1. Pure printable ASCII (100 MB)
-    let line = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!@#$%^&*()_+-=[]{}\r\n";
+    let line =
+        b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!@#$%^&*()_+-=[]{}\r\n";
     let mut ascii_buf = Vec::with_capacity(100 * 1024 * 1024);
     while ascii_buf.len() < 100 * 1024 * 1024 {
         ascii_buf.extend_from_slice(line);
     }
 
-    let mut h = CountingHandler { bytes: 0, csis: 0, execs: 0 };
+    let mut h = CountingHandler {
+        bytes: 0,
+        csis: 0,
+        execs: 0,
+    };
     let mut state = ParserState::new();
     let t0 = Instant::now();
     for chunk in ascii_buf.chunks(65536) {
@@ -383,7 +399,11 @@ fn bench_vte_throughput() {
         sgr_buf.extend_from_slice(sgr_line);
     }
 
-    let mut h2 = CountingHandler { bytes: 0, csis: 0, execs: 0 };
+    let mut h2 = CountingHandler {
+        bytes: 0,
+        csis: 0,
+        execs: 0,
+    };
     let mut state2 = ParserState::new();
     let t1 = Instant::now();
     for chunk in sgr_buf.chunks(65536) {
@@ -406,7 +426,11 @@ fn bench_vte_throughput() {
         utf8_buf.extend_from_slice(utf8_line);
     }
 
-    let mut h3 = CountingHandler { bytes: 0, csis: 0, execs: 0 };
+    let mut h3 = CountingHandler {
+        bytes: 0,
+        csis: 0,
+        execs: 0,
+    };
     let mut state3 = ParserState::new();
     let t2 = Instant::now();
     for chunk in utf8_buf.chunks(65536) {

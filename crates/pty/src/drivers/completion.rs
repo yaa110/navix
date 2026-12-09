@@ -166,7 +166,7 @@ impl Driver for IoUringDriver {
         }
 
         let mut events = Vec::with_capacity(self.completed_entries.len());
-        let entries: Vec<(u64, i32, u32)> = self.completed_entries.drain(..).collect();
+        let entries: Vec<(u64, i32, u32)> = std::mem::take(&mut self.completed_entries);
         for &(token, result, _flags) in &entries {
             if token == IGNORED_TOKEN {
                 // Timer expirations, cancel completions, and old POLL_ADDs
@@ -184,11 +184,10 @@ impl Driver for IoUringDriver {
 
             if result < 0 {
                 // Fatal fd errors (e.g. EBADF) must not re-arm or we spin forever.
-                if result == -libc::ECANCELED {
-                    if self.submit_poll_add(fd, token, interest).is_err() {
-                        self.ring.submit()?;
-                        let _ = self.submit_poll_add(fd, token, interest);
-                    }
+                if result == -libc::ECANCELED && self.submit_poll_add(fd, token, interest).is_err()
+                {
+                    self.ring.submit()?;
+                    let _ = self.submit_poll_add(fd, token, interest);
                 }
                 continue;
             }

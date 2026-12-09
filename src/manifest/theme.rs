@@ -1,9 +1,9 @@
 #![allow(unused_variables, dead_code)]
 
 use serde::Deserialize;
+use zepix_macros::ConfigMeta;
 
 use crate::color::Color;
-use zepix_macros::ConfigMeta;
 
 /// Represents a UI color scheme.
 #[derive(Debug, Clone, PartialEq)]

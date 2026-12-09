@@ -1,5 +1,6 @@
-use crate::manifest::{Config, enum_variants};
 use zepix_schema::ConfigMeta as _;
+
+use crate::manifest::{Config, enum_variants};
 
 #[test]
 fn test_every_leaf_has_description_and_category() {

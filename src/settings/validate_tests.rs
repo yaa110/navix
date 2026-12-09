@@ -32,11 +32,16 @@ fn test_validate_duration_and_bool() {
 fn test_validate_pending_edit_accepts_enum_variants() {
     // Regression: enum edits must be saveable. `validate_scalar` rejects
     // `Enum` (widget-only), so the save path needs the registry check.
-    let kind = FieldKind::Enum { type_name: "Appearance" };
+    let kind = FieldKind::Enum {
+        type_name: "Appearance",
+    };
     assert_eq!(validate_pending_edit(&kind, "dark").unwrap(), "dark");
     assert!(validate_pending_edit(&kind, "neon").is_err());
     // Scalars keep working through the same entry point.
-    let float = FieldKind::Float { min: Some(6.0), max: Some(72.0) };
+    let float = FieldKind::Float {
+        min: Some(6.0),
+        max: Some(72.0),
+    };
     assert!(validate_pending_edit(&float, "14.0").is_ok());
     assert!(validate_pending_edit(&float, "200").is_err());
 }

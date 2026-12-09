@@ -69,7 +69,10 @@ pub struct Engine {
     /// Active in-place tab title rename session (started by double-clicking a tab).
     pub tab_rename: Option<TabRenameState>,
     /// Double-click detector for tabs: `(last_tab_id, detector)`.
-    pub tab_double_click: (Option<crate::gui::widgets::TabId>, crate::click::DoubleClick),
+    pub tab_double_click: (
+        Option<crate::gui::widgets::TabId>,
+        crate::click::DoubleClick,
+    ),
     /// Last observed config file mtime while the settings tab is open.
     /// `None` means "not yet sampled".
     pub settings_config_mtime: Option<std::time::SystemTime>,
@@ -316,7 +319,11 @@ impl Engine {
     pub fn tab_rename_tick(&mut self, ctx: &Context) {
         let now = std::time::Instant::now();
         let changed = if let Some(ref rename) = self.tab_rename {
-            let display = rename_display(&rename.buffer, rename.selected, rename_blink_on(rename.blink_epoch, now));
+            let display = rename_display(
+                &rename.buffer,
+                rename.selected,
+                rename_blink_on(rename.blink_epoch, now),
+            );
             let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
             if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
                 if tab.title != display {
@@ -459,8 +466,9 @@ impl Engine {
 
 #[cfg(test)]
 mod tab_rename_tests {
-    use super::{rename_backspace, rename_blink_on, rename_display, rename_type, TabRenameState};
     use std::time::{Duration, Instant};
+
+    use super::{TabRenameState, rename_backspace, rename_blink_on, rename_display, rename_type};
 
     fn state() -> TabRenameState {
         TabRenameState {

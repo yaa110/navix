@@ -130,15 +130,14 @@ impl Shell {
     /// environment variable so the shell sources it during startup — before
     /// the interactive prompt is shown.
     ///
-    /// - **bash**: `BASH_ENV` points to the script file. Bash sources this
-    ///   for every non-interactive shell too, but the script guards itself
-    ///   with `[[ "$-" != *i* ]]`.
-    /// - **zsh**: `ZDOTDIR` points to a temp directory containing `.zshrc`.
-    ///   Zsh sources `$ZDOTDIR/.zshrc` instead of `~/.zshrc`, so we write a
-    ///   stub that sources the real `~/.zshrc` first, then the integration.
-    /// - **fish / others**: `ZEPIX_INTEGRATION_SCRIPT` is set so that
-    ///   fish's config.fish can pick it up via `source $ZEPIX_INTEGRATION_SCRIPT`.
-    ///   For POSIX shells, POSIX sh sources `ENV` if set.
+    /// - **bash**: `BASH_ENV` points to the script file. Bash sources this for every
+    ///   non-interactive shell too, but the script guards itself with `[[ "$-" != *i* ]]`.
+    /// - **zsh**: `ZDOTDIR` points to a temp directory containing `.zshrc`. Zsh sources
+    ///   `$ZDOTDIR/.zshrc` instead of `~/.zshrc`, so we write a stub that sources the real
+    ///   `~/.zshrc` first, then the integration.
+    /// - **fish / others**: `ZEPIX_INTEGRATION_SCRIPT` is set so that fish's config.fish can pick
+    ///   it up via `source $ZEPIX_INTEGRATION_SCRIPT`. For POSIX shells, POSIX sh sources `ENV` if
+    ///   set.
     fn integration_suffix() -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);

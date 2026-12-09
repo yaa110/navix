@@ -46,19 +46,18 @@ pub struct ReflowOutput {
 ///
 /// Key invariants (following Ghostty's `PageList.resize` / reflow design):
 /// 1. Physical rows are grouped into logical lines (`wrapped == true` on continuations).
-/// 2. Trailing blank rows strictly below the cursor are treated as screen padding
-///    and trimmed rather than turning into spurious blank history on shrink.
-/// 3. Within each logical line, trailing blank cells are trimmed — except on the
-///    cursor's line, where trimming never removes cells before the cursor column.
-/// 4. Cursor and viewport-top positions are tracked cell-by-cell during rewrapping
-///    (handling wide-char early wraps accurately) using monotonic absolute row indices
-///    so page evictions never desync the tracked points.
+/// 2. Trailing blank rows strictly below the cursor are treated as screen padding and trimmed
+///    rather than turning into spurious blank history on shrink.
+/// 3. Within each logical line, trailing blank cells are trimmed — except on the cursor's line,
+///    where trimming never removes cells before the cursor column.
+/// 4. Cursor and viewport-top positions are tracked cell-by-cell during rewrapping (handling
+///    wide-char early wraps accurately) using monotonic absolute row indices so page evictions
+///    never desync the tracked points.
 /// 5. Line types (DECDWL/DECDHL) are preserved across reflow.
-/// 6. When an active semantic prompt (`OSC 133;A` / `P` with redraw enabled) is
-///    present at `prompt_start..=old_cursor_row`, history above the prompt is
-///    reflowed normally while the active prompt preserves its physical row count
-///    so the shell's `SIGWINCH` `CUU` + `ED0` prompt redraw lands on the exact
-///    prompt start row without duplicating lines or erasing history.
+/// 6. When an active semantic prompt (`OSC 133;A` / `P` with redraw enabled) is present at
+///    `prompt_start..=old_cursor_row`, history above the prompt is reflowed normally while the
+///    active prompt preserves its physical row count so the shell's `SIGWINCH` `CUU` + `ED0` prompt
+///    redraw lands on the exact prompt start row without duplicating lines or erasing history.
 pub fn reflow(
     buffer: &ScrollbackBuffer,
     new_cols: usize,
@@ -121,9 +120,7 @@ pub fn reflow_with_prompt(
         if buffer.is_wrapped(r) {
             break;
         }
-        if buffer.read_row(r, &mut probe_buf).is_some()
-            && probe_buf.iter().all(|c| c.is_blank())
-        {
+        if buffer.read_row(r, &mut probe_buf).is_some() && probe_buf.iter().all(|c| c.is_blank()) {
             effective_old_len -= 1;
         } else {
             break;
@@ -177,9 +174,7 @@ pub fn reflow_with_prompt(
         // Find the logical line [start, end) starting at `old_row`.
         let start = old_row;
         let mut end = start + 1;
-        while end < page_start + page_rows
-            && end < reflow_end
-            && ctx.page_wrapped[end - page_start]
+        while end < page_start + page_rows && end < reflow_end && ctx.page_wrapped[end - page_start]
         {
             end += 1;
         }
@@ -264,10 +259,7 @@ pub fn reflow_with_prompt(
                 let copy_len = old_cols.min(new_cols);
                 ctx.row_buf.extend_from_slice(&probe_buf[..copy_len]);
                 // Avoid splitting a wide character across the right edge on shrink.
-                if copy_len < old_cols
-                    && copy_len > 0
-                    && probe_buf[copy_len].ch == WIDE_CONT
-                {
+                if copy_len < old_cols && copy_len > 0 && probe_buf[copy_len].ch == WIDE_CONT {
                     ctx.row_buf[copy_len - 1] = Cell::BLANK;
                 }
                 lt

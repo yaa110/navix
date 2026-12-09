@@ -162,10 +162,34 @@ unsafe fn find_non_printable_sse2(slice: &[u8]) -> usize {
     let limit = _mm_set1_epi8(-33i8); // -128 + 0x5f
 
     while i + 64 <= len {
-        let m0 = _mm_cmplt_epi8(_mm_sub_epi8(unsafe { _mm_loadu_si128(ptr.add(i) as *const __m128i) }, bias), limit);
-        let m1 = _mm_cmplt_epi8(_mm_sub_epi8(unsafe { _mm_loadu_si128(ptr.add(i + 16) as *const __m128i) }, bias), limit);
-        let m2 = _mm_cmplt_epi8(_mm_sub_epi8(unsafe { _mm_loadu_si128(ptr.add(i + 32) as *const __m128i) }, bias), limit);
-        let m3 = _mm_cmplt_epi8(_mm_sub_epi8(unsafe { _mm_loadu_si128(ptr.add(i + 48) as *const __m128i) }, bias), limit);
+        let m0 = _mm_cmplt_epi8(
+            _mm_sub_epi8(
+                unsafe { _mm_loadu_si128(ptr.add(i) as *const __m128i) },
+                bias,
+            ),
+            limit,
+        );
+        let m1 = _mm_cmplt_epi8(
+            _mm_sub_epi8(
+                unsafe { _mm_loadu_si128(ptr.add(i + 16) as *const __m128i) },
+                bias,
+            ),
+            limit,
+        );
+        let m2 = _mm_cmplt_epi8(
+            _mm_sub_epi8(
+                unsafe { _mm_loadu_si128(ptr.add(i + 32) as *const __m128i) },
+                bias,
+            ),
+            limit,
+        );
+        let m3 = _mm_cmplt_epi8(
+            _mm_sub_epi8(
+                unsafe { _mm_loadu_si128(ptr.add(i + 48) as *const __m128i) },
+                bias,
+            ),
+            limit,
+        );
         let all = _mm_and_si128(_mm_and_si128(m0, m1), _mm_and_si128(m2, m3));
         if _mm_movemask_epi8(all) == 0xffff {
             i += 64;

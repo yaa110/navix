@@ -390,11 +390,7 @@ fn encode_canonical(kitty_num: u32, config: &KeyEncoderConfig) -> &'static str {
         9 | 57346 => "\t",
         127 | 8 | 57347 => {
             // DECBKM (CSI ? 67 h) switches Backspace from DEL (\x7f) to BS (\x08).
-            if config.decbkm {
-                "\x08"
-            } else {
-                "\x7f"
-            }
+            if config.decbkm { "\x08" } else { "\x7f" }
         },
         13 | 57345 => "\r",
         27 | 57344 => "\x1b",

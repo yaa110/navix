@@ -97,9 +97,7 @@ impl PageList {
         let abs_start = self.first_row + logical_start;
         let abs_end = self.first_row + end;
 
-        let start_page = abs_start
-            .saturating_sub(self.first_page_abs_start)
-            / PAGE_ROWS;
+        let start_page = abs_start.saturating_sub(self.first_page_abs_start) / PAGE_ROWS;
         let mut offset = self.first_page_abs_start + start_page * PAGE_ROWS;
         let mut result = Vec::new();
 
@@ -160,9 +158,7 @@ impl PageList {
         let abs_start = self.first_row + logical_start;
         let abs_end = self.first_row + end;
 
-        let start_page = abs_start
-            .saturating_sub(self.first_page_abs_start)
-            / PAGE_ROWS;
+        let start_page = abs_start.saturating_sub(self.first_page_abs_start) / PAGE_ROWS;
         let mut offset = self.first_page_abs_start + start_page * PAGE_ROWS;
         let mut result = Vec::new();
 
@@ -560,9 +556,8 @@ impl ScrollbackBuffer {
             let abs_start = inner.first_row + logical_start;
             let abs_end = inner.first_row + end;
             let start_page = abs_start.saturating_sub(inner.first_page_abs_start) / PAGE_ROWS;
-            let end_page = (abs_end.saturating_sub(1))
-                .saturating_sub(inner.first_page_abs_start)
-                / PAGE_ROWS;
+            let end_page =
+                (abs_end.saturating_sub(1)).saturating_sub(inner.first_page_abs_start) / PAGE_ROWS;
             let mut cloned: Vec<(usize, Arc<Page>)> =
                 Vec::with_capacity(end_page.saturating_sub(start_page) + 1);
             for p_idx in start_page..=end_page {

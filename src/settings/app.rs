@@ -21,7 +21,11 @@ use ratatui::{
 };
 use zepix_schema::{FieldKind, FieldMeta};
 
-use crate::settings::{filter::rank_fields, save::save_config, validate::{validate_pending_edit, validate_scalar}};
+use crate::settings::{
+    filter::rank_fields,
+    save::save_config,
+    validate::{validate_pending_edit, validate_scalar},
+};
 
 /// Runs the fullscreen settings editor for `conf_path`.
 pub fn run(
@@ -684,7 +688,11 @@ impl App {
                 let lo = min.unwrap_or(0);
                 let hi = max.unwrap_or(i128::MAX);
                 let cur = shown.parse::<i128>().unwrap_or(lo);
-                let step = if hi.saturating_sub(lo) >= 1000 { 100 } else { 1 };
+                let step = if hi.saturating_sub(lo) >= 1000 {
+                    100
+                } else {
+                    1
+                };
                 let next = cur.saturating_add(i128::from(dir) * step).clamp(lo, hi);
                 self.edited.insert(meta.path.to_owned(), next.to_string());
                 self.errors.remove(meta.path);
@@ -860,8 +868,14 @@ impl App {
         let search_active = self.mode == Mode::Filter;
         let search_line = if search_active {
             Line::from(vec![
-                Span::styled(" / ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-                Span::styled(format!("{}▌", self.filter), Style::default().fg(Color::White)),
+                Span::styled(
+                    " / ",
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("{}▌", self.filter),
+                    Style::default().fg(Color::White),
+                ),
             ])
         } else if !self.filter.is_empty() {
             Line::from(vec![
@@ -987,11 +1001,10 @@ impl App {
                 .iter()
                 .filter(|fi| self.filter.trim().is_empty() || self.visible.contains(fi))
                 .count();
-            let dirty = cat.fields.iter().any(|&fi| {
-                self.fields
-                    .get(fi)
-                    .is_some_and(|m| self.is_dirty(m.path))
-            });
+            let dirty = cat
+                .fields
+                .iter()
+                .any(|&fi| self.fields.get(fi).is_some_and(|m| self.is_dirty(m.path)));
             let is_active = active_cat == Some(ci);
             let icon = category_icon(&cat.title);
             let bar = if is_active { "▎" } else { " " };
@@ -1085,7 +1098,11 @@ impl App {
             }
             let header = Line::from(vec![
                 Span::styled(
-                    format!("{} {} ", category_icon(&cat.title), cat.title.to_uppercase()),
+                    format!(
+                        "{} {} ",
+                        category_icon(&cat.title),
+                        cat.title.to_uppercase()
+                    ),
                     Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
@@ -1210,8 +1227,14 @@ impl App {
                             .fg(Color::White)
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(format!("  ({})", field.path), Style::default().fg(Color::Cyan)),
-                    Span::styled(format!("  ·  {constraint}"), Style::default().fg(TEXT_MUTED)),
+                    Span::styled(
+                        format!("  ({})", field.path),
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(
+                        format!("  ·  {constraint}"),
+                        Style::default().fg(TEXT_MUTED),
+                    ),
                 ]),
                 Line::from(Span::styled(
                     field.description,
@@ -1240,7 +1263,10 @@ impl App {
             .border_style(Style::default().fg(BORDER_DIM))
             .padding(Padding::horizontal(1))
             .title(Span::styled(" Details ", Style::default().fg(TEXT_MUTED)));
-        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
+        f.render_widget(
+            Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+            area,
+        );
     }
 
     fn render_enum_popup(&self, f: &mut ratatui::Frame, area: Rect) {
@@ -1266,8 +1292,16 @@ impl App {
                     Span::styled(
                         o,
                         Style::default()
-                            .fg(if selected { Color::White } else { Color::Rgb(200, 206, 218) })
-                            .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
+                            .fg(if selected {
+                                Color::White
+                            } else {
+                                Color::Rgb(200, 206, 218)
+                            })
+                            .add_modifier(if selected {
+                                Modifier::BOLD
+                            } else {
+                                Modifier::empty()
+                            }),
                     ),
                 ]);
                 ListItem::new(line)
@@ -1314,7 +1348,9 @@ impl App {
                         Span::raw(format!("{n}  ")),
                         Span::styled(
                             format!("{}▌", self.buffer),
-                            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD),
                         ),
                     ]))
                 } else {
@@ -1359,7 +1395,10 @@ impl App {
                 if self.scratch_edit && i == self.popup_sel {
                     ListItem::new(Line::from(vec![
                         Span::styled(format!(" {i:>2} │ "), Style::default().fg(ACCENT)),
-                        Span::styled(format!("{}▌", self.buffer), Style::default().fg(Color::Cyan)),
+                        Span::styled(
+                            format!("{}▌", self.buffer),
+                            Style::default().fg(Color::Cyan),
+                        ),
                     ]))
                 } else {
                     ListItem::new(Line::from(vec![
@@ -1403,7 +1442,10 @@ impl App {
                 if self.scratch_edit && i == self.popup_sel {
                     ListItem::new(Line::from(vec![
                         Span::styled(format!(" {k} = "), Style::default().fg(ACCENT)),
-                        Span::styled(format!("{}▌", self.buffer), Style::default().fg(Color::Cyan)),
+                        Span::styled(
+                            format!("{}▌", self.buffer),
+                            Style::default().fg(Color::Cyan),
+                        ),
                     ]))
                 } else {
                     ListItem::new(Line::from(vec![
@@ -1477,7 +1519,10 @@ impl App {
                     .bg(ACCENT)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!("  {target_path}  "), Style::default().fg(Color::Cyan)),
+            Span::styled(
+                format!("  {target_path}  "),
+                Style::default().fg(Color::Cyan),
+            ),
             Span::styled(
                 format!("({}/{total} themes)", matches.len()),
                 Style::default().fg(TEXT_MUTED),
@@ -1494,11 +1539,20 @@ impl App {
         );
 
         let search_line = Line::from(vec![
-            Span::styled(" / ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                " / ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ),
             if self.theme_query.is_empty() {
-                Span::styled("Type to fuzzy-search themes…▌", Style::default().fg(TEXT_MUTED))
+                Span::styled(
+                    "Type to fuzzy-search themes…▌",
+                    Style::default().fg(TEXT_MUTED),
+                )
             } else {
-                Span::styled(format!("{}▌", self.theme_query), Style::default().fg(Color::White))
+                Span::styled(
+                    format!("{}▌", self.theme_query),
+                    Style::default().fg(Color::White),
+                )
             },
         ]);
         f.render_widget(
@@ -1637,12 +1691,24 @@ impl App {
             let base = Style::default().bg(bg).fg(fg);
             let preview_lines = vec![
                 Line::from(vec![
-                    Span::styled("~/projects/zepix ", Style::default().bg(bg).fg(c_blu).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "~/projects/zepix ",
+                        Style::default()
+                            .bg(bg)
+                            .fg(c_blu)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled("main ", Style::default().bg(bg).fg(c_mag)),
                     Span::styled("✓ ", Style::default().bg(bg).fg(c_grn)),
                 ]),
                 Line::from(vec![
-                    Span::styled("❯ ", Style::default().bg(bg).fg(b_grn).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "❯ ",
+                        Style::default()
+                            .bg(bg)
+                            .fg(b_grn)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled("cargo ", Style::default().bg(bg).fg(c_cyn)),
                     Span::styled("test ", Style::default().bg(bg).fg(fg)),
                     Span::styled("--release", Style::default().bg(sel_bg).fg(sel_fg)),
@@ -1651,22 +1717,46 @@ impl App {
                 ]),
                 Line::from(Span::styled("", base)),
                 Line::from(vec![
-                    Span::styled("   Compiling ", Style::default().bg(bg).fg(c_grn).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "   Compiling ",
+                        Style::default()
+                            .bg(bg)
+                            .fg(c_grn)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled("zepix v1.0.0", base),
                 ]),
                 Line::from(vec![
-                    Span::styled("     warning ", Style::default().bg(bg).fg(c_yel).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "     warning ",
+                        Style::default()
+                            .bg(bg)
+                            .fg(c_yel)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled("unused variable `tmp`", base),
                 ]),
                 Line::from(vec![
-                    Span::styled("       error ", Style::default().bg(bg).fg(c_red).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "       error ",
+                        Style::default()
+                            .bg(bg)
+                            .fg(c_red)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled("example error highlight", base),
                 ]),
                 Line::from(vec![
-                    Span::styled("+ pub fn render_frame() ", Style::default().bg(bg).fg(b_grn)),
+                    Span::styled(
+                        "+ pub fn render_frame() ",
+                        Style::default().bg(bg).fg(b_grn),
+                    ),
                     Span::styled("// added", Style::default().bg(bg).fg(b_blk)),
                 ]),
-                Line::from(Span::styled("- pub fn old_render()", Style::default().bg(bg).fg(b_red))),
+                Line::from(Span::styled(
+                    "- pub fn old_render()",
+                    Style::default().bg(bg).fg(b_red),
+                )),
                 Line::from(Span::styled("", base)),
                 Line::from(vec![
                     Span::styled("Normal  ", Style::default().bg(bg).fg(b_blk)),
@@ -1691,10 +1781,7 @@ impl App {
                     Span::styled("███", Style::default().bg(bg).fg(b_wht)),
                 ]),
             ];
-            f.render_widget(
-                Paragraph::new(preview_lines).style(base),
-                preview_inner,
-            );
+            f.render_widget(Paragraph::new(preview_lines).style(base), preview_inner);
         }
 
         // Footer keycaps.

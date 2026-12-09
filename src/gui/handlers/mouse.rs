@@ -466,12 +466,10 @@ fn pty_under_cursor<'a>(
 
 /// Currently held mouse button (0 = left, 1 = middle, 2 = right, `u8::MAX` = none)
 /// for XTerm/SGR button-event (1002) and any-event (1003) motion reporting.
-static HELD_MOUSE_BUTTON: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(u8::MAX);
+static HELD_MOUSE_BUTTON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
 /// Last motion event `(button << 32) | (col << 16) | row` sent to a PTY so
 /// sub-cell pointer jitter does not spam duplicate motion sequences.
-static LAST_MOTION_KEY: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(u64::MAX);
+static LAST_MOTION_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
 #[allow(clippy::too_many_arguments)]
 fn send_mouse_event(
@@ -863,17 +861,18 @@ impl PointerButtonHandler {
         // if no prior anchor exists) up to the clicked cell.
         if shift_held {
             let prev = pty.selection.get();
-            let (anchor_row, anchor_col) = if prev.active || prev.anchor_row != 0 || prev.anchor_col != 0 {
-                (prev.anchor_row, prev.anchor_col)
-            } else {
-                let cursor = pty.cursor_state();
-                let cur_row = if is_alt {
-                    viewport_start + cursor.row
+            let (anchor_row, anchor_col) =
+                if prev.active || prev.anchor_row != 0 || prev.anchor_col != 0 {
+                    (prev.anchor_row, prev.anchor_col)
                 } else {
-                    cursor.row
+                    let cursor = pty.cursor_state();
+                    let cur_row = if is_alt {
+                        viewport_start + cursor.row
+                    } else {
+                        cursor.row
+                    };
+                    (cur_row, cursor.col)
                 };
-                (cur_row, cursor.col)
-            };
             pty.selection.set(crate::term::pty::Selection {
                 active: true,
                 anchor_row,

@@ -366,13 +366,10 @@ impl EventListener for Renderer {
         // Only rebuild tab bar geometry/text when the pointer is in the chrome
         // toolbar area or an active tab/scrollbar drag is in progress; clicks
         // inside the terminal body should not trigger tab text re-shaping.
-        let mouse_y_logical =
-            self.chrome.pipeline.bindings.state.mouse_position[1] / ctx.screen.scale_factor.max(1.0);
+        let mouse_y_logical = self.chrome.pipeline.bindings.state.mouse_position[1]
+            / ctx.screen.scale_factor.max(1.0);
         let in_chrome = ctx.config.window.toolbar && mouse_y_logical <= 48.0;
-        if in_chrome
-            || self.chrome.is_tab_dragging()
-            || self.chrome.is_scrollbar_dragging()
-        {
+        if in_chrome || self.chrome.is_tab_dragging() || self.chrome.is_scrollbar_dragging() {
             self.render_tabs(ctx, queue);
         }
     }

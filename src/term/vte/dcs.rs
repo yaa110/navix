@@ -144,9 +144,9 @@ fn handle_xtgettcap(handler: &mut TermHandler, payload: &[u8]) {
             "Tc" => Some(b"".as_slice()),
             "colors" | "Co" => Some(b"256".as_slice()),
             "Smulx" => Some(b"\x1b[4:%p1%dm".as_slice()),
-            "Setulc" => {
-                Some(b"\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m".as_slice())
-            },
+            "Setulc" => Some(
+                b"\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m".as_slice(),
+            ),
             _ => None,
         });
         if let Some(v) = val {

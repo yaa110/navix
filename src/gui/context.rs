@@ -175,15 +175,14 @@ impl Context {
     /// it to exact physical pixel multiples so adjacent cell backgrounds and
     /// rows align with zero seams and exact GPU scroll blits.
     pub fn measure_glyph(conf: &Config, font_size: f32, scale_factor: f32) -> (f32, f32) {
-        let (w, h) = if let Ok(mut font_system) =
-            conf.terminal.font_family.font_system().try_borrow_mut()
-        {
-            Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
-        } else {
-            let mut font_system = FontSystem::new();
-            font_system.db_mut().load_system_fonts();
-            Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
-        };
+        let (w, h) =
+            if let Ok(mut font_system) = conf.terminal.font_family.font_system().try_borrow_mut() {
+                Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
+            } else {
+                let mut font_system = FontSystem::new();
+                font_system.db_mut().load_system_fonts();
+                Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
+            };
         let sf = scale_factor.max(1.0);
         (
             (w * sf).round().max(1.0) / sf,

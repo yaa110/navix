@@ -435,9 +435,7 @@ impl AlternateScreen {
                 .copy_from_slice(&self.cells[src_start..src_start + copy_cols]);
             // If shrinking horizontally split a 2-cell wide character at the
             // right margin, blank the orphaned lead cell so it doesn't bleed.
-            if cols < old_cols
-                && copy_cols > 0
-                && self.cells[src_start + copy_cols].ch == WIDE_CONT
+            if cols < old_cols && copy_cols > 0 && self.cells[src_start + copy_cols].ch == WIDE_CONT
             {
                 cells[dst_start + copy_cols - 1] = Cell::BLANK;
             }

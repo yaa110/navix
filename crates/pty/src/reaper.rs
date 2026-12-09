@@ -46,10 +46,7 @@ impl Reaper {
             {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 while state.is_empty() {
-                    state = self
-                        .condvar
-                        .wait(state)
-                        .unwrap_or_else(|e| e.into_inner());
+                    state = self.condvar.wait(state).unwrap_or_else(|e| e.into_inner());
                 }
                 pids.clear();
                 pids.extend(state.iter().map(|(&id, &pid)| (id, pid)));

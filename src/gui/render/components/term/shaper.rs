@@ -433,10 +433,15 @@ impl TermShaper {
                                 run_is_fa = Some(ch_is_fa);
                             },
                             Some(cur) if cur != ch_is_fa => {
-                                span_ranges
-                                    .push((span_start_byte + run_start, span_start_byte + byte_idx));
-                                span_attrs_list
-                                    .push(if cur { fa_attrs.clone() } else { latin_attrs.clone() });
+                                span_ranges.push((
+                                    span_start_byte + run_start,
+                                    span_start_byte + byte_idx,
+                                ));
+                                span_attrs_list.push(if cur {
+                                    fa_attrs.clone()
+                                } else {
+                                    latin_attrs.clone()
+                                });
                                 run_start = byte_idx;
                                 run_is_fa = Some(ch_is_fa);
                             },
@@ -514,8 +519,8 @@ impl TermShaper {
                 {
                     continue;
                 }
-                let selected = selection
-                    .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col));
+                let selected =
+                    selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col));
                 let fg_color = if selected {
                     sel_fg
                 } else {
@@ -547,81 +552,66 @@ impl TermShaper {
                 }
 
                 let style_flags = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
-                let resolved: Option<(Glyph, f32)> =
-                    if let Some(idx) = ascii_cache_index(cell.ch, style_flags) {
-                        if let Some(hit) = self.ascii_cache[idx] {
-                            Some((hit.glyph, hit.baseline_y))
-                        } else {
-                            let fs = font_system.get_or_insert_with(|| {
-                                ctx.config.terminal.font_family.font_system().borrow_mut()
-                            });
-                            let attrs = lazy_base_attrs.get_or_insert_with(|| {
-                                ctx.config.terminal.font_family.attrs()
-                            });
-                            if let Some(shaped) = Self::shape_cell(
-                                fs,
-                                metrics,
-                                cell.ch,
-                                style_flags,
-                                attrs,
-                                queue,
-                                atlas,
-                            ) && let Some(meta) = atlas.get(queue, fs, shaped.cache_key)
-                            {
-                                let entry = CachedAscii {
-                                    glyph: meta,
-                                    baseline_y: shaped.baseline_y,
-                                };
-                                self.ascii_cache[idx] = Some(entry);
-                                if self.primary_baseline_y.is_none() {
-                                    self.primary_baseline_y = Some(shaped.baseline_y);
-                                }
-                                self.atlas_gen = atlas.generation();
-                                Some((meta, shaped.baseline_y))
-                            } else {
-                                None
-                            }
-                        }
+                let resolved: Option<(Glyph, f32)> = if let Some(idx) =
+                    ascii_cache_index(cell.ch, style_flags)
+                {
+                    if let Some(hit) = self.ascii_cache[idx] {
+                        Some((hit.glyph, hit.baseline_y))
                     } else {
                         let fs = font_system.get_or_insert_with(|| {
                             ctx.config.terminal.font_family.font_system().borrow_mut()
                         });
-                        let key = CellCacheKey {
-                            ch: cell.ch,
-                            flags: style_flags,
-                        };
-                        let cached = if let Some(&c) = self.cell_cache.get(&key) {
+                        let attrs = lazy_base_attrs
+                            .get_or_insert_with(|| ctx.config.terminal.font_family.attrs());
+                        if let Some(shaped) =
+                            Self::shape_cell(fs, metrics, cell.ch, style_flags, attrs, queue, atlas)
+                            && let Some(meta) = atlas.get(queue, fs, shaped.cache_key)
+                        {
+                            let entry = CachedAscii {
+                                glyph: meta,
+                                baseline_y: shaped.baseline_y,
+                            };
+                            self.ascii_cache[idx] = Some(entry);
+                            if self.primary_baseline_y.is_none() {
+                                self.primary_baseline_y = Some(shaped.baseline_y);
+                            }
+                            self.atlas_gen = atlas.generation();
+                            Some((meta, shaped.baseline_y))
+                        } else {
+                            None
+                        }
+                    }
+                } else {
+                    let fs = font_system.get_or_insert_with(|| {
+                        ctx.config.terminal.font_family.font_system().borrow_mut()
+                    });
+                    let key = CellCacheKey {
+                        ch: cell.ch,
+                        flags: style_flags,
+                    };
+                    let cached = if let Some(&c) = self.cell_cache.get(&key) {
+                        Some(c)
+                    } else {
+                        let attrs = lazy_base_attrs
+                            .get_or_insert_with(|| ctx.config.terminal.font_family.attrs());
+                        if let Some(c) =
+                            Self::shape_cell(fs, metrics, cell.ch, style_flags, attrs, queue, atlas)
+                        {
+                            self.cell_cache.put(key, c);
                             Some(c)
                         } else {
-                            let attrs = lazy_base_attrs.get_or_insert_with(|| {
-                                ctx.config.terminal.font_family.attrs()
-                            });
-                            if let Some(c) = Self::shape_cell(
-                                fs,
-                                metrics,
-                                cell.ch,
-                                style_flags,
-                                attrs,
-                                queue,
-                                atlas,
-                            ) {
-                                self.cell_cache.put(key, c);
-                                Some(c)
-                            } else {
-                                None
-                            }
-                        };
-                        cached.and_then(|c| {
-                            atlas
-                                .get(queue, fs, c.cache_key)
-                                .map(|m| (m, primary_baseline.unwrap_or(c.baseline_y)))
-                        })
+                            None
+                        }
                     };
+                    cached.and_then(|c| {
+                        atlas
+                            .get(queue, fs, c.cache_key)
+                            .map(|m| (m, primary_baseline.unwrap_or(c.baseline_y)))
+                    })
+                };
 
                 if let Some((meta, baseline_y)) = resolved {
-                    let is_wide = cells
-                        .get(col + 1)
-                        .is_some_and(|next| next.ch == WIDE_CONT);
+                    let is_wide = cells.get(col + 1).is_some_and(|next| next.ch == WIDE_CONT);
                     Self::emit_glyph_quad(
                         meta,
                         baseline_y,
@@ -796,10 +786,10 @@ impl TermShaper {
     }
 
     /// Emit a single glyph quad aligned to the terminal cell grid:
-    /// - Color emoji bitmaps: aspect-ratio-preserved fit centered inside the
-    ///   1- or 2-cell box with 1px inner margin so borders are never clipped.
-    /// - Wide non-color glyphs (CJK): centered horizontally inside `2 * cell_w`
-    ///   (scaled down only if oversized) and clamped vertically to the row.
+    /// - Color emoji bitmaps: aspect-ratio-preserved fit centered inside the 1- or 2-cell box with
+    ///   1px inner margin so borders are never clipped.
+    /// - Wide non-color glyphs (CJK): centered horizontally inside `2 * cell_w` (scaled down only
+    ///   if oversized) and clamped vertically to the row.
     /// - Narrow non-color glyphs (ASCII/Latin): positioned on the baseline.
     #[allow(clippy::too_many_arguments)]
     fn emit_glyph_quad(
@@ -1110,16 +1100,7 @@ impl TermShaper {
             let is_wide = cells
                 .get(abs_col + 1)
                 .is_some_and(|next| next.ch == WIDE_CONT);
-            Self::emit_glyph_quad(
-                meta,
-                baseline_y,
-                cell_x,
-                row_y,
-                glyph_wh,
-                is_wide,
-                fg,
-                out,
-            );
+            Self::emit_glyph_quad(meta, baseline_y, cell_x, row_y, glyph_wh, is_wide, fg, out);
         }
     }
 
@@ -1172,10 +1153,9 @@ impl TermShaper {
                 crate::term::scrollback::char_col_width(cell.ch)
             };
             let x = (pane_x + visual_col as f32 * glyph_wh.0).round();
-            let w =
-                ((pane_x + (visual_col + cell_span) as f32 * glyph_wh.0).round() - x).max(1.0);
-            let selected = selection
-                .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+            let w = ((pane_x + (visual_col + cell_span) as f32 * glyph_wh.0).round() - x).max(1.0);
+            let selected =
+                selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
             let color = if selected { sel_fg } else { base_color };
 
             let ul_color = Cell::extra(extra_table, cell)

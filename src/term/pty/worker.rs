@@ -241,8 +241,7 @@ impl Runner {
             const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(1000);
             let mut poll_override: Option<Duration> = None;
             if self.needs_redraw {
-                let rem = REDRAW_MIN_INTERVAL
-                    .saturating_sub(self.last_redraw_request.elapsed());
+                let rem = REDRAW_MIN_INTERVAL.saturating_sub(self.last_redraw_request.elapsed());
                 poll_override = Some(poll_override.map_or(rem, |cur| cur.min(rem)));
             }
             if !self.dirty_ptys.is_empty() {
@@ -635,8 +634,7 @@ impl Runner {
             });
         let sb = ctx.handler.grid.scrollback();
         if ctx.handler.window.title != ctx.published_title {
-            *sb.title.lock().unwrap_or_else(|e| e.into_inner()) =
-                ctx.handler.window.title.clone();
+            *sb.title.lock().unwrap_or_else(|e| e.into_inner()) = ctx.handler.window.title.clone();
             sb.title_gen.fetch_add(1, Ordering::Release);
             ctx.published_title = ctx.handler.window.title.clone();
         }

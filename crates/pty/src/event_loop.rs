@@ -313,33 +313,40 @@ impl EventLoop {
         // Try TIOCSWINSZ directly on the primary fd first (avoids opening
         // /dev/ttysXXX on every resize). On macOS, fall back to the secondary
         // device path only if the primary ioctl fails.
-        if let Err(primary_err) = device::set_winsize(fd, cols, rows) {
-            #[cfg(target_os = "macos")]
-            {
-                let state = self.devices.get(&fd).ok_or(Error::PtyNotFound(id))?;
-                let mut secondary_fd;
-                loop {
-                    secondary_fd = unsafe {
-                        libc::open(
-                            state.secondary_path.as_ptr(),
-                            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
-                        )
-                    };
-                    if secondary_fd >= 0 {
-                        break;
-                    }
-                    if IoError::last_os_error().raw_os_error().unwrap_or(0) != libc::EINTR {
-                        return Err(primary_err);
-                    }
-                }
-                let result = device::set_winsize(secondary_fd, cols, rows);
-                unsafe { libc::close(secondary_fd) };
-                result?;
-            }
-            #[cfg(not(target_os = "macos"))]
-            return Err(primary_err);
+        #[cfg(target_os = "macos")]
+        {
+            self.resize_via_secondary(fd, id, cols, rows)
         }
+        #[cfg(not(target_os = "macos"))]
+        {
+            device::set_winsize(fd, cols, rows)
+        }
+    }
 
+    /// macOS-only fallback: retry TIOCSWINSZ on the secondary device path.
+    #[cfg(target_os = "macos")]
+    fn resize_via_secondary(&self, fd: RawFd, id: PtyId, cols: u16, rows: u16) -> Result<()> {
+        if let Err(primary_err) = device::set_winsize(fd, cols, rows) {
+            let state = self.devices.get(&fd).ok_or(Error::PtyNotFound(id))?;
+            let mut secondary_fd;
+            loop {
+                secondary_fd = unsafe {
+                    libc::open(
+                        state.secondary_path.as_ptr(),
+                        libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+                    )
+                };
+                if secondary_fd >= 0 {
+                    break;
+                }
+                if IoError::last_os_error().raw_os_error().unwrap_or(0) != libc::EINTR {
+                    return Err(primary_err);
+                }
+            }
+            let result = device::set_winsize(secondary_fd, cols, rows);
+            unsafe { libc::close(secondary_fd) };
+            result?;
+        }
         Ok(())
     }
 

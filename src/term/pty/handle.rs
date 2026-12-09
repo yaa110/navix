@@ -200,10 +200,7 @@ impl PtyHandle {
             return false;
         }
         let text = {
-            let data = sb
-                .clipboard_data
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let data = sb.clipboard_data.lock().unwrap_or_else(|e| e.into_inner());
             // Clear the flag while holding `clipboard_data` so a concurrent
             // OSC 52 write cannot be lost.
             sb.clipboard_pending.store(false, Ordering::Release);

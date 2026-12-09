@@ -936,9 +936,10 @@ impl TermRenderer {
 
             match &snap.dirty {
                 DirtyResult::Clean => continue,
-                DirtyResult::Partial(rows) | DirtyResult::Scroll { dirty_rows: rows, .. }
-                    if !scroll_fallback_all =>
-                {
+                DirtyResult::Partial(rows)
+                | DirtyResult::Scroll {
+                    dirty_rows: rows, ..
+                } if !scroll_fallback_all => {
                     let mut dirty_rows: Vec<(usize, usize, usize, usize, Vec<Cell>)> =
                         Vec::with_capacity(rows.len());
                     let mut needs_extra = false;
@@ -962,7 +963,13 @@ impl TermRenderer {
                                 if !needs_extra && row_buf.iter().any(|c| c.extra_index != 0) {
                                     needs_extra = true;
                                 }
-                                dirty_rows.push((screen_row, logical_row, col_start, col_end, row_buf));
+                                dirty_rows.push((
+                                    screen_row,
+                                    logical_row,
+                                    col_start,
+                                    col_end,
+                                    row_buf,
+                                ));
                             } else {
                                 // Dirty bit was already flushed; re-mark and force a
                                 // rebuild on the next frame so stale pixels cannot linger.
@@ -1168,7 +1175,13 @@ impl TermRenderer {
                                 if !needs_extra && row_buf.iter().any(|c| c.extra_index != 0) {
                                     needs_extra = true;
                                 }
-                                dirty_rows.push((screen_row, logical_row, col_start, col_end, row_buf));
+                                dirty_rows.push((
+                                    screen_row,
+                                    logical_row,
+                                    col_start,
+                                    col_end,
+                                    row_buf,
+                                ));
                             } else {
                                 // Dirty bit was already flushed; re-mark and force a
                                 // rebuild on the next frame so stale pixels cannot linger.
@@ -1214,10 +1227,7 @@ impl TermRenderer {
                     opaque_bg[3] = 1.0;
                     self.vertices.bg.push(BgVertex {
                         origin: [fp_left, fp_top],
-                        size: [
-                            (fp_right - fp_left).max(0.0),
-                            (fp_bottom - fp_top).max(0.0),
-                        ],
+                        size: [(fp_right - fp_left).max(0.0), (fp_bottom - fp_top).max(0.0)],
                         color: opaque_bg,
                     });
                     let (snapshot, needs_extra) = snap.sb.read_rows_batched(
@@ -1484,8 +1494,7 @@ impl TermRenderer {
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state
-                    .load(std::sync::atomic::Ordering::Acquire),
+                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
                 pane_left,
                 pane_top,
                 pane_w,
@@ -1551,8 +1560,7 @@ impl TermRenderer {
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state
-                    .load(std::sync::atomic::Ordering::Acquire),
+                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
                 (fp_body_x * scale_factor).round(),
                 (fp_body_y * scale_factor).round(),
                 (fp_body_w * scale_factor).round(),
@@ -1735,7 +1743,12 @@ fn push_cursor_vertices(
     // must not draw on top of it.
     if occluder.is_some_and(|r| {
         rects_overlap(
-            [cursor_x, cursor_y, cursor_x + glyph_wh.0, cursor_y + glyph_wh.1],
+            [
+                cursor_x,
+                cursor_y,
+                cursor_x + glyph_wh.0,
+                cursor_y + glyph_wh.1,
+            ],
             r,
         )
     }) {
@@ -1980,22 +1993,34 @@ mod cursor_occlusion_tests {
 
     #[test]
     fn test_overlap_inside() {
-        assert!(rects_overlap([10.0, 10.0, 20.0, 20.0], [0.0, 0.0, 100.0, 100.0]));
+        assert!(rects_overlap(
+            [10.0, 10.0, 20.0, 20.0],
+            [0.0, 0.0, 100.0, 100.0]
+        ));
     }
 
     #[test]
     fn test_overlap_partial() {
-        assert!(rects_overlap([90.0, 90.0, 110.0, 110.0], [0.0, 0.0, 100.0, 100.0]));
+        assert!(rects_overlap(
+            [90.0, 90.0, 110.0, 110.0],
+            [0.0, 0.0, 100.0, 100.0]
+        ));
     }
 
     #[test]
     fn test_no_overlap_touching_edge() {
-        assert!(!rects_overlap([100.0, 0.0, 110.0, 10.0], [0.0, 0.0, 100.0, 100.0]));
+        assert!(!rects_overlap(
+            [100.0, 0.0, 110.0, 10.0],
+            [0.0, 0.0, 100.0, 100.0]
+        ));
     }
 
     #[test]
     fn test_no_overlap_apart() {
-        assert!(!rects_overlap([200.0, 200.0, 210.0, 210.0], [0.0, 0.0, 100.0, 100.0]));
+        assert!(!rects_overlap(
+            [200.0, 200.0, 210.0, 210.0],
+            [0.0, 0.0, 100.0, 100.0]
+        ));
     }
 
     #[test]

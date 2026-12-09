@@ -280,10 +280,7 @@ impl Page {
         // Bump the seqlock version so a concurrent read_row cannot accept a
         // torn mix of old cells + new wrap flag (s1 != s2 forces retry).
         let new_seq = seq.wrapping_add(2) & SEQ_MASK;
-        self.state[row].store(
-            Self::pack_state(new_seq, lt, wrapped),
-            Ordering::Release,
-        );
+        self.state[row].store(Self::pack_state(new_seq, lt, wrapped), Ordering::Release);
         self.mark_dirty_full(row);
     }
 

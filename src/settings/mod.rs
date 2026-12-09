@@ -10,7 +10,6 @@ pub mod validate;
 mod validate_tests;
 
 pub use save::save_config;
-
 use zepix_schema::ConfigMeta as _;
 
 use crate::manifest::Config;

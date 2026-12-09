@@ -345,21 +345,18 @@ impl RedrawRequestedHandler {
             // so screenshots include pane borders, pane titles and floating
             // pane chrome. Falls back to the terminal accumulation texture
             // on adapters without surface COPY_SRC support.
-            let (src_texture, full_w, full_h, format) = if engine
-                .config
-                .usage
-                .contains(wgpu::TextureUsages::COPY_SRC)
-            {
-                let t = frame.texture.clone();
-                let (w, h) = (t.width(), t.height());
-                let f = t.format();
-                (t, w, h, f)
-            } else {
-                let t = engine.renderer.term.accum_texture.clone();
-                let (w, h) = (t.width(), t.height());
-                let f = t.format();
-                (t, w, h, f)
-            };
+            let (src_texture, full_w, full_h, format) =
+                if engine.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+                    let t = frame.texture.clone();
+                    let (w, h) = (t.width(), t.height());
+                    let f = t.format();
+                    (t, w, h, f)
+                } else {
+                    let t = engine.renderer.term.accum_texture.clone();
+                    let (w, h) = (t.width(), t.height());
+                    let f = t.format();
+                    (t, w, h, f)
+                };
             let scale = ctx.screen.scale_factor;
             let decorations = ctx.config.window.decorations_state();
             let top_logical = crate::gui::widgets::PaneState::top(

@@ -36,8 +36,8 @@ pub fn cursor_position(handler: &mut TermHandler, params: &CsiParams) {
     let row = params.cursor_row().saturating_sub(1);
     let col = params.cursor_col().saturating_sub(1);
     if handler.modes & MODE_ORIGIN != 0 {
-        let target = (handler.grid.scroll_region_top + row as usize)
-            .min(handler.grid.scroll_region_bottom);
+        let target =
+            (handler.grid.scroll_region_top + row as usize).min(handler.grid.scroll_region_bottom);
         handler.grid.move_cursor_row(target);
     } else {
         handler.grid.move_cursor_row(row as usize);
@@ -49,8 +49,8 @@ pub fn cursor_vertical_absolute(handler: &mut TermHandler, params: &CsiParams) {
     use crate::term::vte::types::MODE_ORIGIN;
     let row = params.get(0, 1).saturating_sub(1);
     if handler.modes & MODE_ORIGIN != 0 {
-        let target = (handler.grid.scroll_region_top + row as usize)
-            .min(handler.grid.scroll_region_bottom);
+        let target =
+            (handler.grid.scroll_region_top + row as usize).min(handler.grid.scroll_region_bottom);
         handler.grid.move_cursor_row(target);
     } else {
         handler.grid.move_cursor_row(row as usize);

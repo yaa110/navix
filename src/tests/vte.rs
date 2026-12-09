@@ -354,7 +354,9 @@ fn test_decrqss_and_xtgettcap_and_osc4_query() {
     let _ = state;
     let resps = handler.flush_responses();
     assert!(
-        resps.iter().any(|r| r == b"\x1b]4;0;rgb:0000/0000/0000\x07"),
+        resps
+            .iter()
+            .any(|r| r == b"\x1b]4;0;rgb:0000/0000/0000\x07"),
         "expected OSC 4 query response, got {:?}",
         resps
     );
@@ -518,9 +520,7 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
 
     let prompt = "navid.fathollahzadehmasoule@DWV2G9Y2L0 zepix % ";
     let cmd = "echo hello";
-    let init = format!(
-        "previous output\r\n\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}"
-    );
+    let init = format!("previous output\r\n\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
     state = zepix_vte::parse(&state, init.as_bytes(), &mut handler);
     assert_eq!(handler.grid.cursor.row, 1);
     assert_eq!(handler.grid.prompt_start_row, Some(1));
@@ -533,10 +533,7 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
     assert_eq!(handler.grid.cursor.row, 2); // 57 chars wraps across rows 1..=2
     let sb = handler.grid.scrollback();
     assert_eq!(sb.selected_text(0, 0, 0, 30), "previous output");
-    assert_eq!(
-        sb.selected_text(1, 0, 2, 30),
-        format!("{prompt}{cmd}")
-    );
+    assert_eq!(sb.selected_text(1, 0, 2, 30), format!("{prompt}{cmd}"));
 
     // Shrink 30 -> 20: zsh remembers prompt was 2 rows tall (ovln=1), sends 1 CUU (\x1b[A).
     handler.grid.resize(20, 24);
@@ -546,10 +543,7 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
     assert_eq!(handler.grid.cursor.row, 3); // 57 chars wraps across rows 1..=3
     let sb = handler.grid.scrollback();
     assert_eq!(sb.selected_text(0, 0, 0, 20), "previous output");
-    assert_eq!(
-        sb.selected_text(1, 0, 3, 20),
-        format!("{prompt}{cmd}")
-    );
+    assert_eq!(sb.selected_text(1, 0, 3, 20), format!("{prompt}{cmd}"));
 
     // Expand 20 -> 80: zsh remembers prompt was 3 rows tall (ovln=2), sends 2 CUUs (\x1b[2A).
     handler.grid.resize(80, 24);
@@ -559,10 +553,7 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
     assert_eq!(handler.grid.cursor.row, 1);
     let sb = handler.grid.scrollback();
     assert_eq!(sb.selected_text(0, 0, 0, 80), "previous output");
-    assert_eq!(
-        sb.selected_text(1, 0, 1, 80),
-        format!("{prompt}{cmd}")
-    );
+    assert_eq!(sb.selected_text(1, 0, 1, 80), format!("{prompt}{cmd}"));
     // Rows 2.. below cursor must be blank (no leftover duplicate lines).
     for r in 2..sb.len() {
         assert_eq!(sb.selected_text(r, 0, r, 80), "");
@@ -573,7 +564,10 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
 fn test_keyboard_encoder_and_keymap_shell_editing_shortcuts() {
     use winit::keyboard::{KeyCode, ModifiersState};
 
-    use crate::{manifest::{KeyBinding, Keymap}, term::KeyboardEncoder};
+    use crate::{
+        manifest::{KeyBinding, Keymap},
+        term::KeyboardEncoder,
+    };
 
     // Default keymap must NOT hijack Alt+Arrow, Shift+Arrow, or Cmd+Backspace.
     let mut keymap = Keymap::default();
@@ -723,7 +717,11 @@ fn test_exit_alt_screen_1049_preserves_main_cursor_and_content() {
     let mut parser = ParserState::default();
 
     // Print 4 lines of shell history on main screen.
-    parser = zepix_vte::parse(&parser, b"line1\r\nline2\r\nline3\r\nprompt$ ", &mut handler);
+    parser = zepix_vte::parse(
+        &parser,
+        b"line1\r\nline2\r\nline3\r\nprompt$ ",
+        &mut handler,
+    );
     assert_eq!(handler.grid.cursor.row, 3);
     assert_eq!(handler.grid.cursor.col, 8);
 
@@ -754,6 +752,7 @@ fn test_exit_alt_screen_1049_preserves_main_cursor_and_content() {
 #[test]
 fn test_macos_cmd_delete_works_with_application_cursor_smkx() {
     use winit::keyboard::{KeyCode, ModifiersState};
+
     use crate::term::KeyboardEncoder;
 
     let mut enc = KeyboardEncoder {
@@ -856,6 +855,7 @@ fn test_fe0f_emoji_cluster_widens_to_two_cells() {
 #[test]
 fn test_resize_in_alt_screen_then_exit_swaps_and_continues_scrolling() {
     use std::sync::Arc;
+
     use crate::term::scrollback::Cell;
 
     let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
@@ -863,7 +863,11 @@ fn test_resize_in_alt_screen_then_exit_swaps_and_continues_scrolling() {
     let mut parser = ParserState::default();
 
     // Write initial main screen lines, enter alt screen, resize while in alt screen.
-    parser = zepix_vte::parse(&parser, b"before1\r\nbefore2\r\n\x1b[?1049h\x1b[Halt-row", &mut handler);
+    parser = zepix_vte::parse(
+        &parser,
+        b"before1\r\nbefore2\r\n\x1b[?1049h\x1b[Halt-row",
+        &mut handler,
+    );
     assert!(handler.grid.is_alt);
     let sb_before = handler.grid.scrollback();
 
@@ -912,7 +916,11 @@ fn test_vttest_cursor_scroll_region_pending_wrap_decsc_and_cpr() {
     assert_eq!(handler.grid.cursor.row, 7);
 
     // 3. DECSC / DECRC must save & restore DEC Special Graphics charset and DECOM.
-    parser = zepix_vte::parse(&parser, b"\x1b[?6h\x1b(0\x1b7\x1b[?6l\x1b(B\x1b8", &mut handler);
+    parser = zepix_vte::parse(
+        &parser,
+        b"\x1b[?6h\x1b(0\x1b7\x1b[?6l\x1b(B\x1b8",
+        &mut handler,
+    );
     assert_eq!(
         handler.charset.current_gl(),
         crate::term::Charset::DecSpecialGraphics
@@ -963,7 +971,11 @@ fn test_csi_2j_preserves_history_in_scrollback_and_allows_scrolling() {
     let mut parser = ParserState::default();
 
     // Prior history before clear.
-    parser = zepix_vte::parse(&parser, b"history-line-1\r\nhistory-line-2\r\n", &mut handler);
+    parser = zepix_vte::parse(
+        &parser,
+        b"history-line-1\r\nhistory-line-2\r\n",
+        &mut handler,
+    );
 
     // Run ESC[H ESC[2J followed by new output.
     parser = zepix_vte::parse(
@@ -975,12 +987,20 @@ fn test_csi_2j_preserves_history_in_scrollback_and_allows_scrolling() {
 
     let sb = handler.grid.scrollback();
     // Scrollback must have grown past visible_rows (10) so scrolling up works!
-    assert!(sb.len() > 10, "scrollback len {} should allow scrolling", sb.len());
+    assert!(
+        sb.len() > 10,
+        "scrollback len {} should allow scrolling",
+        sb.len()
+    );
 
     let row_str = |r: usize| -> String {
         let mut buf = vec![Cell::BLANK; 40];
         sb.read_row(r, &mut buf);
-        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     };
 
     // Original history is preserved at rows 0..2.
@@ -1041,9 +1061,7 @@ fn test_zwj_emoji_sequence_occupies_two_columns_without_trailing_gap() {
 
 #[test]
 fn test_sgr_strikethrough_and_curly_underline_color() {
-    use crate::term::scrollback::{
-        Cell, FLAG_CURLY_UNDERLINE, FLAG_STRIKETHROUGH, encode_rgb,
-    };
+    use crate::term::scrollback::{Cell, FLAG_CURLY_UNDERLINE, FLAG_STRIKETHROUGH, encode_rgb};
 
     let grid = TerminalGrid::new(60, 5, 8.0, 16.0, 100);
     let mut handler = TermHandler::new(grid);
@@ -1115,7 +1133,8 @@ fn test_alt_screen_shrink_blanks_split_wide_char_at_margin() {
     let mut handler = TermHandler::new(grid);
     let parser = ParserState::default();
 
-    // Enter alt screen and write "AB日本" -> cols 0='A', 1='B', 2='日', 3=WIDE_CONT, 4='本', 5=WIDE_CONT.
+    // Enter alt screen and write "AB日本" -> cols 0='A', 1='B', 2='日', 3=WIDE_CONT, 4='本',
+    // 5=WIDE_CONT.
     let _ = zepix_vte::parse(&parser, "\x1b[?1049hAB日本".as_bytes(), &mut handler);
     assert!(handler.grid.is_alt);
     assert_eq!(handler.grid.alt.row(0)[2].ch, '日');
@@ -1153,7 +1172,11 @@ fn test_mode_2027_grapheme_cluster_enabled_by_default_and_dec_box() {
     let row_str = |r: usize| -> String {
         let mut buf = vec![Cell::BLANK; 40];
         sb.read_row(r, &mut buf);
-        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     };
     assert_eq!(row_str(0), "┌──┬──┐");
     assert_eq!(row_str(1), "│  │  │");
@@ -1185,7 +1208,11 @@ fn test_csi_2j_marks_new_viewport_dirty_and_decstbm_su_sd_respect_margins() {
     let row_str = |screen_r: usize| -> String {
         let mut buf = vec![Cell::BLANK; 60];
         sb.read_row(vp_start + screen_r, &mut buf);
-        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     };
     assert_eq!(row_str(0), "0123456789ABCDEF");
     assert_eq!(row_str(6), "ScrollTop");
@@ -1234,7 +1261,11 @@ fn test_ghostty_decstbm_il_irm_dch_sequence_no_duplicates_or_stray_quote() {
     let row_str = |screen_r: usize| -> String {
         let mut buf = vec![Cell::BLANK; 80];
         sb.read_row(vp_start + screen_r, &mut buf);
-        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     };
 
     assert_eq!(row_str(0), "TopLeft");
@@ -1256,7 +1287,10 @@ fn test_ghostty_decstbm_il_irm_dch_sequence_no_duplicates_or_stray_quote() {
         if s.contains("InsertedLine") {
             inserted_count += 1;
         }
-        assert!(!s.contains('"'), "unexpected stray quote on screen row {r}: {s:?}");
+        assert!(
+            !s.contains('"'),
+            "unexpected stray quote on screen row {r}: {s:?}"
+        );
     }
     assert_eq!(topleft_count, 1);
     assert_eq!(inserted_count, 1);
@@ -1470,8 +1504,14 @@ fn test_sync_output_mode_2026_decrqm_dectcem_and_el_wide_chars() {
     let _ = zepix_vte::parse(&parser, b"\x1b[2;2H\x1b[0K", &mut handler);
     let mut row1 = vec![Cell::BLANK; 40];
     handler.grid.scrollback().read_row(1, &mut row1);
-    assert!(row1[0].is_blank(), "leading half of split wide char must be blanked");
-    assert!(row1[1].is_blank(), "trailing half of split wide char must be blanked");
+    assert!(
+        row1[0].is_blank(),
+        "leading half of split wide char must be blanked"
+    );
+    assert!(
+        row1[1].is_blank(),
+        "trailing half of split wide char must be blanked"
+    );
 }
 
 #[test]
@@ -1594,7 +1634,11 @@ fn test_alt_screen_colored_background_with_text_preserves_glyphs() {
     assert_eq!(text0, "HeaderText");
     assert!(row0[..10].iter().all(|c| !color_is_default(c.bg)));
 
-    assert!(row1[..4].iter().all(|c| c.ch == ' ' && !color_is_default(c.bg)));
+    assert!(
+        row1[..4]
+            .iter()
+            .all(|c| c.ch == ' ' && !color_is_default(c.bg))
+    );
     let text1: String = row1[4..9].iter().map(|c| c.ch).collect();
     assert_eq!(text1, "Plain");
     assert!(row1[4..9].iter().all(|c| color_is_default(c.bg)));
@@ -1620,7 +1664,9 @@ fn test_color_flood_does_not_yank_scrolled_viewport() {
     sb.reader.store(5, Ordering::Release);
     let pinned = {
         let sb = handler.grid.scrollback();
-        sb.len().saturating_sub(rows).saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize)
+        sb.len()
+            .saturating_sub(rows)
+            .saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize)
     };
 
     // The reported 256-color + truecolor flood.
@@ -1638,7 +1684,10 @@ fn test_color_flood_does_not_yank_scrolled_viewport() {
     // Viewport must not jump to the end: `reader` counts rows from the
     // bottom, so it grows with appended rows to keep `viewport_start` fixed.
     let sb = handler.grid.scrollback();
-    let viewport_start = sb.len().saturating_sub(rows).saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize);
+    let viewport_start = sb
+        .len()
+        .saturating_sub(rows)
+        .saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize);
     assert_eq!(viewport_start, pinned);
 
     // Pre-flood content still intact at its logical rows.
@@ -1670,7 +1719,9 @@ fn test_output_preserves_scrolled_viewport() {
     }
     let vp = |handler: &TermHandler| {
         let sb = handler.grid.scrollback();
-        sb.len().saturating_sub(rows).saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize)
+        sb.len()
+            .saturating_sub(rows)
+            .saturating_sub(sb.reader.load(Ordering::Acquire).max(0) as usize)
     };
     // Scroll up 5 rows from the bottom, then flood.
     handler.grid.scrollback().reader.store(5, Ordering::Release);
@@ -1682,5 +1733,9 @@ fn test_output_preserves_scrolled_viewport() {
     assert_eq!(vp(&handler), pinned);
     let long_cmd = "prompt> ".to_owned() + &"x".repeat(cols + 10) + "\r\n";
     let _ = zepix_vte::parse(&parser, long_cmd.as_bytes(), &mut handler);
-    assert_eq!(vp(&handler), pinned, "wrapped output must not yank the viewport");
+    assert_eq!(
+        vp(&handler),
+        pinned,
+        "wrapped output must not yank the viewport"
+    );
 }

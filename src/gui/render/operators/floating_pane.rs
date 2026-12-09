@@ -265,12 +265,7 @@ impl FloatingPaneOperator for Engine {
     }
 
     fn floating_pane_close_pressed(&mut self) {
-        let fp = &mut self
-            .renderer
-            .floating_pane
-            .pipeline
-            .bindings
-            .floating_pane;
+        let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
         fp.close_pressed = true;
         fp.sync_uniform();
         self.renderer.floating_pane.update_buffer(&self.queue);

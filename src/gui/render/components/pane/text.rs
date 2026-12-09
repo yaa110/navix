@@ -74,9 +74,9 @@ impl PaneText {
         self.invalidate_cache(scale_factor);
         let font_size = PANE_TITLE_FONT_SIZE * scale_factor;
 
-        let cached = self
-            .cache
-            .get_or_insert_ref(PANE_TITLE, || CachedTitle::new(font_system, font_size, PANE_TITLE));
+        let cached = self.cache.get_or_insert_ref(PANE_TITLE, || {
+            CachedTitle::new(font_system, font_size, PANE_TITLE)
+        });
 
         self.title_width = cached.width;
 
@@ -272,11 +272,9 @@ impl PaneText {
             None => PANE_TITLE.to_owned(),
         };
         let cache_key = format!("__fp__:{display_title}");
-        let title_buf = self
-            .cache
-            .get_or_insert_ref(&cache_key, || {
-                CachedTitle::new(font_system, title_size, &display_title)
-            });
+        let title_buf = self.cache.get_or_insert_ref(&cache_key, || {
+            CachedTitle::new(font_system, title_size, &display_title)
+        });
 
         let close_right = FLOATING_PANE_CLOSE_MARGIN + FLOATING_PANE_CLOSE_RADIUS * 2.0;
         let title_x = (fp.x + close_right + FLOATING_PANE_TITLE_GAP) * scale_factor;

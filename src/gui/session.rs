@@ -130,10 +130,7 @@ pub fn capture_session(engine: &Engine, hist_dir: Option<&Path>) -> SessionState
         if tab.id == selected_id {
             selected_tab = tab_idx;
         }
-        let title = if let Some(rename) = engine
-            .tab_rename
-            .as_ref()
-            .filter(|r| r.tab_id == tab.id)
+        let title = if let Some(rename) = engine.tab_rename.as_ref().filter(|r| r.tab_id == tab.id)
         {
             rename.original_title.clone()
         } else {
@@ -178,8 +175,12 @@ fn capture_layout(
         SavedLayout::Split {
             orientation: split.into(),
             ratio,
-            first: Box::new(capture_layout(pane_state, first, tab_idx, hist_dir, leaf_order)),
-            second: Box::new(capture_layout(pane_state, second, tab_idx, hist_dir, leaf_order)),
+            first: Box::new(capture_layout(
+                pane_state, first, tab_idx, hist_dir, leaf_order,
+            )),
+            second: Box::new(capture_layout(
+                pane_state, second, tab_idx, hist_dir, leaf_order,
+            )),
         }
     } else {
         let leaf_idx = leaf_order.len();
@@ -368,11 +369,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                                 && let Some(pane) = stack.panes.get(stack_idx)
                                 && let Some(pty) = pane.pty.as_ref()
                             {
-                                job_panes.push((
-                                    pty.thread_index,
-                                    pty.pty_id,
-                                    hdir.join(filename),
-                                ));
+                                job_panes.push((pty.thread_index, pty.pty_id, hdir.join(filename)));
                             }
                         }
                     }
@@ -434,8 +431,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                     }
                     // Wait briefly for the PTY worker(s) to finish prepending
                     // before clearing the tab's loading spinner.
-                    let deadline =
-                        std::time::Instant::now() + std::time::Duration::from_secs(2);
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
                     while pane_flags.iter().any(|f| !f.load(Ordering::Acquire))
                         && std::time::Instant::now() < deadline
                     {

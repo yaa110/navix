@@ -128,6 +128,9 @@ pub(crate) fn forkpty(
         unsafe { libc::close(primary_fd) };
     })?;
     let path_len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    // `libc::c_char` is `i8` on macOS but `u8` on Linux: the cast is a
+    // no-op there, so silence the platform-dependent lint instead of branching.
+    #[allow(clippy::unnecessary_cast)]
     let path_bytes: Vec<u8> = buf[..path_len].iter().map(|&c| c as u8).collect();
     let secondary_path_cstr = std::ffi::CString::new(path_bytes).map_err(|_| {
         unsafe { libc::close(primary_fd) };

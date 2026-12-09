@@ -44,9 +44,7 @@ pub struct RingWriteHalf {
 impl RingBuffer {
     /// Creates a new device of [`RingBuffer`].
     pub fn new(capacity: usize) -> Self {
-        let capacity = capacity
-            .clamp(64, usize::MAX / 2)
-            .next_power_of_two();
+        let capacity = capacity.clamp(64, usize::MAX / 2).next_power_of_two();
         Self {
             buf: (0..capacity)
                 .map(|_| UnsafeCell::new(0))

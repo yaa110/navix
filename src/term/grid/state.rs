@@ -144,19 +144,19 @@ impl GridState {
             (wc + w).min(self.cols)
         };
         self.with_row_mut_cached(wr, dirty_start, dirty_end, |row| {
-                row[wc] = cell;
-                if w == 2 && wc + 1 < self.cols {
-                    row[wc + 1] = Cell {
-                        ch: WIDE_CONT,
-                        ..cell
-                    };
-                }
-                if ul != 0 || hyperlink_id != 0 {
-                    let extra = Cell::extra_mut(extra_table, &mut row[wc]);
-                    extra.underline_color = ul;
-                    extra.hyperlink_id = hyperlink_id;
-                }
-            });
+            row[wc] = cell;
+            if w == 2 && wc + 1 < self.cols {
+                row[wc + 1] = Cell {
+                    ch: WIDE_CONT,
+                    ..cell
+                };
+            }
+            if ul != 0 || hyperlink_id != 0 {
+                let extra = Cell::extra_mut(extra_table, &mut row[wc]);
+                extra.underline_color = ul;
+                extra.hyperlink_id = hyperlink_id;
+            }
+        });
         cursor.col = wc + w;
         if cursor.col >= self.cols {
             if auto_wrap {
@@ -214,19 +214,19 @@ impl GridState {
             (wc + 1).min(self.cols)
         };
         self.with_row_mut_cached(wr, dirty_start, dirty_end, |row| {
-                row[wc] = Cell {
-                    ch,
-                    fg,
-                    bg,
-                    flags,
-                    extra_index: 0,
-                };
-                if ul != 0 || hyperlink_id != 0 {
-                    let extra = Cell::extra_mut(extra_table, &mut row[wc]);
-                    extra.underline_color = ul;
-                    extra.hyperlink_id = hyperlink_id;
-                }
-            });
+            row[wc] = Cell {
+                ch,
+                fg,
+                bg,
+                flags,
+                extra_index: 0,
+            };
+            if ul != 0 || hyperlink_id != 0 {
+                let extra = Cell::extra_mut(extra_table, &mut row[wc]);
+                extra.underline_color = ul;
+                extra.hyperlink_id = hyperlink_id;
+            }
+        });
         cursor.col = wc + 1;
         if cursor.col >= self.cols {
             if auto_wrap {

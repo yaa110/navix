@@ -13,11 +13,28 @@ fn test_shell_default_creation() {
         !shell.command.is_empty(),
         "Shell command should not be empty"
     );
-    assert!(shell.login, "Default login should be true");
+    // NOTE: no `login` assertion here. `Shell::default()` runs the detected
+    // shell through integration injection, which legitimately clears the
+    // login flag on some shells (e.g. bash `--rcfile` injection sources the
+    // profile files itself). Login flag behavior is pinned down by
+    // `test_shell_login_flag_passthrough` below instead.
     assert!(
         !shell.shell_name.is_empty(),
         "Shell name should not be empty"
     );
+}
+
+#[test]
+fn test_shell_login_flag_passthrough() {
+    let envs = HashMap::new();
+    for login in [true, false] {
+        let shell = Shell::new("/bin/sh", &[], &envs, login, ShellIntegrationName::None)
+            .expect("sh should always exist");
+        assert_eq!(
+            shell.login, login,
+            "explicit login flag must survive unmodified without integration"
+        );
+    }
 }
 
 #[test]

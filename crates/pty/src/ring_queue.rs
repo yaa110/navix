@@ -69,7 +69,8 @@ impl RingQueue {
         } else {
             free_slots
         };
-        let available_bytes = head_space.saturating_add(extra_slots.saturating_mul(WRITE_CHUNK_SIZE));
+        let available_bytes =
+            head_space.saturating_add(extra_slots.saturating_mul(WRITE_CHUNK_SIZE));
         if data.len() > available_bytes {
             return false;
         }
