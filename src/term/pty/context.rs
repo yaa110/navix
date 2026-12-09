@@ -20,6 +20,9 @@ pub struct PtyContext {
     /// Shared copy of the grid's extra_table (combining char data).
     /// The worker publishes a snapshot here after each VTE output batch.
     pub extra_table_source: Arc<RwLock<Vec<CellExtra>>>,
+    /// Last published `extra_table.len()` so high-throughput output skips
+    /// `RwLock::write` + `Vec::clone_from` whenever `extra_table` is unchanged.
+    pub published_extra_len: usize,
     /// Unsent input bytes buffered when the PTY write queue returns WouldBlock.
     pub pending_write: Vec<u8>,
 }

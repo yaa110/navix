@@ -756,8 +756,10 @@ fn test_macos_cmd_delete_works_with_application_cursor_smkx() {
     use winit::keyboard::{KeyCode, ModifiersState};
     use crate::term::KeyboardEncoder;
 
-    let mut enc = KeyboardEncoder::default();
-    enc.application_cursor = true; // zsh/fish with smkx active
+    let mut enc = KeyboardEncoder {
+        application_cursor: true, // zsh/fish with smkx active
+        ..Default::default()
+    };
     assert_eq!(
         enc.encode_press(KeyCode::Backspace, None, ModifiersState::META, false),
         "\x15"
@@ -934,9 +936,11 @@ fn test_vttest_cursor_scroll_region_pending_wrap_decsc_and_cpr() {
 fn test_sgr_mouse_motion_encoding_for_helix() {
     use crate::term::KeyboardEncoder;
 
-    let mut enc = KeyboardEncoder::default();
-    enc.mouse_tracking_mode = 4; // CSI ?1003h (Any-Event, used by Helix)
-    enc.mouse_encoding = 2; // CSI ?1006h (SGR)
+    let enc = KeyboardEncoder {
+        mouse_tracking_mode: 4, // CSI ?1003h (Any-Event, used by Helix)
+        mouse_encoding: 2,      // CSI ?1006h (SGR)
+        ..Default::default()
+    };
 
     // Hover motion (no button held) must encode as button 35 (32 | 3), NOT 0 (left click)!
     assert_eq!(
@@ -948,4 +952,180 @@ fn test_sgr_mouse_motion_encoding_for_helix() {
         enc.encode_mouse(5, 3, 32, true, 0, (8, 16)).as_deref(),
         Some("\x1b[<32;6;4M")
     );
+}
+
+#[test]
+fn test_csi_2j_preserves_history_in_scrollback_and_allows_scrolling() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Prior history before clear.
+    parser = zepix_vte::parse(&parser, b"history-line-1\r\nhistory-line-2\r\n", &mut handler);
+
+    // Run ESC[H ESC[2J followed by new output.
+    parser = zepix_vte::parse(
+        &parser,
+        b"\x1b[H\x1b[2J0123456789ABCDEF\r\nTab:\tA\tB\tC\r\n\x1b[4;5H[Row4Col5] \x1b[4;18HOverwriteTest\r\n",
+        &mut handler,
+    );
+    let _ = parser;
+
+    let sb = handler.grid.scrollback();
+    // Scrollback must have grown past visible_rows (10) so scrolling up works!
+    assert!(sb.len() > 10, "scrollback len {} should allow scrolling", sb.len());
+
+    let row_str = |r: usize| -> String {
+        let mut buf = vec![Cell::BLANK; 40];
+        sb.read_row(r, &mut buf);
+        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+    };
+
+    // Original history is preserved at rows 0..2.
+    assert_eq!(row_str(0), "history-line-1");
+    assert_eq!(row_str(1), "history-line-2");
+
+    // New output starts at the new viewport top (row 2).
+    assert_eq!(row_str(2), "0123456789ABCDEF");
+    assert!(row_str(3).starts_with("Tab:"));
+    assert!(row_str(5).contains("[Row4Col5]"));
+    assert!(row_str(5).contains("OverwriteTest"));
+}
+
+#[test]
+fn test_zwj_emoji_sequence_occupies_two_columns_without_trailing_gap() {
+    use crate::term::scrollback::{Cell, WIDE_CONT};
+
+    let grid = TerminalGrid::new(40, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+
+    let input = "|🚀|✨|🧪|🛡\u{FE0F}|👨\u{200D}👩\u{200D}👧\u{200D}👦|";
+    let _ = zepix_vte::parse(&parser, input.as_bytes(), &mut handler);
+
+    // 6 pipes (6 cols) + 5 emojis (10 cols) = 16 columns total, zero trailing gap!
+    assert_eq!(handler.grid.cursor.col, 16);
+
+    let sb = handler.grid.scrollback();
+    let mut row = vec![Cell::BLANK; 40];
+    sb.read_row(0, &mut row);
+    assert_eq!(row[0].ch, '|');
+    assert_eq!(row[12].ch, '|');
+    assert_eq!(row[13].ch, '👨');
+    assert_eq!(row[14].ch, WIDE_CONT);
+    assert_eq!(row[15].ch, '|');
+
+    let extra = Cell::extra(&handler.grid.extra_table, &row[13]).expect("ZWJ suffix present");
+    assert_eq!(extra.suffix_len, 6);
+    assert_eq!(
+        &extra.suffix[..6],
+        &['\u{200D}', '👩', '\u{200D}', '👧', '\u{200D}', '👦']
+    );
+
+    // Verify alt-screen path handles ZWJ clusters identically.
+    let _ = zepix_vte::parse(
+        &parser,
+        "\x1b[?1049h|👨\u{200D}👩\u{200D}👧\u{200D}👦|".as_bytes(),
+        &mut handler,
+    );
+    assert!(handler.grid.is_alt);
+    assert_eq!(handler.grid.cursor.col, 4);
+    let alt_row = handler.grid.alt.row(0);
+    assert_eq!(alt_row[0].ch, '|');
+    assert_eq!(alt_row[1].ch, '👨');
+    assert_eq!(alt_row[2].ch, WIDE_CONT);
+    assert_eq!(alt_row[3].ch, '|');
+}
+
+#[test]
+fn test_sgr_strikethrough_and_curly_underline_color() {
+    use crate::term::scrollback::{
+        Cell, FLAG_CURLY_UNDERLINE, FLAG_STRIKETHROUGH, encode_rgb,
+    };
+
+    let grid = TerminalGrid::new(60, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+
+    let input = b"\x1b[4:3m\x1b[58;2;255;90;90mCurlyRed\x1b[0m \x1b[9mStrike\x1b[0m | AfterReset";
+    let _ = zepix_vte::parse(&parser, input, &mut handler);
+
+    let sb = handler.grid.scrollback();
+    let mut row = vec![Cell::BLANK; 60];
+    sb.read_row(0, &mut row);
+
+    // "CurlyRed" at cols 0..8
+    for cell in &row[0..8] {
+        assert_ne!(cell.flags & FLAG_CURLY_UNDERLINE, 0);
+        let extra = Cell::extra(&handler.grid.extra_table, cell).expect("underline color present");
+        assert_eq!(extra.underline_color, encode_rgb(255, 90, 90));
+    }
+
+    // "Strike" at cols 9..15
+    for cell in &row[9..15] {
+        assert_ne!(cell.flags & FLAG_STRIKETHROUGH, 0);
+    }
+
+    // "AfterReset" at cols 18..28 has all flags cleared
+    for cell in &row[18..28] {
+        assert_eq!(cell.flags, 0);
+    }
+}
+
+#[test]
+fn test_ucs_detect_flag_keycap_skintone_and_combining_marks() {
+    use crate::term::scrollback::{Cell, WIDE_CONT};
+
+    let grid = TerminalGrid::new(40, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+
+    // Flag (🇺🇸 = U+1F1FA U+1F1F8), keycap (1️⃣ = '1' U+FE0F U+20E3),
+    // narrow base + skin tone (☝🏽 = U+261D U+1F3FD), and Hebrew combining mark.
+    let input = "|🇺🇸|1\u{FE0F}\u{20E3}|\u{261D}\u{1F3FD}|e\u{0301}|";
+    let _ = zepix_vte::parse(&parser, input.as_bytes(), &mut handler);
+
+    // 5 pipes (5) + 3 wide emojis (6) + 1 narrow 'e' with combining accent (1) = 12 cols
+    assert_eq!(handler.grid.cursor.col, 12);
+
+    let sb = handler.grid.scrollback();
+    let mut row = vec![Cell::BLANK; 40];
+    sb.read_row(0, &mut row);
+    assert_eq!(row[0].ch, '|');
+    assert_eq!(row[1].ch, '\u{1F1FA}');
+    assert_eq!(row[2].ch, WIDE_CONT);
+    assert_eq!(row[3].ch, '|');
+    assert_eq!(row[4].ch, '1');
+    assert_eq!(row[5].ch, WIDE_CONT);
+    assert_eq!(row[6].ch, '|');
+    assert_eq!(row[7].ch, '\u{261D}');
+    assert_eq!(row[8].ch, WIDE_CONT);
+    assert_eq!(row[9].ch, '|');
+    assert_eq!(row[10].ch, 'e');
+    assert_eq!(row[11].ch, '|');
+}
+
+#[test]
+fn test_alt_screen_shrink_blanks_split_wide_char_at_margin() {
+    use crate::term::scrollback::WIDE_CONT;
+
+    let grid = TerminalGrid::new(6, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+
+    // Enter alt screen and write "AB日本" -> cols 0='A', 1='B', 2='日', 3=WIDE_CONT, 4='本', 5=WIDE_CONT.
+    let _ = zepix_vte::parse(&parser, "\x1b[?1049hAB日本".as_bytes(), &mut handler);
+    assert!(handler.grid.is_alt);
+    assert_eq!(handler.grid.alt.row(0)[2].ch, '日');
+    assert_eq!(handler.grid.alt.row(0)[3].ch, WIDE_CONT);
+
+    // Shrink to 3 columns: splits '日' (col 2) from its WIDE_CONT (col 3).
+    // Col 2 must be blanked so no orphaned half-wide glyph remains.
+    handler.grid.resize(3, 4);
+    let row = handler.grid.alt.row(0);
+    assert_eq!(row[0].ch, 'A');
+    assert_eq!(row[1].ch, 'B');
+    assert_eq!(row[2].ch, ' ');
 }

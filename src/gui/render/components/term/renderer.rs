@@ -231,8 +231,8 @@ impl TermRenderer {
         let scale_factor = ctx.screen.scale_factor;
         let padding = ctx.config.pane.padding * scale_factor;
         let glyph_wh = (
-            ctx.glyph_size.0 * scale_factor,
-            ctx.glyph_size.1 * scale_factor,
+            (ctx.glyph_size.0 * scale_factor).round().max(1.0),
+            (ctx.glyph_size.1 * scale_factor).round().max(1.0),
         );
         if !self.prewarmed {
             self.shaper
@@ -284,8 +284,8 @@ impl TermRenderer {
             } else {
                 (pty.scroll_accum.get().clamp(0.0, 0.9999) * glyph_wh.1).round()
             };
-            let inner_x = stack.bounds.x * scale_factor + padding;
-            let inner_y = stack.bounds.y * scale_factor + padding;
+            let inner_x = (stack.bounds.x * scale_factor + padding).round();
+            let inner_y = (stack.bounds.y * scale_factor + padding).round();
             let origin = (
                 inner_x,
                 inner_y,
@@ -456,8 +456,8 @@ impl TermRenderer {
                 continue;
             };
 
-            let inner_x = stack.bounds.x * scale_factor + padding;
-            let inner_y = stack.bounds.y * scale_factor + padding;
+            let inner_x = (stack.bounds.x * scale_factor + padding).round();
+            let inner_y = (stack.bounds.y * scale_factor + padding).round();
             let pane_left = stack.bounds.x * scale_factor;
             let pane_right = (stack.bounds.x + stack.bounds.w) * scale_factor;
             let pane_top = stack.bounds.y * scale_factor;
@@ -625,8 +625,8 @@ impl TermRenderer {
         if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(fp_snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
-            let inner_x = fp_body_x * scale_factor + padding;
-            let inner_y = fp_body_y * scale_factor + padding;
+            let inner_x = (fp_body_x * scale_factor + padding).round();
+            let inner_y = (fp_body_y * scale_factor + padding).round();
 
             let sb = &fp_snap.sb;
             let cols = sb.cols();
@@ -819,8 +819,8 @@ impl TermRenderer {
             let Some(pty) = pane.pty.as_ref() else {
                 continue;
             };
-            let inner_x = stack.bounds.x * scale_factor + padding;
-            let inner_y = stack.bounds.y * scale_factor + padding;
+            let inner_x = (stack.bounds.x * scale_factor + padding).round();
+            let inner_y = (stack.bounds.y * scale_factor + padding).round();
             let pane_left = stack.bounds.x * scale_factor;
             let pane_right = (stack.bounds.x + stack.bounds.w) * scale_factor;
             let pane_top = stack.bounds.y * scale_factor;
@@ -1063,8 +1063,8 @@ impl TermRenderer {
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
             && !matches!(snap.dirty, DirtyResult::Clean)
         {
-            let inner_x = fp_body_x * scale_factor + padding;
-            let inner_y = fp_body_y * scale_factor + padding;
+            let inner_x = (fp_body_x * scale_factor + padding).round();
+            let inner_y = (fp_body_y * scale_factor + padding).round();
             let fp_left = fp_body_x * scale_factor;
             let fp_top = fp_body_y * scale_factor;
             let fp_right = (fp_body_x + fp_body_w) * scale_factor;
@@ -1291,8 +1291,8 @@ impl TermRenderer {
             if is_alt || total <= visible {
                 continue;
             }
-            let inner_x = stack.bounds.x * scale_factor + padding;
-            let inner_y = stack.bounds.y * scale_factor + padding;
+            let inner_x = (stack.bounds.x * scale_factor + padding).round();
+            let inner_y = (stack.bounds.y * scale_factor + padding).round();
             let track_x = inner_x + cols as f32 * glyph_wh.0 - width - margin;
             let inner_h = (stack.bounds.h * scale_factor - 2.0 * padding).max(0.0);
             let track_h = (visible as f32 * glyph_wh.1).min(inner_h);
@@ -1404,8 +1404,8 @@ impl TermRenderer {
             let Some(snap) = pane_snaps.get(node_id) else {
                 continue;
             };
-            let inner_x = stack.bounds.x * scale_factor + padding;
-            let inner_y = stack.bounds.y * scale_factor + padding;
+            let inner_x = (stack.bounds.x * scale_factor + padding).round();
+            let inner_y = (stack.bounds.y * scale_factor + padding).round();
             let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
             let sb = &snap.sb;
             let cursor = CursorRenderState::from_scrollback(sb);
@@ -1451,8 +1451,8 @@ impl TermRenderer {
         if let Some((_fp_pty, fp_body_x, fp_body_y, _fp_body_w, fp_body_h)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
-            let inner_x = fp_body_x * scale_factor + padding;
-            let inner_y = fp_body_y * scale_factor + padding;
+            let inner_x = (fp_body_x * scale_factor + padding).round();
+            let inner_y = (fp_body_y * scale_factor + padding).round();
             let sb = &snap.sb;
             let cursor = CursorRenderState::from_scrollback(sb);
             let cols = sb.cols();

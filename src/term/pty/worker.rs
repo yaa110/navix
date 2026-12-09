@@ -430,6 +430,7 @@ impl Runner {
                                     handler,
                                     scrollback_source: Arc::clone(&payload.scrollback_source),
                                     extra_table_source: Arc::clone(&payload.extra_table_source),
+                                    published_extra_len: 0,
                                     pending_write: Vec::new(),
                                 },
                             );
@@ -627,24 +628,17 @@ impl Runner {
             sb.cursor_gen.fetch_add(1, Ordering::Release);
         }
 
-        // Fast path: skip the RwLock::write completely when extra_table is
-        // empty (the 99.9% common case) and the shared snapshot is also empty.
-        if !ctx.handler.grid.extra_table.is_empty() {
+        // Fast path: skip the RwLock::write and Vec::clone_from completely
+        // whenever extra_table has not changed since the last publish.
+        let cur_extra_len = ctx.handler.grid.extra_table.len();
+        if cur_extra_len != ctx.published_extra_len || ctx.handler.grid.extra_dirty {
             let mut shared = ctx
                 .extra_table_source
                 .write()
                 .unwrap_or_else(|e| e.into_inner());
             shared.clone_from(&ctx.handler.grid.extra_table);
-        } else if !ctx
-            .extra_table_source
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
-        {
-            ctx.extra_table_source
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .clear();
+            ctx.published_extra_len = cur_extra_len;
+            ctx.handler.grid.extra_dirty = false;
         }
     }
 }

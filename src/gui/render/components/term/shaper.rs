@@ -243,6 +243,7 @@ impl TermShaper {
         let mut global_byte_to_logical: FxHashMap<usize, usize> = FxHashMap::default();
         let mut span_ranges: Vec<(usize, usize)> = Vec::new();
         let mut span_attrs_list: Vec<cosmic_text::Attrs<'_>> = Vec::new();
+        let mut decoration_spans: Vec<(usize, usize, [f32; 4])> = Vec::new();
         let base_attrs = if !fast_cells {
             Some(ctx.config.terminal.font_family.attrs())
         } else {
@@ -454,16 +455,7 @@ impl TermShaper {
             }
 
             if anchor.flags & DECORATION_FLAGS != 0 {
-                Self::decorations(
-                    bg_vertices,
-                    glyph_vertices,
-                    &cells[span_start..span_end],
-                    span_start,
-                    &bidi_map,
-                    (pane_x, row_y),
-                    glyph_wh,
-                    base_fg,
-                );
+                decoration_spans.push((span_start, span_end, base_fg));
             }
         }
 
@@ -724,6 +716,26 @@ impl TermShaper {
                 glyph_vertices,
             );
         }
+
+        // Emit text decorations (underline, strikethrough, curly/dotted/dashed,
+        // overline, framed) AFTER glyphs so strikethrough draws cleanly on top
+        // of characters and underline colors from SGR 58 are respected.
+        for (span_start, span_end, base_fg) in decoration_spans {
+            Self::decorations(
+                bg_vertices,
+                glyph_vertices,
+                &cells[span_start..span_end],
+                extra_table,
+                theme,
+                span_start,
+                &bidi_map,
+                selection,
+                logical_row,
+                (pane_x, row_y),
+                glyph_wh,
+                base_fg,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -799,10 +811,12 @@ impl TermShaper {
             // to the exact physical font size. Draw 1:1 with zero GPU resampling
             // whenever they fit inside the cell box; only scale down if line_height
             // is unusually tight.
-            let (draw_w, draw_h) = if src_w <= box_w && src_h <= box_h {
+            let max_w = (box_w - 2.0).max(1.0);
+            let max_h = (box_h - 2.0).max(1.0);
+            let (draw_w, draw_h) = if src_w <= max_w && src_h <= max_h {
                 (src_w, src_h)
             } else {
-                let scale = (box_w / src_w).min(box_h / src_h);
+                let scale = (max_w / src_w).min(max_h / src_h);
                 (
                     (src_w * scale).round().max(1.0),
                     (src_h * scale).round().max(1.0),
@@ -821,13 +835,15 @@ impl TermShaper {
         }
 
         if is_wide {
-            let scale = (box_w / src_w).min(box_h / src_h).min(1.0);
+            let v_pad = (box_h * 0.10).round().max(2.0);
+            let avail_h = (box_h - v_pad * 2.0).max(1.0);
+            let scale = (box_w / src_w).min(avail_h / src_h).min(1.0);
             let draw_w = (src_w * scale).round().max(1.0);
             let draw_h = (src_h * scale).round().max(1.0);
             let gx = (cell_x + (box_w - draw_w) * 0.5).round();
             let raw_gy = (row_y + baseline_y - meta.offset[1] as f32 * scale).round();
-            let min_gy = row_y.round();
-            let max_gy = (row_y + box_h - draw_h).round().max(min_gy);
+            let min_gy = (row_y + v_pad).round();
+            let max_gy = (row_y + box_h - v_pad - draw_h).round().max(min_gy);
             let gy = raw_gy.clamp(min_gy, max_gy);
             out.push(GlyphVertex {
                 origin: [gx, gy],
@@ -840,7 +856,12 @@ impl TermShaper {
         }
 
         let gx = (cell_x + meta.offset[0] as f32).round();
-        let gy = (row_y + baseline_y - meta.offset[1] as f32).round();
+        let raw_gy = (row_y + baseline_y - meta.offset[1] as f32).round();
+        // Keep tall narrow glyphs (e.g. `|`) strictly inside their row so they
+        // never bleed upward into box-drawing stems on the row above.
+        let min_gy = row_y.round();
+        let max_gy = (row_y + box_h - src_h).round().max(min_gy);
+        let gy = raw_gy.clamp(min_gy, max_gy);
         out.push(GlyphVertex {
             origin: [gx, gy],
             size: [src_w, src_h],
@@ -949,7 +970,7 @@ impl TermShaper {
         let light = scale_factor.round().max(1.0);
         let heavy = (light * 2.0).round();
         let cx = ((x0 + x1 - light) * 0.5).round();
-        let cy = ((y0 + y1 - light) * 0.5).round();
+        let cy = (y0 + (glyph_wh.1 * 0.48).round()).min(y1 - light);
 
         let mut push_rect = |rx0: f32, ry0: f32, rx1: f32, ry1: f32| {
             let w = (rx1 - rx0).max(0.0);
@@ -1107,14 +1128,19 @@ impl TermShaper {
         bg_vertices: &mut Vec<BgVertex>,
         glyph_vertices: &mut Vec<GlyphVertex>,
         cells: &[Cell],
+        extra_table: &[CellExtra],
+        theme: &Theme,
         span_start: usize,
         bidi_map: &crate::term::bidi::BidiMap,
+        selection: Option<&Selection>,
+        logical_row: usize,
         pos: (f32, f32),
         glyph_wh: (f32, f32),
-        color: [f32; 4],
+        base_color: [f32; 4],
     ) {
         let (pane_x, row_y) = pos;
         let row_y_rounded = row_y.round();
+        let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
         for (i, cell) in cells.iter().enumerate() {
             if cell.ch == WIDE_CONT {
                 continue;
@@ -1122,28 +1148,44 @@ impl TermShaper {
             let flags = cell.flags;
             let abs_col = span_start + i;
             let visual_col = bidi_map.logical_to_visual_col(abs_col);
-            let cell_span = crate::term::scrollback::char_col_width(cell.ch);
+            let cell_span = if cells.get(i + 1).is_some_and(|next| next.ch == WIDE_CONT) {
+                2
+            } else {
+                crate::term::scrollback::char_col_width(cell.ch)
+            };
             let x = (pane_x + visual_col as f32 * glyph_wh.0).round();
             let w =
                 ((pane_x + (visual_col + cell_span) as f32 * glyph_wh.0).round() - x).max(1.0);
+            let selected = selection
+                .is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
+            let color = if selected { sel_fg } else { base_color };
+
+            let ul_color = Cell::extra(extra_table, cell)
+                .filter(|ex| ex.underline_color != 0)
+                .map(|ex| Self::resolve_color(theme, ex.underline_color, true))
+                .unwrap_or(color);
 
             if flags & FLAG_UNDERLINE != 0 {
                 let t = (glyph_wh.1 * 0.08).round().max(1.0);
                 let offset_y = (glyph_wh.1 * 0.85).round();
-                bg_vertices.push(BgVertex {
+                glyph_vertices.push(GlyphVertex {
                     origin: [x, row_y_rounded + offset_y],
                     size: [w, t],
-                    color,
+                    uv: [0.0; 4],
+                    color: ul_color,
+                    flags: [0.0, 1.0, 0.0, 0.0],
                 });
             }
 
             if flags & FLAG_STRIKETHROUGH != 0 {
                 let t = (glyph_wh.1 * 0.08).round().max(1.0);
-                let offset_y = (glyph_wh.1 * 0.45).round();
-                bg_vertices.push(BgVertex {
+                let offset_y = (glyph_wh.1 * 0.54).round();
+                glyph_vertices.push(GlyphVertex {
                     origin: [x, row_y_rounded + offset_y],
                     size: [w, t],
+                    uv: [0.0; 4],
                     color,
+                    flags: [0.0, 1.0, 0.0, 0.0],
                 });
             }
 
@@ -1151,15 +1193,19 @@ impl TermShaper {
                 let t = (glyph_wh.1 * 0.06).round().max(1.0);
                 let offset_y1 = (glyph_wh.1 * 0.88).round();
                 let offset_y2 = (glyph_wh.1 * 0.78).round();
-                bg_vertices.push(BgVertex {
+                glyph_vertices.push(GlyphVertex {
                     origin: [x, row_y_rounded + offset_y1],
                     size: [w, t],
-                    color,
+                    uv: [0.0; 4],
+                    color: ul_color,
+                    flags: [0.0, 1.0, 0.0, 0.0],
                 });
-                bg_vertices.push(BgVertex {
+                glyph_vertices.push(GlyphVertex {
                     origin: [x, row_y_rounded + offset_y2],
                     size: [w, t],
-                    color,
+                    uv: [0.0; 4],
+                    color: ul_color,
+                    flags: [0.0, 1.0, 0.0, 0.0],
                 });
             }
 
@@ -1170,7 +1216,7 @@ impl TermShaper {
                     origin: [x, row_y_rounded + offset_y],
                     size: [w, h],
                     uv: [0.0; 4],
-                    color,
+                    color: ul_color,
                     flags: [0.0, 2.0, 0.0, 0.0],
                 });
             }
@@ -1182,7 +1228,7 @@ impl TermShaper {
                     origin: [x, row_y_rounded + offset_y],
                     size: [w, h],
                     uv: [0.0; 4],
-                    color,
+                    color: ul_color,
                     flags: [0.0, 3.0, 0.0, 0.0],
                 });
             }
@@ -1194,7 +1240,7 @@ impl TermShaper {
                     origin: [x, row_y_rounded + offset_y],
                     size: [w, h],
                     uv: [0.0; 4],
-                    color,
+                    color: ul_color,
                     flags: [0.0, 4.0, 0.0, 0.0],
                 });
             }
@@ -1202,10 +1248,12 @@ impl TermShaper {
             if flags & FLAG_OVERLINED != 0 {
                 let t = (glyph_wh.1 * 0.06).round().max(1.0);
                 let offset_y = (glyph_wh.1 * 0.05).round();
-                bg_vertices.push(BgVertex {
+                glyph_vertices.push(GlyphVertex {
                     origin: [x, row_y_rounded + offset_y],
                     size: [w, t],
+                    uv: [0.0; 4],
                     color,
+                    flags: [0.0, 1.0, 0.0, 0.0],
                 });
             }
 

@@ -51,6 +51,10 @@ pub struct Engine {
     /// Used to continue auto-scrolling when the pointer is held at the
     /// top/bottom edge without moving.
     pub selection_drag_pos: Option<(f32, f32)>,
+    /// Timestamp of the last selection drag auto-scroll step, used to enforce
+    /// a smooth, frame-rate-independent scroll speed regardless of mouse or
+    /// display refresh rate.
+    pub selection_autoscroll_last: std::cell::Cell<Option<std::time::Instant>>,
     /// Active terminal scrollbar drag: `(tab_id, node_id)`.
     pub term_scrollbar_drag: Option<(u64, u64)>,
     pub shortcuts: ShortcutsState,
@@ -177,6 +181,7 @@ impl Engine {
             floating_pane_pty: None,
             pending_screenshot: None,
             selection_drag_pos: None,
+            selection_autoscroll_last: std::cell::Cell::new(None),
             term_scrollbar_drag: None,
             shortcuts: ShortcutsState::default(),
             search: SearchState::default(),

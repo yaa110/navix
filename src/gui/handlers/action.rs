@@ -625,17 +625,11 @@ impl ActionHandler {
                     return false;
                 }
                 ctx.font_size = new_size;
-                let glyph_size = {
-                    let Ok(mut fs) = ctx.config.terminal.font_family.font_system().try_borrow_mut()
-                    else {
-                        return false;
-                    };
-                    crate::manifest::Config::glyph_size(
-                        &mut fs,
-                        &ctx.config.terminal.font_family,
-                        new_size,
-                    )
-                };
+                let glyph_size = crate::gui::Context::measure_glyph(
+                    &ctx.config,
+                    new_size,
+                    ctx.screen.scale_factor,
+                );
                 ctx.glyph_size = glyph_size;
                 let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
                 for pane_state in tab_bar.panes.values_mut() {

@@ -1,7 +1,52 @@
+use unicode_width::UnicodeWidthChar;
+
 use crate::term::{
-    scrollback::{self, Cell, WIDE_CONT},
+    scrollback::{self, Cell, MAX_CELL_SUFFIX, WIDE_CONT},
     vte::{handler::TermHandler, types::MODE_NEWLINE},
 };
+
+#[inline]
+fn is_regional_indicator(c: char) -> bool {
+    matches!(c as u32, 0x1f1e6..=0x1f1ff)
+}
+
+#[inline]
+fn can_join_prev_cell(
+    base_cell: &Cell,
+    extra_table: &[scrollback::CellExtra],
+    c: char,
+    is_ext: bool,
+) -> (bool, bool) {
+    if is_ext {
+        // VS16 (U+FE0F), Fitzpatrick skin tone modifiers (U+1F3FB..=U+1F3FF),
+        // and Combining Enclosing Keycap (U+20E3) promote a narrow emoji base
+        // to 2-cell emoji presentation.
+        let widens =
+            c == '\u{FE0F}' || c == '\u{20E3}' || matches!(c as u32, 0x1f3fb..=0x1f3ff);
+        return (true, widens);
+    }
+    if (c as u32) < 0x80 {
+        return (false, false);
+    }
+    let extra = Cell::extra(extra_table, base_cell);
+    // ZWJ continuation (e.g. 👨‍👩‍👧‍👦): if the previous cluster ends with
+    // U+200D, attach the following emoji/pictograph to the same cell instead
+    // of advancing the cursor into extra columns.
+    if let Some(ex) = extra
+        && ex.suffix_len > 0
+        && ex.suffix[ex.suffix_len as usize - 1] == '\u{200D}'
+    {
+        return (true, true);
+    }
+    // Regional Indicator pair (flag emojis like 🇺🇸): join second RI onto first.
+    if is_regional_indicator(c)
+        && is_regional_indicator(base_cell.ch)
+        && extra.is_none_or(|ex| ex.suffix_len == 0)
+    {
+        return (true, true);
+    }
+    (false, false)
+}
 
 fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
     let is_ext = matches!(c as u32,
@@ -113,13 +158,12 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
         | 0xe0020..=0xe007f
         | 0xfe00..=0xfe0f
         | 0xfe20..=0xfe2f
-    );
-    if !is_ext {
+    ) || ((c as u32) >= 0x80 && c.width() == Some(0));
+    if !is_ext && (c as u32) < 0x80 {
         return false;
     }
     if handler.grid.cursor.col > 0 && handler.grid.scrollback().len() > 0 {
         let prev_col = handler.grid.cursor.col - 1;
-        let is_vs16 = c == '\u{FE0F}';
         if handler.grid.is_alt {
             let cols = handler.grid.alt.cols;
             let row_idx = handler.grid.cursor.row;
@@ -130,17 +174,23 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                 } else {
                     prev_col
                 };
+                let (should_join, should_widen) =
+                    can_join_prev_cell(&row[base_col], &handler.grid.extra_table, c, is_ext);
+                if !should_join {
+                    return false;
+                }
                 let was_narrow = base_col == prev_col;
                 let cell = &mut row[base_col];
                 let extra = Cell::extra_mut(&mut handler.grid.extra_table, cell);
                 let idx = extra.suffix_len as usize;
-                if idx < 3 {
+                if idx < MAX_CELL_SUFFIX {
                     extra.suffix[idx] = c;
                     extra.suffix_len = idx as u8 + 1;
+                    handler.grid.extra_dirty = true;
                 }
-                // U+FE0F (VS16) promotes a narrow emoji base (e.g. U+1F6E1) to
+                // VS16 (U+FE0F), ZWJ, or RI flag pairs promote a narrow base to
                 // 2-cell emoji presentation: insert WIDE_CONT and advance cursor.
-                if is_vs16 && was_narrow && base_col + 1 < cols {
+                if should_widen && was_narrow && base_col + 1 < cols {
                     let base_cell = row[base_col];
                     row[base_col + 1] = Cell {
                         ch: WIDE_CONT,
@@ -165,7 +215,8 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
             let row_idx = handler.grid.cursor.row;
             let extra_table = &mut handler.grid.extra_table;
             let mut widened_base: Option<usize> = None;
-            let mut success = false;
+            let mut attached = false;
+            let mut mutated_extra = false;
             scrollback.with_row_mut(row_idx, |row| {
                 if prev_col < row.len() {
                     let base_col = if row[prev_col].ch == WIDE_CONT && prev_col > 0 {
@@ -173,15 +224,21 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                     } else {
                         prev_col
                     };
+                    let (should_join, should_widen) =
+                        can_join_prev_cell(&row[base_col], extra_table, c, is_ext);
+                    if !should_join {
+                        return;
+                    }
                     let was_narrow = base_col == prev_col;
                     let cell = &mut row[base_col];
                     let extra = Cell::extra_mut(extra_table, cell);
                     let idx = extra.suffix_len as usize;
-                    if idx < 3 {
+                    if idx < MAX_CELL_SUFFIX {
                         extra.suffix[idx] = c;
                         extra.suffix_len = idx as u8 + 1;
+                        mutated_extra = true;
                     }
-                    if is_vs16 && was_narrow && base_col + 1 < cols {
+                    if should_widen && was_narrow && base_col + 1 < cols {
                         let base_cell = row[base_col];
                         row[base_col + 1] = Cell {
                             ch: WIDE_CONT,
@@ -189,9 +246,12 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                         };
                         widened_base = Some(base_col);
                     }
-                    success = true;
+                    attached = true;
                 }
             });
+            if mutated_extra {
+                handler.grid.extra_dirty = true;
+            }
             if let Some(base_col) = widened_base {
                 handler.grid.cursor.col = base_col + 2;
                 if handler.grid.cursor.col >= cols {
@@ -202,12 +262,12 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                     }
                 }
             }
-            if success {
+            if attached {
                 return true;
             }
         }
     }
-    true
+    is_ext
 }
 
 fn translate_char(handler: &mut TermHandler, c: char) -> char {

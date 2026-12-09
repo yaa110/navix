@@ -80,15 +80,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let alpha = sampled.a * in.color.a;
 
     let decorations = in.flags.y;
+    let is_solid = step(0.5, decorations) * step(decorations, 1.5);
     let is_curly = step(1.5, decorations) * step(decorations, 2.5);
     let is_dotted = step(2.5, decorations) * step(decorations, 3.5);
     let is_dashed = step(3.5, decorations) * step(decorations, 4.5);
-    let is_decorations = is_curly + is_dotted + is_dashed;
+    let is_decorations = is_solid + is_curly + is_dotted + is_dashed;
 
-    let decorations_alpha = is_curly * curly_underline_mask(in.local_uv)
+    let decorations_alpha = is_solid
+        + is_curly * curly_underline_mask(in.local_uv)
         + is_dotted * dotted_underline_mask(in.local_uv)
         + is_dashed * dashed_underline_mask(in.local_uv);
-    let decorations_rgb = in.color.rgb * decorations_alpha;
+    let decorations_rgb = in.color.rgb * decorations_alpha * in.color.a;
 
     let final_rgb = mix(rgb, decorations_rgb, is_decorations);
     let final_alpha = mix(alpha, decorations_alpha * in.color.a, is_decorations);

@@ -77,11 +77,13 @@ pub struct Cell {
     pub extra_index: u32,
 }
 
+pub const MAX_CELL_SUFFIX: usize = 15;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CellExtra {
     pub underline_color: u32,
     pub hyperlink_id: u32,
-    pub suffix: [char; 3],
+    pub suffix: [char; MAX_CELL_SUFFIX],
     pub suffix_len: u8,
 }
 

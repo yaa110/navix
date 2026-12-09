@@ -103,10 +103,37 @@ fn selection_geometry<'a>(
     ))
 }
 
+/// Computes `(lines_per_step, step_interval)` for selection drag auto-scroll
+/// based on how far (in logical pixels) the pointer is beyond the pane edge.
+#[inline]
+fn autoscroll_pace(distance: f32, cell_h: f32) -> (i64, std::time::Duration) {
+    let cells_past = distance / cell_h.max(1.0);
+    if cells_past < 0.5 {
+        (1, std::time::Duration::from_millis(90))
+    } else if cells_past < 2.0 {
+        (1, std::time::Duration::from_millis(55))
+    } else if cells_past < 5.0 {
+        (1, std::time::Duration::from_millis(30))
+    } else {
+        (2, std::time::Duration::from_millis(25))
+    }
+}
+
 /// Extends the active selection to the cursor position, clamping to the pane
-/// and auto-scrolling when the pointer reaches the top/bottom edge (or leaves
-/// the pane vertically).
-fn extend_selection_drag(ctx: &Context, engine: &Engine, mouse_x: f32, mouse_y: f32) -> bool {
+/// and time-throttled auto-scrolling when the pointer reaches the top/bottom
+/// edge (or leaves the pane vertically).
+///
+/// When `allow_scroll` is `false` (on high-frequency `CursorMoved` events),
+/// only the selection endpoint is updated; if the pointer is in an auto-scroll
+/// edge zone, returns `true` so the caller requests a redraw and lets the
+/// time-gated `selection_autoscroll_tick` drive smooth scrolling.
+fn extend_selection_drag(
+    ctx: &Context,
+    engine: &Engine,
+    mouse_x: f32,
+    mouse_y: f32,
+    allow_scroll: bool,
+) -> bool {
     let Some((pty, inner_x, inner_y, _inner_w, inner_h, cell_w, cell_h)) =
         selection_geometry(ctx, engine)
     else {
@@ -124,19 +151,39 @@ fn extend_selection_drag(ctx: &Context, engine: &Engine, mouse_x: f32, mouse_y: 
     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0);
     let max_reader = total.saturating_sub(visible) as i64;
 
-    // Scroll speed grows with how far the pointer is beyond the edge.
-    let mut new_reader = reader;
-    if !is_alt {
-        if mouse_y < inner_y + cell_h * 0.5 {
-            let distance = (inner_y - mouse_y).max(0.0);
-            let lines = ((distance / cell_h).ceil() as i64).clamp(1, 6);
-            new_reader = (reader + lines).min(max_reader);
-        } else if mouse_y > inner_y + inner_h - cell_h * 0.5 {
-            let distance = (mouse_y - (inner_y + inner_h)).max(0.0);
-            let lines = ((distance / cell_h).ceil() as i64).clamp(1, 6);
-            new_reader = (reader - lines).max(0);
+    // Determine whether the pointer is in the top or bottom auto-scroll edge zone.
+    let edge_scroll: Option<(i64, f32)> = if !is_alt {
+        if mouse_y < inner_y + cell_h * 0.5 && reader < max_reader {
+            Some((1, (inner_y - mouse_y).max(0.0)))
+        } else if mouse_y > inner_y + inner_h - cell_h * 0.5 && reader > 0 {
+            Some((-1, (mouse_y - (inner_y + inner_h)).max(0.0)))
+        } else {
+            None
         }
+    } else {
+        None
+    };
+
+    let mut new_reader = reader;
+    let mut keep_ticking = false;
+    if let Some((dir, distance)) = edge_scroll {
+        keep_ticking = true;
+        if allow_scroll {
+            let (lines, interval) = autoscroll_pace(distance, cell_h);
+            let now = std::time::Instant::now();
+            let ready = engine
+                .selection_autoscroll_last
+                .get()
+                .is_none_or(|prev| now.duration_since(prev) >= interval);
+            if ready {
+                engine.selection_autoscroll_last.set(Some(now));
+                new_reader = (reader + dir * lines).clamp(0, max_reader);
+            }
+        }
+    } else {
+        engine.selection_autoscroll_last.set(None);
     }
+
     let scrolled = new_reader != reader;
     if scrolled {
         sb.reader
@@ -165,11 +212,12 @@ fn extend_selection_drag(ctx: &Context, engine: &Engine, mouse_x: f32, mouse_y: 
         pty.selection.set(sel);
     }
 
-    changed || scrolled
+    changed || scrolled || keep_ticking
 }
 
 /// One auto-scroll tick for a held selection drag. Returns true when the
-/// viewport or selection changed (caller should schedule another tick).
+/// viewport/selection changed or is waiting for the next time-gated scroll
+/// step (caller should schedule another tick).
 pub fn selection_autoscroll_tick(ctx: &Context, engine: &Engine) -> bool {
     // Only continue while the left button is actually held down.
     if engine
@@ -181,12 +229,14 @@ pub fn selection_autoscroll_tick(ctx: &Context, engine: &Engine) -> bool {
         .left_is_pressed
         <= 0.5
     {
+        engine.selection_autoscroll_last.set(None);
         return false;
     }
     let Some((x, y)) = engine.selection_drag_pos else {
+        engine.selection_autoscroll_last.set(None);
         return false;
     };
-    extend_selection_drag(ctx, engine, x, y)
+    extend_selection_drag(ctx, engine, x, y, true)
 }
 
 /// Returns the terminal scrollbar track for a pane:
@@ -616,7 +666,7 @@ impl PointerMovedHandler {
         if selection_geometry(ctx, engine).is_some() {
             engine.selection_drag_pos = Some((x / scale_factor, y / scale_factor));
         }
-        if extend_selection_drag(ctx, engine, x / scale_factor, y / scale_factor) {
+        if extend_selection_drag(ctx, engine, x / scale_factor, y / scale_factor, false) {
             ctx.window.request_redraw();
         }
 
@@ -865,6 +915,7 @@ impl PointerButtonHandler {
         // should NOT highlight a single cell — that only happens when the
         // mouse moves to a different cell (drag). The move handler activates
         // the selection once `extent != anchor`.
+        let mut cleared_any = pty.selection.get().active;
         pty.selection.set(crate::term::pty::Selection {
             active: false,
             anchor_row: logical_row,
@@ -874,6 +925,41 @@ impl PointerButtonHandler {
             mode: crate::term::pty::SelectionMode::Char,
         });
         pty.is_selecting.set(true);
+
+        // Also clear any active selection in other panes (or floating pane) so
+        // clicking anywhere immediately deselects previous highlights.
+        let clicked_id = pty.pty_id;
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+            for stack in pane_state.stacks.values() {
+                for pane in &stack.panes {
+                    if let Some(other_pty) = &pane.pty
+                        && other_pty.pty_id != clicked_id
+                    {
+                        let mut sel = other_pty.selection.get();
+                        if sel.active {
+                            sel.active = false;
+                            other_pty.selection.set(sel);
+                            cleared_any = true;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(fp_pty) = engine.floating_pane_pty()
+            && fp_pty.pty_id != clicked_id
+        {
+            let mut sel = fp_pty.selection.get();
+            if sel.active {
+                sel.active = false;
+                fp_pty.selection.set(sel);
+                cleared_any = true;
+            }
+        }
+
+        if cleared_any {
+            ctx.window.request_redraw();
+        }
     }
 
     fn on_press(ctx: &Context, engine: &mut Engine, position: PhysicalPosition<f64>) -> bool {
@@ -1007,6 +1093,7 @@ impl PointerButtonHandler {
 
         // Clear mouse selection drag state on release (regular panes + floating pane)
         engine.selection_drag_pos = None;
+        engine.selection_autoscroll_last.set(None);
         engine.term_scrollbar_drag = None;
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {

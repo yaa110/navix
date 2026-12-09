@@ -67,7 +67,7 @@ impl Context {
         Ok(Self {
             is_dark: Self::determine_is_dark(window.as_ref().as_ref(), conf.appearance, None),
             shell: Self::create_shell(&conf),
-            glyph_size: Self::measure_glyph(&conf, font_size),
+            glyph_size: Self::measure_glyph(&conf, font_size, screen.scale_factor),
             font_size,
             config: conf,
             key_modifiers: ModifiersState::empty(),
@@ -122,8 +122,8 @@ impl Context {
         self.shell = Self::create_shell(&conf);
         if is_font_changed {
             self.font_size = conf.terminal.font_size;
-            self.glyph_size = Self::measure_glyph(&conf, self.font_size);
             self.screen.scale_factor = (self.window.scale_factor() * conf.scale_factor) as f32;
+            self.glyph_size = Self::measure_glyph(&conf, self.font_size, self.screen.scale_factor);
             let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
             for pane_state in tab_bar.panes.values_mut() {
                 pane_state.set_glyph_metrics(self.glyph_size.0, self.glyph_size.1);
@@ -159,15 +159,24 @@ impl Context {
         )
     }
 
-    /// Measures monospace glyph size using the config's font system.
-    fn measure_glyph(conf: &Config, font_size: f32) -> (f32, f32) {
-        if let Ok(mut font_system) = conf.terminal.font_family.font_system().try_borrow_mut() {
+    /// Measures monospace glyph size using the config's font system and snaps
+    /// it to exact physical pixel multiples so adjacent cell backgrounds and
+    /// rows align with zero seams and exact GPU scroll blits.
+    pub fn measure_glyph(conf: &Config, font_size: f32, scale_factor: f32) -> (f32, f32) {
+        let (w, h) = if let Ok(mut font_system) =
+            conf.terminal.font_family.font_system().try_borrow_mut()
+        {
             Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
         } else {
             let mut font_system = FontSystem::new();
             font_system.db_mut().load_system_fonts();
             Config::glyph_size(&mut font_system, &conf.terminal.font_family, font_size)
-        }
+        };
+        let sf = scale_factor.max(1.0);
+        (
+            (w * sf).round().max(1.0) / sf,
+            (h * sf).round().max(1.0) / sf,
+        )
     }
 }
 

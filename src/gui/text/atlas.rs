@@ -130,21 +130,30 @@ impl Atlas {
         access_time: u64,
     ) -> Option<Glyph> {
         let font = font_system.get_font(key.font_id, key.font_weight)?;
-        let mut scaler = self
-            .scale_ctx
-            .builder(font.as_swash())
-            .size(f32::from_bits(key.font_size_bits))
-            .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING))
-            .build();
+        let swash_font = font.as_swash();
+        let req_size = f32::from_bits(key.font_size_bits);
 
-        let rasterized = Render::new(&[
-            Source::ColorOutline(0),
-            Source::ColorBitmap(StrikeWith::BestFit),
-            Source::Outline,
-        ])
-        .format(Format::Alpha)
-        .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
-        .render(&mut scaler, key.glyph_id)?;
+        // For color bitmap fonts (e.g. Apple Color Emoji `sbix`), request the
+        // 160px master strike so we always downsample cleanly with linear
+        // Lanczos-3 rather than upscaling a tiny 20px strike.
+        let rasterized = {
+            let mut hi_scaler = self.scale_ctx.builder(swash_font).size(160.0).build();
+            Render::new(&[Source::ColorBitmap(StrikeWith::BestFit)])
+                .format(Format::Alpha)
+                .render(&mut hi_scaler, key.glyph_id)
+        }
+        .or_else(|| {
+            let mut scaler = self
+                .scale_ctx
+                .builder(swash_font)
+                .size(req_size)
+                .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING))
+                .build();
+            Render::new(&[Source::ColorOutline(0), Source::Outline])
+                .format(Format::Alpha)
+                .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
+                .render(&mut scaler, key.glyph_id)
+        })?;
 
         let width = rasterized.placement.width;
         let height = rasterized.placement.height;
@@ -170,26 +179,23 @@ impl Atlas {
                 (width, height, rgba)
             },
             SwashContent::Color => {
-                // Resize Apple Color Emoji `sbix` strikes ONCE with a sharp
-                // Lanczos-3 kernel directly to the exact physical font pixel
-                // size so the GPU draws them 1:1 with zero bilinear blur.
-                let target_px = f32::from_bits(key.font_size_bits)
+                // Trim excess transparent padding from the master strike (Apple
+                // Color Emoji embeds inconsistent margins), keep a small
+                // transparent apron so Lanczos-3 never clips outer anti-aliased
+                // edges flat, then resample ONCE in linear light directly to
+                // exact 1:1 physical pixels that fit strictly inside the cell.
+                let (tw, th, trimmed) = trim_and_pad_rgba(&rasterized.data, width, height);
+                let target_px = (f32::from_bits(key.font_size_bits) * 0.94)
                     .round()
                     .clamp(12.0, 256.0) as u32;
-                if width != target_px || height != target_px {
-                    let scale =
-                        (target_px as f32 / width as f32).min(target_px as f32 / height as f32);
-                    let dst_w = ((width as f32 * scale).round() as u32).max(1);
-                    let dst_h = ((height as f32 * scale).round() as u32).max(1);
-                    if dst_w != width || dst_h != height {
-                        let resized =
-                            resize_rgba_lanczos3(&rasterized.data, width, height, dst_w, dst_h);
-                        (dst_w, dst_h, resized)
-                    } else {
-                        (width, height, rasterized.data)
-                    }
+                let scale = (target_px as f32 / tw as f32).min(target_px as f32 / th as f32);
+                let dst_w = ((tw as f32 * scale).round() as u32).max(1);
+                let dst_h = ((th as f32 * scale).round() as u32).max(1);
+                if dst_w != tw || dst_h != th {
+                    let resized = resize_rgba_lanczos3(&trimmed, tw, th, dst_w, dst_h);
+                    (dst_w, dst_h, resized)
                 } else {
-                    (width, height, rasterized.data)
+                    (tw, th, trimmed)
                 }
             },
         };
@@ -286,6 +292,65 @@ impl Atlas {
 }
 
 #[inline]
+fn srgb_u8_to_linear(v: u8) -> f32 {
+    let s = v as f32 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[inline]
+fn linear_to_srgb_u8(l: f32) -> u8 {
+    let l = l.clamp(0.0, 1.0);
+    let s = if l <= 0.003_130_8 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Crop excess transparent outer rows/columns from an RGBA bitmap, then add a
+/// small transparent apron (~4% of extent, min 2px) around the artwork so
+/// Lanczos-3 resampling never clips anti-aliased silhouettes flat at the edge.
+fn trim_and_pad_rgba(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
+    let uw = w as usize;
+    let uh = h as usize;
+    let mut min_x = uw;
+    let mut min_y = uh;
+    let mut max_x = 0usize;
+    let mut max_y = 0usize;
+    for y in 0..uh {
+        let row = y * uw;
+        for x in 0..uw {
+            if src[(row + x) * 4 + 3] > 0 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if min_x > max_x || min_y > max_y {
+        return (w, h, src.to_vec());
+    }
+    let nw = max_x - min_x + 1;
+    let nh = max_y - min_y + 1;
+    let pad = ((nw.max(nh) as f32 * 0.08).ceil() as usize).clamp(6, 16);
+    let pw = nw + pad * 2;
+    let ph = nh + pad * 2;
+    let mut out = vec![0u8; pw * ph * 4];
+    for y in 0..nh {
+        let src_start = ((min_y + y) * uw + min_x) * 4;
+        let dst_start = ((y + pad) * pw + pad) * 4;
+        out[dst_start..dst_start + nw * 4].copy_from_slice(&src[src_start..src_start + nw * 4]);
+    }
+    (pw as u32, ph as u32, out)
+}
+
+#[inline]
 fn lanczos3_weight(x: f32) -> f32 {
     let ax = x.abs();
     if ax < 1e-6 {
@@ -299,15 +364,15 @@ fn lanczos3_weight(x: f32) -> f32 {
     }
 }
 
-/// Separable Lanczos-3 resampler in premultiplied RGBA space for razor-sharp
-/// color emoji scaling at exact 1:1 physical pixel dimensions.
+/// Separable Lanczos-3 resampler in linear premultiplied RGBA space for
+/// highest-quality color emoji scaling at exact 1:1 physical pixel dimensions.
 fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
     let sw = src_w as usize;
     let sh = src_h as usize;
     let dw = dst_w as usize;
     let dh = dst_h as usize;
 
-    // Pass 1: horizontal resample src (sw × sh) -> tmp (dw × sh) in premultiplied f32 RGBA.
+    // Pass 1: horizontal resample src (sw × sh) -> tmp (dw × sh) in linear premultiplied f32 RGBA.
     let mut tmp = vec![0.0f32; dw * sh * 4];
     let x_scale = sw as f32 / dw as f32;
     let x_support = 3.0 * x_scale.max(1.0);
@@ -328,9 +393,9 @@ fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u
                 let w = lanczos3_weight((sx as f32 - center) * x_inv);
                 let off = (y * sw + sx) * 4;
                 let sa = src[off + 3] as f32 / 255.0;
-                r += (src[off] as f32 / 255.0) * sa * w;
-                g += (src[off + 1] as f32 / 255.0) * sa * w;
-                b += (src[off + 2] as f32 / 255.0) * sa * w;
+                r += srgb_u8_to_linear(src[off]) * sa * w;
+                g += srgb_u8_to_linear(src[off + 1]) * sa * w;
+                b += srgb_u8_to_linear(src[off + 2]) * sa * w;
                 a += sa * w;
                 w_sum += w;
             }
@@ -345,7 +410,7 @@ fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u
         }
     }
 
-    // Pass 2: vertical resample tmp (dw × sh) -> dst (dw × dh) and un-premultiply.
+    // Pass 2: vertical resample tmp (dw × sh) -> dst (dw × dh), un-premultiply & encode sRGB.
     let mut dst = vec![0u8; dw * dh * 4];
     let y_scale = sh as f32 / dh as f32;
     let y_support = 3.0 * y_scale.max(1.0);
@@ -376,12 +441,9 @@ fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u
                 let inv = 1.0 / w_sum;
                 let pa = (a * inv).clamp(0.0, 1.0);
                 if pa > 1e-4 {
-                    let ur = ((r * inv) / pa).clamp(0.0, 1.0);
-                    let ug = ((g * inv) / pa).clamp(0.0, 1.0);
-                    let ub = ((b * inv) / pa).clamp(0.0, 1.0);
-                    dst[out_off] = (ur * 255.0).round() as u8;
-                    dst[out_off + 1] = (ug * 255.0).round() as u8;
-                    dst[out_off + 2] = (ub * 255.0).round() as u8;
+                    dst[out_off] = linear_to_srgb_u8((r * inv) / pa);
+                    dst[out_off + 1] = linear_to_srgb_u8((g * inv) / pa);
+                    dst[out_off + 2] = linear_to_srgb_u8((b * inv) / pa);
                     dst[out_off + 3] = (pa * 255.0).round() as u8;
                 }
             }

@@ -32,6 +32,10 @@ pub struct TerminalGrid {
     pub scroll_region_bottom: usize,
     pub is_alt: bool,
     pub extra_table: Vec<CellExtra>,
+    /// Set when an existing `CellExtra` entry is mutated in place (e.g. ZWJ
+    /// suffix appended) so the worker republishes even if `extra_table.len()`
+    /// did not change.
+    pub extra_dirty: bool,
     pub rect_buf: Vec<Cell>,
     pub saved_main_col: usize,
     pub saved_main_row: usize,
@@ -71,6 +75,7 @@ impl TerminalGrid {
             scroll_region_bottom: rows.saturating_sub(1),
             is_alt: false,
             extra_table: Vec::new(),
+            extra_dirty: false,
             rect_buf: Vec::new(),
             saved_main_col: 0,
             saved_main_row: 0,
@@ -441,7 +446,7 @@ impl TerminalGrid {
             self.alt.erase_display(mode);
             return;
         }
-        if mode != 3 {
+        if mode == 0 || mode == 1 {
             self.erase_line(mode);
         }
         let sb_len = self.state.scrollback.len().max(self.cursor.row + 1);
@@ -467,12 +472,58 @@ impl TerminalGrid {
                 }
             },
             2 => {
-                for r in viewport_top..sb_len {
+                // Preserve visible non-blank content by scrolling it into
+                // scrollback (matching Ghostty, iTerm2, Kitty, and XTerm)
+                // instead of overwriting history in-place.
+                let rows = self.state.rows;
+                let ec = self.erase_cell();
+                let screen_row = cur_row
+                    .saturating_sub(viewport_top)
+                    .min(rows.saturating_sub(1));
+                let mut last_non_blank: Option<usize> = None;
+                for r in (viewport_top..sb_len).rev() {
+                    let has_content = self
+                        .state
+                        .scrollback
+                        .with_row(r, |cells| cells.iter().any(|c| !c.is_blank()))
+                        .unwrap_or(false);
+                    if has_content {
+                        last_non_blank = Some(r);
+                        break;
+                    }
+                }
+                if let Some(last) = last_non_blank {
+                    let new_viewport_top = last + 1;
+                    let target_len = new_viewport_top + rows;
+                    let actual_len = self.state.scrollback.len();
+                    for r in new_viewport_top..actual_len {
+                        self.state
+                            .scrollback
+                            .with_row_mut(r, |row| row.fill(ec));
+                        self.state.scrollback.set_wrapped(r, false);
+                        self.mark_row_dirty(r);
+                    }
+                    let to_push = target_len.saturating_sub(actual_len);
+                    if to_push > 0 {
+                        self.state.scrollback.push_blanks(to_push, ec);
+                    }
+                    let final_len = self.state.scrollback.len();
+                    let final_viewport_top = final_len.saturating_sub(rows);
+                    self.cursor.row = (final_viewport_top + screen_row)
+                        .min(final_len.saturating_sub(1));
+                    self.state.viewport_top = final_viewport_top;
                     self.state
                         .scrollback
-                        .with_row_mut(r, |row| row.fill(self.erase_cell()));
-                    self.state.scrollback.set_wrapped(r, false);
-                    self.mark_row_dirty(r);
+                        .reader
+                        .store(0, std::sync::atomic::Ordering::Release);
+                } else {
+                    for r in viewport_top..sb_len {
+                        self.state
+                            .scrollback
+                            .with_row_mut(r, |row| row.fill(ec));
+                        self.state.scrollback.set_wrapped(r, false);
+                        self.mark_row_dirty(r);
+                    }
                 }
             },
             3 => {
