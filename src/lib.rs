@@ -172,6 +172,8 @@ pub mod gui {
     pub use self::{app::*, context::*, fonts::*};
 }
 
+pub mod settings;
+
 mod utils {
     pub mod click;
     pub mod color;

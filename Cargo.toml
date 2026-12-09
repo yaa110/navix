@@ -25,6 +25,7 @@ bytemuck = {version = "1.25", features = ["latest_stable_rust"]}
 clap = {version = "4", features = ["derive"]}
 cosmic-text = "0.19"
 cursor-icon = "1"
+crossterm = "0.28"
 directories = "6"
 duration-str = {version = "0.21", default-features = false, features = ["serde"]}
 etagere = "0.3"
@@ -32,10 +33,12 @@ libc = "0.2"
 lru = {version = "0.18", default-features = false}
 num_cpus = "1"
 pollster = "0.4"
+ratatui = "0.29"
 rolling-file = "0.2"
 rustc-hash = "2"
 serde = {version = "1", features = ["derive"]}
 serde-saphyr = "0.0"
+serde_json = "1"
 strum = "0.28"
 strum_macros = "0.28"
 swash = "0.2"
@@ -67,6 +70,9 @@ serde = {version = "1", features = ["derive"]}
 serde-saphyr = "0.0"
 zepix-macros = {path = "./crates/macros"}
 zepix-schema = {path = "./crates/schema"}
+
+[dev-dependencies]
+tempfile = "3"
 
 [profile.release]
 codegen-units = 1

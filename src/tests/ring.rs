@@ -46,7 +46,7 @@ fn multithreaded_stress() {
     });
     producer.join().unwrap();
     let sum = consumer.join().unwrap();
-    assert_eq!(sum, (0u64..100_000).sum());
+    assert_eq!(sum, (0u64..100_000).sum::<u64>());
 }
 
 #[test]

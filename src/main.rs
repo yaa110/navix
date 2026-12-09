@@ -10,14 +10,29 @@ compile_error!("This application only supports Linux and macOS.");
 fn main() -> ExitCode {
     let args = Args::parse();
 
-    let conf_path = match args.command {
-        Some(zepix::cmd::Commands::Run { config }) => config.unwrap_or(args.config),
-        None => args.config,
-    };
-
-    if let Err(err) = Terminal::run(conf_path) {
-        eprintln!("failed to run the terminal: {err}");
-        return ExitCode::FAILURE;
+    match args.command {
+        Some(zepix::cmd::Commands::Config { config }) => {
+            let conf_path = config.unwrap_or(args.config);
+            if let Err(err) = zepix::settings::run_config_tui(&conf_path) {
+                eprintln!("failed to run settings editor: {err}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        },
+        Some(zepix::cmd::Commands::Run { config }) => {
+            let conf_path = config.unwrap_or(args.config);
+            if let Err(err) = Terminal::run(conf_path) {
+                eprintln!("failed to run the terminal: {err}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        },
+        None => {
+            if let Err(err) = Terminal::run(args.config) {
+                eprintln!("failed to run the terminal: {err}");
+                return ExitCode::FAILURE;
+            }
+        },
     }
 
     ExitCode::SUCCESS
