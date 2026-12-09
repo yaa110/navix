@@ -14,14 +14,14 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{
+        Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph,
+        Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+    },
 };
-use zepix_schema::FieldMeta;
+use zepix_schema::{FieldKind, FieldMeta};
 
 use crate::settings::{filter::rank_fields, save::save_config, validate::{validate_pending_edit, validate_scalar}};
-
-/// Value row height in terminal cells (single-line rows everywhere).
-const ROW_H: u16 = 1;
 
 /// Runs the fullscreen settings editor for `conf_path`.
 pub fn run(
@@ -62,6 +62,7 @@ enum Mode {
     ColorPopup,
     ListEdit,
     MapEdit,
+    ThemePicker,
 }
 
 struct Category {
@@ -98,6 +99,10 @@ struct App {
     scratch_map: Vec<(String, String)>,
     /// Whether the scratch item editor is active inside list/map popups.
     scratch_edit: bool,
+    /// Fuzzy search query and selection state for the Theme Picker sub-page.
+    theme_query: String,
+    theme_sel: usize,
+    theme_scroll: usize,
     status: String,
     saved: bool,
 }
@@ -142,6 +147,9 @@ impl App {
             scratch: Vec::new(),
             scratch_map: Vec::new(),
             scratch_edit: false,
+            theme_query: String::new(),
+            theme_sel: 0,
+            theme_scroll: 0,
             status: String::new(),
             saved: false,
         };
@@ -302,6 +310,16 @@ impl App {
                 self.scratch_edit = false;
                 self.buffer.clear();
                 self.mode = Mode::MapEdit;
+            },
+            _ if meta.path == "theme.dark" || meta.path == "theme.light" => {
+                self.theme_query.clear();
+                self.theme_scroll = 0;
+                let all = crate::manifest::Theme::all();
+                self.theme_sel = all
+                    .iter()
+                    .position(|&name| name.eq_ignore_ascii_case(&cur))
+                    .unwrap_or(0);
+                self.mode = Mode::ThemePicker;
             },
             _ => {
                 self.buffer = cur;
@@ -495,6 +513,9 @@ impl App {
                         return Ok(());
                     }
                 },
+                Mode::ThemePicker => {
+                    self.theme_picker_key(k.code, k.modifiers);
+                },
                 Mode::Browse => match (k.code, k.modifiers) {
                     (KeyCode::Char('q'), _) | (KeyCode::Esc, _) => {
                         if self.filter.is_empty() {
@@ -506,6 +527,10 @@ impl App {
                     (KeyCode::Char('s'), m) if m.contains(KeyModifiers::CONTROL) => self.do_save(),
                     (KeyCode::Up, _) | (KeyCode::Char('k'), _) => self.move_sel(-1),
                     (KeyCode::Down, _) | (KeyCode::Char('j'), _) => self.move_sel(1),
+                    (KeyCode::Left, _) | (KeyCode::Char('h'), _) => self.step_numeric(-1),
+                    (KeyCode::Right, _) | (KeyCode::Char('l'), _) => self.step_numeric(1),
+                    (KeyCode::Tab, _) => self.jump_category(1),
+                    (KeyCode::BackTab, _) => self.jump_category(-1),
                     (KeyCode::PageUp, _) => self.move_sel(-10),
                     (KeyCode::PageDown, _) => self.move_sel(10),
                     (KeyCode::Char('g'), _) => {
@@ -645,72 +670,249 @@ impl App {
         false
     }
 
+    /// Increments or decrements a numeric or boolean field inline via ◄ / ►.
+    fn step_numeric(&mut self, dir: i32) {
+        let Some(meta) = self.field_at_sel().cloned() else {
+            return;
+        };
+        let (shown, _) = self.shown(meta.path);
+        match &meta.kind {
+            FieldKind::Bool => {
+                self.start_edit();
+            },
+            FieldKind::Int { min, max } => {
+                let lo = min.unwrap_or(0);
+                let hi = max.unwrap_or(i128::MAX);
+                let cur = shown.parse::<i128>().unwrap_or(lo);
+                let step = if hi.saturating_sub(lo) >= 1000 { 100 } else { 1 };
+                let next = cur.saturating_add(i128::from(dir) * step).clamp(lo, hi);
+                self.edited.insert(meta.path.to_owned(), next.to_string());
+                self.errors.remove(meta.path);
+            },
+            FieldKind::Float { min, max } => {
+                let lo = min.unwrap_or(0.0);
+                let hi = max.unwrap_or(100.0);
+                let cur = shown.parse::<f64>().unwrap_or(lo);
+                let step = if (hi - lo) <= 4.0 { 0.1 } else { 1.0 };
+                let next = ((cur + f64::from(dir) * step) * 100.0).round() / 100.0;
+                let clamped = next.clamp(lo, hi);
+                self.edited
+                    .insert(meta.path.to_owned(), format!("{clamped:.1}"));
+                self.errors.remove(meta.path);
+            },
+            _ => {},
+        }
+    }
+
+    /// Jumps selection to the first field of the next/previous visible category.
+    fn jump_category(&mut self, dir: i32) {
+        if self.visible.is_empty() {
+            return;
+        }
+        let mut cat_starts: Vec<usize> = Vec::new();
+        for cat in &self.cats {
+            if let Some(pos) = self.visible.iter().position(|fi| cat.fields.contains(fi)) {
+                cat_starts.push(pos);
+            }
+        }
+        if cat_starts.is_empty() {
+            return;
+        }
+        let cur_idx = cat_starts
+            .iter()
+            .rposition(|&start| start <= self.sel)
+            .unwrap_or(0);
+        let next_idx = (cur_idx as i32 + dir).rem_euclid(cat_starts.len() as i32) as usize;
+        self.sel = cat_starts[next_idx];
+    }
+
+    fn theme_picker_matches(&self) -> Vec<&'static str> {
+        fuzzy_rank_themes(&self.theme_query)
+    }
+
+    fn theme_picker_key(&mut self, code: KeyCode, mods: KeyModifiers) {
+        let matches = self.theme_picker_matches();
+        let n = matches.len();
+        match (code, mods) {
+            (KeyCode::Esc, _) => {
+                self.mode = Mode::Browse;
+            },
+            (KeyCode::Enter, _) => {
+                if let Some(&chosen) = matches.get(self.theme_sel)
+                    && let Some(meta) = self.field_at_sel()
+                {
+                    let path = meta.path.to_owned();
+                    self.edited.insert(path.clone(), chosen.to_owned());
+                    self.errors.remove(path.as_str());
+                    self.status = format!("selected theme '{chosen}' for {path}");
+                }
+                self.mode = Mode::Browse;
+            },
+            (KeyCode::Up, _) => {
+                self.theme_sel = self.theme_sel.saturating_sub(1);
+            },
+            (KeyCode::Down, _) => {
+                if n > 0 {
+                    self.theme_sel = (self.theme_sel + 1).min(n - 1);
+                }
+            },
+            (KeyCode::PageUp, _) => {
+                self.theme_sel = self.theme_sel.saturating_sub(10);
+            },
+            (KeyCode::PageDown, _) => {
+                if n > 0 {
+                    self.theme_sel = (self.theme_sel + 10).min(n - 1);
+                }
+            },
+            (KeyCode::Char('u'), m) if m.contains(KeyModifiers::CONTROL) => {
+                self.theme_query.clear();
+                self.theme_sel = 0;
+                self.theme_scroll = 0;
+            },
+            (KeyCode::Backspace, _) => {
+                self.theme_query.pop();
+                self.theme_sel = 0;
+                self.theme_scroll = 0;
+            },
+            (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
+                self.theme_query.push(c);
+                self.theme_sel = 0;
+                self.theme_scroll = 0;
+            },
+            _ => {},
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, f: &mut ratatui::Frame) {
+        if self.mode == Mode::ThemePicker {
+            self.render_theme_picker(f);
+            return;
+        }
+
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
+        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
+
         let area = f.area();
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
                 Constraint::Length(3),
-                Constraint::Min(4),
+                Constraint::Min(8),
                 Constraint::Length(2),
             ])
             .split(area);
 
-        // Title bar.
+        // Modern header bar with title badge, search pill, and dirty status pill.
         let dirty = self
             .edited
             .iter()
             .filter(|(p, v)| Some(*v) != self.file_values.get(*p))
             .count();
+        let header_chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(30), Constraint::Length(32)])
+            .split(chunks[0]);
+
         let title = Line::from(vec![
             Span::styled(
-                " zepix config ",
+                " ⚙ ZEPIX SETTINGS ",
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(Color::Rgb(15, 20, 24))
+                    .bg(ACCENT)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::raw(self.conf_path.clone()),
             Span::styled(
-                if dirty > 0 {
-                    format!("  ● {dirty} unsaved")
-                } else {
-                    "  ✓ clean".to_owned()
-                },
-                Style::default().fg(if dirty > 0 {
-                    Color::Yellow
-                } else {
-                    Color::Green
-                }),
+                format!("  {}  ", self.conf_path),
+                Style::default().fg(TEXT_MUTED),
             ),
-            Span::styled(
-                if self.saved {
-                    "  (saved ✓)".to_owned()
-                } else {
-                    String::new()
-                },
-                Style::default().fg(Color::Green),
-            ),
+            if dirty > 0 {
+                Span::styled(
+                    format!(" ● {dirty} unsaved "),
+                    Style::default()
+                        .fg(Color::Rgb(20, 18, 10))
+                        .bg(Color::Rgb(250, 204, 21))
+                        .add_modifier(Modifier::BOLD),
+                )
+            } else if self.saved {
+                Span::styled(
+                    " ✓ saved ",
+                    Style::default()
+                        .fg(Color::Rgb(15, 20, 24))
+                        .bg(ACCENT)
+                        .add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Span::styled(" ✓ clean ", Style::default().fg(ACCENT))
+            },
         ]);
         f.render_widget(
             Paragraph::new(title).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::DarkGray)),
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(BORDER_DIM)),
             ),
-            chunks[0],
+            header_chunks[0],
         );
 
-        // Single scrollable page: one bordered frame per category.
-        let sel_row = self.row_of_sel();
-        if sel_row < self.scroll {
-            self.scroll = sel_row;
-        }
-        if sel_row >= self.scroll + chunks[1].height {
-            self.scroll = sel_row - chunks[1].height + 1;
-        }
+        let search_active = self.mode == Mode::Filter;
+        let search_line = if search_active {
+            Line::from(vec![
+                Span::styled(" / ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("{}▌", self.filter), Style::default().fg(Color::White)),
+            ])
+        } else if !self.filter.is_empty() {
+            Line::from(vec![
+                Span::styled(" / ", Style::default().fg(ACCENT)),
+                Span::styled(self.filter.clone(), Style::default().fg(Color::White)),
+                Span::styled(
+                    format!(" ({}/{})", self.visible.len(), self.fields.len()),
+                    Style::default().fg(TEXT_MUTED),
+                ),
+            ])
+        } else {
+            Line::from(vec![
+                Span::styled(" / ", Style::default().fg(TEXT_MUTED)),
+                Span::styled("Search settings…", Style::default().fg(TEXT_MUTED)),
+            ])
+        };
+        f.render_widget(
+            Paragraph::new(search_line).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(if search_active {
+                        ACCENT
+                    } else {
+                        BORDER_DIM
+                    })),
+            ),
+            header_chunks[1],
+        );
 
-        self.render_page(f, chunks[1]);
+        // Main body: left category sidebar (on >= 76 cols) + right form & inspector.
+        let body = chunks[1];
+        let right_area = if body.width >= 76 {
+            let split = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Length(24), Constraint::Min(40)])
+                .split(body);
+            self.render_sidebar(f, split[0]);
+            split[1]
+        } else {
+            body
+        };
+
+        let right_chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(6), Constraint::Length(5)])
+            .split(right_area);
+
+        self.render_fields_pane(f, right_chunks[0]);
+        self.render_inspector(f, right_chunks[1]);
+
         if self.mode == Mode::EnumPopup {
             self.render_enum_popup(f, area);
         } else if self.mode == Mode::ColorPopup {
@@ -721,197 +923,354 @@ impl App {
             self.render_map_popup(f, area);
         }
 
-        // Status + help footer.
-        let help = if self.mode == Mode::Filter {
-            format!(" filter: {}▌  (Esc done)", self.filter)
+        // Modern keycap footer bar.
+        let footer = if self.mode == Mode::Filter {
+            Line::from(vec![
+                keycap(" Type "),
+                Span::styled(" filter  ", Style::default().fg(TEXT_MUTED)),
+                keycap(" Enter/Esc "),
+                Span::styled(" done", Style::default().fg(TEXT_MUTED)),
+            ])
         } else if self.mode == Mode::Edit {
-            format!(" edit: {}▌  (Enter commit, Esc cancel)", self.buffer)
+            Line::from(vec![
+                keycap(" Enter "),
+                Span::styled(" apply  ", Style::default().fg(TEXT_MUTED)),
+                keycap(" Esc "),
+                Span::styled(" cancel  ", Style::default().fg(TEXT_MUTED)),
+                Span::styled(
+                    format!("│  editing: {}▌", self.buffer),
+                    Style::default().fg(Color::Cyan),
+                ),
+            ])
         } else {
-            format!(
-                " {}  │  ↑↓/jk move · Enter edit · Space toggle · / filter · Ctrl+S save · R reset · q quit",
-                self.status
-            )
+            Line::from(vec![
+                keycap(" ↑↓ "),
+                Span::styled(" move ", Style::default().fg(TEXT_MUTED)),
+                keycap(" ◄► "),
+                Span::styled(" step ", Style::default().fg(TEXT_MUTED)),
+                keycap(" Tab "),
+                Span::styled(" section ", Style::default().fg(TEXT_MUTED)),
+                keycap(" Enter "),
+                Span::styled(" edit ", Style::default().fg(TEXT_MUTED)),
+                keycap(" Space "),
+                Span::styled(" toggle ", Style::default().fg(TEXT_MUTED)),
+                keycap(" Ctrl+S "),
+                Span::styled(" save ", Style::default().fg(TEXT_MUTED)),
+                keycap(" r/R "),
+                Span::styled(" reset ", Style::default().fg(TEXT_MUTED)),
+                keycap(" q "),
+                Span::styled(" quit", Style::default().fg(TEXT_MUTED)),
+            ])
         };
-        f.render_widget(
-            Paragraph::new(help).style(Style::default().fg(Color::DarkGray)),
-            chunks[2],
-        );
+        let status_line = Line::from(Span::styled(
+            format!(" {}", self.status),
+            Style::default().fg(if self.errors.is_empty() {
+                TEXT_MUTED
+            } else {
+                Color::LightRed
+            }),
+        ));
+        f.render_widget(Paragraph::new(vec![footer, status_line]), chunks[2]);
     }
 
-    /// Flat row index of the selected field (headers count as rows).
-    fn row_of_sel(&self) -> u16 {
-        let mut row: u16 = 0;
-        let mut seen = 0;
-        for r in &self.rows {
-            match r {
-                Row::Header => row += ROW_H,
-                Row::Field => {
-                    if seen == self.sel {
-                        return row;
-                    }
-                    seen += 1;
-                    row += ROW_H;
-                },
-            }
-        }
-        row
-    }
+    fn render_sidebar(&self, f: &mut ratatui::Frame, area: Rect) {
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
+        const SEL_BG: Color = Color::Rgb(36, 43, 56);
+        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
 
-    /// Renders every category as its own bordered frame, honoring `scroll`.
-    fn render_page(&mut self, f: &mut ratatui::Frame, area: Rect) {
-        // Build per-category item lists first (borrow-safe).
-        struct FrameData {
-            title: String,
-            items: Vec<ListItem<'static>>,
-            sels: Vec<usize>, // selectable row numbers within this frame
-            dirty_any: bool,
-        }
-        let mut frames: Vec<FrameData> = Vec::new();
+        let active_cat = self.current_row();
+        let mut items = Vec::with_capacity(self.cats.len());
         for (ci, cat) in self.cats.iter().enumerate() {
-            let mut items = Vec::new();
-            let mut sels = Vec::new();
-            let mut dirty_any = false;
-            for (fi, field) in self.fields.iter().enumerate() {
-                if !cat.fields.contains(&fi) {
-                    continue;
-                }
-                if !self.filter.trim().is_empty() && !self.visible.contains(&fi) {
-                    continue;
-                }
+            let count = cat
+                .fields
+                .iter()
+                .filter(|fi| self.filter.trim().is_empty() || self.visible.contains(fi))
+                .count();
+            let dirty = cat.fields.iter().any(|&fi| {
+                self.fields
+                    .get(fi)
+                    .is_some_and(|m| self.is_dirty(m.path))
+            });
+            let is_active = active_cat == Some(ci);
+            let icon = category_icon(&cat.title);
+            let bar = if is_active { "▎" } else { " " };
+            let dot = if dirty { "●" } else { " " };
+            let spans = vec![
+                Span::styled(
+                    bar,
+                    Style::default().fg(if is_active { ACCENT } else { BORDER_DIM }),
+                ),
+                Span::styled(
+                    format!(" {icon} "),
+                    Style::default().fg(if is_active { ACCENT } else { TEXT_MUTED }),
+                ),
+                Span::styled(
+                    format!("{:<12}", cat.title),
+                    Style::default()
+                        .fg(if is_active {
+                            Color::White
+                        } else if count == 0 {
+                            BORDER_DIM
+                        } else {
+                            Color::Rgb(200, 206, 218)
+                        })
+                        .add_modifier(if is_active {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ),
+                Span::styled(
+                    format!("{dot} {count:>2}"),
+                    Style::default().fg(if dirty { Color::Yellow } else { TEXT_MUTED }),
+                ),
+            ];
+            let mut item = ListItem::new(Line::from(spans));
+            if is_active {
+                item = item.style(Style::default().bg(SEL_BG));
+            }
+            items.push(item);
+        }
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_DIM))
+            .title(Span::styled(
+                " Categories ",
+                Style::default().fg(TEXT_MUTED).add_modifier(Modifier::BOLD),
+            ));
+        f.render_widget(List::new(items).block(block), area);
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn render_fields_pane(&mut self, f: &mut ratatui::Frame, area: Rect) {
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
+        const SEL_BG: Color = Color::Rgb(36, 43, 56);
+        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_DIM))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(
+                " Settings ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+
+        if self.visible.is_empty() {
+            let msg = Paragraph::new("No matching settings — press Esc to clear filter.")
+                .style(Style::default().fg(TEXT_MUTED));
+            f.render_widget(msg, inner);
+            return;
+        }
+
+        // Build flat visual lines: category section headers + rich inline widget rows.
+        let mut items: Vec<ListItem<'static>> = Vec::new();
+        let mut selected_visual_idx: usize = 0;
+
+        for cat in &self.cats {
+            let cat_fields: Vec<usize> = cat
+                .fields
+                .iter()
+                .copied()
+                .filter(|fi| self.filter.trim().is_empty() || self.visible.contains(fi))
+                .collect();
+            if cat_fields.is_empty() {
+                continue;
+            }
+            let header = Line::from(vec![
+                Span::styled(
+                    format!("{} {} ", category_icon(&cat.title), cat.title.to_uppercase()),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "─".repeat(inner.width.saturating_sub(cat.title.len() as u16 + 6) as usize),
+                    Style::default().fg(Color::Rgb(50, 56, 68)),
+                ),
+            ]);
+            items.push(ListItem::new(header));
+
+            for fi in cat_fields {
+                let field = &self.fields[fi];
                 let (val, is_edit) = self.shown(field.path);
                 let dirty = self.is_dirty(field.path);
-                dirty_any |= dirty;
                 let err = self.errors.get(field.path);
                 let sel_no = self.visible.iter().position(|v| *v == fi);
                 let selected = sel_no.is_some_and(|s| s == self.sel);
                 if selected {
-                    sels.push(items.len());
+                    selected_visual_idx = items.len();
                 }
-                let marker = if dirty { "● " } else { "  " };
+
                 let mut spans = vec![
-                    Span::styled(marker, Style::default().fg(Color::Yellow)),
                     Span::styled(
-                        field.display_name.to_owned(),
-                        Style::default().add_modifier(Modifier::BOLD),
+                        if selected { "▸ " } else { "  " },
+                        Style::default().fg(ACCENT),
                     ),
                     Span::styled(
-                        format!(": {val}"),
-                        Style::default().fg(if is_edit { Color::Green } else { Color::White }),
+                        if dirty { "● " } else { "  " },
+                        Style::default().fg(Color::Yellow),
+                    ),
+                    Span::styled(
+                        format!("{:<22}", field.display_name),
+                        Style::default()
+                            .fg(if selected {
+                                Color::White
+                            } else {
+                                Color::Rgb(210, 215, 224)
+                            })
+                            .add_modifier(if selected {
+                                Modifier::BOLD
+                            } else {
+                                Modifier::empty()
+                            }),
                     ),
                 ];
+
+                if self.mode == Mode::Edit && selected {
+                    spans.push(Span::styled(
+                        format!(" [ {}▌ ]", self.buffer),
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                } else {
+                    spans.extend(format_modern_control(&field.kind, &val, is_edit));
+                }
+
                 if let Some(e) = err {
                     spans.push(Span::styled(
                         format!("  ✗ {e}"),
-                        Style::default().fg(Color::Red),
+                        Style::default().fg(Color::LightRed),
                     ));
                 }
-                if self.mode == Mode::Edit && selected {
-                    spans.push(Span::styled(
-                        format!("  ▌{}", self.buffer),
-                        Style::default().fg(Color::Cyan),
-                    ));
-                }
+
                 let mut item = ListItem::new(Line::from(spans));
                 if selected {
-                    item = item.style(Style::default().bg(Color::DarkGray));
+                    item = item.style(Style::default().bg(SEL_BG));
                 }
                 items.push(item);
-                let _ = ci;
             }
-            if items.is_empty() {
-                continue;
-            }
-            frames.push(FrameData {
-                title: format!(" {} ({} fields) ", cat.title, items.len()),
-                items,
-                sels,
-                dirty_any,
-            });
         }
-        // Vertical layout: each frame height = items + 2.
-        let constraints: Vec<Constraint> = frames
-            .iter()
-            .map(|fr| Constraint::Length(fr.items.len() as u16 + 2))
-            .collect();
-        if constraints.is_empty() {
-            let msg = Paragraph::new("no matches — clear the filter with Esc")
-                .style(Style::default().fg(Color::DarkGray));
-            f.render_widget(msg, area);
-            return;
+
+        let total_items = items.len();
+        let mut state = ListState::default();
+        state.select(Some(selected_visual_idx));
+        // Keep viewport scroll centered around selection.
+        let view_h = inner.height as usize;
+        if view_h > 0 && selected_visual_idx >= self.scroll as usize + view_h {
+            self.scroll = (selected_visual_idx + 1).saturating_sub(view_h) as u16;
+        } else if selected_visual_idx < self.scroll as usize {
+            self.scroll = selected_visual_idx as u16;
         }
-        let rects = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints(constraints)
-            .split(area);
-        // Apply manual scroll by skipping whole frames above `scroll`.
-        let mut skipped: u16 = 0;
-        for (fr, rect) in frames.into_iter().zip(rects.iter()) {
-            let h = rect.height;
-            if skipped + h <= self.scroll {
-                skipped += h;
-                continue;
-            }
-            if skipped >= self.scroll + area.height {
-                break;
-            }
-            let mut state = ListState::default();
-            if let Some(s) = fr.sels.first() {
-                state.select(Some(*s));
-            }
-            let block = Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(if fr.dirty_any {
-                    Color::Yellow
-                } else {
-                    Color::DarkGray
-                }))
-                .title(Span::styled(
-                    fr.title,
+        *state.offset_mut() = self.scroll as usize;
+
+        f.render_stateful_widget(List::new(items), inner, &mut state);
+
+        if total_items > view_h {
+            let mut sb_state = ScrollbarState::new(total_items).position(selected_visual_idx);
+            let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .thumb_style(Style::default().fg(ACCENT))
+                .track_style(Style::default().fg(Color::Rgb(45, 50, 60)));
+            f.render_stateful_widget(sb, area, &mut sb_state);
+        }
+    }
+
+    fn render_inspector(&self, f: &mut ratatui::Frame, area: Rect) {
+        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
+        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
+
+        let lines = if let Some(field) = self.field_at_sel() {
+            let constraint = match &field.kind {
+                FieldKind::Int {
+                    min: Some(lo),
+                    max: Some(hi),
+                } => format!("int  {lo}..={hi}"),
+                FieldKind::Float {
+                    min: Some(lo),
+                    max: Some(hi),
+                } => format!("float  {lo}..={hi}"),
+                FieldKind::Bool => "bool  (Space / ◄► to toggle)".to_owned(),
+                FieldKind::Enum { .. } => "enum  (Enter to choose)".to_owned(),
+                FieldKind::Color => "color  (named tint or #RRGGBB)".to_owned(),
+                FieldKind::Duration => "duration  (e.g. 530ms, 1s)".to_owned(),
+                FieldKind::StringList => "list  (Enter to edit items)".to_owned(),
+                FieldKind::StringMap => "map  (Enter to edit key=value pairs)".to_owned(),
+                _ => "text  (Enter to edit)".to_owned(),
+            };
+            let mut out = vec![
+                Line::from(vec![
+                    Span::styled(
+                        field.display_name,
+                        Style::default()
+                            .fg(Color::White)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("  ({})", field.path), Style::default().fg(Color::Cyan)),
+                    Span::styled(format!("  ·  {constraint}"), Style::default().fg(TEXT_MUTED)),
+                ]),
+                Line::from(Span::styled(
+                    field.description,
+                    Style::default().fg(Color::Rgb(190, 196, 208)),
+                )),
+            ];
+            if let Some(err) = self.errors.get(field.path) {
+                out.push(Line::from(Span::styled(
+                    format!("✗ {err}"),
                     Style::default()
-                        .fg(Color::Cyan)
+                        .fg(Color::LightRed)
                         .add_modifier(Modifier::BOLD),
-                ));
-            let list = List::new(fr.items)
-                .block(block)
-                .highlight_style(Style::default().bg(Color::DarkGray));
-            f.render_stateful_widget(list, *rect, &mut state);
-            skipped += h;
-        }
+                )));
+            }
+            out
+        } else {
+            vec![Line::from(Span::styled(
+                "Select a setting to view details.",
+                Style::default().fg(TEXT_MUTED),
+            ))]
+        };
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_DIM))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(" Details ", Style::default().fg(TEXT_MUTED)));
+        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
     }
 
     fn render_enum_popup(&self, f: &mut ratatui::Frame, area: Rect) {
-        let opts = self.enum_options();
-        let items: Vec<ListItem> = opts.into_iter().map(ListItem::new).collect();
-        let mut state = ListState::default();
-        state.select(Some(self.popup_sel));
-        let popup = centered(area, 40, (items.len() as u16 + 2).min(16));
-        f.render_widget(Clear, popup);
-        f.render_stateful_widget(
-            List::new(items)
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .title(" select ")
-                        .border_style(Style::default().fg(Color::Cyan)),
-                )
-                .highlight_style(Style::default().bg(Color::DarkGray)),
-            popup,
-            &mut state,
-        );
-    }
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const SEL_BG: Color = Color::Rgb(36, 43, 56);
 
-    fn render_color_popup(&self, f: &mut ratatui::Frame, area: Rect) {
-        let mut names = self.color_options();
-        names.push("custom hex…".to_owned());
-        let items: Vec<ListItem> = names
+        let cur_val = self
+            .field_at_sel()
+            .map(|m| self.shown(m.path).0)
+            .unwrap_or_default();
+        let opts = self.enum_options();
+        let items: Vec<ListItem> = opts
             .into_iter()
             .enumerate()
-            .map(|(i, n)| {
-                if i + 1 == self.color_options().len() + 1 && self.popup_sel == i {
-                    ListItem::new(format!("{n}  {}▌", self.buffer))
-                } else {
-                    ListItem::new(n)
-                }
+            .map(|(i, o)| {
+                let active = o == cur_val;
+                let selected = i == self.popup_sel;
+                let line = Line::from(vec![
+                    Span::styled(
+                        if active { " ✓ " } else { "   " },
+                        Style::default().fg(ACCENT),
+                    ),
+                    Span::styled(
+                        o,
+                        Style::default()
+                            .fg(if selected { Color::White } else { Color::Rgb(200, 206, 218) })
+                            .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
+                    ),
+                ]);
+                ListItem::new(line)
             })
             .collect();
         let mut state = ListState::default();
@@ -923,56 +1282,90 @@ impl App {
                 .block(
                     Block::default()
                         .borders(Borders::ALL)
-                        .title(" color ")
-                        .border_style(Style::default().fg(Color::Cyan)),
+                        .border_type(BorderType::Rounded)
+                        .title(Span::styled(
+                            " Select option (Enter · Esc) ",
+                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                        ))
+                        .border_style(Style::default().fg(ACCENT)),
                 )
-                .highlight_style(Style::default().bg(Color::DarkGray)),
+                .highlight_style(Style::default().bg(SEL_BG)),
             popup,
             &mut state,
         );
     }
 
-    fn render_list_popup(&self, f: &mut ratatui::Frame, area: Rect) {
-        let items: Vec<ListItem> = self
-            .scratch
-            .iter()
+    fn render_color_popup(&self, f: &mut ratatui::Frame, area: Rect) {
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const SEL_BG: Color = Color::Rgb(36, 43, 56);
+
+        let mut names = self.color_options();
+        let custom_idx = names.len();
+        names.push("custom hex…".to_owned());
+        let items: Vec<ListItem> = names
+            .into_iter()
             .enumerate()
-            .map(|(i, s)| {
-                if self.scratch_edit && i == self.popup_sel {
-                    ListItem::new(format!("{}▌", self.buffer))
+            .map(|(i, n)| {
+                let swatch = parse_swatch_color(&n);
+                if i == custom_idx && self.popup_sel == i {
+                    let custom_swatch = parse_swatch_color(&self.buffer);
+                    ListItem::new(Line::from(vec![
+                        Span::styled(" ██ ", Style::default().fg(custom_swatch)),
+                        Span::raw(format!("{n}  ")),
+                        Span::styled(
+                            format!("{}▌", self.buffer),
+                            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                        ),
+                    ]))
                 } else {
-                    ListItem::new(format!("{i}: {s}"))
+                    ListItem::new(Line::from(vec![
+                        Span::styled(" ██ ", Style::default().fg(swatch)),
+                        Span::raw(n),
+                    ]))
                 }
             })
             .collect();
         let mut state = ListState::default();
-        state.select(Some(self.popup_sel.min(items.len().saturating_sub(1))));
-        let popup = centered(area, 60, (items.len() as u16 + 4).min(20));
+        state.select(Some(self.popup_sel));
+        let popup = centered(area, 48, (items.len() as u16 + 2).min(20));
         f.render_widget(Clear, popup);
         f.render_stateful_widget(
             List::new(items)
                 .block(
                     Block::default()
                         .borders(Borders::ALL)
-                        .title(" list — a add · d delete · Enter edit · Esc done ")
-                        .border_style(Style::default().fg(Color::Cyan)),
+                        .border_type(BorderType::Rounded)
+                        .title(Span::styled(
+                            " Color picker (Enter · Esc) ",
+                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                        ))
+                        .border_style(Style::default().fg(ACCENT)),
                 )
-                .highlight_style(Style::default().bg(Color::DarkGray)),
+                .highlight_style(Style::default().bg(SEL_BG)),
             popup,
             &mut state,
         );
     }
 
-    fn render_map_popup(&self, f: &mut ratatui::Frame, area: Rect) {
+    fn render_list_popup(&self, f: &mut ratatui::Frame, area: Rect) {
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const SEL_BG: Color = Color::Rgb(36, 43, 56);
+
         let items: Vec<ListItem> = self
-            .scratch_map
+            .scratch
             .iter()
             .enumerate()
-            .map(|(i, (k, v))| {
+            .map(|(i, s)| {
                 if self.scratch_edit && i == self.popup_sel {
-                    ListItem::new(format!("{k} = {}▌", self.buffer))
+                    ListItem::new(Line::from(vec![
+                        Span::styled(format!(" {i:>2} │ "), Style::default().fg(ACCENT)),
+                        Span::styled(format!("{}▌", self.buffer), Style::default().fg(Color::Cyan)),
+                    ]))
                 } else {
-                    ListItem::new(format!("{k} = {v}"))
+                    ListItem::new(Line::from(vec![
+                        Span::styled(format!(" {i:>2} │ "), Style::default().fg(Color::DarkGray)),
+                        Span::raw(s.clone()),
+                    ]))
                 }
             })
             .collect();
@@ -985,13 +1378,538 @@ impl App {
                 .block(
                     Block::default()
                         .borders(Borders::ALL)
-                        .title(" map — a add · d delete · Enter edit · Esc done ")
-                        .border_style(Style::default().fg(Color::Cyan)),
+                        .border_type(BorderType::Rounded)
+                        .title(Span::styled(
+                            " List — a add · d delete · Enter edit · Esc done ",
+                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                        ))
+                        .border_style(Style::default().fg(ACCENT)),
                 )
-                .highlight_style(Style::default().bg(Color::DarkGray)),
+                .highlight_style(Style::default().bg(SEL_BG)),
             popup,
             &mut state,
         );
+    }
+
+    fn render_map_popup(&self, f: &mut ratatui::Frame, area: Rect) {
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const SEL_BG: Color = Color::Rgb(36, 43, 56);
+
+        let items: Vec<ListItem> = self
+            .scratch_map
+            .iter()
+            .enumerate()
+            .map(|(i, (k, v))| {
+                if self.scratch_edit && i == self.popup_sel {
+                    ListItem::new(Line::from(vec![
+                        Span::styled(format!(" {k} = "), Style::default().fg(ACCENT)),
+                        Span::styled(format!("{}▌", self.buffer), Style::default().fg(Color::Cyan)),
+                    ]))
+                } else {
+                    ListItem::new(Line::from(vec![
+                        Span::styled(format!(" {k}"), Style::default().fg(Color::Cyan)),
+                        Span::styled(" = ", Style::default().fg(Color::DarkGray)),
+                        Span::raw(v.clone()),
+                    ]))
+                }
+            })
+            .collect();
+        let mut state = ListState::default();
+        state.select(Some(self.popup_sel.min(items.len().saturating_sub(1))));
+        let popup = centered(area, 68, (items.len() as u16 + 4).min(20));
+        f.render_widget(Clear, popup);
+        f.render_stateful_widget(
+            List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .title(Span::styled(
+                            " Map — a add · d delete · Enter edit · Esc done ",
+                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                        ))
+                        .border_style(Style::default().fg(ACCENT)),
+                )
+                .highlight_style(Style::default().bg(SEL_BG)),
+            popup,
+            &mut state,
+        );
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn render_theme_picker(&mut self, f: &mut ratatui::Frame) {
+        const ACCENT: Color = Color::Rgb(74, 222, 128);
+        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
+        const SEL_BG: Color = Color::Rgb(36, 43, 56);
+        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
+
+        let area = f.area();
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(10),
+                Constraint::Length(2),
+            ])
+            .split(area);
+
+        let target_path = self.field_at_sel().map(|m| m.path).unwrap_or("theme");
+        let active_theme = self.shown(target_path).0;
+        let matches = self.theme_picker_matches();
+        let total = crate::manifest::Theme::all().len();
+        if !matches.is_empty() {
+            self.theme_sel = self.theme_sel.min(matches.len() - 1);
+        } else {
+            self.theme_sel = 0;
+        }
+
+        // Header + live fuzzy search bar.
+        let header_split = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(28), Constraint::Length(36)])
+            .split(chunks[0]);
+
+        let title = Line::from(vec![
+            Span::styled(
+                " ◈ THEME PICKER ",
+                Style::default()
+                    .fg(Color::Rgb(15, 20, 24))
+                    .bg(ACCENT)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("  {target_path}  "), Style::default().fg(Color::Cyan)),
+            Span::styled(
+                format!("({}/{total} themes)", matches.len()),
+                Style::default().fg(TEXT_MUTED),
+            ),
+        ]);
+        f.render_widget(
+            Paragraph::new(title).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(BORDER_DIM)),
+            ),
+            header_split[0],
+        );
+
+        let search_line = Line::from(vec![
+            Span::styled(" / ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            if self.theme_query.is_empty() {
+                Span::styled("Type to fuzzy-search themes…▌", Style::default().fg(TEXT_MUTED))
+            } else {
+                Span::styled(format!("{}▌", self.theme_query), Style::default().fg(Color::White))
+            },
+        ]);
+        f.render_widget(
+            Paragraph::new(search_line).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(ACCENT)),
+            ),
+            header_split[1],
+        );
+
+        // Main split: left theme list + right live taste preview.
+        let body_split = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(34), Constraint::Min(38)])
+            .split(chunks[1]);
+
+        let list_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_DIM))
+            .title(Span::styled(
+                " Themes ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        let list_inner = list_block.inner(body_split[0]);
+        f.render_widget(list_block, body_split[0]);
+
+        let list_items: Vec<ListItem> = matches
+            .iter()
+            .enumerate()
+            .map(|(i, &name)| {
+                let is_active = name.eq_ignore_ascii_case(&active_theme);
+                let is_sel = i == self.theme_sel;
+                let line = Line::from(vec![
+                    Span::styled(
+                        if is_sel { "▸ " } else { "  " },
+                        Style::default().fg(ACCENT),
+                    ),
+                    Span::styled(
+                        if is_active { "✓ " } else { "  " },
+                        Style::default().fg(ACCENT),
+                    ),
+                    Span::styled(
+                        name,
+                        Style::default()
+                            .fg(if is_sel {
+                                Color::White
+                            } else {
+                                Color::Rgb(200, 206, 218)
+                            })
+                            .add_modifier(if is_sel {
+                                Modifier::BOLD
+                            } else {
+                                Modifier::empty()
+                            }),
+                    ),
+                ]);
+                let mut item = ListItem::new(line);
+                if is_sel {
+                    item = item.style(Style::default().bg(SEL_BG));
+                }
+                item
+            })
+            .collect();
+
+        let view_h = list_inner.height as usize;
+        if view_h > 0 {
+            if self.theme_sel >= self.theme_scroll + view_h {
+                self.theme_scroll = self.theme_sel + 1 - view_h;
+            } else if self.theme_sel < self.theme_scroll {
+                self.theme_scroll = self.theme_sel;
+            }
+        }
+        let mut state = ListState::default();
+        if !list_items.is_empty() {
+            state.select(Some(self.theme_sel));
+            *state.offset_mut() = self.theme_scroll;
+        }
+        f.render_stateful_widget(List::new(list_items), list_inner, &mut state);
+        if matches.len() > view_h {
+            let mut sb_state = ScrollbarState::new(matches.len()).position(self.theme_sel);
+            f.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .thumb_style(Style::default().fg(ACCENT))
+                    .track_style(Style::default().fg(Color::Rgb(45, 50, 60))),
+                body_split[0],
+                &mut sb_state,
+            );
+        }
+
+        // Right column: Live Theme Preview ("Taste").
+        let preview_name = matches.get(self.theme_sel).copied();
+        let preview_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(ACCENT))
+            .padding(Padding::uniform(1))
+            .title(Span::styled(
+                format!(" Preview: {} ", preview_name.unwrap_or("none")),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        let preview_inner = preview_block.inner(body_split[1]);
+        f.render_widget(preview_block, body_split[1]);
+
+        if let Some(name) = preview_name {
+            let theme = crate::manifest::Theme::load(name);
+            let bg = to_tui_color(&theme.surface.primary.background);
+            let fg = to_tui_color(&theme.surface.primary.foreground);
+            let sel_bg = to_tui_color(&theme.surface.selection.background);
+            let sel_fg = to_tui_color(&theme.surface.selection.foreground);
+            let cur_bg = to_tui_color(&theme.surface.cursor.background);
+            let cur_fg = to_tui_color(&theme.surface.cursor.foreground);
+            let n = &theme.palettes.normal;
+            let b = &theme.palettes.bright;
+
+            let c_blk = to_tui_color(&n.black);
+            let c_red = to_tui_color(&n.red);
+            let c_grn = to_tui_color(&n.green);
+            let c_yel = to_tui_color(&n.yellow);
+            let c_blu = to_tui_color(&n.blue);
+            let c_mag = to_tui_color(&n.magenta);
+            let c_cyn = to_tui_color(&n.cyan);
+            let c_wht = to_tui_color(&n.white);
+
+            let b_blk = to_tui_color(&b.black);
+            let b_red = to_tui_color(&b.red);
+            let b_grn = to_tui_color(&b.green);
+            let b_yel = to_tui_color(&b.yellow);
+            let b_blu = to_tui_color(&b.blue);
+            let b_mag = to_tui_color(&b.magenta);
+            let b_cyn = to_tui_color(&b.cyan);
+            let b_wht = to_tui_color(&b.white);
+
+            let base = Style::default().bg(bg).fg(fg);
+            let preview_lines = vec![
+                Line::from(vec![
+                    Span::styled("~/projects/zepix ", Style::default().bg(bg).fg(c_blu).add_modifier(Modifier::BOLD)),
+                    Span::styled("main ", Style::default().bg(bg).fg(c_mag)),
+                    Span::styled("✓ ", Style::default().bg(bg).fg(c_grn)),
+                ]),
+                Line::from(vec![
+                    Span::styled("❯ ", Style::default().bg(bg).fg(b_grn).add_modifier(Modifier::BOLD)),
+                    Span::styled("cargo ", Style::default().bg(bg).fg(c_cyn)),
+                    Span::styled("test ", Style::default().bg(bg).fg(fg)),
+                    Span::styled("--release", Style::default().bg(sel_bg).fg(sel_fg)),
+                    Span::styled(" ", Style::default().bg(bg).fg(fg)),
+                    Span::styled(" ", Style::default().bg(cur_bg).fg(cur_fg)),
+                ]),
+                Line::from(Span::styled("", base)),
+                Line::from(vec![
+                    Span::styled("   Compiling ", Style::default().bg(bg).fg(c_grn).add_modifier(Modifier::BOLD)),
+                    Span::styled("zepix v1.0.0", base),
+                ]),
+                Line::from(vec![
+                    Span::styled("     warning ", Style::default().bg(bg).fg(c_yel).add_modifier(Modifier::BOLD)),
+                    Span::styled("unused variable `tmp`", base),
+                ]),
+                Line::from(vec![
+                    Span::styled("       error ", Style::default().bg(bg).fg(c_red).add_modifier(Modifier::BOLD)),
+                    Span::styled("example error highlight", base),
+                ]),
+                Line::from(vec![
+                    Span::styled("+ pub fn render_frame() ", Style::default().bg(bg).fg(b_grn)),
+                    Span::styled("// added", Style::default().bg(bg).fg(b_blk)),
+                ]),
+                Line::from(Span::styled("- pub fn old_render()", Style::default().bg(bg).fg(b_red))),
+                Line::from(Span::styled("", base)),
+                Line::from(vec![
+                    Span::styled("Normal  ", Style::default().bg(bg).fg(b_blk)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(c_blk)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(c_red)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(c_grn)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(c_yel)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(c_blu)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(c_mag)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(c_cyn)),
+                    Span::styled("███", Style::default().bg(bg).fg(c_wht)),
+                ]),
+                Line::from(vec![
+                    Span::styled("Bright  ", Style::default().bg(bg).fg(b_blk)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(b_blk)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(b_red)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(b_grn)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(b_yel)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(b_blu)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(b_mag)),
+                    Span::styled("███ ", Style::default().bg(bg).fg(b_cyn)),
+                    Span::styled("███", Style::default().bg(bg).fg(b_wht)),
+                ]),
+            ];
+            f.render_widget(
+                Paragraph::new(preview_lines).style(base),
+                preview_inner,
+            );
+        }
+
+        // Footer keycaps.
+        let footer = Line::from(vec![
+            keycap(" Type "),
+            Span::styled(" fuzzy search ", Style::default().fg(TEXT_MUTED)),
+            keycap(" ↑↓ "),
+            Span::styled(" move ", Style::default().fg(TEXT_MUTED)),
+            keycap(" PgUp/Dn "),
+            Span::styled(" jump ", Style::default().fg(TEXT_MUTED)),
+            keycap(" Ctrl+U "),
+            Span::styled(" clear ", Style::default().fg(TEXT_MUTED)),
+            keycap(" Enter "),
+            Span::styled(" apply theme ", Style::default().fg(TEXT_MUTED)),
+            keycap(" Esc "),
+            Span::styled(" back", Style::default().fg(TEXT_MUTED)),
+        ]);
+        f.render_widget(Paragraph::new(footer), chunks[2]);
+    }
+}
+
+fn to_tui_color(c: &crate::color::Color) -> Color {
+    Color::Rgb(
+        (c.red.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.green.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+pub(crate) fn fuzzy_rank_themes(query: &str) -> Vec<&'static str> {
+    let q = query.trim().to_ascii_lowercase();
+    let all = crate::manifest::Theme::all();
+    if q.is_empty() {
+        return all.to_vec();
+    }
+    let mut scored: Vec<(i32, &'static str)> = all
+        .iter()
+        .filter_map(|&name| {
+            let lower = name.to_ascii_lowercase();
+            let score = if lower == q {
+                1000
+            } else if lower.starts_with(&q) {
+                800 - lower.len() as i32
+            } else if let Some(idx) = lower.find(&q) {
+                600 - idx as i32 * 2 - lower.len() as i32
+            } else {
+                // Subsequence fuzzy match.
+                let mut qi = q.chars().peekable();
+                let mut streak = 0i32;
+                let mut bonus = 0i32;
+                for ch in lower.chars() {
+                    if qi.peek().copied() == Some(ch) {
+                        qi.next();
+                        streak += 1;
+                        bonus += streak * 5;
+                    } else {
+                        streak = 0;
+                    }
+                }
+                if qi.peek().is_none() {
+                    200 + bonus - lower.len() as i32
+                } else {
+                    return None;
+                }
+            };
+            Some((score, name))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    scored.into_iter().map(|(_, n)| n).collect()
+}
+
+fn keycap(label: &'static str) -> Span<'static> {
+    Span::styled(
+        label,
+        Style::default()
+            .fg(Color::White)
+            .bg(Color::Rgb(50, 56, 70))
+            .add_modifier(Modifier::BOLD),
+    )
+}
+
+fn category_icon(title: &str) -> &'static str {
+    match title {
+        "Appearance" => "◐",
+        "Window" => "▣",
+        "Tabs" => "▤",
+        "Panes" => "⊞",
+        "Terminal" => "⌘",
+        "Shell" => "▸",
+        "Theme" => "◈",
+        "Keymap" => "⌨",
+        _ => "•",
+    }
+}
+
+fn format_modern_control(kind: &FieldKind, val: &str, is_edit: bool) -> Vec<Span<'static>> {
+    const ACCENT: Color = Color::Rgb(74, 222, 128);
+    const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
+    let val_color = if is_edit {
+        ACCENT
+    } else if val == "(unset)" {
+        TEXT_MUTED
+    } else {
+        Color::White
+    };
+
+    match kind {
+        FieldKind::Bool => {
+            let on = val.eq_ignore_ascii_case("true");
+            if on {
+                vec![Span::styled(
+                    " [ ● ON  ] ",
+                    Style::default()
+                        .fg(Color::Rgb(15, 20, 24))
+                        .bg(ACCENT)
+                        .add_modifier(Modifier::BOLD),
+                )]
+            } else {
+                vec![Span::styled(
+                    " [ OFF ○ ] ",
+                    Style::default()
+                        .fg(Color::Rgb(180, 186, 198))
+                        .bg(Color::Rgb(50, 56, 68)),
+                )]
+            }
+        },
+        FieldKind::Int {
+            min: Some(lo),
+            max: Some(hi),
+        } if *hi > *lo => {
+            let cur = val.parse::<i128>().unwrap_or(*lo).clamp(*lo, *hi);
+            let ratio = (cur - *lo) as f64 / (*hi - *lo) as f64;
+            slider_spans(ratio, val, val_color)
+        },
+        FieldKind::Float {
+            min: Some(lo),
+            max: Some(hi),
+        } if *hi > *lo => {
+            let cur = val.parse::<f64>().unwrap_or(*lo).clamp(*lo, *hi);
+            let ratio = (cur - *lo) / (*hi - *lo);
+            slider_spans(ratio, val, val_color)
+        },
+        FieldKind::Enum { .. } => vec![
+            Span::styled(" [ ▾ ", Style::default().fg(TEXT_MUTED)),
+            Span::styled(val.to_owned(), Style::default().fg(val_color)),
+            Span::styled(" ]", Style::default().fg(TEXT_MUTED)),
+        ],
+        FieldKind::Color => {
+            let swatch = parse_swatch_color(val);
+            vec![
+                Span::styled(" ██ ", Style::default().fg(swatch)),
+                Span::styled(val.to_owned(), Style::default().fg(val_color)),
+            ]
+        },
+        FieldKind::StringList => {
+            let n = parse_seq(val).len();
+            vec![Span::styled(
+                format!(" [ {n} item(s) ▸ ] "),
+                Style::default().fg(val_color),
+            )]
+        },
+        FieldKind::StringMap => {
+            let n = parse_map(val).len();
+            vec![Span::styled(
+                format!(" [ {n} entry(s) ▸ ] "),
+                Style::default().fg(val_color),
+            )]
+        },
+        _ => vec![
+            Span::styled(" [ ", Style::default().fg(TEXT_MUTED)),
+            Span::styled(val.to_owned(), Style::default().fg(val_color)),
+            Span::styled(" ]", Style::default().fg(TEXT_MUTED)),
+        ],
+    }
+}
+
+fn slider_spans(ratio: f64, val: &str, val_color: Color) -> Vec<Span<'static>> {
+    const WIDTH: usize = 12;
+    const ACCENT: Color = Color::Rgb(74, 222, 128);
+    let filled = ((ratio.clamp(0.0, 1.0)) * WIDTH as f64).round() as usize;
+    let left = "━".repeat(filled.min(WIDTH));
+    let right = "─".repeat(WIDTH.saturating_sub(filled));
+    vec![
+        Span::styled(format!(" {left}"), Style::default().fg(ACCENT)),
+        Span::styled("●", Style::default().fg(Color::White)),
+        Span::styled(right, Style::default().fg(Color::Rgb(68, 76, 88))),
+        Span::styled(format!("  {val}"), Style::default().fg(val_color)),
+    ]
+}
+
+fn parse_swatch_color(name: &str) -> Color {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "black" => Color::Black,
+        "red" => Color::Red,
+        "green" => Color::Green,
+        "yellow" => Color::Yellow,
+        "blue" => Color::Blue,
+        "magenta" => Color::Magenta,
+        "cyan" => Color::Cyan,
+        "white" => Color::White,
+        hex => {
+            let s = hex.strip_prefix('#').unwrap_or(hex);
+            if s.len() >= 6
+                && let (Ok(r), Ok(g), Ok(b)) = (
+                    u8::from_str_radix(&s[0..2], 16),
+                    u8::from_str_radix(&s[2..4], 16),
+                    u8::from_str_radix(&s[4..6], 16),
+                )
+            {
+                Color::Rgb(r, g, b)
+            } else {
+                Color::DarkGray
+            }
+        },
     }
 }
 
