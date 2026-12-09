@@ -1,0 +1,24 @@
+src/gui/render/components/term/renderer.rs
+  s_f4785744b8843d::t_b77f3f91c445f5 1979,2000-2009
+  s_f4785744b8843d::t_35ae1bc3b9f408 613,1534
+  s_f4785744b8843d::t_3ab941d7ec69bc 22-23
+  s_f4785744b8843d::t_b8a74a438d0785 1949-1958,1964-1971
+  s_f4785744b8843d::t_c5440ddf4eac40 1959-1963
+  s_f4785744b8843d::t_6aefd08d36517e 2010
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "18d19cc35a8ef4987ae9d73790530ae5d01e604d",
+  "prompts": {},
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
