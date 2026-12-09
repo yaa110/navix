@@ -1,0 +1,74 @@
+//! Scalar validation for settings values, per [`FieldKind`].
+//!
+//! Returns the canonical string to persist, or a human-readable reason the
+//! input is rejected (shown inline, save stays blocked for that field).
+
+use zepix_schema::FieldKind;
+
+/// Checks `input` against `kind`; `Ok(canonical)` is what gets saved.
+pub fn validate_scalar(kind: &FieldKind, input: &str) -> Result<String, String> {
+    let input = input.trim();
+    match kind {
+        FieldKind::Bool => match input {
+            "true" | "false" => Ok(input.to_owned()),
+            _ => Err("expected true or false".to_owned()),
+        },
+        FieldKind::Int { min, max } => {
+            let n: i128 = input
+                .parse()
+                .map_err(|_| "expected an integer".to_owned())?;
+            if let Some(lo) = min
+                && n < *lo
+            {
+                return Err(format!("minimum is {lo}"));
+            }
+            if let Some(hi) = max
+                && n > *hi
+            {
+                return Err(format!("maximum is {hi}"));
+            }
+            Ok(n.to_string())
+        },
+        FieldKind::Float { min, max } => {
+            let n: f64 = input.parse().map_err(|_| "expected a number".to_owned())?;
+            if !n.is_finite() {
+                return Err("expected a finite number".to_owned());
+            }
+            if let Some(lo) = min
+                && n < *lo
+            {
+                return Err(format!("minimum is {lo}"));
+            }
+            if let Some(hi) = max
+                && n > *hi
+            {
+                return Err(format!("maximum is {hi}"));
+            }
+            Ok(input.to_owned())
+        },
+        FieldKind::Duration => {
+            duration_str::parse(input).map_err(|_| "expected like 530ms or 1s".to_owned())?;
+            Ok(input.to_owned())
+        },
+        FieldKind::Color => {
+            if crate::manifest::enum_variants("Tint").is_some_and(|ts| ts.contains(&input)) {
+                return Ok(input.to_owned());
+            }
+            if is_hex_color(input) {
+                return Ok(input.to_owned());
+            }
+            Err("expected a tint name or #rrggbb[aa]".to_owned())
+        },
+        FieldKind::Str { .. } | FieldKind::StringList | FieldKind::StringMap => {
+            Ok(input.to_owned())
+        },
+        FieldKind::Enum { .. } | FieldKind::Nested(_) => {
+            Err("edited through its own widget".to_owned())
+        },
+    }
+}
+
+fn is_hex_color(s: &str) -> bool {
+    let h = s.strip_prefix('#').unwrap_or(s);
+    (h.len() == 6 || h.len() == 8) && h.chars().all(|c| c.is_ascii_hexdigit())
+}

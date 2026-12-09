@@ -1,7 +1,13 @@
 pub mod app;
+pub mod filter;
+#[cfg(test)]
+mod filter_tests;
 pub mod save;
 #[cfg(test)]
 pub mod tests;
+pub mod validate;
+#[cfg(test)]
+mod validate_tests;
 
 pub use save::save_config;
 
