@@ -1,0 +1,18 @@
+crates/pty/src/integrations/scripts/fish.fish
+  h_20fc4d483d1064 25-32,38-46
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 32,54,77,100,112
+src/term/pty/worker.rs
+  h_20fc4d483d1064 492,494-499,506,516,519-524
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bd870a759e73acbcf7f52e8c6389262d1a38501c",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
