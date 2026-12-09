@@ -219,7 +219,7 @@ impl Runner {
         let wake_fd = self.wake_rx.as_raw_fd();
         event_loop.set_waker(wake_fd)?;
 
-        let mut buf = [0u8; 4096];
+        let mut buf = [0u8; 16384];
         loop {
             self.process_request(&mut event_loop);
             self.process_data(&mut event_loop, &mut buf);

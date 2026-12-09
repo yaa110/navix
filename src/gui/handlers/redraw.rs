@@ -22,15 +22,9 @@ pub struct RedrawRequestedHandler;
 impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &mut Engine) {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static AUTOSCROLL_SCHEDULED: AtomicBool = AtomicBool::new(false);
-        static SMOOTH_SCROLL_SCHEDULED: AtomicBool = AtomicBool::new(false);
-        static BLINK_SCHEDULED: AtomicBool = AtomicBool::new(false);
-
-        // Advance any active smooth mouse-wheel scroll animations (~120fps).
+        // Advance any active smooth mouse-wheel scroll animations.
         // Collect the active PTYs once and reuse for both smooth-scroll ticks
-        // and clipboard drains: active_ptys() allocates + takes RwLocks, and
-        // calling it twice per frame doubles that cost on every keypress.
+        // and clipboard drains.
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         let active: Vec<_> = tab_bar.active_ptys();
         let mut smooth_scrolling = false;
@@ -38,40 +32,25 @@ impl RedrawRequestedHandler {
             if pty.tick_smooth_scroll() {
                 smooth_scrolling = true;
             }
-        }
-        if let Some(ref fp_pty) = engine.floating_pane_pty
-            && fp_pty.tick_smooth_scroll()
-        {
-            smooth_scrolling = true;
-        }
-        if smooth_scrolling && !SMOOTH_SCROLL_SCHEDULED.swap(true, Ordering::AcqRel) {
-            let window = ctx.window.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(8));
-                SMOOTH_SCROLL_SCHEDULED.store(false, Ordering::Release);
-                window.request_redraw();
-            });
-        }
-
-        // Continue auto-scrolling while a selection drag is held at an edge.
-        if crate::gui::handlers::selection_autoscroll_tick(ctx, engine)
-            && !AUTOSCROLL_SCHEDULED.swap(true, Ordering::AcqRel)
-        {
-            let window = ctx.window.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(16));
-                AUTOSCROLL_SCHEDULED.store(false, Ordering::Release);
-                window.request_redraw();
-            });
-        }
-
-        // Drain any clipboard data written by OSC 52 from worker threads
-        // (reuses the cached active list above — no second alloc/lock pass).
-        for pty in &active {
             pty.drain_clipboard();
         }
         if let Some(ref fp_pty) = engine.floating_pane_pty {
+            if fp_pty.tick_smooth_scroll() {
+                smooth_scrolling = true;
+            }
             fp_pty.drain_clipboard();
+        }
+        drop(active);
+        if smooth_scrolling {
+            // Pace directly to display VSync/ProMotion without spawning OS threads.
+            ctx.window.request_redraw();
+        }
+
+        // Continue auto-scrolling while a selection drag is held at an edge.
+        if crate::gui::handlers::selection_autoscroll_tick(ctx, engine) {
+            engine.schedule_redraw_at(
+                std::time::Instant::now() + std::time::Duration::from_millis(16),
+            );
         }
 
         // Build floating pane PTY render info if the pane is visible.
@@ -429,19 +408,13 @@ impl RedrawRequestedHandler {
             engine.surface.configure(&engine.device, &engine.config);
         }
 
-        // If any cursor has blinking enabled, schedule at most one redraw timer
-        // after the blink half-period so the cursor toggles even when idle.
-        if engine.renderer.term.has_blinking_cursor
-            && !BLINK_SCHEDULED.swap(true, Ordering::AcqRel)
-        {
-            let window = ctx.window.clone();
+        // If any cursor has blinking enabled, schedule the next blink wakeup
+        // via ControlFlow::WaitUntil (zero OS thread spawns).
+        if engine.renderer.term.has_blinking_cursor {
             // Match BLINK_HALF_PERIOD_MS in term/renderer.rs
-            let delay = std::time::Duration::from_millis(600);
-            std::thread::spawn(move || {
-                std::thread::sleep(delay);
-                BLINK_SCHEDULED.store(false, Ordering::Release);
-                window.request_redraw();
-            });
+            engine.schedule_redraw_at(
+                std::time::Instant::now() + std::time::Duration::from_millis(600),
+            );
         }
     }
 }

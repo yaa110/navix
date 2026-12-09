@@ -1,7 +1,9 @@
 use std::process;
 
 use winit::{
-    application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop,
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, ControlFlow},
     window::WindowId,
 };
 
@@ -146,16 +148,9 @@ impl ApplicationHandler for App {
 
                 let resize_pending = engine.process_pending_resizes();
                 if resize_pending {
-                    use std::sync::atomic::{AtomicBool, Ordering};
-                    static RESIZE_SCHEDULED: AtomicBool = AtomicBool::new(false);
-                    if !RESIZE_SCHEDULED.swap(true, Ordering::AcqRel) {
-                        let window = ctx.window.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_millis(16));
-                            RESIZE_SCHEDULED.store(false, Ordering::Release);
-                            window.request_redraw();
-                        });
-                    }
+                    engine.schedule_redraw_at(
+                        std::time::Instant::now() + std::time::Duration::from_millis(16),
+                    );
                 }
                 RedrawRequestedHandler::handle(ctx, engine)
             },
@@ -214,6 +209,24 @@ impl ApplicationHandler for App {
                 ThemeChangedHandler::handle(ctx, engine, theme)
             },
             _ => (),
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        let (Some(ctx), Some(engine)) = (self.ctx.as_ref(), self.engine.as_mut()) else {
+            return;
+        };
+        if let Some(deadline) = engine.next_redraw_at {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                engine.next_redraw_at = None;
+                ctx.window.request_redraw();
+                event_loop.set_control_flow(ControlFlow::Wait);
+            } else {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            }
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 }

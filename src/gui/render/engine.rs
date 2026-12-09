@@ -55,6 +55,13 @@ pub struct Engine {
     /// a smooth, frame-rate-independent scroll speed regardless of mouse or
     /// display refresh rate.
     pub selection_autoscroll_last: std::cell::Cell<Option<std::time::Instant>>,
+    /// Earliest scheduled wakeup deadline for timers (cursor blink, selection
+    /// auto-scroll, throttled resize) driven via `ControlFlow::WaitUntil` with
+    /// zero per-frame OS thread spawns.
+    pub next_redraw_at: Option<std::time::Instant>,
+    /// Cached window cursor icon so `window.set_cursor` is only invoked on
+    /// actual icon transitions rather than every 120-1000Hz pointer move.
+    pub last_cursor_icon: winit::cursor::CursorIcon,
     /// Active terminal scrollbar drag: `(tab_id, node_id)`.
     pub term_scrollbar_drag: Option<(u64, u64)>,
     pub shortcuts: ShortcutsState,
@@ -135,7 +142,9 @@ impl Engine {
                 config.alpha_mode = alpha_mode;
                 config.format = surface_format;
                 config.present_mode = present_mode;
-                config.desired_maximum_frame_latency = 2;
+                // Keep at most 1 frame in flight on Metal/Vulkan for minimum
+                // input-to-photon latency (matching Ghostty & Alacritty).
+                config.desired_maximum_frame_latency = 1;
                 if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
                     config.usage |= wgpu::TextureUsages::COPY_SRC;
                 }
@@ -182,10 +191,32 @@ impl Engine {
             pending_screenshot: None,
             selection_drag_pos: None,
             selection_autoscroll_last: std::cell::Cell::new(None),
+            next_redraw_at: None,
+            last_cursor_icon: winit::cursor::CursorIcon::Default,
             term_scrollbar_drag: None,
             shortcuts: ShortcutsState::default(),
             search: SearchState::default(),
         })
+    }
+
+    /// Updates the window cursor icon only when it changes, avoiding redundant
+    /// AppKit/OS cursor IPC calls on every pointer-move event.
+    #[inline]
+    pub fn set_cursor_icon(&mut self, ctx: &Context, icon: winit::cursor::CursorIcon) {
+        if self.last_cursor_icon != icon {
+            self.last_cursor_icon = icon;
+            ctx.window.set_cursor(winit::cursor::Cursor::Icon(icon));
+        }
+    }
+
+    /// Schedules a future redraw deadline driven by `ControlFlow::WaitUntil`
+    /// in `App::about_to_wait` (zero thread spawns).
+    #[inline]
+    pub fn schedule_redraw_at(&mut self, deadline: std::time::Instant) {
+        self.next_redraw_at = Some(match self.next_redraw_at {
+            Some(existing) => existing.min(deadline),
+            None => deadline,
+        });
     }
 
     /// Notifies the renderer of a configuration update.

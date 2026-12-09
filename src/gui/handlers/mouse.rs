@@ -653,7 +653,7 @@ impl PointerMovedHandler {
             } else {
                 CursorIcon::Default
             };
-            ctx.window.set_cursor(winit::cursor::Cursor::Icon(cursor));
+            engine.set_cursor_icon(ctx, cursor);
 
             return;
         }
@@ -688,7 +688,7 @@ impl PointerMovedHandler {
                 } else {
                     CursorIcon::Default
                 };
-                ctx.window.set_cursor(winit::cursor::Cursor::Icon(cursor));
+                engine.set_cursor_icon(ctx, cursor);
             } else {
                 let fp = &engine
                     .renderer
@@ -702,11 +702,9 @@ impl PointerMovedHandler {
                         HitObject::FloatingPaneResize
                     )
                 {
-                    ctx.window
-                        .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::NwseResize));
+                    engine.set_cursor_icon(ctx, CursorIcon::NwseResize);
                 } else {
-                    ctx.window
-                        .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::Default));
+                    engine.set_cursor_icon(ctx, CursorIcon::Default);
                 }
             }
         } else {
@@ -722,11 +720,9 @@ impl PointerMovedHandler {
                     HitObject::FloatingPaneResize
                 )
             {
-                ctx.window
-                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::NwseResize));
+                engine.set_cursor_icon(ctx, CursorIcon::NwseResize);
             } else {
-                ctx.window
-                    .set_cursor(winit::cursor::Cursor::Icon(CursorIcon::Default));
+                engine.set_cursor_icon(ctx, CursorIcon::Default);
             }
         }
 
