@@ -1,0 +1,16 @@
+src/gui/shaders/menu.wgsl
+  h_20fc4d483d1064 89,92-93
+src/gui/uniforms/menu.rs
+  h_20fc4d483d1064 52,54,61,63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d7cfcb23d9827afaced8319ae81123a218b9b544",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
