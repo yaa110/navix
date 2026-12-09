@@ -49,18 +49,18 @@ impl MenuUniform {
 
     fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(30, 30, 32, 0.98)
+            Color::new(34, 34, 38, 1.0)
         } else {
-            Color::new(246, 246, 246, 0.98)
+            Color::new(248, 248, 250, 1.0)
         }
         .into()
     }
 
     fn border_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(255, 255, 255, 0.08)
+            Color::new(255, 255, 255, 0.14)
         } else {
-            Color::new(0, 0, 0, 0.10)
+            Color::new(0, 0, 0, 0.14)
         }
         .into()
     }

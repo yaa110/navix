@@ -86,11 +86,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let border_a = border_mask * menu.border_rgba.a * visibility;
     color = composite(color, menu.border_rgba.rgb, border_a);
 
-    // Shadow (only outside the fill)
+    // Shadow (strictly outside the fill so it never darkens the menu interior)
     let shadow_softness = menu.shadow_softness * scale;
     let outside = max(dist, 0.0);
-    let shadow_mask = (1.0 - smoothstep(0.0, shadow_softness, outside)) * visibility;
-    color = composite(color, menu.shadow_rgba.rgb, shadow_mask * menu.shadow_rgba.a * 0.4);
+    let shadow_mask = (1.0 - smoothstep(0.0, shadow_softness, outside)) * (1.0 - fill_mask) * visibility;
+    color = composite(color, menu.shadow_rgba.rgb, shadow_mask * menu.shadow_rgba.a * 0.45);
 
     return color;
 }
