@@ -1,0 +1,14 @@
+src/term/vte/csi/keyboard.rs
+  h_20fc4d483d1064 27-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f0f471edf41bd77c16b320f71de3f8b0c91d6dab",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
