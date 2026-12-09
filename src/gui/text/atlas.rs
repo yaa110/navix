@@ -136,11 +136,12 @@ impl Atlas {
         // For color bitmap fonts (e.g. Apple Color Emoji `sbix`), request the
         // 160px master strike so we always downsample cleanly with linear
         // Lanczos-3 rather than upscaling a tiny 20px strike.
-        let rasterized = {
+        let (rasterized, from_hi_bitmap) = {
             let mut hi_scaler = self.scale_ctx.builder(swash_font).size(160.0).build();
             Render::new(&[Source::ColorBitmap(StrikeWith::BestFit)])
                 .format(Format::Alpha)
                 .render(&mut hi_scaler, key.glyph_id)
+                .map(|img| (img, true))
         }
         .or_else(|| {
             let mut scaler = self
@@ -153,6 +154,7 @@ impl Atlas {
                 .format(Format::Alpha)
                 .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
                 .render(&mut scaler, key.glyph_id)
+                .map(|img| (img, false))
         })?;
 
         let width = rasterized.placement.width;
@@ -179,23 +181,26 @@ impl Atlas {
                 (width, height, rgba)
             },
             SwashContent::Color => {
-                // Trim excess transparent padding from the master strike (Apple
-                // Color Emoji embeds inconsistent margins), keep a small
-                // transparent apron so Lanczos-3 never clips outer anti-aliased
-                // edges flat, then resample ONCE in linear light directly to
-                // exact 1:1 physical pixels that fit strictly inside the cell.
-                let (tw, th, trimmed) = trim_and_pad_rgba(&rasterized.data, width, height);
                 let target_px = (f32::from_bits(key.font_size_bits) * 0.94)
                     .round()
                     .clamp(12.0, 256.0) as u32;
-                let scale = (target_px as f32 / tw as f32).min(target_px as f32 / th as f32);
-                let dst_w = ((tw as f32 * scale).round() as u32).max(1);
-                let dst_h = ((th as f32 * scale).round() as u32).max(1);
-                if dst_w != tw || dst_h != th {
-                    let resized = resize_rgba_lanczos3(&trimmed, tw, th, dst_w, dst_h);
-                    (dst_w, dst_h, resized)
+                // Only trim + pad + Lanczos-3 downsample oversized bitmap
+                // strikes (e.g. 160px Apple Color Emoji). COLR/CPAL color
+                // outlines already rasterize at `req_size` and must not be
+                // shrunk by an oversized padding apron.
+                if from_hi_bitmap || width > target_px || height > target_px {
+                    let (tw, th, trimmed) = trim_and_pad_rgba(&rasterized.data, width, height);
+                    let scale = (target_px as f32 / tw as f32).min(target_px as f32 / th as f32);
+                    let dst_w = ((tw as f32 * scale).round() as u32).max(1);
+                    let dst_h = ((th as f32 * scale).round() as u32).max(1);
+                    if dst_w != tw || dst_h != th {
+                        let resized = resize_rgba_lanczos3(&trimmed, tw, th, dst_w, dst_h);
+                        (dst_w, dst_h, resized)
+                    } else {
+                        (tw, th, trimmed)
+                    }
                 } else {
-                    (tw, th, trimmed)
+                    (width, height, rasterized.data)
                 }
             },
         };

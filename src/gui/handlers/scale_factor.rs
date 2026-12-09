@@ -1,6 +1,9 @@
 use winit::event::SurfaceSizeWriter;
 
-use crate::gui::{Context, render::Engine};
+use crate::gui::{
+    Context,
+    render::{Engine, operators::FloatingPaneOperator},
+};
 
 /// Responds to scale factor changes (DPI updates).
 pub struct ScaleFactorChangedHandler;
@@ -14,6 +17,15 @@ impl ScaleFactorChangedHandler {
         _surface_size_writer: SurfaceSizeWriter,
     ) {
         ctx.screen.scale_factor = (scale_factor * ctx.config.scale_factor) as _;
+        ctx.glyph_size =
+            Context::measure_glyph(&ctx.config, ctx.font_size, ctx.screen.scale_factor);
+        let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
+        for pane_state in tab_bar.panes.values_mut() {
+            pane_state.set_glyph_metrics(ctx.glyph_size.0, ctx.glyph_size.1);
+        }
+        if engine.floating_pane_is_visible() {
+            engine.floating_pane_resize(ctx, 0.0, 0.0);
+        }
         engine.update_screen(ctx);
         ctx.window.request_redraw();
     }
