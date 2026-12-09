@@ -12,6 +12,7 @@ use crate::gui::{
             pane::PaneDrawer, tab::TabDrawer, term::TermDrawer,
         },
         operators::TabOperator,
+        toast_error_message, toast_success_message,
     },
     text::TextDrawer,
 };
@@ -22,6 +23,9 @@ pub struct RedrawRequestedHandler;
 impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &mut Engine) {
+        // Dismiss an expired toast before anything draws this frame.
+        engine.tick_toast(ctx);
+
         // Clear loading indicators on pinned tabs whose background history
         // restore has finished, and sync OSC 0/2 shell titles to tabs and panes.
         let renaming_id = engine.tab_rename.as_ref().map(|r| r.tab_id);
@@ -449,15 +453,24 @@ impl RedrawRequestedHandler {
                     drop(data);
                     buffer.unmap();
                     match write_png_rgb(&path, width, height, &rgb) {
-                        Ok(()) => tracing::info!(?path, "screenshot saved"),
-                        Err(err) => tracing::warn!(error = %err, ?path, "screenshot save failed"),
+                        Ok(()) => {
+                            tracing::info!(?path, "screenshot saved");
+                            engine.show_toast(ctx, toast_success_message(&path), Some(path));
+                        },
+                        Err(err) => {
+                            tracing::warn!(error = %err, ?path, "screenshot save failed");
+                            engine.show_toast(ctx, toast_error_message(), None);
+                        },
                     }
                 } else {
                     buffer.unmap();
                     tracing::warn!(?path, "screenshot: map_async failed");
+                    engine.show_toast(ctx, toast_error_message(), None);
                 }
             } else {
+                // Degenerate (zero-area) capture counts as a failure.
                 engine.queue.submit(Some(encoder.finish()));
+                engine.show_toast(ctx, toast_error_message(), None);
             }
             ctx.window.pre_present_notify();
             frame.present();

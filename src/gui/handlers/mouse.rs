@@ -1114,6 +1114,20 @@ impl PointerButtonHandler {
 
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         match menu.hit_test(logical_mouse_x, logical_mouse_y) {
+            HitObject::Toast => {
+                // Success toasts open the file with the OS default handler
+                // (failures are swallowed silently); either way the bar hides
+                // immediately instead of waiting out its timer.
+                let path = engine.toast.as_ref().and_then(|t| t.path.clone());
+                engine.hide_toast(ctx);
+                if let Some(path) = path {
+                    #[cfg(target_os = "macos")]
+                    let _ = std::process::Command::new("open").arg(&path).spawn();
+                    #[cfg(target_os = "linux")]
+                    let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                }
+                return true;
+            },
             HitObject::MenuAction(action) => {
                 let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);

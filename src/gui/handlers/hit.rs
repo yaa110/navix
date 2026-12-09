@@ -19,6 +19,8 @@ pub enum HitObject {
     TabNewButton,
     TabsScrollbarThumb,
     TabsScrollbarTrack,
+    /// Click on the auto-hiding toast bar.
+    Toast,
     Toolbar,
     FloatingPaneClose,
     FloatingPaneTopBar,

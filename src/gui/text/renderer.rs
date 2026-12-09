@@ -1,4 +1,4 @@
-use cosmic_text::FontSystem;
+use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use rustc_hash::FxHashMap;
 use wgpu::{Device, Queue, TextureFormat};
 use zepix_bsp_tree::NodeId;
@@ -99,6 +99,21 @@ impl TextRenderer {
             title,
             scale_factor,
         );
+    }
+
+    /// Measures the rendered width of one UI-font line (for sizing overlays
+    /// like toasts to their text). Mirrors pane-title shaping.
+    pub fn measure_text(&mut self, text: &str, font_size: f32) -> f32 {
+        let mut buf = TextBuffer::new(
+            &mut self.font_system,
+            Metrics::new(font_size, font_size * 1.2),
+        );
+        buf.set_text(text, &crate::gui::fonts::FONT_UI, Shaping::Advanced, None);
+        buf.shape_until_scroll(&mut self.font_system, false);
+        buf.layout_runs()
+            .flat_map(|run| run.glyphs.iter())
+            .map(|glyph| glyph.x + glyph.w)
+            .fold(0.0f32, f32::max)
     }
 
     /// Measures the width of every pane title in `pane_state`.

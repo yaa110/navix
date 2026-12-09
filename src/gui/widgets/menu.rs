@@ -26,6 +26,8 @@ pub enum MenuCacheKey {
     PinnedTabMenu,
     TabMenu,
     Shortcuts,
+    /// Single-line auto-hiding toast bar (screenshots, ...).
+    Toast,
     None,
 }
 
@@ -171,6 +173,12 @@ impl Menu {
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
         if !self.is_visible {
             return HitObject::None;
+        }
+
+        // Toasts are one clickable bar: any hit inside dismisses (and, on
+        // success toasts, opens the file).
+        if self.cache_key == MenuCacheKey::Toast && self.in_zone(logical_mouse_x, logical_mouse_y) {
+            return HitObject::Toast;
         }
 
         self.find_hit_item(logical_mouse_x, logical_mouse_y)

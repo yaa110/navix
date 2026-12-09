@@ -13,6 +13,10 @@ use crate::{
     gui::{
         Context,
         render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
+        widgets::{
+            MENU_FONT_SIZE, MENU_HEADER_HEIGHT, MENU_PADDING, MENU_TEXT_PADDING_X, MENU_WIDTH,
+            MenuCacheKey, MenuItem,
+        },
     },
     term::pty::PtyHandle,
 };
@@ -68,6 +72,8 @@ pub struct Engine {
     pub search: SearchState,
     /// Active in-place tab title rename session (started by double-clicking a tab).
     pub tab_rename: Option<TabRenameState>,
+    /// Active auto-hiding bottom-bar notification (`None` when no toast shown).
+    pub toast: Option<ToastState>,
     /// Double-click detector for tabs: `(last_tab_id, detector)`.
     pub tab_double_click: (
         Option<crate::gui::widgets::TabId>,
@@ -129,6 +135,52 @@ pub(crate) fn rename_backspace(state: &mut TabRenameState, word: bool) {
     } else {
         state.buffer.pop();
     }
+}
+
+/// Auto-hiding bottom-bar notification (screenshot confirmations, ...).
+///
+/// Rendered through the menu overlay; `path` is `Some` on success (clicking
+/// the toast opens the file with the OS default handler) and `None` on
+/// failure (clicking only dismisses).
+pub struct ToastState {
+    pub path: Option<std::path::PathBuf>,
+    pub expires_at: std::time::Instant,
+}
+
+/// How long a toast stays visible without interaction.
+///
+/// Five seconds: the common actionable-toast middle ground (Material
+/// snackbars run 4s without action, up to 10s with one) — long enough to
+/// read a filename and click, short enough not to linger.
+pub const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl ToastState {
+    pub fn new(path: Option<std::path::PathBuf>, now: std::time::Instant) -> Self {
+        Self {
+            path,
+            expires_at: now + TOAST_DURATION,
+        }
+    }
+
+    pub fn is_expired(&self, now: std::time::Instant) -> bool {
+        now >= self.expires_at
+    }
+}
+
+/// Success text naming the saved file (basename only — full Desktop paths
+/// would blow out the bar) plus the click affordance.
+pub fn toast_success_message(path: &std::path::Path) -> String {
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    format!("Screenshot saved to {name} — click to open")
+}
+
+/// Failure text; details stay in the tracing logs. Click only dismisses.
+pub fn toast_error_message() -> String {
+    "Failed to save screenshot — click to dismiss".to_owned()
 }
 
 impl Engine {
@@ -260,6 +312,7 @@ impl Engine {
             shortcuts: ShortcutsState::default(),
             search: SearchState::default(),
             tab_rename: None,
+            toast: None,
             tab_double_click: (None, crate::click::DoubleClick::new()),
             settings_config_mtime: None,
         })
@@ -454,7 +507,78 @@ impl Engine {
             self.search.current = 0;
             dirty = true;
         }
+        if self.toast.take().is_some() {
+            // Toasts render through the menu overlay, hidden below.
+            dirty = true;
+        }
         dirty | self.renderer.on_escape(ctx, &self.device, &self.queue)
+    }
+
+    /// Shows an auto-hiding bottom-bar toast, replacing any visible one.
+    ///
+    /// `path` is `Some` on success (clicking opens the file) and `None` on
+    /// failure (clicking only dismisses). The bar auto-hides after
+    /// [`TOAST_DURATION`] via the normal redraw wakeup.
+    pub fn show_toast(&mut self, ctx: &Context, message: String, path: Option<std::path::PathBuf>) {
+        let now = std::time::Instant::now();
+        let text_w = self
+            .renderer
+            .text
+            .measure_text(&message, MENU_FONT_SIZE * ctx.screen.scale_factor)
+            / ctx.screen.scale_factor.max(f32::EPSILON);
+        let screen_w = ctx.screen.logical_width();
+        let screen_h = ctx.screen.logical_height();
+        let width = (text_w + MENU_TEXT_PADDING_X * 2.0 + 8.0)
+            .clamp(MENU_WIDTH, (screen_w - 32.0).max(MENU_WIDTH));
+        let menu = &mut self.renderer.menu.pipeline.bindings.menu;
+        menu.set_items(
+            MenuCacheKey::Toast,
+            vec![MenuItem::Header { text: message }],
+        );
+        menu.set_width(width);
+        let x = ((screen_w - width) * 0.5).max(0.0);
+        // Single Header row: padding above and below the text.
+        let height = MENU_PADDING * 2.0 + MENU_HEADER_HEIGHT;
+        let y = (screen_h - height - 16.0).max(0.0);
+        menu.show(ctx, x, y);
+        self.renderer.render_menu(ctx, &self.queue);
+        self.toast = Some(ToastState::new(path, now));
+        self.schedule_redraw_at(now + TOAST_DURATION);
+        ctx.window.request_redraw();
+    }
+
+    /// Hides the toast bar immediately. No-op when no toast is shown.
+    pub fn hide_toast(&mut self, ctx: &Context) {
+        if self.toast.take().is_none() {
+            return;
+        }
+        self.renderer.menu.pipeline.bindings.menu.hide();
+        self.renderer.render_menu(ctx, &self.queue);
+        ctx.window.request_redraw();
+    }
+
+    /// Hides an expired toast. Returns true when something was hidden.
+    /// If another overlay took over the menu in the meantime, the toast
+    /// state is dropped without touching that menu.
+    pub fn tick_toast(&mut self, ctx: &Context) -> bool {
+        let expired = self
+            .toast
+            .as_ref()
+            .is_some_and(|t| t.is_expired(std::time::Instant::now()));
+        if !expired {
+            return false;
+        }
+        let still_toast = matches!(
+            self.renderer.menu.pipeline.bindings.menu.cache_key,
+            crate::gui::widgets::MenuCacheKey::Toast
+        );
+        self.toast = None;
+        if still_toast {
+            self.renderer.menu.pipeline.bindings.menu.hide();
+            self.renderer.render_menu(ctx, &self.queue);
+            ctx.window.request_redraw();
+        }
+        true
     }
 
     /// Processes any PTY resizes that were deferred during a resize burst.
@@ -519,5 +643,44 @@ mod tab_rename_tests {
         assert!(rename_blink_on(epoch, epoch));
         assert!(!rename_blink_on(epoch, epoch + Duration::from_millis(600)));
         assert!(rename_blink_on(epoch, epoch + Duration::from_millis(1200)));
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use std::time::{Duration, Instant};
+
+    use super::{TOAST_DURATION, ToastState, toast_error_message, toast_success_message};
+
+    #[test]
+    fn test_toast_expires_after_duration() {
+        let now = Instant::now();
+        let toast = ToastState::new(None, now);
+        assert!(!toast.is_expired(now));
+        assert!(!toast.is_expired(now + TOAST_DURATION - Duration::from_millis(1)));
+        assert!(toast.is_expired(now + TOAST_DURATION));
+        assert!(toast.is_expired(now + TOAST_DURATION * 2));
+    }
+
+    #[test]
+    fn test_success_message_shows_basename_and_hint() {
+        let msg = toast_success_message(std::path::Path::new("/tmp/Desktop/zepix-shot.png"));
+        assert!(msg.contains("zepix-shot.png"), "{msg}");
+        assert!(!msg.contains("/tmp/Desktop"), "{msg}");
+        assert!(msg.to_lowercase().contains("click"), "{msg}");
+    }
+
+    #[test]
+    fn test_success_message_falls_back_to_full_path() {
+        // A path without a file name (e.g. "/") still yields a message.
+        let msg = toast_success_message(std::path::Path::new("/"));
+        assert!(!msg.is_empty(), "message must never be empty");
+    }
+
+    #[test]
+    fn test_error_message_is_dismiss_only() {
+        let msg = toast_error_message();
+        assert!(msg.to_lowercase().contains("fail"), "{msg}");
+        assert!(msg.to_lowercase().contains("click"), "{msg}");
     }
 }
