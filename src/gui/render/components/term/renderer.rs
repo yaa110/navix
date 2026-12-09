@@ -19,7 +19,8 @@ use crate::{
         },
         text::Atlas,
         widgets::{
-            PaneState, TERM_SCROLLBAR_MARGIN, TERM_SCROLLBAR_MIN_THUMB, TERM_SCROLLBAR_WIDTH,
+            FLOATING_PANE_TOP_BAR_HEIGHT, PaneState, TERM_SCROLLBAR_MARGIN,
+            TERM_SCROLLBAR_MIN_THUMB, TERM_SCROLLBAR_WIDTH,
         },
     },
     term::{
@@ -609,7 +610,7 @@ impl TermRenderer {
                     is_focused,
                     &mut blinking,
                     &mut self.vertices.cursor,
-                    floating_pty.map(|(_, x, y, w, h)| [x, y, x + w, y + h]),
+                    fp_occluder(floating_pty, scale_factor),
                 );
                 if blinking {
                     self.has_blinking_cursor = true;
@@ -1530,7 +1531,7 @@ impl TermRenderer {
                 is_focused,
                 &mut blinking,
                 &mut self.vertices.cursor,
-                floating_pty.map(|(_, x, y, w, h)| [x, y, x + w, y + h]),
+                fp_occluder(floating_pty, scale_factor),
             );
             if blinking {
                 self.has_blinking_cursor = true;
@@ -1945,6 +1946,29 @@ impl EventListener for TermRenderer {
     }
 }
 
+/// Floating-pane occluder in physical pixels for cursor culling.
+///
+/// `floating_pty` carries the pane *body* rect in logical pixels; the occluder
+/// covers the whole floating pane including its title bar, converted with the
+/// same `scale_factor` rounding the background vertices use. Pass `None` when
+/// no floating pane is visible.
+fn fp_occluder(
+    floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+    scale_factor: f32,
+) -> Option<[f32; 4]> {
+    floating_pty.map(|(_, x, y, w, h)| fp_occluder_rect(x, y, w, h, scale_factor))
+}
+
+/// Whole floating-pane rect (body plus title bar) in physical pixels.
+fn fp_occluder_rect(x: f32, y: f32, w: f32, h: f32, scale_factor: f32) -> [f32; 4] {
+    [
+        (x * scale_factor).round(),
+        ((y - FLOATING_PANE_TOP_BAR_HEIGHT) * scale_factor).round(),
+        ((x + w) * scale_factor).round(),
+        ((y + h) * scale_factor).round(),
+    ]
+}
+
 /// True when the two `[x0, y0, x1, y1]` rectangles overlap with positive area.
 fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
@@ -1952,7 +1976,7 @@ fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
 
 #[cfg(test)]
 mod cursor_occlusion_tests {
-    use super::rects_overlap;
+    use super::{fp_occluder_rect, rects_overlap};
 
     #[test]
     fn test_overlap_inside() {
@@ -1972,5 +1996,16 @@ mod cursor_occlusion_tests {
     #[test]
     fn test_no_overlap_apart() {
         assert!(!rects_overlap([200.0, 200.0, 210.0, 210.0], [0.0, 0.0, 100.0, 100.0]));
+    }
+
+    #[test]
+    fn test_occluder_scales_to_physical_pixels_and_covers_title_bar() {
+        // Body (10, 40, 100, 100) at 2x: title bar starts 30 logical px above.
+        let r = fp_occluder_rect(10.0, 40.0, 100.0, 100.0, 2.0);
+        assert_eq!(r, [20.0, 20.0, 220.0, 280.0]);
+        // A tiled cursor inside the scaled rect is occluded...
+        assert!(rects_overlap([100.0, 100.0, 110.0, 120.0], r));
+        // ...one outside is not.
+        assert!(!rects_overlap([230.0, 100.0, 240.0, 120.0], r));
     }
 }
