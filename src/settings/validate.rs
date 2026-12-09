@@ -72,3 +72,20 @@ fn is_hex_color(s: &str) -> bool {
     let h = s.strip_prefix('#').unwrap_or(s);
     (h.len() == 6 || h.len() == 8) && h.chars().all(|c| c.is_ascii_hexdigit())
 }
+
+/// Checks `input` against `kind`; `Ok(canonical)` is what gets saved.
+///
+/// This is the single entry point for the save path: scalars go through
+/// [`validate_scalar`], while `Enum` values are checked against the
+/// [`EnumMeta`](zepix_schema::EnumMeta) registry (scalar validation
+/// unconditionally rejects enums — they are set through their own widget).
+pub fn validate_pending_edit(kind: &FieldKind, input: &str) -> Result<String, String> {
+    match kind {
+        FieldKind::Enum { type_name } => match crate::manifest::enum_variants(type_name) {
+            Some(opts) if opts.contains(&input) => Ok(input.to_owned()),
+            Some(opts) => Err(format!("not one of {}", opts.join(", "))),
+            None => Err(format!("unknown setting type {type_name}")),
+        },
+        _ => validate_scalar(kind, input),
+    }
+}

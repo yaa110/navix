@@ -18,7 +18,7 @@ use ratatui::{
 };
 use zepix_schema::FieldMeta;
 
-use crate::settings::{filter::rank_fields, save::save_config, validate::validate_scalar};
+use crate::settings::{filter::rank_fields, save::save_config, validate::{validate_pending_edit, validate_scalar}};
 
 /// Value row height in terminal cells (single-line rows everywhere).
 const ROW_H: u16 = 1;
@@ -222,20 +222,8 @@ impl App {
             let Some(meta) = self.fields.iter().find(|f| f.path == path.as_str()) else {
                 continue;
             };
-            if let Err(e) = validate_scalar(&meta.kind, val) {
+            if let Err(e) = validate_pending_edit(&meta.kind, val) {
                 problems.push((path.clone(), e));
-            }
-        }
-        // Enum selections are validated against the registry (programmatic, but cheap).
-        for (path, val) in &self.edited {
-            let Some(meta) = self.fields.iter().find(|f| f.path == path.as_str()) else {
-                continue;
-            };
-            if let zepix_schema::FieldKind::Enum { type_name } = &meta.kind
-                && let Some(opts) = crate::manifest::enum_variants(type_name)
-                && !opts.contains(&val.as_str())
-            {
-                problems.push((path.clone(), format!("not one of {}", opts.join(", "))));
             }
         }
         if !problems.is_empty() {
@@ -468,7 +456,7 @@ impl App {
                 Mode::EnumPopup => {
                     let n = self.enum_options().len();
                     match k.code {
-                        KeyCode::Esc => self.mode = Mode::Browse,
+                        KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Browse,
                         KeyCode::Enter => self.apply_enum_selection(),
                         KeyCode::Up | KeyCode::Char('k') => {
                             self.popup_sel = self.popup_sel.saturating_sub(1);
@@ -483,7 +471,7 @@ impl App {
                 Mode::ColorPopup => {
                     let n = self.color_options().len() + 1; // + custom hex row
                     match k.code {
-                        KeyCode::Esc => self.mode = Mode::Browse,
+                        KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Browse,
                         KeyCode::Enter => self.apply_color_selection(),
                         KeyCode::Up => self.popup_sel = self.popup_sel.saturating_sub(1),
                         KeyCode::Down => {
@@ -577,7 +565,7 @@ impl App {
             return false;
         }
         match code {
-            KeyCode::Esc => self.close_list_editor(),
+            KeyCode::Esc | KeyCode::Char('q') => self.close_list_editor(),
             KeyCode::Up | KeyCode::Char('k') => {
                 self.popup_sel = self.popup_sel.saturating_sub(1);
             },
@@ -628,7 +616,7 @@ impl App {
             return false;
         }
         match code {
-            KeyCode::Esc => self.close_map_editor(),
+            KeyCode::Esc | KeyCode::Char('q') => self.close_map_editor(),
             KeyCode::Up | KeyCode::Char('k') => {
                 self.popup_sel = self.popup_sel.saturating_sub(1);
             },

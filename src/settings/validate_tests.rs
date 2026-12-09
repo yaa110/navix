@@ -1,6 +1,6 @@
 use zepix_schema::FieldKind;
 
-use crate::settings::validate::validate_scalar;
+use crate::settings::validate::{validate_pending_edit, validate_scalar};
 
 #[test]
 fn test_validate_int_float_bounds() {
@@ -26,6 +26,19 @@ fn test_validate_duration_and_bool() {
     assert!(validate_scalar(&FieldKind::Duration, "soon").is_err());
     assert!(validate_scalar(&FieldKind::Bool, "true").is_ok());
     assert!(validate_scalar(&FieldKind::Bool, "yes").is_err());
+}
+
+#[test]
+fn test_validate_pending_edit_accepts_enum_variants() {
+    // Regression: enum edits must be saveable. `validate_scalar` rejects
+    // `Enum` (widget-only), so the save path needs the registry check.
+    let kind = FieldKind::Enum { type_name: "Appearance" };
+    assert_eq!(validate_pending_edit(&kind, "dark").unwrap(), "dark");
+    assert!(validate_pending_edit(&kind, "neon").is_err());
+    // Scalars keep working through the same entry point.
+    let float = FieldKind::Float { min: Some(6.0), max: Some(72.0) };
+    assert!(validate_pending_edit(&float, "14.0").is_ok());
+    assert!(validate_pending_edit(&float, "200").is_err());
 }
 
 #[test]

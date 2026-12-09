@@ -29,6 +29,26 @@ fn test_save_preserves_unknown_keys_and_applies_edit() {
 }
 
 #[test]
+fn test_save_adds_keys_missing_from_original_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zepix.yaml");
+    std::fs::write(&path, "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n").unwrap();
+    save_config(
+        path.to_str().unwrap(),
+        &BTreeMap::from([
+            ("terminal.font_size".to_owned(), "18.0".to_owned()),
+            ("appearance".to_owned(), "light".to_owned()),
+        ]),
+    )
+    .unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.contains("font_size"), "new nested key missing:\n{raw}");
+    assert!(raw.contains("light"), "edit missing:\n{raw}");
+    let cfg = Config::new(&path).unwrap();
+    assert!((cfg.terminal.font_size - 18.0).abs() < f32::EPSILON);
+}
+
+#[test]
 fn test_editing_buffer_is_shown_for_selected_row() {
     let shown = render_value(
         "terminal.font_size",
