@@ -384,8 +384,14 @@ impl GridState {
     ) {
         let count = n.max(1);
         let sb_len = self.scrollback.len();
+        if sb_len == 0 {
+            return;
+        }
         let viewport_start = sb_len.saturating_sub(sb_rows);
-        let region_top = (viewport_start + scroll_region_top).min(sb_len.saturating_sub(1));
+        if viewport_start + scroll_region_top >= sb_len {
+            return;
+        }
+        let region_top = viewport_start + scroll_region_top;
         let region_bottom = (viewport_start + scroll_region_bottom.min(sb_rows.saturating_sub(1)))
             .min(sb_len.saturating_sub(1));
         if region_top > region_bottom {
@@ -419,8 +425,14 @@ impl GridState {
     pub fn scroll_region_up(&self, n: usize, top: usize, bottom: usize, sb_rows: usize, ec: Cell) {
         let count = n.max(1);
         let sb_len = self.scrollback.len();
+        if sb_len == 0 {
+            return;
+        }
         let viewport_start = sb_len.saturating_sub(sb_rows);
-        let region_top = (viewport_start + top).min(sb_len.saturating_sub(1));
+        if viewport_start + top >= sb_len {
+            return;
+        }
+        let region_top = viewport_start + top;
         let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
         if region_top > region_bottom {
             return;
@@ -561,8 +573,14 @@ impl GridState {
         let count = n.max(1);
         let bottom = scroll_region_bottom.min(sb_rows.saturating_sub(1));
         let sb_len = self.scrollback.len();
+        if sb_len == 0 {
+            return;
+        }
         let viewport_start = sb_len.saturating_sub(sb_rows);
-        let region_top = (viewport_start + scroll_region_top).min(sb_len.saturating_sub(1));
+        if viewport_start + scroll_region_top >= sb_len {
+            return;
+        }
+        let region_top = viewport_start + scroll_region_top;
         let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
         if cursor.row < region_top || cursor.row > region_bottom {
             return;
@@ -598,15 +616,23 @@ impl GridState {
         n: usize,
         cursor: &mut CursorState,
         sb_rows: usize,
+        scroll_region_top: usize,
         scroll_region_bottom: usize,
         ec: Cell,
     ) {
         let count = n.max(1);
         let bottom = scroll_region_bottom.min(sb_rows.saturating_sub(1));
         let sb_len = self.scrollback.len();
+        if sb_len == 0 {
+            return;
+        }
         let viewport_start = sb_len.saturating_sub(sb_rows);
+        if viewport_start + scroll_region_top >= sb_len {
+            return;
+        }
+        let region_top = viewport_start + scroll_region_top;
         let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
-        if cursor.row > region_bottom {
+        if cursor.row < region_top || cursor.row > region_bottom {
             return;
         }
         let region_len = region_bottom.saturating_sub(cursor.row).saturating_add(1);

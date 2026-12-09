@@ -651,6 +651,7 @@ impl TerminalGrid {
             n,
             &mut self.cursor,
             self.state.rows,
+            self.scroll_region_top,
             self.scroll_region_bottom,
             ec,
         );

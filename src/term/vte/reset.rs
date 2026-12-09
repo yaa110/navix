@@ -104,6 +104,7 @@ pub fn hard(h: &mut TermHandler) {
     h.clipboard = ClipboardState::default();
     h.shell = ShellState::default();
     h.grid.extra_table.clear();
+    h.grid.extra_dirty = true;
     h.hyperlink = HyperlinkState {
         next_id: 1,
         ..Default::default()

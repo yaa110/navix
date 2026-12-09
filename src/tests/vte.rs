@@ -1310,3 +1310,61 @@ fn test_ech_vpa_and_truecolor_sequence_conformance() {
         assert_eq!(row_str(r), "", "row {r} should be blank");
     }
 }
+
+#[test]
+fn test_adversarial_vte_edge_cases() {
+    use crate::term::scrollback::{Cell, WIDE_CONT};
+
+    // 1. Alt-screen attach_extender works even when main scrollback is empty (len == 0).
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+    assert_eq!(handler.grid.scrollback().len(), 0);
+    parser = zepix_vte::parse(
+        &parser,
+        "\x1b[?1049h|👨\u{200D}👩\u{200D}👧\u{200D}👦|".as_bytes(),
+        &mut handler,
+    );
+    assert_eq!(handler.grid.cursor.col, 4);
+    assert_eq!(handler.grid.alt.row(0)[1].ch, '👨');
+    assert_eq!(handler.grid.alt.row(0)[2].ch, WIDE_CONT);
+    assert_eq!(handler.grid.alt.row(0)[3].ch, '|');
+
+    // 2. Disabling Mode 2027 (?2027l) disables ZWJ joining & VS16 widening.
+    parser = zepix_vte::parse(&parser, b"\x1b[?1049l\x1b[?2027l", &mut handler);
+    parser = zepix_vte::parse(&parser, "\u{1F6E1}\u{FE0F}X".as_bytes(), &mut handler);
+    assert_eq!(handler.grid.cursor.col, 2); // narrow U+1F6E1 (1) + 'X' (1)
+
+    // 3. Re-enabling Mode 2027 (?2027h) + suffix saturation ending in ZWJ
+    // must NOT swallow subsequent non-ASCII characters.
+    parser = zepix_vte::parse(&parser, b"\x1b[?2027h\r\n", &mut handler);
+    let mut saturated = String::from("👨");
+    for _ in 0..15 {
+        saturated.push('\u{200D}');
+    }
+    saturated.push('日');
+    parser = zepix_vte::parse(&parser, saturated.as_bytes(), &mut handler);
+    // '👨' (2 cols) + '日' (2 cols) = 4 cols (not swallowed!)
+    assert_eq!(handler.grid.cursor.col, 4);
+
+    // 4. DECSTBM scroll_up / delete_lines must NOT corrupt rows outside [top..=bottom]
+    // when sb_len < rows.
+    let sb = handler.grid.scrollback();
+    let row0_before = {
+        let mut buf = vec![Cell::BLANK; 40];
+        sb.read_row(0, &mut buf);
+        buf[0].ch
+    };
+    parser = zepix_vte::parse(&parser, b"\x1b[8;10r\x1b[1S\x1b[1;1H\x1b[1M", &mut handler);
+    let row0_after = {
+        let mut buf = vec![Cell::BLANK; 40];
+        sb.read_row(0, &mut buf);
+        buf[0].ch
+    };
+    assert_eq!(row0_before, row0_after);
+
+    // 5. Hard reset (ESC c) sets extra_dirty so worker republishes cleared extra_table.
+    handler.grid.extra_dirty = false;
+    let _ = zepix_vte::parse(&parser, b"\x1bc", &mut handler);
+    assert!(handler.grid.extra_dirty);
+}

@@ -2,7 +2,10 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::term::{
     scrollback::{self, Cell, MAX_CELL_SUFFIX, WIDE_CONT},
-    vte::{handler::TermHandler, types::MODE_NEWLINE},
+    vte::{
+        handler::TermHandler,
+        types::{MODE_GRAPHEME_CLUSTER, MODE_NEWLINE},
+    },
 };
 
 #[inline]
@@ -16,24 +19,26 @@ fn can_join_prev_cell(
     extra_table: &[scrollback::CellExtra],
     c: char,
     is_ext: bool,
+    grapheme_cluster: bool,
 ) -> (bool, bool) {
     if is_ext {
-        // VS16 (U+FE0F), Fitzpatrick skin tone modifiers (U+1F3FB..=U+1F3FF),
-        // and Combining Enclosing Keycap (U+20E3) promote a narrow emoji base
-        // to 2-cell emoji presentation.
-        let widens =
-            c == '\u{FE0F}' || c == '\u{20E3}' || matches!(c as u32, 0x1f3fb..=0x1f3ff);
+        // Under Mode 2027 (grapheme clustering), VS16 (U+FE0F), Fitzpatrick
+        // skin tone modifiers (U+1F3FB..=U+1F3FF), and Combining Enclosing
+        // Keycap (U+20E3) promote a narrow emoji base to 2-cell presentation.
+        let widens = grapheme_cluster
+            && (c == '\u{FE0F}' || c == '\u{20E3}' || matches!(c as u32, 0x1f3fb..=0x1f3ff));
         return (true, widens);
     }
-    if (c as u32) < 0x80 {
+    if !grapheme_cluster || (c as u32) < 0x80 {
         return (false, false);
     }
     let extra = Cell::extra(extra_table, base_cell);
     // ZWJ continuation (e.g. 👨‍👩‍👧‍👦): if the previous cluster ends with
-    // U+200D, attach the following emoji/pictograph to the same cell instead
-    // of advancing the cursor into extra columns.
+    // U+200D and still has suffix capacity, attach the following pictograph to
+    // the same cell instead of advancing the cursor into extra columns.
     if let Some(ex) = extra
         && ex.suffix_len > 0
+        && (ex.suffix_len as usize) < MAX_CELL_SUFFIX
         && ex.suffix[ex.suffix_len as usize - 1] == '\u{200D}'
     {
         return (true, true);
@@ -159,10 +164,11 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
         | 0xfe00..=0xfe0f
         | 0xfe20..=0xfe2f
     ) || ((c as u32) >= 0x80 && c.width() == Some(0));
-    if !is_ext && (c as u32) < 0x80 {
+    let grapheme_cluster = handler.modes & MODE_GRAPHEME_CLUSTER != 0;
+    if !is_ext && (!grapheme_cluster || (c as u32) < 0x80) {
         return false;
     }
-    if handler.grid.cursor.col > 0 && handler.grid.scrollback().len() > 0 {
+    if handler.grid.cursor.col > 0 && (handler.grid.is_alt || handler.grid.scrollback().len() > 0) {
         let prev_col = handler.grid.cursor.col - 1;
         if handler.grid.is_alt {
             let cols = handler.grid.alt.cols;
@@ -174,8 +180,13 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                 } else {
                     prev_col
                 };
-                let (should_join, should_widen) =
-                    can_join_prev_cell(&row[base_col], &handler.grid.extra_table, c, is_ext);
+                let (should_join, should_widen) = can_join_prev_cell(
+                    &row[base_col],
+                    &handler.grid.extra_table,
+                    c,
+                    is_ext,
+                    grapheme_cluster,
+                );
                 if !should_join {
                     return false;
                 }
@@ -196,6 +207,9 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                         ch: WIDE_CONT,
                         ..base_cell
                     };
+                    if base_col + 2 < cols && row[base_col + 2].ch == WIDE_CONT {
+                        row[base_col + 2] = Cell::BLANK;
+                    }
                     handler.grid.alt.state.cursor_col = base_col + 2;
                     if handler.grid.alt.state.cursor_col >= cols {
                         if handler.grid.alt.state.auto_wrap {
@@ -224,8 +238,13 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                     } else {
                         prev_col
                     };
-                    let (should_join, should_widen) =
-                        can_join_prev_cell(&row[base_col], extra_table, c, is_ext);
+                    let (should_join, should_widen) = can_join_prev_cell(
+                        &row[base_col],
+                        extra_table,
+                        c,
+                        is_ext,
+                        grapheme_cluster,
+                    );
                     if !should_join {
                         return;
                     }
@@ -244,6 +263,9 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                             ch: WIDE_CONT,
                             ..base_cell
                         };
+                        if base_col + 2 < cols && row[base_col + 2].ch == WIDE_CONT {
+                            row[base_col + 2] = Cell::BLANK;
+                        }
                         widened_base = Some(base_col);
                     }
                     attached = true;
