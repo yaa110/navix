@@ -1,0 +1,18 @@
+assets/icon.svg
+  h_20fc4d483d1064 51
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 602,1321-1334,1336-1340
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 386-393,395,397,400,407-453,1388-1403
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "86c5940e83f0197e04eeb8ec64b69cd0724334d2",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
