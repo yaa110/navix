@@ -1,0 +1,32 @@
+README.md
+  h_20fc4d483d1064 3,5,7,9,11,13,15-24,26,28,30-32,34,36,38-42,44,47,50,58
+docs/dirty-tracking-and-rendering.md
+  h_20fc4d483d1064 1-26
+docs/grid-and-scrollback.md
+  h_20fc4d483d1064 1-26
+docs/pty-and-input.md
+  h_20fc4d483d1064 1-23
+docs/text-shaping-and-atlas.md
+  h_20fc4d483d1064 1-26
+docs/vte-parser.md
+  h_20fc4d483d1064 1-30
+example/config.yaml
+  h_20fc4d483d1064 1-66
+example/keymap.yaml
+  h_20fc4d483d1064 1-18
+example/theme.yaml
+  h_20fc4d483d1064 1-34
+src/tests/manifest.rs
+  h_20fc4d483d1064 133-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "19e715fc617b97fc479867acca45033f33ef9f93",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
