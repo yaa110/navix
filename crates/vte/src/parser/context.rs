@@ -5,7 +5,7 @@ use crate::{
     handler::Handler,
     parser::state::{ParserState, StringType},
     state::State,
-    utils::find_non_printable,
+    utils::{find_control_or_del, find_non_printable},
 };
 
 pub struct ParserContext {
@@ -109,15 +109,26 @@ impl ParserContext {
                     continue;
                 }
 
+                // Ultra-fast Ground-state control & CSI (`ESC [`) dispatch:
+                // avoids `advance()` + `TRANSITIONS` table lookups on the
+                // hottest terminal bytes (\n, \r, and CSI SGR/CUP/erase).
+                if byte == 0x0a || byte == 0x0d || byte == 0x08 || byte == 0x09 {
+                    handler.execute(byte);
+                    i += 1;
+                    continue;
+                }
+
+                if byte == 0x1b
+                    && i + 2 < data.len()
+                    && data[i + 1] == b'['
+                    && let Some(next_i) = self.try_fast_csi(data, i + 2, handler)
+                {
+                    i = next_i;
+                    continue;
+                }
+
                 if byte >= 0xc2 && byte < 0xf5 {
-                    let mut end = i;
-                    while end < data.len() {
-                        let b = data[end];
-                        if b < 0x20 || b == 0x7f {
-                            break;
-                        }
-                        end += 1;
-                    }
+                    let end = find_control_or_del(data, i);
                     match str::from_utf8(&data[i..end]) {
                         Ok(s) => {
                             handler.print_bulk(s);
@@ -195,11 +206,7 @@ impl ParserContext {
             return;
         }
 
-        let packed = crate::transitions::TRANSITIONS
-            .get(self.state as usize)
-            .and_then(|row| row.get(byte as usize))
-            .copied()
-            .unwrap_or(0u16);
+        let packed = crate::transitions::TRANSITIONS[self.state as usize][byte as usize];
         let action = (packed >> 8) as u8;
         let next_state = (packed & 0xff) as u8;
         let next = crate::transitions::u8_to_state(next_state);
@@ -210,6 +217,72 @@ impl ParserContext {
         }
         self.perform_action(action, byte, handler);
         self.state = next;
+    }
+
+    /// Zero-table-lookup fast path for common complete CSI sequences
+    /// (`ESC [ [?><=] [digits / ; / :]* <final 0x40..=0x7e>`). Returns
+    /// `Some(next_index)` on success, or `None` to fall back to the full
+    /// byte-by-byte state machine for split/unusual sequences.
+    #[inline]
+    fn try_fast_csi<H: Handler>(
+        &mut self,
+        data: &[u8],
+        start: usize,
+        handler: &mut H,
+    ) -> Option<usize> {
+        let len = data.len();
+        let mut j = start;
+        let mut params = [0u16; MAX_PARAMS];
+        let mut params_len = 0usize;
+        let mut subparams = 0u32;
+        let mut interm = [0u8; MAX_INTERMEDIATES];
+        let mut interm_len = 0usize;
+
+        // Optional single private marker (? > < =).
+        let first = data[j];
+        if matches!(first, b'?' | b'>' | b'<' | b'=') {
+            interm[0] = first;
+            interm_len = 1;
+            j += 1;
+        }
+
+        while j < len {
+            let b = data[j];
+            if b.is_ascii_digit() {
+                if params_len == 0 {
+                    params_len = 1;
+                }
+                let val = &mut params[params_len - 1];
+                *val = val.saturating_mul(10).saturating_add((b - b'0') as u16);
+                j += 1;
+            } else if b == b';' || b == b':' {
+                if params_len == 0 {
+                    params_len = 1;
+                }
+                if params_len >= MAX_PARAMS {
+                    return None;
+                }
+                if b == b':' {
+                    subparams |= 1 << params_len;
+                }
+                params_len += 1;
+                j += 1;
+            } else if (0x40..=0x7e).contains(&b) {
+                handler.csi_dispatch(
+                    &params[..params_len],
+                    subparams,
+                    &interm[..interm_len],
+                    false,
+                    b as char,
+                );
+                return Some(j + 1);
+            } else {
+                // Intermediate byte (0x20..=0x2f), C0 control, or malformed:
+                // defer to full VT state machine.
+                return None;
+            }
+        }
+        None
     }
 
     fn end_string<H: Handler>(&self, handler: &mut H) {
