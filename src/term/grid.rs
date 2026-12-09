@@ -1214,6 +1214,102 @@ impl TerminalGrid {
         self.tab_stops = (0..new_cols).map(|c| c % 8 == 0 && c != 0).collect();
     }
 
+    /// Prepends plain-text history lines above any content already written to
+    /// the scrollback buffer (e.g. a newly-spawned shell's first prompt),
+    /// shifting cursor and prompt row indices accordingly.
+    pub fn prepend_history(&mut self, lines: &[String]) {
+        if lines.is_empty() {
+            return;
+        }
+        use unicode_width::UnicodeWidthChar;
+
+        let cols = self.state.cols.max(1);
+        let rows = self.state.rows.max(1);
+        let old_sb = Arc::clone(&self.state.scrollback);
+        let new_sb = scrollback::ScrollbackBuffer::new(cols, rows, old_sb.capacity());
+
+        let mut row_buf = Vec::with_capacity(cols);
+        for line in lines {
+            row_buf.clear();
+            let mut col = 0usize;
+            let mut wrapped = false;
+            for ch in line.chars() {
+                if ch == '\r' || ch == '\n' {
+                    continue;
+                }
+                let w = ch.width().unwrap_or(1).max(1);
+                if col + w > cols && !row_buf.is_empty() {
+                    row_buf.resize(cols, Cell::BLANK);
+                    new_sb.push_row(&row_buf[..cols], wrapped);
+                    row_buf.clear();
+                    col = 0;
+                    wrapped = true;
+                }
+                row_buf.push(Cell { ch, ..Cell::BLANK });
+                if w == 2 && col + 1 < cols {
+                    row_buf.push(Cell {
+                        ch: scrollback::WIDE_CONT,
+                        ..Cell::BLANK
+                    });
+                    col += 2;
+                } else {
+                    col += 1;
+                }
+            }
+            row_buf.resize(cols, Cell::BLANK);
+            new_sb.push_row(&row_buf[..cols], wrapped);
+        }
+
+        let added_rows = new_sb.len();
+        let old_len = old_sb.len();
+        let mut copy_buf = vec![Cell::BLANK; cols];
+        for r in 0..old_len {
+            copy_buf.fill(Cell::BLANK);
+            if let Some((is_wrapped, line_type)) = old_sb.read_row(r, &mut copy_buf) {
+                let idx = new_sb.push_row(&copy_buf[..cols], is_wrapped);
+                if line_type != scrollback::LINE_NORMAL {
+                    new_sb.set_line_type(idx, line_type);
+                }
+            }
+        }
+
+        let total_pushed = added_rows + old_len;
+        let final_len = new_sb.len();
+        let evicted = total_pushed.saturating_sub(final_len);
+
+        let old_kb = old_sb.keyboard_state.load(Ordering::Acquire);
+        let old_reader = old_sb.reader.load(Ordering::Acquire);
+        let old_is_alt = old_sb.is_alt.load(Ordering::Acquire);
+        new_sb.keyboard_state.store(old_kb, Ordering::Release);
+        new_sb.alt_rows.store(rows, Ordering::Release);
+        new_sb.is_alt.store(old_is_alt, Ordering::Release);
+        let max_reader = final_len.saturating_sub(rows) as i64;
+        new_sb
+            .reader
+            .store(old_reader.clamp(0, max_reader), Ordering::Release);
+        new_sb.bump_epoch();
+
+        self.state.scrollback = Arc::new(new_sb);
+        self.reset_dirty_cache();
+
+        if !self.is_alt {
+            self.cursor.row = (self.cursor.row + added_rows)
+                .saturating_sub(evicted)
+                .min(final_len.saturating_sub(1));
+        } else {
+            self.saved_main_row = (self.saved_main_row + added_rows)
+                .saturating_sub(evicted)
+                .min(final_len.saturating_sub(1));
+        }
+        self.prompt_start_row = self.prompt_start_row.map(|r| {
+            (r + added_rows)
+                .saturating_sub(evicted)
+                .min(final_len.saturating_sub(1))
+        });
+        let reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
+        self.state.viewport_top = final_len.saturating_sub(rows).saturating_sub(reader);
+    }
+
     pub fn sync_alt_to_scrollback(&self) {
         if !self.is_alt {
             return;

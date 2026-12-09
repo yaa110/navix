@@ -22,6 +22,19 @@ pub struct RedrawRequestedHandler;
 impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &mut Engine) {
+        // Clear loading indicators on pinned tabs whose background history
+        // restore has finished.
+        if engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .poll_history_loading()
+        {
+            engine.renderer.render_tabs(ctx, &engine.queue);
+        }
+
         // Advance any active smooth mouse-wheel scroll animations.
         // Collect the active PTYs once and reuse for both smooth-scroll ticks
         // and clipboard drains.

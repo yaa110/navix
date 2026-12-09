@@ -57,7 +57,7 @@ pub struct PaneState {
     pub zoomed: Option<NodeId>,
     pub broadcast: bool,
     pub stacks: FxHashMap<NodeId, PaneStack>,
-    bsp: BspTree,
+    pub(crate) bsp: BspTree,
     pool: Arc<ThreadPool>,
     shell: Arc<Shell>,
     scrollback_size: u64,
@@ -162,6 +162,72 @@ impl PaneState {
 
     pub fn set_padding(&mut self, padding: f32) {
         self.padding = padding;
+        self.sync_rects_inner(true);
+    }
+
+    /// Rebuilds `self.stacks` and spawns PTYs for a restored BSP tree layout,
+    /// reusing the initial root PTY for the first leaf to avoid spawning an
+    /// unnecessary extra shell.
+    pub fn sync_restored_layout(&mut self, leaves: &[(NodeId, usize, usize)], focused_leaf: usize) {
+        if leaves.is_empty() {
+            return;
+        }
+        let mut reused_pty = self
+            .stacks
+            .drain()
+            .next()
+            .and_then(|(_, mut s)| s.panes.drain(..).next())
+            .and_then(|p| p.pty);
+
+        let rects: FxHashMap<NodeId, Rect> = self.bsp.iter().collect();
+        for &(leaf_id, stack_count, active_stack) in leaves {
+            let Some(&rect) = rects.get(&leaf_id) else {
+                continue;
+            };
+            let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+            let mut panes = Vec::with_capacity(stack_count);
+            for _ in 0..stack_count.max(1) {
+                let pty = if let Some(existing) = reused_pty.take() {
+                    let _ = self.pool.resize(&existing, cols, rows);
+                    Some(existing)
+                } else {
+                    Self::create_pty(
+                        &self.pool,
+                        self.shell.as_ref(),
+                        &rect,
+                        self.scrollback_size,
+                        self.glyph_w,
+                        self.glyph_h,
+                        self.padding,
+                    )
+                    .map_err(|err| {
+                        tracing::error!(error = %err, "failed to create pty for restored pane");
+                        err
+                    })
+                    .ok()
+                };
+                if let Some(pty) = pty {
+                    panes.push(Pane::new(Some(pty)));
+                }
+            }
+            if !panes.is_empty() {
+                let active = active_stack.min(panes.len().saturating_sub(1));
+                self.stacks.insert(
+                    leaf_id,
+                    PaneStack {
+                        bounds: rect,
+                        panes,
+                        active,
+                        pty_cols: cols,
+                        pty_rows: rows,
+                    },
+                );
+            }
+        }
+
+        if let Some(&(target_leaf, _, _)) = leaves.get(focused_leaf).or_else(|| leaves.first()) {
+            self.focused = target_leaf;
+        }
         self.sync_rects_inner(true);
     }
 

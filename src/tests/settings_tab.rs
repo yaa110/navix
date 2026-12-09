@@ -8,12 +8,14 @@ fn test_find_settings_returns_singleton_id() {
         title: "Settings".to_owned(),
         pinned: false,
         is_settings: true,
+        history_loading: None,
     });
     bar.tabs.push(Tab {
         id: 9,
         title: "shell".to_owned(),
         pinned: false,
         is_settings: false,
+        history_loading: None,
     });
     assert_eq!(bar.find_settings(), Some(7));
 }

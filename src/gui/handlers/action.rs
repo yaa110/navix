@@ -515,11 +515,11 @@ impl ActionHandler {
 
         match action {
             Action::About => {
-                tracing::info!(
-                    name = env!("CARGO_PKG_NAME"),
-                    version = env!("CARGO_PKG_VERSION"),
-                    "about"
-                );
+                const URL: &str = "https://github.com/yaa110/zepix";
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(URL).spawn();
+                #[cfg(target_os = "linux")]
+                let _ = std::process::Command::new("xdg-open").arg(URL).spawn();
                 false
             },
             Action::KeyboardShortcuts => {
@@ -797,6 +797,7 @@ impl ActionHandler {
             Action::PrefixInvalidCombination => false,
             Action::PrefixMode => false,
             Action::Quit => {
+                crate::gui::session::save_session(engine);
                 close_window(ctx, event_loop);
                 false
             },

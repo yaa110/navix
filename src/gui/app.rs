@@ -63,7 +63,9 @@ impl ApplicationHandler for App {
         let engine = self.engine.as_mut().expect("engine not initialized");
         let ctx = self.ctx.as_ref().expect("context not initialized");
 
-        engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
+        if !crate::gui::session::restore_session(ctx, engine) {
+            engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
+        }
 
         RedrawRequestedHandler::handle(ctx, engine);
         ctx.window.set_visible(true);
@@ -133,6 +135,9 @@ impl ApplicationHandler for App {
             },
             WindowEvent::CloseRequested => {
                 let ctx = self.ctx.as_ref().expect("context not initialized");
+                if let Some(engine) = self.engine.as_ref() {
+                    crate::gui::session::save_session(engine);
+                }
                 CloseRequestedHandler::handle(ctx, event_loop)
             },
             WindowEvent::RedrawRequested => {

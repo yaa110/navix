@@ -253,6 +253,33 @@ impl ThreadPool {
         Ok(())
     }
 
+    /// Schedules asynchronous history preloading for a PTY on its worker thread.
+    pub fn preload_history(
+        &self,
+        thread_index: usize,
+        pty_id: PtyId,
+        lines: Vec<String>,
+        done: Arc<std::sync::atomic::AtomicBool>,
+    ) -> anyhow::Result<()> {
+        if thread_index >= self.workers.len() {
+            done.store(true, std::sync::atomic::Ordering::Release);
+            return Ok(());
+        }
+        let worker = &self.workers[thread_index];
+        if !worker.queue.push(PtyRequest::PreloadHistory(
+            crate::term::pty::PreloadHistoryPayload {
+                pty_id,
+                lines,
+                done: Arc::clone(&done),
+            },
+        )) {
+            done.store(true, std::sync::atomic::Ordering::Release);
+            return Err(anyhow::anyhow!("queue is full"));
+        }
+        worker.notify();
+        Ok(())
+    }
+
     /// Computes scrollback row capacity from the configured byte budget.
     fn scrollback_capacity(scrollback_size: u64, cols: usize, rows: usize) -> usize {
         let row_bytes = ScrollbackBuffer::row_bytes(cols);

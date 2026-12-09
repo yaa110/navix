@@ -507,6 +507,29 @@ impl BspTree {
         self.nodes.get(&id).is_some_and(|n| n.first.is_none())
     }
 
+    /// Splits a leaf node into two children with an explicit split ratio,
+    /// returning `(first_id, second_id)`.
+    pub fn split_with_ratio(&mut self, id: NodeId, split: Split, ratio: f32) -> Option<(NodeId, NodeId)> {
+        if !self.is_leaf(id) {
+            return None;
+        }
+        let ratio = ratio.clamp(0.05, 0.95);
+        let second_id = self.split(id, split);
+        let first_id = self.nodes.get(&id).and_then(|n| n.first)?;
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.split_ratio = ratio;
+        }
+        self.mark_dirty(id);
+        Some((first_id, second_id))
+    }
+
+    /// Returns `(split_orientation, split_ratio, first_child, second_child)`
+    /// for an internal node, or `None` for a leaf.
+    pub fn node_split_info(&self, id: NodeId) -> Option<(Split, f32, NodeId, NodeId)> {
+        let node = self.nodes.get(&id)?;
+        Some((node.split?, node.split_ratio, node.first?, node.second?))
+    }
+
     /// Returns the root node ID.
     pub fn root_id(&self) -> NodeId {
         self.root

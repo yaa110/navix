@@ -1,0 +1,558 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use zepix_bsp_tree::{NodeId, Split};
+use zepix_pty::PtyId;
+
+use crate::{
+    gui::{
+        Context,
+        render::{Engine, operators::TabOperator},
+        widgets::PaneState,
+    },
+    manifest::TabPosition,
+    term::scrollback::{Cell, WIDE_CONT},
+};
+
+/// Maximum number of logical history lines persisted per pane in a pinned tab.
+const MAX_SAVED_HISTORY_LINES: usize = 2000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionState {
+    pub selected_tab: usize,
+    pub tabs: Vec<SavedTab>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SavedTab {
+    pub title: String,
+    #[serde(default)]
+    pub pinned: bool,
+    pub layout: SavedLayout,
+    #[serde(default)]
+    pub focused_leaf: usize,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedSplit {
+    Horizontal,
+    Vertical,
+}
+
+impl From<Split> for SavedSplit {
+    fn from(s: Split) -> Self {
+        match s {
+            Split::Horizontal => Self::Horizontal,
+            Split::Vertical => Self::Vertical,
+        }
+    }
+}
+
+impl From<SavedSplit> for Split {
+    fn from(s: SavedSplit) -> Self {
+        match s {
+            SavedSplit::Horizontal => Self::Horizontal,
+            SavedSplit::Vertical => Self::Vertical,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SavedLayout {
+    Leaf {
+        #[serde(default = "default_one")]
+        stack_count: usize,
+        #[serde(default)]
+        active_stack: usize,
+        /// Per-stacked-pane history filenames (relative to `session_history/`),
+        /// populated only for pinned tabs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        history_files: Vec<Option<String>>,
+    },
+    Split {
+        orientation: SavedSplit,
+        ratio: f32,
+        first: Box<SavedLayout>,
+        second: Box<SavedLayout>,
+    },
+}
+
+fn default_one() -> usize {
+    1
+}
+
+/// Returns the default OS-specific session persistence path.
+pub fn session_path() -> Option<PathBuf> {
+    ProjectDirs::from("org", env!("CARGO_PKG_NAME"), "term")
+        .map(|dirs| dirs.data_local_dir().join("session.yaml"))
+}
+
+fn history_dir(session_file: &Path) -> PathBuf {
+    session_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("session_history")
+}
+
+/// Captures the current tab bar, per-tab BSP pane layouts (excluding transient
+/// Settings tabs), and for pinned tabs extracts up to `MAX_SAVED_HISTORY_LINES`
+/// per pane.
+pub fn capture_session(engine: &Engine, hist_dir: Option<&Path>) -> SessionState {
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let selected_id = tab_bar.state.selected;
+    let mut tabs = Vec::new();
+    let mut selected_tab = 0usize;
+
+    if let Some(dir) = hist_dir {
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    for tab in &tab_bar.tabs {
+        if tab.is_settings {
+            continue;
+        }
+        let Some(pane_state) = tab_bar.panes.get(&tab.id) else {
+            continue;
+        };
+        let tab_idx = tabs.len();
+        if tab.id == selected_id {
+            selected_tab = tab_idx;
+        }
+        let title = tab
+            .history_loading
+            .as_ref()
+            .map(|(orig, _)| orig.clone())
+            .unwrap_or_else(|| tab.title.clone());
+        let mut leaf_order = Vec::new();
+        let save_hist = if tab.pinned { hist_dir } else { None };
+        let layout = capture_layout(
+            pane_state,
+            pane_state.bsp.root_id(),
+            tab_idx,
+            save_hist,
+            &mut leaf_order,
+        );
+        let focused_leaf = leaf_order
+            .iter()
+            .position(|&id| id == pane_state.focused)
+            .unwrap_or(0);
+        tabs.push(SavedTab {
+            title,
+            pinned: tab.pinned,
+            layout,
+            focused_leaf,
+        });
+    }
+
+    SessionState { selected_tab, tabs }
+}
+
+fn capture_layout(
+    pane_state: &PaneState,
+    node_id: NodeId,
+    tab_idx: usize,
+    hist_dir: Option<&Path>,
+    leaf_order: &mut Vec<NodeId>,
+) -> SavedLayout {
+    if let Some((split, ratio, first, second)) = pane_state.bsp.node_split_info(node_id) {
+        SavedLayout::Split {
+            orientation: split.into(),
+            ratio,
+            first: Box::new(capture_layout(pane_state, first, tab_idx, hist_dir, leaf_order)),
+            second: Box::new(capture_layout(pane_state, second, tab_idx, hist_dir, leaf_order)),
+        }
+    } else {
+        let leaf_idx = leaf_order.len();
+        leaf_order.push(node_id);
+        let mut history_files = Vec::new();
+        let (stack_count, active_stack) = if let Some(stack) = pane_state.stacks.get(&node_id) {
+            if let Some(dir) = hist_dir {
+                for (stack_idx, pane) in stack.panes.iter().enumerate() {
+                    let saved = pane
+                        .pty
+                        .as_ref()
+                        .and_then(|pty| write_pane_history(dir, tab_idx, leaf_idx, stack_idx, pty));
+                    history_files.push(saved);
+                }
+                if history_files.iter().all(Option::is_none) {
+                    history_files.clear();
+                }
+            }
+            (stack.panes.len().max(1), stack.active)
+        } else {
+            (1, 0)
+        };
+        SavedLayout::Leaf {
+            stack_count,
+            active_stack,
+            history_files,
+        }
+    }
+}
+
+fn write_pane_history(
+    dir: &Path,
+    tab_idx: usize,
+    leaf_idx: usize,
+    stack_idx: usize,
+    pty: &crate::term::pty::PtyHandle,
+) -> Option<String> {
+    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+    let total = sb.len();
+    if total == 0 {
+        return None;
+    }
+    let cols = sb.cols();
+    let start = total.saturating_sub(MAX_SAVED_HISTORY_LINES);
+    let mut row_buf = vec![Cell::BLANK; cols];
+    let mut lines: Vec<String> = Vec::with_capacity(total - start);
+
+    for r in start..total {
+        row_buf.fill(Cell::BLANK);
+        let Some((wrapped, _)) = sb.read_row(r, &mut row_buf) else {
+            continue;
+        };
+        let mut row_text = String::with_capacity(cols);
+        for cell in &row_buf {
+            if cell.ch != WIDE_CONT && cell.ch != '\0' {
+                row_text.push(cell.ch);
+            }
+        }
+        if wrapped && let Some(prev) = lines.last_mut() {
+            prev.push_str(row_text.trim_end());
+        } else {
+            lines.push(row_text.trim_end().to_owned());
+        }
+    }
+
+    // Trim trailing blank lines.
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return None;
+    }
+
+    fs::create_dir_all(dir).ok()?;
+    let filename = format!("t{tab_idx}_l{leaf_idx}_s{stack_idx}.txt");
+    let path = dir.join(&filename);
+    fs::write(&path, lines.join("\n")).ok()?;
+    Some(filename)
+}
+
+/// Saves the current session (and pinned-tab histories) atomically to disk.
+pub fn save_session(engine: &Engine) {
+    let Some(path) = session_path() else {
+        return;
+    };
+    let hdir = history_dir(&path);
+    let state = capture_session(engine, Some(&hdir));
+    if state.tabs.is_empty() {
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&hdir);
+        return;
+    }
+    if let Err(err) = save_session_to_path(&path, &state) {
+        tracing::warn!(error = %err, path = %path.display(), "failed to save session state");
+    }
+}
+
+pub fn save_session_to_path(path: &Path, state: &SessionState) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let yaml = serde_saphyr::to_string(state)?;
+    let tmp = path.with_extension(format!("yaml.tmp.{}", std::process::id()));
+    fs::write(&tmp, yaml)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub fn load_session_from_path(path: &Path) -> Option<SessionState> {
+    let raw = fs::read_to_string(path).ok()?;
+    let state: SessionState = serde_saphyr::from_str(&raw).ok()?;
+    if state.tabs.is_empty() {
+        return None;
+    }
+    Some(state)
+}
+
+struct HistoryLoadJob {
+    tab_done: Arc<AtomicBool>,
+    /// `(thread_index, pty_id, history_file_path)`
+    panes: Vec<(usize, PtyId, PathBuf)>,
+}
+
+/// Restores saved tabs and their BSP pane layouts immediately without blocking
+/// startup. Any pinned tabs with saved scrollback history are restored on a
+/// background thread while displaying a loading indicator on the tab.
+pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
+    let Some(path) = session_path() else {
+        return false;
+    };
+    let Some(state) = load_session_from_path(&path) else {
+        return false;
+    };
+    let hdir = history_dir(&path);
+
+    let mut created_ids = Vec::with_capacity(state.tabs.len());
+    let mut history_jobs: Vec<HistoryLoadJob> = Vec::new();
+
+    for saved_tab in &state.tabs {
+        engine.tab_create(ctx, None, &saved_tab.title, TabPosition::Last);
+        let tab_id = engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .selected;
+        created_ids.push((tab_id, saved_tab.pinned));
+
+        let mut leaf_history: Vec<(NodeId, Vec<Option<String>>)> = Vec::new();
+        if let Some(pane_state) = engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .panes
+            .get_mut(&tab_id)
+        {
+            apply_layout(
+                pane_state,
+                &saved_tab.layout,
+                saved_tab.focused_leaf,
+                &mut leaf_history,
+            );
+            if saved_tab.pinned {
+                let mut job_panes = Vec::new();
+                for (leaf_id, files) in leaf_history {
+                    if let Some(stack) = pane_state.stacks.get(&leaf_id) {
+                        for (stack_idx, file_opt) in files.into_iter().enumerate() {
+                            if let Some(filename) = file_opt
+                                && let Some(pane) = stack.panes.get(stack_idx)
+                                && let Some(pty) = pane.pty.as_ref()
+                            {
+                                job_panes.push((
+                                    pty.thread_index,
+                                    pty.pty_id,
+                                    hdir.join(filename),
+                                ));
+                            }
+                        }
+                    }
+                }
+                if !job_panes.is_empty() {
+                    let done = Arc::new(AtomicBool::new(false));
+                    engine
+                        .renderer
+                        .chrome
+                        .pipeline
+                        .bindings
+                        .tab_bar
+                        .set_tab_history_loading(tab_id, Arc::clone(&done));
+                    history_jobs.push(HistoryLoadJob {
+                        tab_done: done,
+                        panes: job_panes,
+                    });
+                }
+            }
+        }
+    }
+
+    // Apply pinned flags (pinned tabs are ordered first in TabBar).
+    for (tab_id, pinned) in &created_ids {
+        if *pinned {
+            engine.tab_toggle_pin(ctx, *tab_id);
+        }
+    }
+
+    if let Some(&(target_id, _)) = created_ids.get(state.selected_tab) {
+        engine.tab_select(ctx, target_id);
+    }
+
+    // Kick off a single background thread to load pinned-tab history files and
+    // push them to each PTY worker without blocking startup.
+    if !history_jobs.is_empty() {
+        let pool = Arc::clone(&ctx.pty_pool);
+        let window = Arc::clone(&ctx.window);
+        let _ = std::thread::Builder::new()
+            .name("zepix-history-restore".into())
+            .spawn(move || {
+                for job in history_jobs {
+                    let mut pane_flags = Vec::with_capacity(job.panes.len());
+                    for (thread_idx, pty_id, file_path) in job.panes {
+                        let Ok(raw) = fs::read_to_string(&file_path) else {
+                            continue;
+                        };
+                        let lines: Vec<String> = raw.lines().map(str::to_owned).collect();
+                        if lines.is_empty() {
+                            continue;
+                        }
+                        let pane_done = Arc::new(AtomicBool::new(false));
+                        if pool
+                            .preload_history(thread_idx, pty_id, lines, Arc::clone(&pane_done))
+                            .is_ok()
+                        {
+                            pane_flags.push(pane_done);
+                        }
+                    }
+                    // Wait briefly for the PTY worker(s) to finish prepending
+                    // before clearing the tab's loading spinner.
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(2);
+                    while pane_flags.iter().any(|f| !f.load(Ordering::Acquire))
+                        && std::time::Instant::now() < deadline
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    job.tab_done.store(true, Ordering::Release);
+                    window.request_redraw();
+                }
+            });
+    }
+
+    engine
+        .renderer
+        .render_pane_chrome(ctx, &engine.device, &engine.queue);
+    engine.renderer.render_tabs(ctx, &engine.queue);
+    !created_ids.is_empty()
+}
+
+fn apply_layout(
+    pane_state: &mut PaneState,
+    layout: &SavedLayout,
+    focused_leaf: usize,
+    leaf_history: &mut Vec<(NodeId, Vec<Option<String>>)>,
+) {
+    let root = pane_state.bsp.root_id();
+    let mut leaves = Vec::new();
+    pane_state.bsp.begin_batch();
+    build_bsp_nodes(pane_state, root, layout, &mut leaves, leaf_history);
+    pane_state.bsp.end_batch();
+    pane_state.sync_restored_layout(&leaves, focused_leaf);
+}
+
+fn build_bsp_nodes(
+    pane_state: &mut PaneState,
+    node_id: NodeId,
+    layout: &SavedLayout,
+    leaves: &mut Vec<(NodeId, usize, usize)>,
+    leaf_history: &mut Vec<(NodeId, Vec<Option<String>>)>,
+) {
+    match layout {
+        SavedLayout::Leaf {
+            stack_count,
+            active_stack,
+            history_files,
+        } => {
+            leaves.push((node_id, (*stack_count).max(1), *active_stack));
+            if !history_files.is_empty() {
+                leaf_history.push((node_id, history_files.clone()));
+            }
+        },
+        SavedLayout::Split {
+            orientation,
+            ratio,
+            first,
+            second,
+        } => {
+            if let Some((first_id, second_id)) =
+                pane_state
+                    .bsp
+                    .split_with_ratio(node_id, (*orientation).into(), *ratio)
+            {
+                build_bsp_nodes(pane_state, first_id, first, leaves, leaf_history);
+                build_bsp_nodes(pane_state, second_id, second, leaves, leaf_history);
+            } else {
+                leaves.push((node_id, 1, 0));
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_session_yaml_round_trip() {
+        let dir = std::env::temp_dir().join(format!("zepix_session_test_{}", std::process::id()));
+        let path = dir.join("session.yaml");
+        let state = SessionState {
+            selected_tab: 1,
+            tabs: vec![
+                SavedTab {
+                    title: "main".into(),
+                    pinned: true,
+                    layout: SavedLayout::Split {
+                        orientation: SavedSplit::Vertical,
+                        ratio: 0.35,
+                        first: Box::new(SavedLayout::Leaf {
+                            stack_count: 1,
+                            active_stack: 0,
+                            history_files: vec![Some("t0_l0_s0.txt".into())],
+                        }),
+                        second: Box::new(SavedLayout::Split {
+                            orientation: SavedSplit::Horizontal,
+                            ratio: 0.6,
+                            first: Box::new(SavedLayout::Leaf {
+                                stack_count: 2,
+                                active_stack: 1,
+                                history_files: vec![],
+                            }),
+                            second: Box::new(SavedLayout::Leaf {
+                                stack_count: 1,
+                                active_stack: 0,
+                                history_files: vec![],
+                            }),
+                        }),
+                    },
+                    focused_leaf: 1,
+                },
+                SavedTab {
+                    title: "logs".into(),
+                    pinned: false,
+                    layout: SavedLayout::Leaf {
+                        stack_count: 1,
+                        active_stack: 0,
+                        history_files: vec![],
+                    },
+                    focused_leaf: 0,
+                },
+            ],
+        };
+        save_session_to_path(&path, &state).unwrap();
+        let loaded = load_session_from_path(&path).unwrap();
+        assert_eq!(loaded, state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_prepend_history_preserves_live_prompt_and_cursor() {
+        let mut grid = crate::term::TerminalGrid::new(20, 6, 8.0, 16.0, 100);
+        grid.write_ascii_slice(b"live> ", 0, 0, 0);
+        assert_eq!(grid.cursor.row, 0);
+        assert_eq!(grid.cursor.col, 6);
+
+        grid.prepend_history(&["old line 1".into(), "old line 2".into()]);
+        assert_eq!(grid.scrollback().len(), 3);
+        assert_eq!(grid.cursor.row, 2);
+        assert_eq!(grid.cursor.col, 6);
+        assert_eq!(grid.get_cell(0, 0).ch, 'o');
+        assert_eq!(grid.get_cell(0, 1).ch, 'o');
+        assert_eq!(grid.get_cell(0, 2).ch, 'l');
+    }
+}

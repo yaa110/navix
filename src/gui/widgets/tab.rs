@@ -79,6 +79,8 @@ pub struct Tab {
     pub pinned: bool,
     /// True for the singleton `Settings` tab running `zepix config`.
     pub is_settings: bool,
+    /// Active background history-restore indicator: `(original_title, done_flag)`.
+    pub history_loading: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
 }
 
 /// Layout bounds for the tab bar.
@@ -493,6 +495,7 @@ impl TabBar {
                 title: title.into(),
                 pinned: false,
                 is_settings,
+                history_loading: None,
             },
         );
 
@@ -505,6 +508,42 @@ impl TabBar {
     /// Returns the singleton settings tab id, if open.
     pub fn find_settings(&self) -> Option<TabId> {
         self.tabs.iter().find(|t| t.is_settings).map(|t| t.id)
+    }
+
+    /// Marks a tab as loading restored scrollback history in the background,
+    /// prefixing a loading spinner until `done` becomes `true`.
+    pub fn set_tab_history_loading(
+        &mut self,
+        id: TabId,
+        done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            let original = tab
+                .history_loading
+                .as_ref()
+                .map(|(orig, _)| orig.clone())
+                .unwrap_or_else(|| tab.title.clone());
+            tab.title = format!("⟳ {original}");
+            tab.history_loading = Some((original, done));
+            self.dirty = true;
+        }
+    }
+
+    /// Polls any tabs with active background history restores and clears their
+    /// loading indicator once complete. Returns `true` if any tab title changed.
+    pub fn poll_history_loading(&mut self) -> bool {
+        let mut changed = false;
+        for tab in &mut self.tabs {
+            if let Some((_, done)) = &tab.history_loading
+                && done.load(std::sync::atomic::Ordering::Acquire)
+                && let Some((original, _)) = tab.history_loading.take()
+            {
+                tab.title = original;
+                self.dirty = true;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Toggles the pinned state of a tab.

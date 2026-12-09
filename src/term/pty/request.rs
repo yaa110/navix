@@ -1,5 +1,8 @@
 use std::{
-    sync::{Arc, RwLock, atomic::AtomicU64},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, AtomicU64},
+    },
     thread::Thread,
 };
 
@@ -20,6 +23,16 @@ pub enum PtyRequest {
     Clear(PtyId),
     /// Hard reset terminal state (emulator action).
     Reset(PtyId),
+    /// Prepend restored scrollback history lines above existing grid content.
+    PreloadHistory(PreloadHistoryPayload),
+}
+
+/// Payload for asynchronously preloading scrollback history into a PTY.
+#[derive(Debug)]
+pub struct PreloadHistoryPayload {
+    pub pty_id: PtyId,
+    pub lines: Vec<String>,
+    pub done: Arc<AtomicBool>,
 }
 
 /// The payload for pty creation request.

@@ -484,6 +484,27 @@ impl Runner {
                         self.needs_redraw = true;
                     }
                 },
+                PtyRequest::PreloadHistory(payload) => {
+                    if let Some(ctx) = self.contexts.get_mut(&payload.pty_id) {
+                        let was_closed = ctx
+                            .handler
+                            .grid
+                            .scrollback()
+                            .is_closed
+                            .load(Ordering::Acquire);
+                        ctx.handler.grid.prepend_history(&payload.lines);
+                        let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
+                        if was_closed {
+                            new_sb.is_closed.store(true, Ordering::Release);
+                        }
+                        *ctx.scrollback_source
+                            .write()
+                            .unwrap_or_else(|e| e.into_inner()) = new_sb;
+                        Self::publish_context_state(ctx);
+                        self.needs_redraw = true;
+                    }
+                    payload.done.store(true, Ordering::Release);
+                },
             }
         }
 

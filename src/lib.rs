@@ -20,6 +20,7 @@ pub mod gui {
     mod app;
     mod context;
     mod fonts;
+    pub mod session;
 
     pub mod widgets {
         mod floating_pane;
