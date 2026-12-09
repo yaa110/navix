@@ -146,11 +146,18 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             10 => {
                 if payload.is_empty() || payload.contains('?') {
                     crate::term::vte::response::respond_color(handler, false);
+                } else if let Some(rgb) = crate::term::vte::response::parse_rgb(payload) {
+                    handler.color.default_fg = rgb;
                 }
             },
             11 => {
                 if payload.is_empty() || payload.contains('?') {
                     crate::term::vte::response::respond_color(handler, true);
+                } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
+                    handler.color.default_bg = (r, g, b);
+                    // Derive dark/light scheme from relative luminance.
+                    let luma = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+                    handler.color.is_dark_scheme = luma < 128.0;
                 }
             },
             12 => {

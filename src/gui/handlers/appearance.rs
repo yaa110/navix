@@ -13,6 +13,7 @@ impl ThemeChangedHandler {
             ctx.config.appearance,
             Some(theme),
         );
+        ctx.publish_theme_colors();
         engine.update_appearance(ctx);
         ctx.window.request_redraw();
     }

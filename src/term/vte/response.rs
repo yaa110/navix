@@ -97,24 +97,23 @@ fn scale16(c: u8) -> u16 {
 }
 
 pub fn respond_color(handler: &mut TermHandler, bg: bool) {
-    let color = if bg { handler.sgr.bg } else { handler.sgr.fg };
+    handler.color.sync_theme();
     let kind = if bg { 11 } else { 10 };
-    let decoded = if color == 0 {
-        if bg {
-            if handler.color.is_dark_scheme {
-                format!("rgb:{:04x}/{:04x}/{:04x}", 0u16, 0u16, 0u16)
-            } else {
-                format!("rgb:{:04x}/{:04x}/{:04x}", 0xffffu16, 0xffffu16, 0xffffu16)
-            }
-        } else if handler.color.is_dark_scheme {
-            format!("rgb:{:04x}/{:04x}/{:04x}", 0xffffu16, 0xffffu16, 0xffffu16)
-        } else {
-            format!("rgb:{:04x}/{:04x}/{:04x}", 0u16, 0u16, 0u16)
-        }
+    // OSC 10/11 query the terminal's *default* foreground/background colors
+    // (used by TUI apps like OpenCode/Neovim/lazygit to detect dark vs light
+    // themes), never the transient SGR cell attributes.
+    let (r, g, b) = if bg {
+        handler.color.default_bg
     } else {
-        decode_color(handler, color)
+        handler.color.default_fg
     };
-    let response = format!("\x1b]{};{}\x07", kind, decoded);
+    let response = format!(
+        "\x1b]{};rgb:{:04x}/{:04x}/{:04x}\x07",
+        kind,
+        scale16(r),
+        scale16(g),
+        scale16(b),
+    );
     queue_always(handler, response.as_bytes());
 }
 
@@ -225,6 +224,7 @@ pub fn respond_decrqm(handler: &mut TermHandler, mode: u16, is_private: bool) {
 }
 
 pub fn respond_color_scheme(handler: &mut TermHandler) {
+    handler.color.sync_theme();
     let v = if handler.color.is_dark_scheme { 1 } else { 2 };
     let response = format!("\x1b[?997;{}n", v);
     queue(handler, response.as_bytes());

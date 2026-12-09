@@ -75,9 +75,11 @@ impl Context {
         };
 
         let font_size = conf.terminal.font_size;
+        let is_dark = Self::determine_is_dark(window.as_ref().as_ref(), conf.appearance, None);
+        Self::publish_theme_colors_for(&conf, is_dark);
 
         Ok(Self {
-            is_dark: Self::determine_is_dark(window.as_ref().as_ref(), conf.appearance, None),
+            is_dark,
             shell: Self::create_shell(&conf),
             glyph_size: Self::measure_glyph(&conf, font_size, screen.scale_factor),
             font_size,
@@ -143,9 +145,29 @@ impl Context {
             engine.renderer.term.clear_caches();
         }
         self.config = conf;
+        self.publish_theme_colors();
 
         engine.update_config(self);
         Ok(is_appearance_changed || is_decorations_changed || is_pane_changed || is_font_changed)
+    }
+
+    /// Publishes the active theme's dark/light flag and default fg/bg RGB
+    /// colors to PTY VTE handlers so TUI apps receive accurate OSC 10/11 and
+    /// DSR 996 color-scheme responses.
+    pub fn publish_theme_colors(&self) {
+        Self::publish_theme_colors_for(&self.config, self.is_dark);
+    }
+
+    fn publish_theme_colors_for(conf: &Config, is_dark: bool) {
+        let theme = conf.theme(is_dark);
+        let fg = &theme.surface.primary.foreground;
+        let bg = &theme.surface.primary.background;
+        let to_u8 = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        crate::term::vte::state::publish_theme_colors(
+            is_dark,
+            (to_u8(fg.red), to_u8(fg.green), to_u8(fg.blue)),
+            (to_u8(bg.red), to_u8(bg.green), to_u8(bg.blue)),
+        );
     }
 
     fn create_shell(conf: &Config) -> Arc<Shell> {

@@ -1738,3 +1738,85 @@ fn test_output_preserves_scrolled_viewport() {
         "wrapped output must not yank the viewport"
     );
 }
+
+#[test]
+fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
+    use crate::term::scrollback::{color_is_default, color_is_palette, encode_rgb};
+
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Active SGR fg/bg must NEVER pollute OSC 10/11 default color queries.
+    parser = zepix_vte::parse(
+        &parser,
+        b"\x1b[38;2;255;0;0m\x1b[48;2;255;255;255m\x1b[?996n\x1b]10;?\x07\x1b]11;?\x07",
+        &mut handler,
+    );
+    let responses = handler.flush_responses();
+    assert_eq!(responses.len(), 3);
+    assert_eq!(
+        responses[0], b"\x1b[?997;1n",
+        "default scheme must report dark mode (1)"
+    );
+    assert_eq!(responses[1], b"\x1b]10;rgb:e5e5/e5e5/e5e5\x07");
+    assert_eq!(responses[2], b"\x1b]11;rgb:1a1a/1a1a/1a1a\x07");
+
+    // TrueColor black RGB(0, 0, 0) must NOT collide with palette indices.
+    let black = encode_rgb(0, 0, 0);
+    assert!(!color_is_default(black));
+    assert!(!color_is_palette(black));
+
+    // SGR 7 / 27 / 39 / 49 / 0 must not leak across resets.
+    let _ = zepix_vte::parse(
+        &parser,
+        b"\x1b[7mA\x1b[27mB\x1b[39;49mC\x1b[0mD",
+        &mut handler,
+    );
+    let mut row0 = vec![crate::term::scrollback::Cell::BLANK; 40];
+    handler.grid.scrollback().read_row(0, &mut row0);
+    assert_ne!(row0[0].flags & crate::term::scrollback::FLAG_INVERSE, 0);
+    assert_eq!(row0[1].flags & crate::term::scrollback::FLAG_INVERSE, 0);
+    assert!(color_is_default(row0[2].fg) && color_is_default(row0[2].bg));
+    assert_eq!(row0[3].flags, 0);
+}
+
+#[test]
+fn test_colored_wrap_does_not_bleed_bg_to_right_margin_and_resize_preserves_title() {
+    use crate::term::scrollback::{Cell, color_is_default};
+
+    let cols = 10;
+    let grid = TerminalGrid::new(cols, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Set an OSC 2 title, then write 12 colored spaces (wrapping onto row 1 cols 0..2).
+    parser = zepix_vte::parse(&parser, b"\x1b]2;my-shell\x07", &mut handler);
+    {
+        let sb = handler.grid.scrollback();
+        *sb.title.lock().unwrap() = handler.window.title.clone();
+        sb.title_gen
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+    for _ in 0..12 {
+        parser = zepix_vte::parse(&parser, b"\x1b[48;2;200;50;50m \x1b[0m", &mut handler);
+    }
+
+    // Row 1 cols 0..2 have the red bg, while cols 2..10 must stay default bg!
+    let mut row1 = vec![Cell::BLANK; cols];
+    handler.grid.scrollback().read_row(1, &mut row1);
+    assert!(!color_is_default(row1[0].bg));
+    assert!(!color_is_default(row1[1].bg));
+    for (c, cell) in row1.iter().enumerate().skip(2) {
+        assert!(
+            color_is_default(cell.bg),
+            "unprinted col {c} on wrapped row must keep default background"
+        );
+    }
+
+    // Resizing (e.g. splitting the first pane) must preserve the pane title!
+    handler.grid.resize(8, 5);
+    let sb = handler.grid.scrollback();
+    assert_eq!(sb.title.lock().unwrap().as_str(), "my-shell");
+    assert_ne!(sb.title_gen.load(std::sync::atomic::Ordering::Acquire), 0);
+}
