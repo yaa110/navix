@@ -17,10 +17,22 @@ pub struct FieldMeta {
 #[derive(Clone, Debug)]
 pub enum FieldKind {
     Bool,
-    Int { min: Option<i128>, max: Option<i128> },
-    Float { min: Option<f64>, max: Option<f64> },
-    Str { placeholder: &'static str, secret: bool },
-    Enum { variants: &'static [&'static str] },
+    Int {
+        min: Option<i128>,
+        max: Option<i128>,
+    },
+    Float {
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    Str {
+        placeholder: &'static str,
+        secret: bool,
+    },
+    /// Single-select; options come from [`EnumMeta::VARIANTS`] of the named type.
+    Enum {
+        type_name: &'static str,
+    },
     Duration,
     Color,
     StringList,
@@ -41,6 +53,15 @@ pub trait ConfigMeta {
     fn categories() -> Vec<CategoryMeta> {
         Vec::new()
     }
+}
+
+/// Option list for a single-select settings enum.
+///
+/// Derived with `#[derive(ConfigMeta)]` on fieldless enums; variant names
+/// follow `#[serde(rename_all = "lowercase")]` when present so they match
+/// the YAML values users write.
+pub trait EnumMeta {
+    const VARIANTS: &'static [&'static str];
 }
 
 #[doc(hidden)]

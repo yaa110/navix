@@ -16,6 +16,7 @@ quote = "1"
 syn = "2"
 
 [dev-dependencies]
+serde = { version = "1", features = ["derive"] }
 zepix-macros = { path = "." }
 zepix-schema = { path = "../schema" }
 

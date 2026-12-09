@@ -53,7 +53,7 @@ pub struct Config {
 }
 
 /// System-wide appearance mode.
-#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
     Dark,
@@ -91,7 +91,7 @@ pub struct Window {
 }
 
 /// Window decoration style.
-#[derive(Deserialize, Debug, PartialEq, Default)]
+#[derive(Deserialize, Debug, PartialEq, Default, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum Decorations {
     #[default]
@@ -112,7 +112,7 @@ pub struct Tab {
 }
 
 /// Position where new tabs are created.
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum TabPosition {
     Last,
@@ -155,7 +155,7 @@ pub struct Pane {
 }
 
 /// Style of pane borders.
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum PaneBorderStyle {
     /// Box border with title.
@@ -170,7 +170,7 @@ pub enum PaneBorderStyle {
 }
 
 /// Mode for equalizing pane sizes.
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum PaneEqualizeMode {
     Area,
@@ -255,7 +255,7 @@ pub struct Cursor {
     pub unfocused: UnfocusedCursorShape,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum CursorShape {
     Block,
@@ -264,7 +264,7 @@ pub enum CursorShape {
     Underline,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum UnfocusedCursorShape {
     Hidden,
@@ -334,7 +334,7 @@ pub struct Shell {
 }
 
 /// Integration scripts to be injected to the shell.
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum ShellIntegrationName {
     Ash,
@@ -430,7 +430,7 @@ impl PaneBorderStyle {
 }
 
 /// Named colors or direct RGB values for UI elements.
-#[derive(Deserialize, Debug, Default, PartialEq)]
+#[derive(Deserialize, Debug, Default, PartialEq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum Tint {
     Black,
@@ -485,6 +485,26 @@ impl Default for Config {
             },
         }
     }
+}
+
+/// Single-select options for an enum-typed settings field.
+///
+/// `type_name` comes from [`FieldKind::Enum`](zepix_schema::FieldKind).
+/// New enum variants appear here automatically via the derive.
+pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
+    use zepix_schema::EnumMeta as _;
+    Some(match type_name {
+        "Appearance" => Appearance::VARIANTS,
+        "Decorations" => Decorations::VARIANTS,
+        "TabPosition" => TabPosition::VARIANTS,
+        "PaneBorderStyle" => PaneBorderStyle::VARIANTS,
+        "PaneEqualizeMode" => PaneEqualizeMode::VARIANTS,
+        "CursorShape" => CursorShape::VARIANTS,
+        "UnfocusedCursorShape" => UnfocusedCursorShape::VARIANTS,
+        "ShellIntegrationName" => ShellIntegrationName::VARIANTS,
+        "Tint" => Tint::VARIANTS,
+        _ => return None,
+    })
 }
 
 impl Config {

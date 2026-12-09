@@ -9,12 +9,19 @@ pub fn derive(input: TokenStream) -> TokenStream {
     };
     let name = ast.ident.clone();
 
+    if let Data::Enum(e) = ast.data {
+        return derive_enum(&name, &ast.attrs, &e);
+    }
+
     let fields = match ast.data {
         Data::Struct(s) => s.fields,
         _ => {
-            return syn::Error::new_spanned(name, "ConfigMeta only supports structs")
-                .to_compile_error()
-                .into();
+            return syn::Error::new_spanned(
+                name,
+                "ConfigMeta only supports structs and fieldless enums",
+            )
+            .to_compile_error()
+            .into();
         },
     };
 
@@ -243,8 +250,52 @@ fn kind_tokens(
         _ if ty.starts_with("Option<") || ty.starts_with("Option <") => {
             quote!(::zepix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
         },
-        _ => quote!(::zepix_schema::FieldKind::Enum { variants: &[] }),
+        _ => {
+            quote!(::zepix_schema::FieldKind::Enum { type_name: #base })
+        },
     }
+}
+
+/// Derives [`EnumMeta`](::zepix_schema::EnumMeta) for fieldless enums.
+///
+/// Only unit variants become options (tuple/struct variants like
+/// `Tint::Color(Color)` are skipped). A `#[serde(rename_all = "lowercase")]`
+/// attribute lowercases the names so they match YAML values.
+fn derive_enum(name: &syn::Ident, attrs: &[syn::Attribute], data: &syn::DataEnum) -> TokenStream {
+    let lowercase = attrs.iter().any(|a| {
+        if !a.path().is_ident("serde") {
+            return false;
+        }
+        let Ok(list) = a
+            .parse_args_with(syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+        else {
+            return false;
+        };
+        list.iter().any(|m| match m {
+            Meta::NameValue(nv) if nv.path.is_ident("rename_all") => match &nv.value {
+                syn::Expr::Lit(l) => matches!(&l.lit, Lit::Str(s) if s.value() == "lowercase"),
+                _ => false,
+            },
+            _ => false,
+        })
+    });
+    let mut names = Vec::new();
+    for variant in &data.variants {
+        if !matches!(variant.fields, syn::Fields::Unit) {
+            continue;
+        }
+        let mut v = variant.ident.to_string();
+        if lowercase {
+            v = v.to_lowercase();
+        }
+        names.push(v);
+    }
+    let expanded = quote! {
+        impl ::zepix_schema::EnumMeta for #name {
+            const VARIANTS: &'static [&'static str] = &[#(#names),*];
+        }
+    };
+    expanded.into()
 }
 
 fn opt_f64(v: Option<String>) -> proc_macro2::TokenStream {

@@ -1,4 +1,4 @@
-use crate::manifest::Config;
+use crate::manifest::{Config, enum_variants};
 use zepix_schema::ConfigMeta as _;
 
 #[test]
@@ -14,4 +14,34 @@ fn test_every_leaf_has_description_and_category() {
     let cats = Config::categories();
     assert_eq!(cats.len(), 8);
     assert!(cats.iter().any(|(t, _)| *t == "Theme Dark"));
+}
+
+#[test]
+fn test_enum_variants_cover_all_select_types() {
+    for name in [
+        "Appearance",
+        "Decorations",
+        "TabPosition",
+        "PaneBorderStyle",
+        "PaneEqualizeMode",
+        "CursorShape",
+        "UnfocusedCursorShape",
+        "ShellIntegrationName",
+        "Tint",
+    ] {
+        let variants = enum_variants(name).unwrap_or_else(|| panic!("no variants for {name}"));
+        assert!(!variants.is_empty(), "empty variants for {name}");
+    }
+    assert_eq!(enum_variants("Nope"), None);
+    // Enum-typed fields point at the registry via type_name.
+    let appearance = Config::fields()
+        .into_iter()
+        .find(|f| f.path == "appearance")
+        .unwrap();
+    match appearance.kind {
+        zepix_schema::FieldKind::Enum { type_name } => {
+            assert!(enum_variants(type_name).is_some());
+        },
+        other => panic!("appearance should be Enum, got {other:?}"),
+    }
 }
