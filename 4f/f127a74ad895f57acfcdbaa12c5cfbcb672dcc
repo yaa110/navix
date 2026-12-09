@@ -1,0 +1,18 @@
+crates/pty/src/integrations/scripts/bash.sh
+  h_20fc4d483d1064 180-187
+crates/pty/src/integrations/scripts/fish.fish
+  h_20fc4d483d1064 23
+src/term/pty/shell.rs
+  h_20fc4d483d1064 168-169,172-173,175-191,227-238,251-252,266,303,319-328,353-362
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4ff127a74ad895f57acfcdbaa12c5cfbcb672dcc",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
