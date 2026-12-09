@@ -59,26 +59,24 @@ impl Shell {
         };
 
         let mut env = Self::base_env(envs);
-        if !script.is_empty() {
-            Self::inject_integration_env(&shell_name, script, &mut env);
-        }
-
-        // Bash only sources BASH_ENV for non-interactive shells. For interactive
-        // sessions, load the integration script via --rcfile instead.
         let mut args = args.to_vec();
-        if shell_name == "bash"
-            && !script.is_empty()
-            && let Some((_, path)) = env.iter().find(|(k, _)| k == "BASH_ENV")
-        {
-            args.push("--rcfile".into());
-            args.push(path.clone());
+        let mut effective_login = login;
+        if !script.is_empty() {
+            Self::inject_integration(
+                &shell_name,
+                script,
+                login,
+                &mut args,
+                &mut env,
+                &mut effective_login,
+            );
         }
 
         Ok(Self {
             command: command.into(),
             args,
             envs: env,
-            login,
+            login: effective_login,
             shell_name,
         })
     }
@@ -154,13 +152,39 @@ impl Shell {
     }
 
     fn write_integration_file(path: &Path, content: &str) -> std::io::Result<()> {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(path)?;
         f.write_all(content.as_bytes())?;
         f.sync_all().ok();
         Ok(())
+    }
+
+    fn create_private_dir(path: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        }
+        Ok(())
+    }
+
+    fn prepend_xdg_data_dir(env: &mut Vec<(String, String)>, dir: &Path) {
+        let dir_str = dir.to_string_lossy();
+        let existing = env
+            .iter()
+            .find(|(k, _)| k == "XDG_DATA_DIRS")
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("/usr/local/share:/usr/share");
+        let combined = format!("{dir_str}:{existing}");
+        Self::set_env(env, "XDG_DATA_DIRS", combined);
     }
 
     fn set_env(env: &mut Vec<(String, String)>, key: &str, val: String) {
@@ -171,21 +195,40 @@ impl Shell {
         }
     }
 
-    fn inject_integration_env(shell_name: &str, script: &str, env: &mut Vec<(String, String)>) {
+    fn inject_integration(
+        shell_name: &str,
+        script: &str,
+        login: bool,
+        args: &mut Vec<String>,
+        env: &mut Vec<(String, String)>,
+        effective_login: &mut bool,
+    ) {
         let suffix = Self::integration_suffix();
         let tmp = std::env::temp_dir();
 
         match shell_name {
             "bash" => {
-                // Write a wrapper that sources the user's ~/.bashrc first
-                // (so --rcfile does not skip user config), then our integration.
+                // Bash ignores --rcfile when invoked as a login shell and only
+                // sources BASH_ENV for non-interactive shells. Match Ghostty by
+                // launching interactive bash with --rcfile pointing to a private
+                // wrapper that reproduces login profile sourcing when `login` is
+                // true, then sources ~/.bashrc and our integration script without
+                // leaking BASH_ENV into child scripts.
                 let path: PathBuf = tmp.join(format!("zepix_bash_{suffix}.sh"));
-                let wrapped = format!(
-                    "if [[ -f \"$HOME/.bashrc\" ]]; then source \"$HOME/.bashrc\"; fi\n{script}\n"
-                );
+                let preamble = if login {
+                    "if [[ -f /etc/profile ]]; then source /etc/profile; fi\n\
+                     if [[ -f \"$HOME/.bash_profile\" ]]; then source \"$HOME/.bash_profile\";\n\
+                     elif [[ -f \"$HOME/.bash_login\" ]]; then source \"$HOME/.bash_login\";\n\
+                     elif [[ -f \"$HOME/.profile\" ]]; then source \"$HOME/.profile\"; fi\n"
+                } else {
+                    "if [[ -f \"$HOME/.bashrc\" ]]; then source \"$HOME/.bashrc\"; fi\n"
+                };
+                let wrapped = format!("{preamble}{script}\n");
                 match Self::write_integration_file(&path, &wrapped) {
                     Ok(()) => {
-                        Self::set_env(env, "BASH_ENV", path.to_string_lossy().into_owned())
+                        args.push("--rcfile".into());
+                        args.push(path.to_string_lossy().into_owned());
+                        *effective_login = false;
                     },
                     Err(err) => {
                         tracing::warn!(error = %err, path = %path.display(), "failed to write bash integration script")
@@ -193,11 +236,12 @@ impl Shell {
                 }
             },
             "zsh" => {
-                // zsh uses ZDOTDIR to find its rc files. Create a temp dir,
-                // preserve .zshenv/.zprofile/.zlogin for login shells, and
-                // write .zshrc that restores ZDOTDIR and sources ~/.zshrc + integration.
+                // Zsh uses ZDOTDIR to locate startup files. Create a 0700 temp
+                // dir, forward .zshenv/.zprofile/.zlogin to the user's real
+                // ZDOTDIR, and restore (or unset) ZDOTDIR in .zshrc before
+                // sourcing the user's .zshrc + our integration (matching Ghostty).
                 let zdotdir: PathBuf = tmp.join(format!("zepix_zdotdir_{suffix}"));
-                if let Err(err) = fs::create_dir_all(&zdotdir) {
+                if let Err(err) = Self::create_private_dir(&zdotdir) {
                     tracing::warn!(error = %err, path = %zdotdir.display(), "failed to create zsh integration temp dir");
                     return;
                 }
@@ -209,27 +253,34 @@ impl Shell {
                 }
                 let _ = Self::write_integration_file(
                     &zdotdir.join(".zshenv"),
-                    "if [[ -f \"${ZDOTDIR_ORIG:-$HOME}/.zshenv\" ]]; then source \"${ZDOTDIR_ORIG:-$HOME}/.zshenv\"; fi\n",
+                    "if [[ -f \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zshenv\" ]]; then source \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zshenv\"; fi\n",
                 );
                 let _ = Self::write_integration_file(
                     &zdotdir.join(".zprofile"),
-                    "if [[ -f \"${ZDOTDIR_ORIG:-$HOME}/.zprofile\" ]]; then source \"${ZDOTDIR_ORIG:-$HOME}/.zprofile\"; fi\n",
+                    "if [[ -f \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zprofile\" ]]; then source \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zprofile\"; fi\n",
                 );
                 let _ = Self::write_integration_file(
                     &zdotdir.join(".zlogin"),
-                    "if [[ -f \"${ZDOTDIR_ORIG:-$HOME}/.zlogin\" ]]; then source \"${ZDOTDIR_ORIG:-$HOME}/.zlogin\"; fi\n",
+                    "if [[ -f \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zlogin\" ]]; then source \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zlogin\"; fi\n",
                 );
                 let zshrc_content = format!(
-                    "ZDOTDIR=\"${{ZDOTDIR_ORIG:-$HOME}}\"\n\
-                     [[ -f \"$ZDOTDIR/.zshrc\" ]] && source \"$ZDOTDIR/.zshrc\"\n\
+                    "if [[ -n \"${{ZEPIX_ZDOTDIR_ORIG+x}}\" ]]; then\n\
+                       ZDOTDIR=\"$ZEPIX_ZDOTDIR_ORIG\"\n\
+                       unset ZEPIX_ZDOTDIR_ORIG\n\
+                     else\n\
+                       unset ZDOTDIR\n\
+                     fi\n\
+                     _zepix_user_zdotdir=\"${{ZDOTDIR:-$HOME}}\"\n\
+                     [[ -f \"$_zepix_user_zdotdir/.zshrc\" ]] && source \"$_zepix_user_zdotdir/.zshrc\"\n\
+                     unset _zepix_user_zdotdir\n\
                      source \"{}\"\n",
                     script_path.to_string_lossy()
                 );
                 match Self::write_integration_file(&zshrc_path, &zshrc_content) {
                     Ok(()) => {
-                        let orig = std::env::var("ZDOTDIR")
-                            .unwrap_or_else(|_| std::env::var("HOME").unwrap_or_default());
-                        Self::set_env(env, "ZDOTDIR_ORIG", orig);
+                        if let Ok(orig) = std::env::var("ZDOTDIR") {
+                            Self::set_env(env, "ZEPIX_ZDOTDIR_ORIG", orig);
+                        }
                         Self::set_env(env, "ZDOTDIR", zdotdir.to_string_lossy().into_owned());
                     },
                     Err(err) => {
@@ -238,34 +289,67 @@ impl Shell {
                 }
             },
             "fish" => {
-                let path: PathBuf = tmp.join(format!("zepix_fish_{suffix}.fish"));
+                // Fish automatically sources *.fish files in
+                // $XDG_DATA_DIRS/fish/vendor_conf.d/ on startup (Ghostty's
+                // zero-config Fish injection mechanism). The script strips this
+                // temporary directory back out of XDG_DATA_DIRS immediately.
+                let xdg_root: PathBuf = tmp.join(format!("zepix_fish_xdg_{suffix}"));
+                let conf_dir = xdg_root.join("fish").join("vendor_conf.d");
+                if let Err(err) = Self::create_private_dir(&conf_dir) {
+                    tracing::warn!(error = %err, path = %conf_dir.display(), "failed to create fish vendor_conf.d dir");
+                    return;
+                }
+                let path = conf_dir.join("zepix-shell-integration.fish");
                 match Self::write_integration_file(&path, script) {
-                    Ok(()) => Self::set_env(
-                        env,
-                        "ZEPIX_FISH_INTEGRATION_SCRIPT",
-                        path.to_string_lossy().into_owned(),
-                    ),
+                    Ok(()) => {
+                        Self::prepend_xdg_data_dir(env, &xdg_root);
+                        Self::set_env(
+                            env,
+                            "ZEPIX_FISH_XDG_DIR",
+                            xdg_root.to_string_lossy().into_owned(),
+                        );
+                        Self::set_env(
+                            env,
+                            "ZEPIX_FISH_INTEGRATION_SCRIPT",
+                            path.to_string_lossy().into_owned(),
+                        );
+                    },
                     Err(err) => {
                         tracing::warn!(error = %err, path = %path.display(), "failed to write fish integration script")
                     },
                 }
             },
             "nushell" | "nu" => {
-                let path: PathBuf = tmp.join(format!("zepix_nu_{suffix}.nu"));
+                // Nushell 0.99+ autoloads *.nu files from
+                // $XDG_DATA_DIRS/nushell/vendor/autoload/.
+                let xdg_root: PathBuf = tmp.join(format!("zepix_nu_xdg_{suffix}"));
+                let autoload_dir = xdg_root.join("nushell").join("vendor").join("autoload");
+                if let Err(err) = Self::create_private_dir(&autoload_dir) {
+                    tracing::warn!(error = %err, path = %autoload_dir.display(), "failed to create nushell vendor autoload dir");
+                    return;
+                }
+                let path = autoload_dir.join("zepix-shell-integration.nu");
                 match Self::write_integration_file(&path, script) {
-                    Ok(()) => Self::set_env(
-                        env,
-                        "ZEPIX_NUSHELL_INTEGRATION_SCRIPT",
-                        path.to_string_lossy().into_owned(),
-                    ),
+                    Ok(()) => {
+                        Self::prepend_xdg_data_dir(env, &xdg_root);
+                        Self::set_env(
+                            env,
+                            "ZEPIX_NU_XDG_DIR",
+                            xdg_root.to_string_lossy().into_owned(),
+                        );
+                        Self::set_env(
+                            env,
+                            "ZEPIX_NUSHELL_INTEGRATION_SCRIPT",
+                            path.to_string_lossy().into_owned(),
+                        );
+                    },
                     Err(err) => {
                         tracing::warn!(error = %err, path = %path.display(), "failed to write nushell integration script")
                     },
                 }
             },
             _ => {
-                // POSIX sh: use the ENV variable (sourced by most POSIX shells
-                // for interactive sessions).
+                // POSIX sh: use the ENV variable (sourced by interactive POSIX shells).
                 let path: PathBuf = tmp.join(format!("zepix_sh_{suffix}.sh"));
                 match Self::write_integration_file(&path, script) {
                     Ok(()) => Self::set_env(env, "ENV", path.to_string_lossy().into_owned()),
@@ -321,15 +405,17 @@ impl Default for Shell {
             .to_owned();
         let script = Self::detect_integration_script(&shell_path);
         let mut envs = Self::base_env(&HashMap::new());
+        let mut args = Vec::new();
+        let mut login = true;
         if !script.is_empty() {
-            Self::inject_integration_env(&shell_name, script, &mut envs);
+            Self::inject_integration(&shell_name, script, true, &mut args, &mut envs, &mut login);
         }
         Self {
             shell_name,
             command: shell_path,
-            args: Vec::new(),
+            args,
             envs,
-            login: true,
+            login,
         }
     }
 }

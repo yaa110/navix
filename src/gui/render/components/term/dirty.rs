@@ -102,6 +102,7 @@ impl DirtyTracker {
             || self.last_pty_id != Some(pty.pty_id.0)
             || self.last_origin != Some(origin);
         let prev_viewport_start = self.last_viewport_start;
+        let prev_len = self.last_len;
 
         self.last_cols = cols;
         self.last_epoch = epoch;
@@ -133,8 +134,9 @@ impl DirtyTracker {
             if scroll_subpixel == 0
                 && !is_alt
                 && prev_viewport_start != usize::MAX
+                && prev_len >= visible_rows
                 && delta != 0
-                && delta.unsigned_abs() < visible_rows
+                && delta.unsigned_abs() * 2 < visible_rows
                 && viewport_start < end
             {
                 let mut dirty_rows = sb.flush_dirty_range_with_cols(viewport_start, end);

@@ -9,7 +9,7 @@ use crate::term::{
         types::{
             MODE_ALT_SENDS_ESC, MODE_APP_CURSOR, MODE_APP_KEYPAD, MODE_AUTO_WRAP,
             MODE_BRACKETED_PASTE, MODE_CURSOR_KEYS, MODE_CURSOR_VISIBLE, MODE_DECBKM,
-            MODE_FOCUS_TRACKING, MODE_PROTECT, MODE_SGR_PIXELS, SgrState,
+            MODE_FOCUS_TRACKING, MODE_GRAPHEME_CLUSTER, MODE_PROTECT, MODE_SGR_PIXELS, SgrState,
         },
     },
 };
@@ -20,7 +20,7 @@ pub fn new(grid: TerminalGrid) -> TermHandler {
         sgr: SgrState::default(),
         saved: Vec::with_capacity(4),
         last_char: ' ',
-        modes: MODE_AUTO_WRAP | MODE_CURSOR_VISIBLE | MODE_ALT_SENDS_ESC,
+        modes: MODE_AUTO_WRAP | MODE_CURSOR_VISIBLE | MODE_ALT_SENDS_ESC | MODE_GRAPHEME_CLUSTER,
         saved_modes: Vec::new(),
         charset: CharsetState::default(),
         cursor: CursorState::default(),
@@ -43,7 +43,7 @@ pub fn new(grid: TerminalGrid) -> TermHandler {
 pub fn soft(h: &mut TermHandler) {
     h.sgr = SgrState::default();
     h.saved.clear();
-    h.modes = MODE_AUTO_WRAP | MODE_CURSOR_VISIBLE | MODE_ALT_SENDS_ESC;
+    h.modes = MODE_AUTO_WRAP | MODE_CURSOR_VISIBLE | MODE_ALT_SENDS_ESC | MODE_GRAPHEME_CLUSTER;
     h.mouse = MouseState::default();
     h.cursor = CursorState::default();
     h.keyboard = KeyboardState::default();

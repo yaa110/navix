@@ -78,7 +78,7 @@ function __zepix_precmd() {
     PS2='\[\e]133;P;k=s\a\]'$PS2'\[\e]133;B\a\]'
 
     if [[ "$PS1" == *"\n"* ]]; then
-      PS1="${PS1//\\n/\\n$'\\[\\e]133;P;k=s\\a\\]'}"
+      PS1="${PS1//\\n/\\n\\[\\e]133;P;k=s\\a\\]}"
     fi
 
     if [[ "$ZEPIX_SHELL_FEATURES" == *"cursor"* ]]; then
@@ -142,6 +142,7 @@ if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)));
     builtin local ret=$?
     __zepix_precmd "$ret"
     __zepix_debug_active=""
+    return "$ret"
   }
 
   # shellcheck disable=SC2128,SC2178,SC2179
@@ -168,4 +169,22 @@ if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)));
       PROMPT_COMMAND+=" __zepix_hook"
     }
   fi
+else
+  # Fallback for older Bash (e.g. macOS default /bin/bash 3.2): install a
+  # lightweight PROMPT_COMMAND hook for OSC 7 (CWD) and OSC 133 A/D.
+  __zepix_hook_legacy() {
+    builtin local ret=$?
+    __zepix_precmd "$ret"
+    return "$ret"
+  }
+  case ";${PROMPT_COMMAND:-};" in
+    *";__zepix_hook_legacy;"*) ;;
+    *)
+      if [[ -z "${PROMPT_COMMAND:-}" ]]; then
+        PROMPT_COMMAND="__zepix_hook_legacy"
+      else
+        PROMPT_COMMAND="${PROMPT_COMMAND%;}; __zepix_hook_legacy"
+      fi
+      ;;
+  esac
 fi

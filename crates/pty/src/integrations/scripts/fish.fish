@@ -1,6 +1,25 @@
 # Zepix Shell Integration for Fish
 # Enables OSC 7 (CWD), OSC 133 (Semantic Prompts), and SSH/Sudo wrappers.
 
+# Remove our temporary XDG_DATA_DIRS entry immediately so child processes
+# inherit a clean environment (matching Ghostty's Fish integration).
+if set -q ZEPIX_FISH_XDG_DIR
+    if set -q XDG_DATA_DIRS
+        set -l cleaned
+        for dir in (string split ':' -- "$XDG_DATA_DIRS")
+            if test "$dir" != "$ZEPIX_FISH_XDG_DIR"
+                set -a cleaned "$dir"
+            end
+        end
+        if test (count $cleaned) -gt 0
+            set -gx XDG_DATA_DIRS (string join ':' -- $cleaned)
+        else
+            set -e XDG_DATA_DIRS
+        end
+    end
+    set -e ZEPIX_FISH_XDG_DIR
+end
+
 status --is-interactive || exit 0
 
 function __zepix_setup --on-event fish_prompt
@@ -8,18 +27,26 @@ function __zepix_setup --on-event fish_prompt
 
     set -l features (string split , $ZEPIX_SHELL_FEATURES)
 
-    set -g __zepix_prompt_start_mark "\e]133;A\a"
+    # Fish handles its own prompt reflow on resize (fish_handle_reflow = 1),
+    # so inform the terminal via redraw=0 (matching Ghostty / OSC 133).
+    set -g __zepix_prompt_start_mark "\e]133;A;redraw=0\a"
 
     function __zepix_urlencode
         set -l input $argv[1]
+        # Prefer Fish's built-in URL escaper (UTF-8 safe, zero subshell loop),
+        # preserving '/' path separators.
+        if string escape --style=url -- / >/dev/null 2>&1
+            string replace -a '%2F' '/' -- (string escape --style=url -- "$input")
+            return
+        end
         set -l output ""
         set -l i 1
-        set -l len (string length $input)
+        set -l len (string length -- "$input")
 
         while test $i -le $len
-            set -l char (string sub -s $i -l 1 -- $input)
-            if string match -qr '^[a-zA-Z0-9._~/-]$' -- $char
-                set -a output $char
+            set -l char (string sub -s $i -l 1 -- "$input")
+            if string match -qr '^[a-zA-Z0-9._~/-]$' -- "$char"
+                set -a output "$char"
             else
                 set -l c (printf '%d' "'$char")
                 set -a output "%" (printf '%02X' $c)

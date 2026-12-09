@@ -1129,3 +1129,184 @@ fn test_alt_screen_shrink_blanks_split_wide_char_at_margin() {
     assert_eq!(row[1].ch, 'B');
     assert_eq!(row[2].ch, ' ');
 }
+
+#[test]
+fn test_mode_2027_grapheme_cluster_enabled_by_default_and_dec_box() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(40, 8, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // DECRQM for ?2027 must report 1 (set) by default so Fish 4 / modern shells
+    // agree with Zepix on 2-cell ZWJ/VS16 grapheme cluster widths.
+    parser = zepix_vte::parse(&parser, b"\x1b[?2027$p", &mut handler);
+    assert_eq!(handler.flush_responses(), vec![b"\x1b[?2027;1$y".to_vec()]);
+
+    // Verify DEC Special Graphics (\e(0 ... \e(B) translates multi-line boxes accurately.
+    let _ = zepix_vte::parse(
+        &parser,
+        b"\x1b(0lqqwqqk\r\nx  x  x\r\ntqqnqqu\r\nmqqvqqj\x1b(B",
+        &mut handler,
+    );
+    let sb = handler.grid.scrollback();
+    let row_str = |r: usize| -> String {
+        let mut buf = vec![Cell::BLANK; 40];
+        sb.read_row(r, &mut buf);
+        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+    };
+    assert_eq!(row_str(0), "┌──┬──┐");
+    assert_eq!(row_str(1), "│  │  │");
+    assert_eq!(row_str(2), "├──┼──┤");
+    assert_eq!(row_str(3), "└──┴──┘");
+}
+
+#[test]
+fn test_csi_2j_marks_new_viewport_dirty_and_decstbm_su_sd_respect_margins() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(60, 20, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Seed partial history (< visible_rows), then run CSI H CSI 2 J + DECSTBM + wrap.
+    parser = zepix_vte::parse(&parser, b"old-1\r\nold-2\r\n", &mut handler);
+    let seq = b"\x1b[H\x1b[2J0123456789ABCDEF\r\nTab:\tA\tB\tC\r\n\x1b[5;8H[R5C8]\x1b[5;20HOverwrite\r\n\x1b[7;10r\x1b[7;1HScrollTop\x1b[10;1HScrollBot\x1b[r\x1b[12;1HWrapTest: 1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\r\n";
+    parser = zepix_vte::parse(&parser, seq, &mut handler);
+
+    let sb = handler.grid.scrollback();
+    let len = sb.len();
+    let vp_start = len.saturating_sub(20);
+    // Every row in the newly cleared viewport must be marked dirty so ScrollBlit
+    // cannot leave stale pixels from prior frames.
+    let dirty = sb.flush_dirty_range(vp_start, len);
+    assert_eq!(dirty.len(), 20);
+
+    let row_str = |screen_r: usize| -> String {
+        let mut buf = vec![Cell::BLANK; 60];
+        sb.read_row(vp_start + screen_r, &mut buf);
+        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+    };
+    assert_eq!(row_str(0), "0123456789ABCDEF");
+    assert_eq!(row_str(6), "ScrollTop");
+    assert_eq!(row_str(9), "ScrollBot");
+    assert!(row_str(11).starts_with("WrapTest: 1234567890"));
+    assert!(!row_str(12).is_empty());
+    // Rows 13..20 must be blank (no duplicate block).
+    for r in 13..20 {
+        assert_eq!(row_str(r), "", "row {r} should be blank");
+    }
+
+    // Verify CSI S (SU) and CSI T (SD) respect both top and bottom DECSTBM margins.
+    let _ = zepix_vte::parse(&parser, b"\x1b[7;10r\x1b[1S", &mut handler);
+    assert_eq!(row_str(0), "0123456789ABCDEF"); // outside region: untouched
+    assert_eq!(row_str(6), ""); // ScrollTop scrolled off top of 7..10
+    assert_eq!(row_str(8), "ScrollBot"); // moved up from row 9 to row 8
+    assert_eq!(row_str(9), "");
+    assert!(row_str(11).starts_with("WrapTest:")); // below region: untouched
+}
+
+#[test]
+fn test_ghostty_decstbm_il_irm_dch_sequence_no_duplicates_or_stray_quote() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(80, 24, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Simulate a prior wrapped command line ending with a lone wrapped '"'
+    // plus prior TopLeft/InsertedLine content on screen before CSI H CSI 2 J.
+    parser = zepix_vte::parse(
+        &parser,
+        b"TopLeft\r\nInsertedLine\r\nprintf \"...InsertedLine\\n\"\r\n\"\r\n",
+        &mut handler,
+    );
+    let epoch_before = handler.grid.scrollback().epoch();
+
+    let seq = b"\x1b[H\x1b[2J\x1b[7;10r\x1b[7;1HScrollTop\r\n\x1b[10;1HScrollBot\r\n\x1b[10;1HScrollUp1\r\n\x1b[r\r\n\x1b[12;1HInsert/Delete: \x1b[4hINS\x1b[4l \x1b[2Pdel\x1b[1;1HTopLeft\x1b[2;1H\x1b[LInsertedLine\r\n";
+    let _ = zepix_vte::parse(&parser, seq, &mut handler);
+
+    let sb = handler.grid.scrollback();
+    // CSI 2 J must bump structural epoch so DirtyTracker does a full rebuild.
+    assert_ne!(sb.epoch(), epoch_before);
+
+    let vp_start = sb.len().saturating_sub(24);
+    let row_str = |screen_r: usize| -> String {
+        let mut buf = vec![Cell::BLANK; 80];
+        sb.read_row(vp_start + screen_r, &mut buf);
+        buf.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()
+    };
+
+    assert_eq!(row_str(0), "TopLeft");
+    assert_eq!(row_str(1), "InsertedLine");
+    assert_eq!(row_str(2), "");
+    assert_eq!(row_str(8), "ScrollBot");
+    assert_eq!(row_str(9), "ScrollUp1");
+    assert_eq!(row_str(12), "Insert/Delete: INS del");
+
+    // Verify TopLeft and InsertedLine each appear exactly once in the viewport,
+    // and no stray '"' exists anywhere in the viewport.
+    let mut topleft_count = 0;
+    let mut inserted_count = 0;
+    for r in 0..24 {
+        let s = row_str(r);
+        if s.contains("TopLeft") {
+            topleft_count += 1;
+        }
+        if s.contains("InsertedLine") {
+            inserted_count += 1;
+        }
+        assert!(!s.contains('"'), "unexpected stray quote on screen row {r}: {s:?}");
+    }
+    assert_eq!(topleft_count, 1);
+    assert_eq!(inserted_count, 1);
+    assert_eq!(handler.grid.cursor.row, vp_start + 2);
+    assert_eq!(handler.grid.cursor.col, 0);
+}
+
+#[test]
+fn test_ech_vpa_and_truecolor_sequence_conformance() {
+    use crate::term::scrollback::{Cell, FLAG_BOLD, FLAG_ITALIC, encode_rgb};
+
+    let grid = TerminalGrid::new(80, 24, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+
+    let seq = b"\x1b[H\x1b[2J\x1b[1;5HLine1Col5\x1b[2;1H\tTabCol9\x1b[3;1H\x1b[5XErase5: ABCDEFGHIJ\x1b[4;1H\x1b[3dRow4Col1\x1b[5;1H\x1b[1;3mBoldItalic\x1b[0m \x1b[38;2;255;165;0mOrangeFG\x1b[48;2;40;40;60mDarkBG\x1b[0m\r\n";
+    let _ = zepix_vte::parse(&parser, seq, &mut handler);
+
+    let sb = handler.grid.scrollback();
+    let vp_start = sb.len().saturating_sub(24);
+    let read = |screen_r: usize| -> Vec<Cell> {
+        let mut buf = vec![Cell::BLANK; 80];
+        sb.read_row(vp_start + screen_r, &mut buf);
+        buf
+    };
+    let row_str = |screen_r: usize| -> String {
+        read(screen_r)
+            .iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+
+    assert_eq!(row_str(0), "    Line1Col5");
+    assert_eq!(row_str(1), "        TabCol9");
+    // \e[3d (VPA 3) moves vertically back to row 3, so "Row4Col1" (8 chars)
+    // overwrites "Erase5: " (8 chars), leaving "Row4Col1ABCDEFGHIJ".
+    assert_eq!(row_str(2), "Row4Col1ABCDEFGHIJ");
+    assert_eq!(row_str(3), "");
+    assert_eq!(row_str(4), "BoldItalic OrangeFGDarkBG");
+
+    // Verify SGR attributes on row 5 (0-indexed row 4).
+    let r4 = read(4);
+    assert_eq!(r4[0].flags, FLAG_BOLD | FLAG_ITALIC);
+    assert_eq!(r4[11].fg, encode_rgb(255, 165, 0));
+    assert_eq!(r4[19].bg, encode_rgb(40, 40, 60));
+
+    // Verify no duplicate block or stray '"' on remaining rows.
+    for r in 5..24 {
+        assert_eq!(row_str(r), "", "row {r} should be blank");
+    }
+}

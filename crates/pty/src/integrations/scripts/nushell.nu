@@ -59,6 +59,19 @@ def __zepix_prompt [] {
     __zepix_osc7 | print -n -e
 }
 
+if ($env.ZEPIX_NU_XDG_DIR? | is-not-empty) {
+    let xdg_dir = $env.ZEPIX_NU_XDG_DIR
+    if ($env.XDG_DATA_DIRS? | is-not-empty) {
+        let cleaned = ($env.XDG_DATA_DIRS | split row ":" | where { |d| $d != $xdg_dir })
+        if ($cleaned | is-not-empty) {
+            $env.XDG_DATA_DIRS = ($cleaned | str join ":")
+        } else {
+            hide-env XDG_DATA_DIRS
+        }
+    }
+    hide-env ZEPIX_NU_XDG_DIR
+}
+
 if ($env.ZEPIX_INTEGRATION_LOADED? | default false) == false {
     $env.ZEPIX_INTEGRATION_LOADED = true
 

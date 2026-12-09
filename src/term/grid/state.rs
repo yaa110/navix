@@ -366,35 +366,11 @@ impl GridState {
         n: usize,
         _cursor: &mut CursorState,
         sb_rows: usize,
+        scroll_region_top: usize,
         scroll_region_bottom: usize,
         ec: Cell,
     ) {
-        let count = n.max(1);
-        let sb_len = self.scrollback.len();
-        let viewport_start = sb_len.saturating_sub(sb_rows);
-        let region_top = viewport_start;
-        let region_bottom = (viewport_start + scroll_region_bottom.min(sb_rows.saturating_sub(1)))
-            .min(sb_len.saturating_sub(1));
-        if region_top > region_bottom {
-            return;
-        }
-        let region_len = region_bottom.saturating_sub(region_top).saturating_add(1);
-        let count = count.min(region_len);
-        let shift_rows = region_len.saturating_sub(count);
-        let mut buf = vec![Cell::BLANK; self.cols];
-        for i in 0..shift_rows {
-            let r = region_top + i;
-            let src = r + count;
-            let _ = self.scrollback.with_row(src, |s| {
-                buf.copy_from_slice(s);
-            });
-            let _ = self.scrollback.with_row_mut(r, |d| {
-                d.copy_from_slice(&buf);
-            });
-        }
-        for r in (region_top + shift_rows)..=region_bottom {
-            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
-        }
+        self.scroll_region_up(n, scroll_region_top, scroll_region_bottom, sb_rows, ec);
     }
 
     pub fn scroll_buffer_down(
@@ -403,14 +379,15 @@ impl GridState {
         _cursor: &mut CursorState,
         sb_rows: usize,
         scroll_region_top: usize,
+        scroll_region_bottom: usize,
         ec: Cell,
     ) {
         let count = n.max(1);
         let sb_len = self.scrollback.len();
         let viewport_start = sb_len.saturating_sub(sb_rows);
         let region_top = (viewport_start + scroll_region_top).min(sb_len.saturating_sub(1));
-        let region_bottom =
-            (viewport_start + sb_rows.saturating_sub(1)).min(sb_len.saturating_sub(1));
+        let region_bottom = (viewport_start + scroll_region_bottom.min(sb_rows.saturating_sub(1)))
+            .min(sb_len.saturating_sub(1));
         if region_top > region_bottom {
             return;
         }
@@ -418,15 +395,22 @@ impl GridState {
         for r in (region_top + count..=region_bottom).rev() {
             let mut buf = vec![Cell::BLANK; self.cols];
             let src = r - count;
+            let wrapped = self.scrollback.is_wrapped(src);
+            let lt = self.scrollback.line_type(src);
             let _ = self.scrollback.with_row(src, |s| {
                 buf.copy_from_slice(s);
             });
             let _ = self.scrollback.with_row_mut(r, |d| {
                 d.copy_from_slice(&buf);
             });
+            self.scrollback.set_wrapped(r, wrapped);
+            self.scrollback.set_line_type(r, lt);
         }
         for r in region_top..region_top + count {
             let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
+            self.scrollback.set_wrapped(r, false);
+            self.scrollback
+                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
         }
     }
 
@@ -448,15 +432,22 @@ impl GridState {
         for i in 0..shift_rows {
             let r = region_top + i;
             let src = r + count;
+            let wrapped = self.scrollback.is_wrapped(src);
+            let lt = self.scrollback.line_type(src);
             let _ = self.scrollback.with_row(src, |s| {
                 buf.copy_from_slice(s);
             });
             let _ = self.scrollback.with_row_mut(r, |d| {
                 d.copy_from_slice(&buf);
             });
+            self.scrollback.set_wrapped(r, wrapped);
+            self.scrollback.set_line_type(r, lt);
         }
         for r in (region_top + shift_rows)..=region_bottom {
             let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
+            self.scrollback.set_wrapped(r, false);
+            self.scrollback
+                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
         }
     }
 
@@ -577,21 +568,29 @@ impl GridState {
             return;
         }
         let count = count.min(region_bottom.saturating_sub(cursor.row).saturating_add(1));
-        // Shift lines down within the region.
+        // Shift lines down within the region, preserving wrapped/line_type metadata.
         for r in (cursor.row + count..=region_bottom).rev() {
             let mut buf = vec![Cell::BLANK; self.cols];
             let src = r - count;
+            let wrapped = self.scrollback.is_wrapped(src);
+            let lt = self.scrollback.line_type(src);
             let _ = self.scrollback.with_row(src, |s| {
                 buf.copy_from_slice(s);
             });
             let _ = self.scrollback.with_row_mut(r, |d| {
                 d.copy_from_slice(&buf);
             });
+            self.scrollback.set_wrapped(r, wrapped);
+            self.scrollback.set_line_type(r, lt);
         }
         for r in cursor.row..cursor.row + count {
             let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
+            self.scrollback.set_wrapped(r, false);
+            self.scrollback
+                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
         }
         cursor.col = 0;
+        cursor.pending_wrap = false;
     }
 
     pub fn delete_lines(
@@ -614,20 +613,28 @@ impl GridState {
         let count = count.min(region_len);
         let shift_rows = region_len.saturating_sub(count);
         let mut buf = vec![Cell::BLANK; self.cols];
-        // Shift lines up within the region.
+        // Shift lines up within the region, preserving wrapped/line_type metadata.
         for i in 0..shift_rows {
             let r = cursor.row + i;
             let src = r + count;
+            let wrapped = self.scrollback.is_wrapped(src);
+            let lt = self.scrollback.line_type(src);
             let _ = self.scrollback.with_row(src, |s| {
                 buf.copy_from_slice(s);
             });
             let _ = self.scrollback.with_row_mut(r, |d| {
                 d.copy_from_slice(&buf);
             });
+            self.scrollback.set_wrapped(r, wrapped);
+            self.scrollback.set_line_type(r, lt);
         }
         for r in (cursor.row + shift_rows)..=region_bottom {
             let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
+            self.scrollback.set_wrapped(r, false);
+            self.scrollback
+                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
         }
         cursor.col = 0;
+        cursor.pending_wrap = false;
     }
 }

@@ -57,7 +57,12 @@ impl Handler for TermHandler {
         csi::dispatch(self, params, subparams, intermediates, ignore, final_byte);
     }
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, final_byte: char) {
-        self.grid.clear_pending_wrap();
+        let is_charset = intermediates
+            .first()
+            .is_some_and(|b| matches!(b, b'(' | b')' | b'*' | b'+'));
+        if !is_charset {
+            self.grid.clear_pending_wrap();
+        }
         esc::dispatch(self, intermediates, ignore, final_byte);
     }
     fn osc_start(&mut self) {

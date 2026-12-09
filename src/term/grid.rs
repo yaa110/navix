@@ -509,6 +509,14 @@ impl TerminalGrid {
                     }
                     let final_len = self.state.scrollback.len();
                     let final_viewport_top = final_len.saturating_sub(rows);
+                    self.reset_dirty_cache();
+                    // Mark every row in the new viewport dirty and bump epoch so
+                    // DirtyTracker always does a clean full viewport rebuild
+                    // instead of ScrollBlit over prior viewport pixels.
+                    for r in final_viewport_top..final_len {
+                        self.mark_row_dirty(r);
+                    }
+                    self.state.scrollback.bump_epoch();
                     self.cursor.row = (final_viewport_top + screen_row)
                         .min(final_len.saturating_sub(1));
                     self.state.viewport_top = final_viewport_top;
@@ -588,6 +596,7 @@ impl TerminalGrid {
             n,
             &mut self.cursor,
             self.state.rows,
+            self.scroll_region_top,
             self.scroll_region_bottom,
             ec,
         );
@@ -607,6 +616,7 @@ impl TerminalGrid {
             &mut self.cursor,
             self.state.rows,
             self.scroll_region_top,
+            self.scroll_region_bottom,
             ec,
         );
     }

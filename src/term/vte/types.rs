@@ -140,7 +140,7 @@ pub const MODE_COLOR_SCHEME_REPORT: u64 = 1 << 18;
 pub const MODE_INBAND_RESIZE: u64 = 1 << 19;
 pub const MODE_PROTECT: u64 = 1 << 20;
 pub const MODE_DECSACE_EXTENT: u64 = 1 << 21;
-pub const MODE_INBAND_IME: u64 = 1 << 22;
+pub const MODE_GRAPHEME_CLUSTER: u64 = 1 << 22;
 pub const MODE_ORIGIN_SCROLL: u64 = 1 << 23;
 pub const MODE_SEND_RECEIVE: u64 = 1 << 24;
 pub const MODE_CURSOR_KEYS: u64 = 1 << 25;
@@ -169,5 +169,5 @@ pub const MODE_BIT_TABLE: &[(u16, u64)] = &[
     (2026, MODE_SYNC_OUTPUT),
     (2031, MODE_COLOR_SCHEME_REPORT),
     (2048, MODE_INBAND_RESIZE),
-    (2027, MODE_INBAND_IME),
+    (2027, MODE_GRAPHEME_CLUSTER),
 ];

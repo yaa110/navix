@@ -31,7 +31,7 @@ pub fn get_state(handler: &TermHandler, mode: u16) -> bool {
         1005 => handler.mouse.encoding == 1,
         1006 => handler.mouse.encoding == 2,
         1015 => handler.mouse.encoding == 3,
-        1007 | 1035 | 2027 => false,
+        1007 | 1035 => false,
         _ => false,
     }
 }

@@ -748,6 +748,15 @@ impl ScrollbackBuffer {
         self.reader.store(0, Ordering::Release);
     }
 
+    /// Bumps the structural epoch without erasing scrollback history so the
+    /// renderer performs a full viewport rebuild (e.g. after `CSI 2 J`) instead
+    /// of GPU-blitting stale pixels from the previous viewport.
+    pub fn bump_epoch(&self) {
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        inner.clear_gen = inner.clear_gen.wrapping_add(1);
+        self.sync_cached_meta(&inner);
+    }
+
     pub fn logical_line_count(&self) -> usize {
         let len = self.len();
         if len == 0 {
