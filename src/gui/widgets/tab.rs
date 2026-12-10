@@ -175,6 +175,14 @@ impl TabBar {
         }
     }
 
+    /// Propagates the pane border style; framed multi-pane layouts double
+    /// their inner padding, so PTY sizes must be re-derived.
+    pub fn set_pane_border_style(&mut self, border: crate::manifest::PaneBorderStyle) {
+        for pane in self.panes.values_mut() {
+            pane.set_border_style(border);
+        }
+    }
+
     /// Zooms to a pane selected by the mouse position.
     pub fn zoom_pane(&mut self, mouse_pos: Option<(usize, usize)>) -> bool {
         let Some(pane) = self.panes.get_mut(&self.state.selected) else {

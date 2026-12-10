@@ -1,15 +1,18 @@
 pub mod app;
 pub mod filter;
+pub mod host;
 pub mod save;
 pub mod validate;
 #[cfg(test)]
 mod validate_tests;
 
+pub use host::{Host, ThemePreview};
 pub use save::save_config;
 use zepix_schema::ConfigMeta;
 
-/// Runs the fullscreen `zepix config` settings TUI for the given config path
-/// using the schema metadata provided by `C`.
-pub fn run_config_tui<C: ConfigMeta>(conf_path: &str) -> anyhow::Result<()> {
-    app::run(conf_path, &C::fields(), &C::categories())
+/// Runs the fullscreen `zepix config` settings TUI for the given config path,
+/// using the schema metadata provided by `C` and the manifest lookups
+/// provided by `H`.
+pub fn run_config_tui<C: ConfigMeta, H: Host>(conf_path: &str) -> anyhow::Result<()> {
+    app::run::<H>(conf_path, &C::fields(), &H::categories())
 }

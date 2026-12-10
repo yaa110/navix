@@ -95,6 +95,9 @@ pub struct TermRenderer {
     last_tab: Option<u64>,
     last_pane_count: usize,
     last_zoomed: Option<u64>,
+    /// Pane content padding (physical px) used by the previous frame; a change
+    /// (frame doubling, zoom, config) must force a full rebuild.
+    last_pane_padding: f32,
     /// True when a full/incremental accum pass was prepared but not yet drawn
     /// on the GPU. Prevents a duplicate `render()` call from discarding it.
     pending_accum_draw: bool,
@@ -190,6 +193,7 @@ impl TermRenderer {
             last_tab: None,
             last_pane_count: 0,
             last_zoomed: None,
+            last_pane_padding: f32::NEG_INFINITY,
             pending_accum_draw: true,
             force_rebuild: true,
             prewarmed: false,
@@ -241,7 +245,10 @@ impl TermRenderer {
         tab_id: u64,
     ) {
         let scale_factor = ctx.screen.scale_factor;
-        let padding = ctx.config.pane.padding * scale_factor;
+        // Panes use the frame-aware padding (doubled inside titled frames);
+        // the floating pane always keeps the configured padding.
+        let padding = pane_state.padding() * scale_factor;
+        let fp_padding = ctx.config.pane.padding * scale_factor;
         let glyph_wh = (
             (ctx.glyph_size.0 * scale_factor).round().max(1.0),
             (ctx.glyph_size.1 * scale_factor).round().max(1.0),
@@ -260,12 +267,14 @@ impl TermRenderer {
             || self.pending_accum_draw
             || self.last_tab != Some(tab_id)
             || self.last_pane_count != pane_state.stacks.len()
-            || self.last_zoomed != pane_state.zoomed;
+            || self.last_zoomed != pane_state.zoomed
+            || (self.last_pane_padding - padding).abs() > f32::EPSILON;
         let mut any_dirty = full_rebuild;
         self.force_rebuild = false;
         self.last_tab = Some(tab_id);
         self.last_pane_count = pane_state.stacks.len();
         self.last_zoomed = pane_state.zoomed;
+        self.last_pane_padding = padding;
         let mut pane_snaps: FxHashMap<u64, PaneFrameSnapshot> = FxHashMap::default();
         for (node_id, stack) in &pane_state.stacks {
             if let Some(zoomed) = pane_state.zoomed
@@ -406,6 +415,7 @@ impl TermRenderer {
                 &pane_snaps,
                 scale_factor,
                 padding,
+                fp_padding,
                 glyph_wh,
             );
             if self.cursor_count > 0 {
@@ -442,6 +452,7 @@ impl TermRenderer {
                 floating_pty,
                 scale_factor,
                 padding,
+                fp_padding,
                 glyph_wh,
                 &pane_snaps,
                 bg_rgba,
@@ -663,8 +674,8 @@ impl TermRenderer {
                 color: opaque_bg,
             });
 
-            let inner_x = (fp_body_x * scale_factor + padding).round();
-            let inner_y = (fp_body_y * scale_factor + padding).round();
+            let inner_x = (fp_body_x * scale_factor + fp_padding).round();
+            let inner_y = (fp_body_y * scale_factor + fp_padding).round();
 
             let sb = &fp_snap.sb;
             let cols = sb.cols();
@@ -837,6 +848,7 @@ impl TermRenderer {
         floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
         scale_factor: f32,
         padding: f32,
+        fp_padding: f32,
         glyph_wh: (f32, f32),
         pane_snaps: &FxHashMap<u64, PaneFrameSnapshot>,
         bg_rgba: [f32; 4],
@@ -1134,8 +1146,8 @@ impl TermRenderer {
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
             && !matches!(snap.dirty, DirtyResult::Clean)
         {
-            let inner_x = (fp_body_x * scale_factor + padding).round();
-            let inner_y = (fp_body_y * scale_factor + padding).round();
+            let inner_x = (fp_body_x * scale_factor + fp_padding).round();
+            let inner_y = (fp_body_y * scale_factor + fp_padding).round();
             let fp_left = fp_body_x * scale_factor;
             let fp_top = fp_body_y * scale_factor;
             let fp_right = (fp_body_x + fp_body_w) * scale_factor;
@@ -1294,6 +1306,7 @@ impl TermRenderer {
             pane_snaps,
             scale_factor,
             padding,
+            fp_padding,
             glyph_wh,
         );
 
@@ -1342,6 +1355,7 @@ impl TermRenderer {
         floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
         scale_factor: f32,
         padding: f32,
+        fp_padding: f32,
         glyph_wh: (f32, f32),
     ) {
         let theme = ctx.config.theme(ctx.is_dark);
@@ -1402,10 +1416,10 @@ impl TermRenderer {
                 )
             };
             if !is_alt && total > visible {
-                let inner_x = fp_body_x * scale_factor + padding;
-                let inner_y = fp_body_y * scale_factor + padding;
+                let inner_x = fp_body_x * scale_factor + fp_padding;
+                let inner_y = fp_body_y * scale_factor + fp_padding;
                 let track_x = inner_x + cols as f32 * glyph_wh.0 - width - margin;
-                let inner_h = (fp_body_h * scale_factor - 2.0 * padding).max(0.0);
+                let inner_h = (fp_body_h * scale_factor - 2.0 * fp_padding).max(0.0);
                 let track_h = (visible as f32 * glyph_wh.1).min(inner_h);
                 Self::push_term_scrollbar(
                     &mut self.vertices.cursor,
@@ -1469,6 +1483,7 @@ impl TermRenderer {
         pane_snaps: &FxHashMap<u64, PaneFrameSnapshot>,
         scale_factor: f32,
         padding: f32,
+        fp_padding: f32,
         glyph_wh: (f32, f32),
     ) {
         let phase = blink_phase(self.blink_epoch);
@@ -1554,8 +1569,8 @@ impl TermRenderer {
         if let Some((_fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
-            let inner_x = (fp_body_x * scale_factor + padding).round();
-            let inner_y = (fp_body_y * scale_factor + padding).round();
+            let inner_x = (fp_body_x * scale_factor + fp_padding).round();
+            let inner_y = (fp_body_y * scale_factor + fp_padding).round();
             let sb = &snap.sb;
             let mut progress_animating = false;
             push_progress_bar_vertices(

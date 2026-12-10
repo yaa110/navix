@@ -175,6 +175,8 @@ pub mod gui {
 
 pub use zepix_settings as settings;
 
+pub mod settings_host;
+
 mod utils {
     pub mod click;
     pub mod color;

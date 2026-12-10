@@ -9,7 +9,7 @@ use zepix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 
 use crate::{
     gui::{Context, Screen, uniforms::TOOLBAR_HEIGHT},
-    manifest::PaneEqualizeMode,
+    manifest::{PaneBorderStyle, PaneEqualizeMode},
     term::pty::{PtyHandle, Shell, ThreadPool},
 };
 
@@ -65,7 +65,13 @@ pub struct PaneState {
     glyph_h: f32,
     last_pty_resize: Instant,
     pending_resize: bool,
-    padding: f32,
+    /// Configured padding plus the border style that decides whether panes
+    /// are drawn as titled frames (which doubles the inner padding).
+    padding: PanePadding,
+    /// Padding the current PTY sizes were computed with. The effective
+    /// padding also depends on pane count and zoom, which change without a
+    /// rect sync, so `process_pending_resize` re-syncs when it drifts.
+    applied_padding: f32,
 }
 
 /// Outcome of a pane close operation.
@@ -86,6 +92,7 @@ impl PaneState {
             ctx.glyph_size.0,
             ctx.glyph_size.1,
             ctx.config.pane.padding,
+            ctx.config.pane.border,
             ctx.config.window.decorations_state(),
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
@@ -101,6 +108,7 @@ impl PaneState {
             ctx.glyph_size.0,
             ctx.glyph_size.1,
             ctx.config.pane.padding,
+            ctx.config.pane.border,
             ctx.config.window.decorations_state(),
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
@@ -115,6 +123,7 @@ impl PaneState {
         glyph_w: f32,
         glyph_h: f32,
         padding: f32,
+        border_style: PaneBorderStyle,
         decorations: crate::manifest::DecorationsState,
         logical_width: f32,
         logical_height: f32,
@@ -122,16 +131,19 @@ impl PaneState {
         let top = Self::top(decorations.toolbar, decorations.custom_buttons);
         let bsp = BspTree::new(0.0, top, logical_width, logical_height - top);
 
+        let policy = PanePadding::new(padding, border_style);
+        let total_panes = bsp.iter().count();
+
         let mut stacks = FxHashMap::default();
         for (id, rect) in bsp.iter() {
+            let (cols, rows) = policy.pty_size(&rect, glyph_w, glyph_h, total_panes, false);
             let Ok(pty) = Self::create_pty(
                 &pool,
                 shell.as_ref(),
-                &rect,
                 scrollback_size,
                 glyph_w,
                 glyph_h,
-                padding,
+                (cols, rows),
             )
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create pty for the pane");
@@ -139,7 +151,6 @@ impl PaneState {
             }) else {
                 continue;
             };
-            let (cols, rows) = calculate_pty_size(&rect, glyph_w, glyph_h, padding);
             stacks.insert(id, PaneStack::new(rect, pty, cols, rows));
         }
 
@@ -156,12 +167,19 @@ impl PaneState {
             glyph_h,
             last_pty_resize: Instant::now(),
             pending_resize: false,
-            padding,
+            padding: policy,
+            applied_padding: policy.effective(total_panes, false),
         }
     }
 
     pub fn set_padding(&mut self, padding: f32) {
-        self.padding = padding;
+        self.padding = self.padding.with_base(padding);
+        self.sync_rects_inner(true);
+    }
+
+    /// Updates the border style; framed panes double their inner padding.
+    pub fn set_border_style(&mut self, border_style: PaneBorderStyle) {
+        self.padding = self.padding.with_border(border_style);
         self.sync_rects_inner(true);
     }
 
@@ -180,11 +198,16 @@ impl PaneState {
             .and_then(|p| p.pty);
 
         let rects: FxHashMap<NodeId, Rect> = self.bsp.iter().collect();
+        // Size every restored pane for the final layout, not the empty one
+        // `self.stacks` holds while it is being rebuilt.
+        let policy = self.padding;
+        let total_panes: usize = leaves.iter().map(|&(_, count, _)| count.max(1)).sum();
         for &(leaf_id, stack_count, active_stack) in leaves {
             let Some(&rect) = rects.get(&leaf_id) else {
                 continue;
             };
-            let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+            let (cols, rows) =
+                policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, false);
             let mut panes = Vec::with_capacity(stack_count);
             for _ in 0..stack_count.max(1) {
                 let pty = if let Some(existing) = reused_pty.take() {
@@ -194,11 +217,10 @@ impl PaneState {
                     Self::create_pty(
                         &self.pool,
                         self.shell.as_ref(),
-                        &rect,
                         self.scrollback_size,
                         self.glyph_w,
                         self.glyph_h,
-                        self.padding,
+                        (cols, rows),
                     )
                     .map_err(|err| {
                         tracing::error!(error = %err, "failed to create pty for restored pane");
@@ -233,6 +255,12 @@ impl PaneState {
 
     pub fn padding(&self) -> f32 {
         self.padding
+            .effective(self.total_panes(), self.zoomed.is_some())
+    }
+
+    /// Configured padding, before the titled-frame doubling.
+    pub fn base_padding(&self) -> f32 {
+        self.padding.base()
     }
 
     /// Binary name of the shell spawned for new panes (e.g. `fish`).
@@ -253,13 +281,11 @@ impl PaneState {
     fn create_pty(
         pool: &Arc<ThreadPool>,
         shell: &Shell,
-        rect: &Rect,
         scrollback_size: u64,
         glyph_w: f32,
         glyph_h: f32,
-        padding: f32,
+        (cols, rows): (u16, u16),
     ) -> anyhow::Result<PtyHandle> {
-        let (cols, rows) = calculate_pty_size(rect, glyph_w, glyph_h, padding);
         pool.create_pty(
             (&shell.command, &shell.args, &shell.envs),
             shell.login,
@@ -417,6 +443,9 @@ impl PaneState {
         let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
         self.stacks.retain(|id, _| valid_ids.contains(id));
 
+        let policy = self.padding;
+        let total_panes = self.total_panes();
+        let zoomed = self.zoomed.is_some();
         let throttle = Duration::from_millis(resize_throttle_ms(
             self.stacks.values().map(|s| s.panes.len()).sum(),
         ));
@@ -425,7 +454,7 @@ impl PaneState {
         self.bsp.iter().for_each(|(id, rect)| {
             if let Some(stack) = self.stacks.get_mut(&id) {
                 let (cols, rows) =
-                    calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+                    policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, zoomed);
                 if stack.pty_cols != cols || stack.pty_rows != rows {
                     had_size_change = true;
                     if can_resize {
@@ -445,10 +474,11 @@ impl PaneState {
                 stack.bounds = rect;
             } else {
                 let (cols, rows) =
-                    calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+                    policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, zoomed);
                 self.stacks.insert(id, PaneStack::empty(rect, cols, rows));
             }
         });
+        self.applied_padding = policy.effective(total_panes, zoomed);
         if can_resize {
             self.last_pty_resize = Instant::now();
             self.pending_resize = false;
@@ -463,9 +493,12 @@ impl PaneState {
         self.glyph_h = glyph_h;
         self.last_pty_resize = Instant::now();
         self.pending_resize = false;
+        let policy = self.padding;
+        let total_panes = self.total_panes();
+        let zoomed = self.zoomed.is_some();
         for stack in self.stacks.values_mut() {
             let (cols, rows) =
-                calculate_pty_size(&stack.bounds, self.glyph_w, self.glyph_h, self.padding);
+                policy.pty_size(&stack.bounds, glyph_w, glyph_h, total_panes, zoomed);
             if stack.pty_cols != cols || stack.pty_rows != rows {
                 for pane in &mut stack.panes {
                     if let Some(pty) = &mut pane.pty
@@ -478,6 +511,7 @@ impl PaneState {
                 stack.pty_rows = rows;
             }
         }
+        self.applied_padding = policy.effective(total_panes, zoomed);
     }
 
     /// Processes any PTY resize that was deferred during a resize burst.
@@ -486,6 +520,12 @@ impl PaneState {
     /// throttled resize is eventually applied once the throttle period
     /// has elapsed, even if no further resize events arrive.
     pub fn process_pending_resize(&mut self) -> bool {
+        // The effective padding also depends on pane count, zoom, and border
+        // style — none of which force a rect sync on their own. Re-sync when
+        // it drifts so PTY sizes always match the drawn content area.
+        if (self.padding() - self.applied_padding).abs() > f32::EPSILON {
+            self.sync_rects_inner(true);
+        }
         let throttle = Duration::from_millis(resize_throttle_ms(
             self.stacks.values().map(|s| s.panes.len()).sum(),
         ));
@@ -525,6 +565,10 @@ impl PaneState {
     /// Splits the specified pane.
     pub fn split(&mut self, id: Option<NodeId>, split: Split) {
         self.zoomed = None;
+        let policy = self.padding;
+        // Size every PTY for the layout *after* the split: a framed two-pane
+        // layout must never start at single-pane padding.
+        let total_panes = self.total_panes() + 1;
         let id = id.unwrap_or(self.focused);
         let new_id = self.bsp.split(id, split);
 
@@ -537,14 +581,20 @@ impl PaneState {
             self.stacks.insert(first_id, stack);
         } else {
             let rect = self.bsp.get_rect(first_id).unwrap_or_default();
-            let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+            let (cols, rows) =
+                policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, false);
             self.stacks
                 .insert(first_id, PaneStack::empty(rect, cols, rows));
         }
 
         if let Some(stack) = self.stacks.get_mut(&first_id) {
-            let (cols, rows) =
-                calculate_pty_size(&stack.bounds, self.glyph_w, self.glyph_h, self.padding);
+            let (cols, rows) = policy.pty_size(
+                &stack.bounds,
+                self.glyph_w,
+                self.glyph_h,
+                total_panes,
+                false,
+            );
             for pane in &mut stack.panes {
                 if let Some(pty) = &mut pane.pty
                     && let Err(err) = self.pool.resize(pty, cols, rows)
@@ -557,15 +607,14 @@ impl PaneState {
         }
 
         let rect = self.bsp.get_rect(new_id).unwrap_or_default();
-        let (cols, rows) = calculate_pty_size(&rect, self.glyph_w, self.glyph_h, self.padding);
+        let (cols, rows) = policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, false);
         let Ok(pty) = Self::create_pty(
             &self.pool,
             self.shell.as_ref(),
-            &rect,
             self.scrollback_size,
             self.glyph_w,
             self.glyph_h,
-            self.padding,
+            (cols, rows),
         )
         .map_err(|err| {
             tracing::error!(error = %err, "failed to create pty on split");
@@ -578,6 +627,8 @@ impl PaneState {
 
         self.focused = new_id;
         self.zoomed = None;
+        // Re-derive every stack from the final layout.
+        self.sync_rects_inner(true);
     }
 
     /// Toggles zoom for the specified pane.
@@ -589,12 +640,15 @@ impl PaneState {
         if let Some(zoomed) = self.zoomed {
             self.zoomed = None;
             self.focused = zoomed;
+            // A zoomed pane hides its frame, so its padding changes with it.
+            self.sync_rects_inner(true);
             return true;
         }
 
         let id = id.unwrap_or(self.focused);
         self.zoomed = Some(id);
         self.focused = id;
+        self.sync_rects_inner(true);
         true
     }
 
@@ -617,6 +671,8 @@ impl PaneState {
         }
 
         stack.active %= stack.panes.len();
+        // The pane count just dropped: a framed layout may no longer be framed.
+        self.sync_rects_inner(true);
         PaneCloseResult::Merge
     }
 
@@ -689,6 +745,8 @@ impl PaneState {
             stack.active = 0;
         }
 
+        // Only one pane is left: re-derive sizes for the single-pane layout.
+        self.sync_rects_inner(true);
         true
     }
 
@@ -731,20 +789,29 @@ impl PaneState {
     /// Adds a new terminal pane to the stack at the specified location.
     pub fn stack_add(&mut self, id: Option<NodeId>) -> bool {
         self.zoomed = None;
+        let policy = self.padding;
+        // Size the new pane for the layout *after* it is added.
+        let total_panes = self.total_panes() + 1;
         let target = id.unwrap_or(self.focused);
         let Some(stack) = self.stacks.get_mut(&target) else {
             return false;
         };
         self.focused = target;
+        let (cols, rows) = policy.pty_size(
+            &stack.bounds,
+            self.glyph_w,
+            self.glyph_h,
+            total_panes,
+            false,
+        );
         stack.panes.push(Pane::new(
             Self::create_pty(
                 &self.pool,
                 self.shell.as_ref(),
-                &stack.bounds,
                 self.scrollback_size,
                 self.glyph_w,
                 self.glyph_h,
-                self.padding,
+                (cols, rows),
             )
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create pty for the first pane");
@@ -753,6 +820,8 @@ impl PaneState {
             .ok(),
         ));
         stack.active = stack.panes.len() - 1;
+        // Re-derive every stack from the final layout.
+        self.sync_rects_inner(true);
         true
     }
 
@@ -845,6 +914,74 @@ fn core_count() -> u64 {
     })
 }
 
+/// Padding applied inside a pane: doubled when the pane is drawn as a titled
+/// frame (more than one pane, `Frame` border style, not zoomed), so terminal
+/// content does not crowd the frame and its title.
+pub fn pane_content_padding(
+    base: f32,
+    total_panes: usize,
+    zoomed: bool,
+    border: PaneBorderStyle,
+) -> f32 {
+    if total_panes >= 2 && !zoomed && matches!(border, PaneBorderStyle::Frame) {
+        base * 2.0
+    } else {
+        base
+    }
+}
+
+/// Padding policy for a pane layout: the configured padding together with
+/// the border style.
+///
+/// Every PTY sizing call goes through [`PanePadding::pty_size`], so the frame
+/// doubling can never be skipped for one path and applied in another — which
+/// is what left framed panes with a single-pane grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanePadding {
+    base: f32,
+    border: PaneBorderStyle,
+}
+
+impl PanePadding {
+    pub fn new(base: f32, border: PaneBorderStyle) -> Self {
+        Self { base, border }
+    }
+
+    /// Configured padding, before the frame doubling.
+    pub fn base(&self) -> f32 {
+        self.base
+    }
+
+    pub fn border(&self) -> PaneBorderStyle {
+        self.border
+    }
+
+    pub fn with_base(&self, base: f32) -> Self {
+        Self { base, ..*self }
+    }
+
+    pub fn with_border(&self, border: PaneBorderStyle) -> Self {
+        Self { border, ..*self }
+    }
+
+    /// Padding applied inside panes for the given layout state.
+    pub fn effective(&self, total_panes: usize, zoomed: bool) -> f32 {
+        pane_content_padding(self.base, total_panes, zoomed, self.border)
+    }
+
+    /// PTY grid size for `rect` under the given layout state.
+    pub fn pty_size(
+        &self,
+        rect: &Rect,
+        glyph_w: f32,
+        glyph_h: f32,
+        total_panes: usize,
+        zoomed: bool,
+    ) -> (u16, u16) {
+        calculate_pty_size(rect, glyph_w, glyph_h, self.effective(total_panes, zoomed))
+    }
+}
+
 /// Calculates PTY columns and rows from pane dimensions using the
 /// monospace glyph metrics from the terminal font.
 fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32, padding: f32) -> (u16, u16) {
@@ -853,4 +990,114 @@ fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32, padding: f32) -> 
     let cols = (inner_w / glyph_w).max(2.0) as u16;
     let rows = (inner_h / glyph_h).max(1.0) as u16;
     (cols, rows)
+}
+
+#[cfg(test)]
+mod content_padding_tests {
+    use zepix_bsp_tree::Rect;
+
+    use super::{PanePadding, pane_content_padding};
+    use crate::manifest::PaneBorderStyle;
+
+    fn assert_close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < f32::EPSILON,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn test_framed_multi_pane_doubles_padding() {
+        // More than one pane + `Frame` border = titled frame: double it.
+        assert_close(
+            pane_content_padding(8.0, 2, false, PaneBorderStyle::Frame),
+            16.0,
+        );
+    }
+
+    #[test]
+    fn test_single_pane_keeps_base_padding() {
+        // One pane shows no frame and no title.
+        assert_close(
+            pane_content_padding(8.0, 1, false, PaneBorderStyle::Frame),
+            8.0,
+        );
+    }
+
+    #[test]
+    fn test_non_frame_styles_keep_base_padding() {
+        for style in [
+            PaneBorderStyle::Outline,
+            PaneBorderStyle::Compact,
+            PaneBorderStyle::Borderless,
+        ] {
+            assert_close(pane_content_padding(8.0, 3, false, style), 8.0);
+        }
+    }
+
+    #[test]
+    fn test_zoomed_pane_keeps_base_padding() {
+        // A zoomed pane hides its frame and title, so it is not frame form.
+        assert_close(
+            pane_content_padding(8.0, 3, true, PaneBorderStyle::Frame),
+            8.0,
+        );
+    }
+
+    #[test]
+    fn test_zero_padding_stays_zero() {
+        assert_close(
+            pane_content_padding(0.0, 4, false, PaneBorderStyle::Frame),
+            0.0,
+        );
+    }
+
+    fn rect() -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 300.0,
+        }
+    }
+
+    #[test]
+    fn test_pty_size_applies_doubled_padding_for_framed_panes() {
+        // Regression: the PTY grid must be derived from the doubled padding,
+        // otherwise a framed pane renders a grid wider than its content area.
+        let policy = PanePadding::new(8.0, PaneBorderStyle::Frame);
+        let single = policy.pty_size(&rect(), 10.0, 20.0, 1, false);
+        let framed = policy.pty_size(&rect(), 10.0, 20.0, 2, false);
+
+        // Single pane: (400 - 2*8) / 10 and (300 - 2*8) / 20.
+        assert_eq!(single, (38, 14));
+        // Framed: (400 - 2*16) / 10 and (300 - 2*16) / 20.
+        assert_eq!(framed, (36, 13));
+        assert!(framed.0 < single.0 && framed.1 < single.1);
+    }
+
+    #[test]
+    fn test_pty_size_ignores_doubling_when_not_framed() {
+        let framed = PanePadding::new(8.0, PaneBorderStyle::Frame);
+        let compact = PanePadding::new(8.0, PaneBorderStyle::Compact);
+        let zoomed = framed.pty_size(&rect(), 10.0, 20.0, 2, true);
+        let single = framed.pty_size(&rect(), 10.0, 20.0, 1, false);
+
+        assert_eq!(compact.pty_size(&rect(), 10.0, 20.0, 2, false), single);
+        assert_eq!(zoomed, single);
+    }
+
+    #[test]
+    fn test_policy_updates_keep_the_other_field() {
+        let policy = PanePadding::new(8.0, PaneBorderStyle::Frame);
+        let rebased = policy.with_base(4.0);
+        assert_close(rebased.base(), 4.0);
+        assert_eq!(rebased.border(), PaneBorderStyle::Frame);
+
+        let restyled = policy.with_border(PaneBorderStyle::Compact);
+        assert_close(restyled.base(), 8.0);
+        assert_eq!(restyled.border(), PaneBorderStyle::Compact);
+        // Restyling away from `Frame` drops the doubling for multi-pane.
+        assert_close(restyled.effective(2, false), 8.0);
+    }
 }

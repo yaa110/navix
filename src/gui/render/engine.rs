@@ -139,6 +139,13 @@ pub(crate) fn rename_backspace(state: &mut TabRenameState, word: bool) {
     }
 }
 
+/// Drops the pending select-all of an in-progress rename without touching the
+/// buffer: a click inside the editor behaves like a click in a text field —
+/// the caret stays, the selection goes.
+pub(crate) fn rename_click(state: &mut TabRenameState) {
+    state.selected = false;
+}
+
 /// Auto-hiding bottom-bar notification (screenshot confirmations, ...).
 ///
 /// Rendered through the menu overlay; `path` is `Some` on success (clicking
@@ -159,12 +166,7 @@ pub(crate) fn toast_frame(screen_w: f32, screen_h: f32, width: f32, height: f32)
 /// Geometry of the toast's trailing action button in absolute logical
 /// pixels: right-aligned with a 16px outer margin, vertically filling the
 /// single text row.
-pub(crate) fn toast_button_rect(
-    menu_x: f32,
-    menu_y: f32,
-    menu_w: f32,
-    label_w: f32,
-) -> [f32; 4] {
+pub(crate) fn toast_button_rect(menu_x: f32, menu_y: f32, menu_w: f32, label_w: f32) -> [f32; 4] {
     let w = label_w + TOAST_BUTTON_PAD_X * 2.0;
     [
         menu_x + menu_w - TOAST_BUTTON_OUTER_PAD - w,
@@ -387,6 +389,21 @@ impl Engine {
         true
     }
 
+    /// Drops the pending select-all of an in-progress rename (a click while
+    /// editing), keeping the editor open with a caret. Returns true when a
+    /// selection was actually cleared.
+    pub fn tab_rename_clear_selection(&mut self, ctx: &Context) -> bool {
+        let Some(rename) = self.tab_rename.as_mut() else {
+            return false;
+        };
+        if !rename.selected {
+            return false;
+        }
+        rename_click(rename);
+        self.tab_rename_sync_display(ctx);
+        true
+    }
+
     /// Updates the displayed in-place rename buffer in the tab bar.
     pub fn tab_rename_sync_display(&mut self, ctx: &Context) {
         if let Some(ref rename) = self.tab_rename {
@@ -566,14 +583,15 @@ impl Engine {
         let now = std::time::Instant::now();
         let scale = ctx.screen.scale_factor;
         let mut measure = |text: &str| {
-            self.renderer.text.measure_text(text, MENU_FONT_SIZE * scale) / scale.max(f32::EPSILON)
+            self.renderer
+                .text
+                .measure_text(text, MENU_FONT_SIZE * scale)
+                / scale.max(f32::EPSILON)
         };
         let screen_w = ctx.screen.logical_width();
         let screen_h = ctx.screen.logical_height();
         // Success toasts get a trailing action button; error toasts don't.
-        let button_label_w = path
-            .as_ref()
-            .map(|_| measure(TOAST_ACTION_LABEL));
+        let button_label_w = path.as_ref().map(|_| measure(TOAST_ACTION_LABEL));
         let button_w = button_label_w.map(|w| w + TOAST_BUTTON_PAD_X * 2.0);
         let width = (measure(&message)
             + MENU_TEXT_PADDING_X
@@ -649,7 +667,10 @@ impl Engine {
 mod tab_rename_tests {
     use std::time::{Duration, Instant};
 
-    use super::{TabRenameState, rename_backspace, rename_blink_on, rename_display, rename_type};
+    use super::{
+        TabRenameState, rename_backspace, rename_blink_on, rename_click, rename_display,
+        rename_type,
+    };
 
     fn state() -> TabRenameState {
         TabRenameState {
@@ -688,6 +709,25 @@ mod tab_rename_tests {
     }
 
     #[test]
+    fn test_click_clears_selection_and_keeps_buffer() {
+        // A click inside the editor behaves like a text field: caret only.
+        let mut s = state();
+        rename_click(&mut s);
+        assert!(!s.selected, "a click must drop the select-all");
+        assert_eq!(s.buffer, "shell", "the buffer must survive the click");
+    }
+
+    #[test]
+    fn test_click_on_unselected_rename_is_a_noop() {
+        let mut s = state();
+        s.selected = false;
+        s.buffer = "sh".to_owned();
+        rename_click(&mut s);
+        assert!(!s.selected);
+        assert_eq!(s.buffer, "sh");
+    }
+
+    #[test]
     fn test_display_cursor_blink() {
         assert_eq!(rename_display("ab", false, true), "ab│");
         assert_eq!(rename_display("ab", false, false), "ab");
@@ -708,7 +748,9 @@ mod tab_rename_tests {
 mod toast_tests {
     use std::time::{Duration, Instant};
 
-    use super::{TOAST_DURATION, ToastState, toast_button_rect, toast_error_message, toast_success_message};
+    use super::{
+        TOAST_DURATION, ToastState, toast_button_rect, toast_error_message, toast_success_message,
+    };
 
     #[test]
     fn test_toast_expires_after_duration() {

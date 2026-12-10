@@ -201,6 +201,10 @@ impl EventListener for ChromeRenderer {
             .bindings
             .tab_bar
             .set_pane_padding(ctx.config.pane.padding);
+        self.pipeline
+            .bindings
+            .tab_bar
+            .set_pane_border_style(ctx.config.pane.border);
     }
 
     fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {

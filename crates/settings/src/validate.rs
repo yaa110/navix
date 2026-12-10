@@ -5,8 +5,13 @@
 
 use zepix_schema::FieldKind;
 
+use crate::Host;
+
 /// Checks `input` against `kind`; `Ok(canonical)` is what gets saved.
-pub fn validate_scalar(kind: &FieldKind, input: &str) -> Result<String, String> {
+///
+/// Enum and tint names are resolved through the [`Host`] registry, so the
+/// validator stays independent of the host application's manifest.
+pub fn validate_scalar<H: Host>(kind: &FieldKind, input: &str) -> Result<String, String> {
     let input = input.trim();
     match kind {
         FieldKind::Bool => match input {
@@ -51,7 +56,7 @@ pub fn validate_scalar(kind: &FieldKind, input: &str) -> Result<String, String> 
             Ok(input.to_owned())
         },
         FieldKind::Color => {
-            if crate::manifest::enum_variants("Tint").is_some_and(|ts| ts.contains(&input)) {
+            if H::enum_variants("Tint").is_some_and(|ts| ts.contains(&input)) {
                 return Ok(input.to_owned());
             }
             if is_hex_color(input) {
@@ -79,13 +84,13 @@ fn is_hex_color(s: &str) -> bool {
 /// [`validate_scalar`], while `Enum` values are checked against the
 /// [`EnumMeta`](zepix_schema::EnumMeta) registry (scalar validation
 /// unconditionally rejects enums — they are set through their own widget).
-pub fn validate_pending_edit(kind: &FieldKind, input: &str) -> Result<String, String> {
+pub fn validate_pending_edit<H: Host>(kind: &FieldKind, input: &str) -> Result<String, String> {
     match kind {
-        FieldKind::Enum { type_name } => match crate::manifest::enum_variants(type_name) {
+        FieldKind::Enum { type_name } => match H::enum_variants(type_name) {
             Some(opts) if opts.contains(&input) => Ok(input.to_owned()),
             Some(opts) => Err(format!("not one of {}", opts.join(", "))),
             None => Err(format!("unknown setting type {type_name}")),
         },
-        _ => validate_scalar(kind, input),
+        _ => validate_scalar::<H>(kind, input),
     }
 }

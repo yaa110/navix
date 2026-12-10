@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Stdout, stdout},
+    marker::PhantomData,
 };
 
 use crossterm::{
@@ -22,18 +23,19 @@ use ratatui::{
 use zepix_schema::{FieldKind, FieldMeta};
 
 use crate::{
+    Host,
     filter::rank_fields,
     save::save_config,
     validate::{validate_pending_edit, validate_scalar},
 };
 
 /// Runs the fullscreen settings editor for `conf_path`.
-pub fn run(
+pub fn run<H: Host>(
     conf_path: &str,
     fields: &[FieldMeta],
     categories: &[(&'static str, Vec<&'static str>)],
 ) -> anyhow::Result<()> {
-    let mut app = App::new(conf_path, fields, categories);
+    let mut app = App::<H>::new(conf_path, fields, categories);
     enable_raw_mode()?;
     let mut out = stdout();
     execute!(out, EnterAlternateScreen)?;
@@ -74,7 +76,7 @@ struct Category {
     fields: Vec<usize>,
 }
 
-struct App {
+struct App<H: Host> {
     conf_path: String,
     fields: Vec<FieldMeta>,
     cats: Vec<Category>,
@@ -109,9 +111,11 @@ struct App {
     theme_scroll: usize,
     status: String,
     saved: bool,
+    /// Host lookups are associated functions, so only the type is carried.
+    _host: PhantomData<H>,
 }
 
-impl App {
+impl<H: Host> App<H> {
     fn new(
         conf_path: &str,
         fields: &[FieldMeta],
@@ -156,6 +160,7 @@ impl App {
             theme_scroll: 0,
             status: String::new(),
             saved: false,
+            _host: PhantomData,
         };
         app.status = startup_status(&app.conf_path).unwrap_or_else(|| default_help().to_owned());
         app.rebuild();
@@ -234,7 +239,7 @@ impl App {
             let Some(meta) = self.fields.iter().find(|f| f.path == path.as_str()) else {
                 continue;
             };
-            if let Err(e) = validate_pending_edit(&meta.kind, val) {
+            if let Err(e) = validate_pending_edit::<H>(&meta.kind, val) {
                 problems.push((path.clone(), e));
             }
         }
@@ -318,7 +323,7 @@ impl App {
             _ if meta.path == "theme.dark" || meta.path == "theme.light" => {
                 self.theme_query.clear();
                 self.theme_scroll = 0;
-                let all = crate::manifest::Theme::all();
+                let all = H::theme_names();
                 self.theme_sel = all
                     .iter()
                     .position(|&name| name.eq_ignore_ascii_case(&cur))
@@ -338,7 +343,7 @@ impl App {
             return;
         };
         let val = self.buffer.trim().to_owned();
-        match validate_scalar(&meta.kind, &val) {
+        match validate_scalar::<H>(&meta.kind, &val) {
             Ok(canonical) => {
                 self.edited.insert(meta.path.to_owned(), canonical);
                 self.errors.remove(meta.path);
@@ -356,19 +361,17 @@ impl App {
             return Vec::new();
         };
         match &meta.kind {
-            zepix_schema::FieldKind::Enum { type_name } => {
-                crate::manifest::enum_variants(type_name)
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|s| (*s).to_owned())
-                    .collect()
-            },
+            zepix_schema::FieldKind::Enum { type_name } => H::enum_variants(type_name)
+                .unwrap_or(&[])
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             _ => Vec::new(),
         }
     }
 
     fn color_options(&self) -> Vec<String> {
-        crate::manifest::enum_variants("Tint")
+        H::enum_variants("Tint")
             .unwrap_or(&[])
             .iter()
             .map(|s| (*s).to_owned())
@@ -402,7 +405,7 @@ impl App {
             // "custom hex…" row → validate buffer as hex.
             let hex = self.buffer.trim().to_owned();
             let probe = zepix_schema::FieldKind::Color;
-            match validate_scalar(&probe, &hex) {
+            match validate_scalar::<H>(&probe, &hex) {
                 Ok(canonical) if canonical.starts_with('#') => {
                     if let Some(meta) = self.field_at_sel() {
                         let path = meta.path.to_owned();
@@ -735,7 +738,7 @@ impl App {
     }
 
     fn theme_picker_matches(&self) -> Vec<&'static str> {
-        fuzzy_rank_themes(&self.theme_query)
+        fuzzy_rank_themes::<H>(&self.theme_query)
     }
 
     fn theme_picker_key(&mut self, code: KeyCode, mods: KeyModifiers) {
@@ -1498,7 +1501,7 @@ impl App {
         let target_path = self.field_at_sel().map(|m| m.path).unwrap_or("theme");
         let active_theme = self.shown(target_path).0;
         let matches = self.theme_picker_matches();
-        let total = crate::manifest::Theme::all().len();
+        let total = H::theme_names().len();
         if !matches.is_empty() {
             self.theme_sel = self.theme_sel.min(matches.len() - 1);
         } else {
@@ -1660,33 +1663,33 @@ impl App {
         f.render_widget(preview_block, body_split[1]);
 
         if let Some(name) = preview_name {
-            let theme = crate::manifest::Theme::load(name);
-            let bg = to_tui_color(&theme.surface.primary.background);
-            let fg = to_tui_color(&theme.surface.primary.foreground);
-            let sel_bg = to_tui_color(&theme.surface.selection.background);
-            let sel_fg = to_tui_color(&theme.surface.selection.foreground);
-            let cur_bg = to_tui_color(&theme.surface.cursor.background);
-            let cur_fg = to_tui_color(&theme.surface.cursor.foreground);
-            let n = &theme.palettes.normal;
-            let b = &theme.palettes.bright;
+            let theme = H::theme_preview(name);
+            let bg = to_tui_color(theme.background);
+            let fg = to_tui_color(theme.foreground);
+            let sel_bg = to_tui_color(theme.selection_background);
+            let sel_fg = to_tui_color(theme.selection_foreground);
+            let cur_bg = to_tui_color(theme.cursor_background);
+            let cur_fg = to_tui_color(theme.cursor_foreground);
+            let n = &theme.normal;
+            let b = &theme.bright;
 
-            let c_blk = to_tui_color(&n.black);
-            let c_red = to_tui_color(&n.red);
-            let c_grn = to_tui_color(&n.green);
-            let c_yel = to_tui_color(&n.yellow);
-            let c_blu = to_tui_color(&n.blue);
-            let c_mag = to_tui_color(&n.magenta);
-            let c_cyn = to_tui_color(&n.cyan);
-            let c_wht = to_tui_color(&n.white);
+            let c_blk = to_tui_color(n[0]);
+            let c_red = to_tui_color(n[1]);
+            let c_grn = to_tui_color(n[2]);
+            let c_yel = to_tui_color(n[3]);
+            let c_blu = to_tui_color(n[4]);
+            let c_mag = to_tui_color(n[5]);
+            let c_cyn = to_tui_color(n[6]);
+            let c_wht = to_tui_color(n[7]);
 
-            let b_blk = to_tui_color(&b.black);
-            let b_red = to_tui_color(&b.red);
-            let b_grn = to_tui_color(&b.green);
-            let b_yel = to_tui_color(&b.yellow);
-            let b_blu = to_tui_color(&b.blue);
-            let b_mag = to_tui_color(&b.magenta);
-            let b_cyn = to_tui_color(&b.cyan);
-            let b_wht = to_tui_color(&b.white);
+            let b_blk = to_tui_color(b[0]);
+            let b_red = to_tui_color(b[1]);
+            let b_grn = to_tui_color(b[2]);
+            let b_yel = to_tui_color(b[3]);
+            let b_blu = to_tui_color(b[4]);
+            let b_mag = to_tui_color(b[5]);
+            let b_cyn = to_tui_color(b[6]);
+            let b_wht = to_tui_color(b[7]);
 
             let base = Style::default().bg(bg).fg(fg);
             let preview_lines = vec![
@@ -1803,17 +1806,13 @@ impl App {
     }
 }
 
-fn to_tui_color(c: &crate::color::Color) -> Color {
-    Color::Rgb(
-        (c.red.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (c.green.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (c.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
-    )
+fn to_tui_color(c: [u8; 3]) -> Color {
+    Color::Rgb(c[0], c[1], c[2])
 }
 
-pub(crate) fn fuzzy_rank_themes(query: &str) -> Vec<&'static str> {
+pub(crate) fn fuzzy_rank_themes<H: Host>(query: &str) -> Vec<&'static str> {
     let q = query.trim().to_ascii_lowercase();
-    let all = crate::manifest::Theme::all();
+    let all = H::theme_names();
     if q.is_empty() {
         return all.to_vec();
     }
@@ -2059,8 +2058,7 @@ fn scalar_to_string(v: &serde_json::Value) -> String {
 ///
 /// Kept as a pure helper so the editing display rule is unit-tested even
 /// though the live renderer inlines it.
-#[allow(dead_code)]
-pub(crate) fn render_value(path: &str, stored: &str, editing: Option<(&str, &str)>) -> String {
+pub fn render_value(path: &str, stored: &str, editing: Option<(&str, &str)>) -> String {
     if let Some((edit_path, buf)) = editing
         && edit_path == path
     {
@@ -2071,7 +2069,7 @@ pub(crate) fn render_value(path: &str, stored: &str, editing: Option<(&str, &str
 
 /// Banner shown at startup when the config file exists but cannot be parsed.
 /// `None` means "no banner" (missing file is fine — defaults apply).
-pub(crate) fn startup_status(conf_path: &str) -> Option<String> {
+pub fn startup_status(conf_path: &str) -> Option<String> {
     match std::fs::read_to_string(conf_path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => Some(format!("config unreadable ({e}); showing defaults")),

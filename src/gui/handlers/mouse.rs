@@ -944,6 +944,12 @@ impl PointerButtonHandler {
 
         engine.tab_reset_pending_close();
 
+        // A click anywhere drops an in-progress rename's select-all: editing
+        // continues with a caret, like clicking inside a text field. Runs
+        // before the hit test so a double-click that starts a rename still
+        // selects everything.
+        engine.tab_rename_clear_selection(ctx);
+
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 

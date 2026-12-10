@@ -2,12 +2,16 @@ use std::collections::BTreeMap;
 
 use zepix_schema::ConfigMeta as _;
 use zepix_settings::{
+    Host as _,
     app::{render_value, startup_status},
     filter::rank_fields,
     save_config,
 };
 
-use crate::manifest::{Config, Spec as _};
+use crate::{
+    manifest::{Config, Spec as _, Theme},
+    settings_host::ZepixHost,
+};
 
 #[test]
 fn test_save_preserves_unknown_keys_and_applies_edit() {
@@ -121,4 +125,42 @@ fn test_fuzzy_filter_matches_description_and_path() {
     assert!(rank_fields(&fields, "zzz-no-such-setting").is_empty());
     // Empty query returns everything, unranked but stable.
     assert_eq!(rank_fields(&fields, "").len(), fields.len());
+}
+
+#[test]
+fn test_host_bridges_manifest_registry_and_categories() {
+    // The settings crate owns no manifest data; the host must supply it.
+    assert!(ZepixHost::enum_variants("Appearance").is_some_and(|v| v.contains(&"dark")));
+    assert!(ZepixHost::enum_variants("NoSuchEnum").is_none());
+    let cats = ZepixHost::categories();
+    assert_eq!(cats.len(), 8);
+    assert!(cats.iter().any(|(t, _)| *t == "Theme Dark"));
+}
+
+#[test]
+fn test_host_theme_preview_matches_loaded_theme() {
+    let names = ZepixHost::theme_names();
+    assert!(!names.is_empty(), "host must expose the builtin themes");
+    let preview = ZepixHost::theme_preview(names[0]);
+    let theme = Theme::load(names[0]);
+    // The bridge must hand the TUI exactly the colors the GUI renders.
+    assert_eq!(
+        preview.background,
+        to_rgb(&theme.surface.primary.background)
+    );
+    assert_eq!(
+        preview.foreground,
+        to_rgb(&theme.surface.primary.foreground)
+    );
+    assert_eq!(preview.normal[1], to_rgb(&theme.palettes.normal.red));
+    assert_eq!(preview.bright[7], to_rgb(&theme.palettes.bright.white));
+}
+
+/// Independent 0–255 conversion used to check the host bridge.
+fn to_rgb(c: &crate::color::Color) -> [u8; 3] {
+    [
+        (c.red.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.green.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
 }

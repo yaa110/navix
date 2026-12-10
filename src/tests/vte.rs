@@ -1786,7 +1786,12 @@ fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
     pal[1] = (0xfc, 0x61, 0x8d); // theme red
     pal[2] = (0x7b, 0xd8, 0x8f); // theme green
     pal[5] = (0x94, 0x8a, 0xe3); // theme purple/magenta
-    crate::term::vte::state::publish_theme_colors(true, (0xf7, 0xf1, 0xff), (0x22, 0x22, 0x22), pal);
+    crate::term::vte::state::publish_theme_colors(
+        true,
+        (0xf7, 0xf1, 0xff),
+        (0x22, 0x22, 0x22),
+        pal,
+    );
     let _ = zepix_vte::parse(
         &parser,
         b"\x1b]4;1;?\x07\x1b]4;2;?\x07\x1b]4;5;?\x07\x1b]11;?\x07",

@@ -509,7 +509,10 @@ mod tests {
             "fitted title width {width} must not exceed max_w {max_w}"
         );
         let rendered: String = fitted.lines.iter().map(|l| l.text()).collect();
-        assert!(rendered.ends_with('…'), "expected ellipsis, got: {rendered}");
+        assert!(
+            rendered.ends_with('…'),
+            "expected ellipsis, got: {rendered}"
+        );
 
         // Zero width produces empty buffer cleanly.
         let empty = TabText::build_fitted_title(&mut fs, long, 26.0, 0.0);
