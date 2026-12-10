@@ -367,6 +367,9 @@ impl GridState {
 
     pub fn reset_dirty_cache(&self) {
         self.last_marked_row.set(None);
+        // A reflowed scrollback is a different buffer with a possibly different
+        // column count. Reusing a page from it can index past the new row width.
+        self.write_page_cache.borrow_mut().take();
     }
 
     pub fn ensure_row(&self, cursor: &mut CursorState, formatting: &FormattingState) {
@@ -762,5 +765,45 @@ impl GridState {
         }
         cursor.col = 0;
         cursor.pending_wrap = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_dirty_cache_clears_stale_write_page_cache() {
+        let state = GridState::new(92, 24, 256);
+        state.scrollback.push_blank(Cell::BLANK);
+        state.with_row_mut_cached(0, 0, 1, |row| row[0] = Cell::BLANK);
+        assert!(state.write_page_cache.borrow().is_some());
+
+        state.reset_dirty_cache();
+
+        assert!(state.write_page_cache.borrow().is_none());
+    }
+
+    #[test]
+    fn stale_write_page_cache_cannot_write_past_new_grid_width() {
+        let state = GridState::new(93, 24, 256);
+        state.scrollback.push_blank(Cell::BLANK);
+
+        let old_buffer = Arc::new(ScrollbackBuffer::new(92, 24, 256));
+        old_buffer.push_blank(Cell::BLANK);
+        let (_, old_page) = old_buffer.locate_page(0).expect("old page 0 exists");
+        *state.write_page_cache.borrow_mut() = Some((
+            Arc::as_ptr(&state.scrollback) as usize,
+            state.scrollback.epoch(),
+            0,
+            old_page,
+        ));
+
+        state.reset_dirty_cache();
+
+        let result = state.with_row_mut_cached(0, 92, 93, |row| {
+            row[92] = Cell::BLANK;
+        });
+        assert!(result.is_some());
     }
 }

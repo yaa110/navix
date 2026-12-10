@@ -781,6 +781,7 @@ impl TerminalGrid {
                 .scrollback
                 .keyboard_state
                 .store(old_kb_state, Ordering::Release);
+            self.reset_dirty_cache();
             let new_len = self.state.scrollback.len();
             let max_reader = new_len.saturating_sub(self.state.rows) as i64;
             let new_reader = if old_reader == 0 {
@@ -1107,6 +1108,7 @@ impl TerminalGrid {
                 .scrollback
                 .keyboard_state
                 .store(old_kb_state, Ordering::Release);
+            self.reset_dirty_cache();
 
             self.state.cols = new_cols;
             self.state.rows = new_rows;
@@ -1152,6 +1154,7 @@ impl TerminalGrid {
                 .scrollback
                 .keyboard_state
                 .store(old_kb_state, Ordering::Release);
+            self.reset_dirty_cache();
 
             let new_len = self.state.scrollback.len();
             self.state.cols = new_cols;
