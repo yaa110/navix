@@ -1,0 +1,66 @@
+.github/workflows/ci.yml
+  s_f4785744b8843d::t_21f5b52ffa3597 29,31
+src/manifest/config.rs
+  h_20fc4d483d1064 391
+  h_20fc4d483d1064 476
+src/main.rs
+  s_f4785744b8843d::t_33722a5610a808 16-18
+src/lib.rs
+  s_f4785744b8843d::t_57bb3e78c62655 176
+  h_20fc4d483d1064 282
+src/gui/render/engine.rs
+  s_f4785744b8843d::t_9c4297abbd60b6 376-377,383
+  s_f4785744b8843d::t_4d6b0ecfc6792c 375
+  h_20fc4d483d1064 399-400,420-421,451,479
+Cargo.lock
+  s_f4785744b8843d::t_f53311380afc02 3884-3896
+  s_f4785744b8843d::t_8b4a058aa234e1 3845,3882-3883
+assets/icon.svg
+  h_20fc4d483d1064 53
+example/config.yaml
+  h_20fc4d483d1064 37
+src/gui/render/components/tab/text.rs
+  s_f4785744b8843d::t_2e700d0a166cd1 457-501
+  s_f4785744b8843d::t_e05441239b035e 454-456
+  s_f4785744b8843d::t_0650dd4ba09f5d 502-504
+  h_20fc4d483d1064 114-120,124,139-176,241-248,252,264-277,390-453,505-518
+Cargo.toml
+  h_20fc4d483d1064 17,54
+README.md
+  h_20fc4d483d1064 1-4
+crates/settings/Cargo.toml
+  h_20fc4d483d1064 1-21
+crates/settings/src/app.rs
+  h_20fc4d483d1064 24
+crates/settings/src/lib.rs
+  h_20fc4d483d1064 9,11-14
+crates/settings/src/validate_tests.rs
+  h_20fc4d483d1064 3
+data/config.yaml
+  h_20fc4d483d1064 9
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 49-51,133
+src/tests/settings_tui.rs
+  h_20fc4d483d1064 3-7,10-11,104-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c553bd437e0ffbbdc49681243f13fbf7c3940d5e",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": null
+    }
+  }
+}
