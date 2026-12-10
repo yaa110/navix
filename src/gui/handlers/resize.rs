@@ -27,7 +27,7 @@ impl SurfaceResizedHandler {
             .floating_pane;
         if fp.is_visible {
             let (w, h) = (fp.width, fp.height);
-            engine.resize_floating_pane_pty(ctx, w, h);
+            engine.resize_floating_pane_pty(ctx, w, h, true);
         }
         ctx.window.request_redraw();
     }

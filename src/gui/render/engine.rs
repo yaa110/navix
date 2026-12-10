@@ -84,6 +84,8 @@ pub struct Engine {
     pub settings_config_mtime: Option<std::time::SystemTime>,
     /// Last observed OSC 0/2 `title_gen` of the floating pane PTY.
     pub last_floating_title_gen: u64,
+    /// Coalesces floating-pane PTY resize requests during drags.
+    pub floating_resize_throttle: crate::gui::render::operators::FloatingResizeThrottle,
 }
 
 /// Active in-place tab rename state.
@@ -352,6 +354,7 @@ impl Engine {
             tab_double_click: (None, crate::click::DoubleClick::new()),
             settings_config_mtime: None,
             last_floating_title_gen: u64::MAX,
+            floating_resize_throttle: Default::default(),
         })
     }
 

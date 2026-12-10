@@ -6,6 +6,8 @@
 
 A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.
 
+![Zepix screenshot](zepix.png)
+
 ## Why another terminal?
 
 I started Zepix because I wanted to learn how terminal emulators and GPU rendering actually work under the hood — PTYs, VT escape sequence parsing, text shaping, glyph atlases, and GPU render pipelines.

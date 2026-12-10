@@ -223,33 +223,8 @@ fn write_pane_history(
     if total == 0 {
         return None;
     }
-    let cols = sb.cols();
     let start = total.saturating_sub(MAX_SAVED_HISTORY_LINES);
-    let mut row_buf = vec![Cell::BLANK; cols];
-    let mut lines: Vec<String> = Vec::with_capacity(total - start);
-
-    for r in start..total {
-        row_buf.fill(Cell::BLANK);
-        let Some((wrapped, _)) = sb.read_row(r, &mut row_buf) else {
-            continue;
-        };
-        let mut row_text = String::with_capacity(cols);
-        for cell in &row_buf {
-            if cell.ch != WIDE_CONT && cell.ch != '\0' {
-                row_text.push(cell.ch);
-            }
-        }
-        if wrapped && let Some(prev) = lines.last_mut() {
-            prev.push_str(row_text.trim_end());
-        } else {
-            lines.push(row_text.trim_end().to_owned());
-        }
-    }
-
-    // Trim trailing blank lines.
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
+    let lines = history_lines(&sb, start);
     if lines.is_empty() {
         return None;
     }
@@ -259,6 +234,110 @@ fn write_pane_history(
     let path = dir.join(&filename);
     fs::write(&path, lines.join("\n")).ok()?;
     Some(filename)
+}
+
+/// Serializes scrollback rows `start..` as SGR-annotated text so colors and
+/// attributes survive a save/restore round trip. Wrapped continuation rows are
+/// merged into their logical line, matching the re-wrapping done on restore.
+fn history_lines(sb: &crate::term::scrollback::ScrollbackBuffer, start: usize) -> Vec<String> {
+    let cols = sb.cols();
+    let mut row_buf = vec![Cell::BLANK; cols];
+    let mut lines: Vec<String> = Vec::with_capacity(sb.len().saturating_sub(start));
+
+    for r in start..sb.len() {
+        row_buf.fill(Cell::BLANK);
+        let Some((wrapped, _)) = sb.read_row(r, &mut row_buf) else {
+            continue;
+        };
+        let mut last_content = 0usize;
+        for (i, cell) in row_buf.iter().enumerate() {
+            if !cell.is_blank() {
+                last_content = i + 1;
+            }
+        }
+
+        let mut row_text = String::with_capacity(cols);
+        let mut style = (u32::MAX, u32::MAX, u16::MAX);
+        for cell in &row_buf[..last_content] {
+            if cell.ch == WIDE_CONT || cell.ch == '\0' {
+                continue;
+            }
+            push_sgr(&mut row_text, cell.fg, cell.bg, cell.flags, &mut style);
+            row_text.push(cell.ch);
+        }
+        if wrapped && let Some(prev) = lines.last_mut() {
+            prev.push_str(&row_text);
+        } else {
+            lines.push(row_text);
+        }
+    }
+
+    // Trim trailing blank lines.
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
+
+/// Appends an SGR sequence when `(fg, bg, flags)` differs from `style`.
+fn push_sgr(out: &mut String, fg: u32, bg: u32, flags: u16, style: &mut (u32, u32, u16)) {
+    use crate::term::scrollback as sb;
+
+    if *style == (fg, bg, flags) {
+        return;
+    }
+    *style = (fg, bg, flags);
+
+    let mut params: Vec<String> = Vec::with_capacity(8);
+    for (flag, code) in [
+        (sb::FLAG_BOLD, "1"),
+        (sb::FLAG_DIM, "2"),
+        (sb::FLAG_ITALIC, "3"),
+        (sb::FLAG_UNDERLINE, "4"),
+        (sb::FLAG_BLINK, "5"),
+        (sb::FLAG_RAPID_BLINK, "6"),
+        (sb::FLAG_INVERSE, "7"),
+        (sb::FLAG_HIDDEN, "8"),
+        (sb::FLAG_STRIKETHROUGH, "9"),
+        (sb::FLAG_DOUBLE_UNDERLINE, "21"),
+        (sb::FLAG_CURLY_UNDERLINE, "4:3"),
+        (sb::FLAG_DOTTED_UNDERLINE, "4:4"),
+        (sb::FLAG_DASHED_UNDERLINE, "4:5"),
+        (sb::FLAG_FRAMED, "51"),
+        (sb::FLAG_ENCIRCLED, "52"),
+        (sb::FLAG_OVERLINED, "53"),
+    ] {
+        if flags & flag != 0 {
+            params.push(code.to_owned());
+        }
+    }
+    push_color_param(&mut params, fg, true);
+    push_color_param(&mut params, bg, false);
+    out.push_str("\x1b[");
+    out.push_str(&params.join(";"));
+    out.push('m');
+}
+
+fn push_color_param(params: &mut Vec<String>, code: u32, is_fg: bool) {
+    use crate::term::scrollback as sb;
+
+    let base = if is_fg { 0 } else { 10 };
+    if sb::color_is_default(code) {
+        params.push((if is_fg { 39 } else { 49 }).to_string());
+    } else if sb::color_is_palette(code) {
+        let idx = sb::color_palette_index(code);
+        if idx < 8 {
+            params.push((30 + base + idx as u32).to_string());
+        } else {
+            params.push((90 + base + (idx - 8) as u32).to_string());
+        }
+    } else {
+        params.push((38 + base).to_string());
+        params.push("2".to_owned());
+        params.push(((code >> 24) & 0xff).to_string());
+        params.push(((code >> 16) & 0xff).to_string());
+        params.push(((code >> 8) & 0xff).to_string());
+    }
 }
 
 /// Saves the current session (and pinned-tab histories) atomically to disk.
@@ -559,6 +638,52 @@ mod tests {
         let loaded = load_session_from_path(&path).unwrap();
         assert_eq!(loaded, state);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_saved_history_round_trips_colors_and_flags() {
+        let sb = crate::term::scrollback::ScrollbackBuffer::new(10, 4, 100);
+        let red = crate::term::scrollback::encode_rgb(255, 64, 32);
+        let blue = crate::term::scrollback::encode_palette(4);
+        let mut row = [Cell::BLANK; 10];
+        row[0] = Cell {
+            ch: 'h',
+            fg: red,
+            ..Cell::BLANK
+        };
+        row[1] = Cell {
+            ch: 'i',
+            fg: blue,
+            bg: red,
+            flags: crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC,
+            ..Cell::BLANK
+        };
+        sb.push_row(&row, false);
+
+        let lines = history_lines(&sb, 0);
+        assert_eq!(lines.len(), 1);
+
+        let mut grid = crate::term::TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+        grid.prepend_history(&lines);
+        assert_eq!(grid.get_cell(0, 0).fg, red);
+        assert_eq!(grid.get_cell(1, 0).fg, blue);
+        assert_eq!(grid.get_cell(1, 0).bg, red);
+        assert!(
+            grid.get_cell(1, 0).flags
+                & (crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC)
+                == crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC
+        );
+    }
+
+    #[test]
+    fn test_prepend_history_parses_sgr_colors() {
+        let mut grid = crate::term::TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+        grid.prepend_history(&["\x1b[31mred\x1b[0m plain".into()]);
+        assert_eq!(
+            grid.get_cell(0, 0).fg,
+            crate::term::scrollback::encode_palette(1)
+        );
+        assert_eq!(grid.get_cell(0, 4).fg, 0);
     }
 
     #[test]

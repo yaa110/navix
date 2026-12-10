@@ -1240,7 +1240,34 @@ impl TerminalGrid {
             row_buf.clear();
             let mut col = 0usize;
             let mut wrapped = false;
-            for ch in line.chars() {
+            let (mut fg, mut bg, mut flags) = (0u32, 0u32, 0u16);
+            let mut chars = line.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if ch == '\x1b' {
+                    // Interpret `CSI ... m`; drop any other escape sequence.
+                    if chars.peek() == Some(&'[') {
+                        chars.next();
+                        let mut seq = String::new();
+                        let mut valid = false;
+                        while let Some(&c) = chars.peek() {
+                            if c == 'm' {
+                                chars.next();
+                                valid = true;
+                                break;
+                            }
+                            if c.is_ascii_digit() || c == ';' || c == ':' {
+                                seq.push(c);
+                                chars.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        if valid {
+                            apply_sgr(&seq, &mut fg, &mut bg, &mut flags);
+                        }
+                    }
+                    continue;
+                }
                 if ch == '\r' || ch == '\n' {
                     continue;
                 }
@@ -1252,11 +1279,18 @@ impl TerminalGrid {
                     col = 0;
                     wrapped = true;
                 }
-                row_buf.push(Cell { ch, ..Cell::BLANK });
+                let cell = Cell {
+                    ch,
+                    fg,
+                    bg,
+                    flags,
+                    extra_index: 0,
+                };
+                row_buf.push(cell);
                 if w == 2 && col + 1 < cols {
                     row_buf.push(Cell {
                         ch: scrollback::WIDE_CONT,
-                        ..Cell::BLANK
+                        ..cell
                     });
                     col += 2;
                 } else {
@@ -1373,5 +1407,115 @@ impl TerminalGrid {
             });
             self.mark_row_dirty(row);
         }
+    }
+}
+
+/// Applies a subset of SGR parameters (the ones emitted by session history
+/// serialization) to the given style state.
+fn apply_sgr(seq: &str, fg: &mut u32, bg: &mut u32, flags: &mut u16) {
+    let params: Vec<&str> = seq.split(';').collect();
+    let mut i = 0;
+    while i < params.len() {
+        let (base, sub) = match params[i].split_once(':') {
+            Some((base, sub)) => (base, Some(sub)),
+            None => (params[i], None),
+        };
+        let p: u16 = if base.is_empty() {
+            0
+        } else {
+            base.parse().unwrap_or(0)
+        };
+        match p {
+            0 => {
+                *fg = 0;
+                *bg = 0;
+                *flags = 0;
+            },
+            1 => *flags |= scrollback::FLAG_BOLD,
+            2 => *flags |= scrollback::FLAG_DIM,
+            3 => *flags |= scrollback::FLAG_ITALIC,
+            4 => {
+                *flags &= !(scrollback::FLAG_UNDERLINE
+                    | scrollback::FLAG_DOUBLE_UNDERLINE
+                    | scrollback::FLAG_CURLY_UNDERLINE
+                    | scrollback::FLAG_DOTTED_UNDERLINE
+                    | scrollback::FLAG_DASHED_UNDERLINE);
+                *flags |= match sub {
+                    Some("2") => scrollback::FLAG_DOUBLE_UNDERLINE,
+                    Some("3") => scrollback::FLAG_CURLY_UNDERLINE,
+                    Some("4") => scrollback::FLAG_DOTTED_UNDERLINE,
+                    Some("5") => scrollback::FLAG_DASHED_UNDERLINE,
+                    _ => scrollback::FLAG_UNDERLINE,
+                };
+            },
+            5 => *flags |= scrollback::FLAG_BLINK,
+            6 => *flags |= scrollback::FLAG_RAPID_BLINK,
+            7 => *flags |= scrollback::FLAG_INVERSE,
+            8 => *flags |= scrollback::FLAG_HIDDEN,
+            9 => *flags |= scrollback::FLAG_STRIKETHROUGH,
+            21 => {
+                *flags &= !(scrollback::FLAG_UNDERLINE
+                    | scrollback::FLAG_CURLY_UNDERLINE
+                    | scrollback::FLAG_DOTTED_UNDERLINE
+                    | scrollback::FLAG_DASHED_UNDERLINE);
+                *flags |= scrollback::FLAG_DOUBLE_UNDERLINE;
+            },
+            22 => *flags &= !(scrollback::FLAG_BOLD | scrollback::FLAG_DIM),
+            23 => *flags &= !scrollback::FLAG_ITALIC,
+            24 => {
+                *flags &= !(scrollback::FLAG_UNDERLINE
+                    | scrollback::FLAG_DOUBLE_UNDERLINE
+                    | scrollback::FLAG_CURLY_UNDERLINE
+                    | scrollback::FLAG_DOTTED_UNDERLINE
+                    | scrollback::FLAG_DASHED_UNDERLINE);
+            },
+            25 => *flags &= !(scrollback::FLAG_BLINK | scrollback::FLAG_RAPID_BLINK),
+            27 => *flags &= !scrollback::FLAG_INVERSE,
+            28 => *flags &= !scrollback::FLAG_HIDDEN,
+            29 => *flags &= !scrollback::FLAG_STRIKETHROUGH,
+            30..=37 => *fg = scrollback::encode_palette((p - 30) as u8),
+            38 | 48 => {
+                let is_fg = p == 38;
+                if let Some(color) = parse_extended_color(&params, &mut i) {
+                    if is_fg {
+                        *fg = color;
+                    } else {
+                        *bg = color;
+                    }
+                }
+            },
+            39 => *fg = 0,
+            40..=47 => *bg = scrollback::encode_palette((p - 40) as u8),
+            49 => *bg = 0,
+            51 => *flags |= scrollback::FLAG_FRAMED,
+            52 => *flags |= scrollback::FLAG_ENCIRCLED,
+            53 => *flags |= scrollback::FLAG_OVERLINED,
+            54 => *flags &= !(scrollback::FLAG_FRAMED | scrollback::FLAG_ENCIRCLED),
+            55 => *flags &= !scrollback::FLAG_OVERLINED,
+            90..=97 => *fg = scrollback::encode_palette((p - 90 + 8) as u8),
+            100..=107 => *bg = scrollback::encode_palette((p - 100 + 8) as u8),
+            _ => {},
+        }
+        i += 1;
+    }
+}
+
+/// Parses `5;n` (256-color) or `2;r;g;b` (truecolor) following a `38`/`48`
+/// parameter, advancing `i` past the consumed parameters.
+fn parse_extended_color(params: &[&str], i: &mut usize) -> Option<u32> {
+    match *params.get(*i + 1)? {
+        "5" => {
+            let n: u8 = params.get(*i + 2)?.parse().ok()?;
+            *i += 2;
+            Some(scrollback::encode_palette(n))
+        },
+        "2" => {
+            let r: u8 = params.get(*i + 2)?.parse().ok()?;
+            let g: u8 = params.get(*i + 3)?.parse().ok()?;
+            let b: u8 = params.get(*i + 4)?.parse().ok()?;
+            *i += 4;
+            Some(scrollback::encode_rgb(r, g, b))
+        },
+        _ => None,
     }
 }

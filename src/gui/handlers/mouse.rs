@@ -1074,7 +1074,7 @@ impl PointerButtonHandler {
         }
 
         if engine.floating_pane_is_resizing() {
-            engine.floating_pane_resize_end();
+            engine.floating_pane_resize_end(ctx);
             return true;
         }
 
