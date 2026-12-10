@@ -1,0 +1,36 @@
+crates/macros/Cargo.toml
+  s_2f6abfeaa8e6ff::t_9771228eb48f09 20-21
+.github/workflows/ci.yml
+  s_2f6abfeaa8e6ff::t_18d7ad7cc6b851 35
+src/term/grid/state.rs
+  s_2f6abfeaa8e6ff::t_bec476d43c45ce 770-809
+  s_2f6abfeaa8e6ff::t_4eddfce349a40a 370-372
+src/term/grid.rs
+  s_2f6abfeaa8e6ff::t_63b241f0587db8 1157
+  s_2f6abfeaa8e6ff::t_8155c7c338bfde 784
+  s_2f6abfeaa8e6ff::t_c1fa3ec49e56fa 1111
+assets/icon.svg
+  s_2f6abfeaa8e6ff::t_61352dbc12c7c1 42,44-47
+  s_2f6abfeaa8e6ff::t_fb3cd1fbb7fc3d 48-51
+crates/settings/Cargo.toml
+  s_2f6abfeaa8e6ff::t_d76704fd9541a5 18
+Cargo.toml
+  s_2f6abfeaa8e6ff::t_882835f65a0dd4 71-72
+  s_2f6abfeaa8e6ff::t_818b4f22db7c56 51-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "94efa328e92963a28a147c964e9a5aa601154aec",
+  "prompts": {},
+  "sessions": {
+    "s_2f6abfeaa8e6ff": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da29996e1ffeM5A4regYSLvjqG",
+        "model": "hy4-flash-free"
+      },
+      "human_author": null
+    }
+  }
+}
