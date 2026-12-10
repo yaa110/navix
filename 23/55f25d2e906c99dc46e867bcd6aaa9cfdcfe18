@@ -1,0 +1,41 @@
+crates/bsp-tree/Cargo.toml
+  s_2f6abfeaa8e6ff::t_f3bb1add8c8f0b 6
+crates/vte/Cargo.toml
+  s_2f6abfeaa8e6ff::t_27cb48d293866b 6
+crates/settings/Cargo.toml
+  s_2f6abfeaa8e6ff::t_0e752610ca8578 7
+crates/macros/Cargo.toml
+  s_2f6abfeaa8e6ff::t_5faf84ea0dc7f1 6
+.github/workflows/ci.yml
+  s_2f6abfeaa8e6ff::t_18d7ad7cc6b851 35
+src/term/grid.rs
+  s_2f6abfeaa8e6ff::t_c1fa3ec49e56fa 1111
+  s_2f6abfeaa8e6ff::t_63b241f0587db8 1157
+  s_2f6abfeaa8e6ff::t_8155c7c338bfde 784
+crates/pty/Cargo.toml
+  s_2f6abfeaa8e6ff::t_56b4f230a2f9a7 6
+src/term/grid/state.rs
+  s_2f6abfeaa8e6ff::t_bec476d43c45ce 770-809
+  s_2f6abfeaa8e6ff::t_4eddfce349a40a 370-372
+assets/icon.svg
+  s_2f6abfeaa8e6ff::t_61352dbc12c7c1 42,44-47
+  s_2f6abfeaa8e6ff::t_fb3cd1fbb7fc3d 48-51
+crates/schema/Cargo.toml
+  s_2f6abfeaa8e6ff::t_0508fca98323fd 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2355f25d2e906c99dc46e867bcd6aaa9cfdcfe18",
+  "prompts": {},
+  "sessions": {
+    "s_2f6abfeaa8e6ff": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da29996e1ffeM5A4regYSLvjqG",
+        "model": "hy4-flash-free"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
