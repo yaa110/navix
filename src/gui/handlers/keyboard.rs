@@ -443,7 +443,24 @@ impl KeyboardInputHandler {
 }
 
 impl ModifiersChangedHandler {
-    pub fn handle(ctx: &mut Context, modifiers: Modifiers) {
-        ctx.key_modifiers = modifiers.state()
+    pub fn handle(ctx: &mut Context, engine: &mut Engine, modifiers: Modifiers) {
+        ctx.key_modifiers = modifiers.state();
+        let pos = engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .state
+            .mouse_position;
+        let scale = ctx.screen.scale_factor.max(f32::EPSILON);
+        if crate::gui::handlers::update_hovered_url(ctx, engine, pos[0] / scale, pos[1] / scale) {
+            let icon = if engine.renderer.term.hovered_url.is_some() {
+                winit::cursor::CursorIcon::Pointer
+            } else {
+                winit::cursor::CursorIcon::Default
+            };
+            engine.set_cursor_icon(ctx, icon);
+            ctx.window.request_redraw();
+        }
     }
 }

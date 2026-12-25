@@ -124,7 +124,9 @@ impl ApplicationHandler for App {
                 );
             },
             WindowEvent::ModifiersChanged(modifiers) => {
-                ModifiersChangedHandler::handle(self.as_mut(), modifiers)
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
+                ModifiersChangedHandler::handle(ctx, engine, modifiers)
             },
             WindowEvent::KeyboardInput { event, .. } => {
                 let ctx = self.ctx.as_mut().expect("context not initialized");

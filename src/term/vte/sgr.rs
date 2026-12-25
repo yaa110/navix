@@ -6,6 +6,7 @@ use crate::term::{
 pub fn apply(h: &mut TermHandler, params: &[u16], subparams: u32) {
     if params.is_empty() {
         h.sgr = SgrState::default();
+        h.grid.set_erase_bg(0);
         return;
     }
     let mut i = 0;
@@ -95,6 +96,7 @@ pub fn apply(h: &mut TermHandler, params: &[u16], subparams: u32) {
         }
         i += 1;
     }
+    h.grid.set_erase_bg(h.sgr.bg);
 }
 
 fn parse_color(params: &[u16], subparams: u32, i: &mut usize) -> Option<u32> {

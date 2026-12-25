@@ -2,7 +2,7 @@ kind: Config
 spec:
   appearance: system
   pane:
-    border: frame
+    border: compact
     equalize_mode: axis
     focused_color: foreground
     padding: 8

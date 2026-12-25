@@ -113,11 +113,8 @@ impl TerminalGrid {
     }
 
     pub fn set_erase_bg(&mut self, bg: u32) {
-        if self.is_alt {
-            self.alt.state.erase_bg = bg;
-        } else {
-            self.formatting.erase_bg = bg;
-        }
+        self.alt.state.erase_bg = bg;
+        self.formatting.erase_bg = bg;
     }
 
     pub fn active_erase_bg(&self) -> u32 {

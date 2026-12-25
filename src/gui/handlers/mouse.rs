@@ -402,6 +402,68 @@ fn mouse_mods(ctx: &Context) -> u8 {
     m
 }
 
+/// Detects an `http://` or `https://` URL under `(logical_mouse_x, logical_mouse_y)`
+/// when `<Shift>` is held over a non-alt-screen pane (history buffer only).
+///
+/// Zero-cost when `<Shift>` is not held or a menu is open. Returns `true` if
+/// `engine.renderer.term.hovered_url` changed and a redraw is needed.
+pub fn update_hovered_url(
+    ctx: &Context,
+    engine: &mut Engine,
+    logical_mouse_x: f32,
+    logical_mouse_y: f32,
+) -> bool {
+    use std::sync::atomic::Ordering;
+
+    let next = if !ctx.key_modifiers.shift_key()
+        || engine.renderer.menu.pipeline.bindings.menu.is_visible
+    {
+        None
+    } else {
+        cell_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y).and_then(
+            |(pty, visual_col, screen_row)| {
+                if pty.keyboard_encoder().mouse_tracking_mode > 0 {
+                    return None;
+                }
+                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                if sb.is_alt.load(Ordering::Acquire) {
+                    return None;
+                }
+                let alt_rows = sb.alt_rows.load(Ordering::Acquire);
+                if alt_rows == 0 {
+                    return None;
+                }
+                let total = sb.len();
+                let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
+                let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
+                let logical_row = viewport_start + screen_row.min(alt_rows.saturating_sub(1));
+                let cols = sb.cols();
+                let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+                sb.read_row(logical_row, &mut row_buf)?;
+                let logical_col = crate::term::bidi::visual_to_logical(
+                    &row_buf,
+                    visual_col.min(cols.saturating_sub(1)),
+                );
+                let detected = crate::term::url::detect_url_at_col(&row_buf, logical_col)?;
+                Some(crate::gui::render::components::term::HoveredUrl {
+                    pty_id: pty.pty_id.0,
+                    logical_row,
+                    start_col: detected.start_col,
+                    end_col_excl: detected.end_col_excl,
+                    url: detected.url,
+                })
+            },
+        )
+    };
+
+    if engine.renderer.term.hovered_url != next {
+        engine.renderer.term.hovered_url = next;
+        true
+    } else {
+        false
+    }
+}
+
 /// Responds to mouse movement.
 pub struct PointerMovedHandler;
 
@@ -558,6 +620,10 @@ impl PointerMovedHandler {
         }
 
         let mut dirty = engine.floating_pane_update_hover(x / scale_factor, y / scale_factor);
+        dirty |= update_hovered_url(ctx, engine, logical_mouse_x, logical_mouse_y);
+        if engine.renderer.term.hovered_url.is_some() {
+            engine.set_cursor_icon(ctx, CursorIcon::Pointer);
+        }
 
         if engine.tab_is_scrollbar_dragging() {
             dirty |= engine.tab_scrollbar_drag_to(ctx, x / scale_factor);
@@ -706,7 +772,24 @@ impl PointerButtonHandler {
         let viewport_start = total.saturating_sub(alt_rows).saturating_sub(reader);
         let logical_row = viewport_start + screen_row.min(alt_rows.saturating_sub(1));
         let logical_col = visual_to_logical_col(&sb, logical_row, visual_col);
+
+        // Shift+Click on an `http://` or `https://` URL in the history buffer
+        // opens it in the OS browser instead of extending selection.
+        let clicked_url = if shift_held && !is_alt && encoder.mouse_tracking_mode == 0 {
+            let cols = sb.cols();
+            let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+            sb.read_row(logical_row, &mut row_buf)
+                .and_then(|_| crate::term::url::detect_url_at_col(&row_buf, logical_col))
+                .map(|d| d.url)
+        } else {
+            None
+        };
         drop(sb);
+
+        if let Some(url) = clicked_url {
+            crate::term::url::open_url(&url);
+            return;
+        }
 
         // Shift+Click: extend selection from the existing anchor (or terminal cursor
         // if no prior anchor exists) up to the clicked cell.

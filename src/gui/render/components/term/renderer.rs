@@ -40,6 +40,18 @@ pub struct ScrollBlit {
     pub height: u32,
 }
 
+/// Actively hovered URL (Shift+Hover over an `http://` or `https://` link in
+/// the history buffer). Rendered in the lightweight cursor overlay pass so it
+/// never mutates scrollback cells or forces an `accum_texture` rebuild.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoveredUrl {
+    pub pty_id: u64,
+    pub logical_row: usize,
+    pub start_col: usize,
+    pub end_col_excl: usize,
+    pub url: String,
+}
+
 pub struct TermRenderer {
     pub pipeline: TermPipeline,
     pub accum_texture: Texture,
@@ -103,6 +115,8 @@ pub struct TermRenderer {
     force_rebuild: bool,
     /// Whether printable ASCII glyphs have been pre-rasterized.
     prewarmed: bool,
+    /// Currently hovered URL (when Shift is held over a link in history buffer).
+    pub hovered_url: Option<HoveredUrl>,
 }
 
 struct PaneFrameSnapshot {
@@ -195,6 +209,7 @@ impl TermRenderer {
             pending_accum_draw: true,
             force_rebuild: true,
             prewarmed: false,
+            hovered_url: None,
         }
     }
 
@@ -1393,6 +1408,29 @@ impl TermRenderer {
             if progress_animating {
                 self.has_blinking_cursor = true;
             }
+            if let Some(hovered) = self.hovered_url.as_ref()
+                && !snap.is_alt
+                && stack
+                    .panes
+                    .get(stack.active)
+                    .and_then(|p| p.pty.as_ref())
+                    .is_some_and(|p| p.pty_id.0 == hovered.pty_id)
+            {
+                push_hovered_url_underline(
+                    ctx,
+                    hovered,
+                    snap.viewport_start,
+                    snap.visible_rows,
+                    inner_x,
+                    inner_y + snap.subpixel_y,
+                    pane_left + pane_w,
+                    pane_bottom,
+                    glyph_wh,
+                    scale_factor,
+                    fp_occluder(floating_pty, scale_factor),
+                    &mut self.vertices.cursor,
+                );
+            }
             let cursor = CursorRenderState::from_scrollback(sb);
             let cols = sb.cols();
             let Some(screen_row) =
@@ -1438,7 +1476,7 @@ impl TermRenderer {
 
         self.fp_cursor_start = self.vertices.cursor.len();
 
-        if let Some((_fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
+        if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
             let inner_x = (fp_body_x * scale_factor + fp_padding).round();
@@ -1458,6 +1496,25 @@ impl TermRenderer {
             );
             if progress_animating {
                 self.has_blinking_cursor = true;
+            }
+            if let Some(hovered) = self.hovered_url.as_ref()
+                && !snap.is_alt
+                && fp_pty.pty_id.0 == hovered.pty_id
+            {
+                push_hovered_url_underline(
+                    ctx,
+                    hovered,
+                    snap.viewport_start,
+                    snap.visible_rows,
+                    inner_x,
+                    inner_y,
+                    (fp_body_x + fp_body_w) * scale_factor,
+                    (fp_body_y + fp_body_h) * scale_factor,
+                    glyph_wh,
+                    scale_factor,
+                    None,
+                    &mut self.vertices.cursor,
+                );
             }
             let cursor = CursorRenderState::from_scrollback(sb);
             let cols = sb.cols();
@@ -1601,6 +1658,46 @@ fn clip_pane_vertices(
         }
     }
     glyph.truncate(glyph_start + write);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_hovered_url_underline(
+    ctx: &Context,
+    hovered: &HoveredUrl,
+    viewport_start: usize,
+    visible_rows: usize,
+    inner_x: f32,
+    inner_y: f32,
+    clip_right: f32,
+    clip_bottom: f32,
+    glyph_wh: (f32, f32),
+    scale_factor: f32,
+    occluder: Option<[f32; 4]>,
+    out: &mut Vec<BgVertex>,
+) {
+    let Some(screen_row) = hovered.logical_row.checked_sub(viewport_start) else {
+        return;
+    };
+    if screen_row >= visible_rows || hovered.end_col_excl <= hovered.start_col {
+        return;
+    }
+    let thickness = (1.0 * scale_factor).max(1.0);
+    let x0 = inner_x + hovered.start_col as f32 * glyph_wh.0;
+    let x1 = (inner_x + hovered.end_col_excl as f32 * glyph_wh.0).min(clip_right);
+    let y0 = inner_y + (screen_row as f32 + 1.0) * glyph_wh.1 - thickness;
+    if x1 <= x0 || y0 + thickness > clip_bottom {
+        return;
+    }
+    if occluder.is_some_and(|r| rects_overlap([x0, y0, x1, y0 + thickness], r)) {
+        return;
+    }
+    let theme = ctx.config.theme(ctx.is_dark);
+    let color: [f32; 4] = (&theme.surface.primary.foreground).into();
+    out.push(BgVertex {
+        origin: [x0, y0],
+        size: [x1 - x0, thickness],
+        color,
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

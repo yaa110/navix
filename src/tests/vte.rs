@@ -308,6 +308,28 @@ fn test_csi_3j_preserves_cursor_line() {
 }
 
 #[test]
+fn test_bce_erase_line_fills_current_sgr_background() {
+    let grid = TerminalGrid::new(10, 3, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // Enter alt screen (like htop), set green bg (SGR 42), write "PID", then EL (CSI K).
+    state = navix_vte::parse(&state, b"\x1b[?1049h\x1b[42mPID\x1b[K", &mut handler);
+    let green_bg = crate::term::scrollback::encode_palette(2);
+    for col in 0..10 {
+        assert_eq!(
+            handler.grid.get_cell(col, 0).bg,
+            green_bg,
+            "alt-screen BCE must fill col {col} with current SGR background"
+        );
+    }
+
+    // Reset SGR (CSI 0 m) and erase next line — background must return to default (0).
+    let _ = navix_vte::parse(&state, b"\r\n\x1b[0m\x1b[K", &mut handler);
+    assert_eq!(handler.grid.get_cell(5, 1).bg, 0);
+}
+
+#[test]
 fn test_newline_preserves_scrollback_and_column() {
     let grid = TerminalGrid::new(10, 2, 10.0, 20.0, 100);
     let mut handler = TermHandler::new(grid);

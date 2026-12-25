@@ -11,7 +11,8 @@ impl FocusedHandler {
         if !focused {
             ctx.key_modifiers = winit::keyboard::ModifiersState::empty();
             engine.tab_reset_pending_close();
-            if engine.escape(ctx) {
+            let had_url = engine.renderer.term.hovered_url.take().is_some();
+            if engine.escape(ctx) || had_url {
                 ctx.window.request_redraw();
             }
         }

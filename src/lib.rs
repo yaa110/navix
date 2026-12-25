@@ -214,6 +214,7 @@ pub mod term {
     }
 
     pub mod bidi;
+    pub mod url;
 
     pub mod scrollback {
         mod buffer;
