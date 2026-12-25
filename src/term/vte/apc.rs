@@ -53,15 +53,8 @@ pub fn dispatch_end(handler: &mut TermHandler) {
 
 /// Handles Kitty Graphics protocol (APC T ... ST).
 ///
-/// Parses the APC payload and stores structured `KittyAction` in
-/// `handler.kitty_graphics_actions` for the renderer to consume.
-///
-/// TODO: The renderer should:
-/// 1. For Transmit: decode base64 payload, store in texture atlas
-/// 2. For Display: calculate pixel position from (row, col) + cell metrics, place inline image
-///    reference at that grid position
-/// 3. For Delete: remove image from texture atlas
-/// 4. For Query: report last displayed image ID via DCS response
+/// Parses the APC payload and stores structured [`KittyAction`] entries in
+/// `handler.graphics.kitty_graphics_actions` for downstream graphics consumers.
 fn handle_kitty_graphics(handler: &mut TermHandler) {
     let data = &handler.parser.apc.buf;
     if data.len() < 2 {

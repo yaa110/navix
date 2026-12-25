@@ -5,7 +5,7 @@
   </p>
 </h1>
 <p align="center">
-  A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.
+  A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, stacked panes, and a persistent floating pane.
 </p>
 
 ![Navix screenshot](navix.png)

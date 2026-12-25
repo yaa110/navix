@@ -55,33 +55,28 @@ impl ShortcutsHandler {
         let matched = matched_entries.len();
         let badge = if query.is_empty() {
             format!("{total} shortcuts")
+        } else if matched == 0 {
+            "0 matches".to_owned()
         } else {
             format!("{matched} of {total}")
         };
 
         let items: Vec<MenuItem> = {
             let mut items = Vec::with_capacity(matched + 16);
-            items.push(MenuItem::Header {
-                text: "KEYBOARD SHORTCUTS   ·   ↑↓ Scroll  ·  Esc Close".to_string(),
-            });
             items.push(MenuItem::SearchInput {
                 query: engine.shortcuts.input.text().to_owned(),
                 cursor: engine.shortcuts.input.cursor(),
                 selection: engine.shortcuts.input.selection(),
-                placeholder: "Filter by action, category, or key…".to_string(),
+                placeholder: "Search shortcuts, categories, or keys…".to_string(),
                 badge,
                 case_sensitive: None,
             });
-            items.push(MenuItem::Splitter);
 
             let mut current_group = String::new();
             let mut rendered = 0usize;
             for (category, label, keys) in matched_entries {
                 if *category != current_group {
-                    if rendered > 0 {
-                        items.push(MenuItem::Splitter);
-                    }
-                    items.push(MenuItem::Header {
+                    items.push(MenuItem::SectionHeader {
                         text: category.to_uppercase(),
                     });
                     current_group = category.clone();
@@ -93,23 +88,33 @@ impl ShortcutsHandler {
                 rendered += 1;
             }
             if rendered == 0 {
-                items.push(MenuItem::Header {
+                items.push(MenuItem::SectionHeader {
                     text: "No matching shortcuts — try another search term".to_string(),
                 });
             }
+            items.push(MenuItem::ShortcutsFooter {
+                mode: ctx.config.keymap.mode_summary(),
+            });
             items
         };
 
         engine.search_cursor_epoch = std::time::Instant::now();
-        let width = 540.0_f32.min(ctx.screen.logical_width() - 32.0).max(320.0);
+        let width = 580.0_f32.min(ctx.screen.logical_width() - 48.0).max(340.0);
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
-        let (x, y) = if menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts {
-            (menu.x, menu.y)
-        } else {
-            ((ctx.screen.logical_width() - width) * 0.5, 64.0)
-        };
+        let was_open = menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts;
+        let prev_y = menu.y;
         menu.set_items(MenuCacheKey::Shortcuts, items)
             .set_width(width);
+        let x = (ctx.screen.logical_width() - width) * 0.5;
+        let y = if was_open {
+            prev_y
+        } else {
+            let max_h = (ctx.screen.logical_height() * 0.74)
+                .clamp(240.0, 620.0)
+                .min((ctx.screen.logical_height() - 32.0).max(160.0));
+            let vis_h = menu.height().min(max_h);
+            ((ctx.screen.logical_height() - vis_h) * 0.42).max(48.0)
+        };
         menu.cursor_visible = true;
         menu.show(ctx, x, y);
         engine.menu_render(ctx);

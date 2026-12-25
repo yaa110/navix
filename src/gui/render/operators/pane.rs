@@ -52,6 +52,14 @@ pub trait PaneOperator {
         mouse_pos: Option<(usize, usize)>,
     ) -> bool;
     fn pane_stack_activate(&mut self, ctx: &Context, direction: Direction) -> bool;
+    fn pane_stack_select_at(&mut self, ctx: &Context, id: NodeId, logical_y: f32) -> bool;
+    fn pane_stack_close_at(&mut self, ctx: &Context, id: NodeId, index: usize) -> PaneCloseResult;
+    fn pane_stack_update_hover(
+        &mut self,
+        ctx: &Context,
+        logical_x: f32,
+        logical_y: f32,
+    ) -> (bool, bool);
     fn pane_stack_add(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool;
     fn pane_stack_close(
         &mut self,
@@ -78,6 +86,84 @@ impl PaneOperator for Engine {
             crate::gui::session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
+    }
+
+    fn pane_stack_select_at(&mut self, ctx: &Context, id: NodeId, logical_y: f32) -> bool {
+        let selected = {
+            let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            tab_bar
+                .panes
+                .get_mut(&tab_bar.state.selected)
+                .and_then(|pane_state| pane_state.stack_select_at(id, logical_y))
+        };
+        if selected.is_some() {
+            self.renderer
+                .render_pane_chrome(ctx, &self.device, &self.queue);
+            crate::gui::session::save_session_async(self);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn pane_stack_close_at(&mut self, ctx: &Context, id: NodeId, index: usize) -> PaneCloseResult {
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+        let res = {
+            let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            tab_bar
+                .panes
+                .get_mut(&tab_bar.state.selected)
+                .map(|pane_state| pane_state.stack_close_at(id, index))
+                .unwrap_or(PaneCloseResult::CloseTab)
+        };
+        if matches!(res, PaneCloseResult::Merge) {
+            if let Some(pane) = self.renderer.chrome.pipeline.bindings.tab_bar.panes.get(
+                &self
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .state
+                    .selected,
+            ) {
+                self.renderer.term.prune_dirty_tracker(pane);
+            }
+            self.renderer
+                .render_pane_chrome(ctx, &self.device, &self.queue);
+            crate::gui::session::save_session_async(self);
+        }
+        res
+    }
+
+    fn pane_stack_update_hover(
+        &mut self,
+        ctx: &Context,
+        logical_x: f32,
+        logical_y: f32,
+    ) -> (bool, bool) {
+        let (changed, hovering) = {
+            let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            match tab_bar.panes.get_mut(&tab_bar.state.selected) {
+                Some(pane_state) => {
+                    let changed = pane_state.update_stack_hover(logical_x, logical_y);
+                    (changed, pane_state.hovered_stack_header.is_some())
+                },
+                None => (false, false),
+            }
+        };
+        if changed {
+            let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+            if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+                self.renderer.text.render_panes(
+                    ctx,
+                    &self.queue,
+                    pane_state,
+                    &self.renderer.pane.pipeline.bindings.pane,
+                );
+            }
+        }
+        (changed, hovering)
     }
 
     fn pane_equalize(&mut self, ctx: &Context) -> bool {

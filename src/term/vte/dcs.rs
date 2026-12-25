@@ -61,15 +61,8 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
                 // XTGETTCAP — Query terminfo capabilities
                 handle_xtgettcap(handler, &payload);
             } else {
-                // Sixel Graphics — store structured data for renderer.
-                //
-                // TODO: The renderer should:
-                // 1. Decode the sixel pixel data (RLE-compressed rows per color)
-                // 2. Convert to an RGBA texture
-                // 3. Render at the current cursor position, occupying (width/cell_width) ×
-                //    (height/cell_height) character cells
-                // 4. Support scrolling with the grid (images move with scrollback)
-                // 5. Handle transparency (sixel supports 0% transparent pixels)
+                // Sixel Graphics — parse dimensions and store raw payload in
+                // `handler.graphics.sixel_data` for downstream graphics consumers.
                 if !payload.is_empty() {
                     let (width, height) = parse_sixel_dimensions(&payload);
                     handler.graphics.sixel_data = Some(SixelData {

@@ -1,3 +1,5 @@
+use std::f32::consts::FRAC_PI_2;
+
 use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use rustc_hash::FxHashMap;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
@@ -7,8 +9,9 @@ use crate::gui::{
     text::{Atlas, TextVertex},
     widgets::{
         MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT,
-        MENU_LABEL_CAP_HEIGHT, MENU_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS,
-        MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem, TOAST_ACTION_LABEL,
+        MENU_LABEL_CAP_HEIGHT, MENU_PADDING, MENU_SHORTCUTS_BODY_PADDING, MENU_SPLITTER_HEIGHT,
+        MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem,
+        TOAST_ACTION_LABEL,
     },
 };
 
@@ -23,8 +26,10 @@ pub struct MenuText {
 enum CachedShape {
     Action(Box<CachedAction>),
     Header(TextBuffer),
+    SectionHeader(TextBuffer),
     SearchInput(Box<CachedSearchInput>),
     Shortcut(Box<CachedShortcut>),
+    ShortcutsFooter(Box<CachedShortcutsFooter>),
     Splitter,
 }
 
@@ -47,7 +52,21 @@ struct CachedAction {
 
 struct CachedShortcut {
     label: TextBuffer,
-    keycaps: Vec<(TextBuffer, f32)>,
+    /// Chords of keycaps (e.g. `[["⌘", "D"]]` in Direct mode, or
+    /// `[["⌃", "B"], ["%"]]` in Prefix mode).
+    chords: Vec<Vec<(TextBuffer, f32)>>,
+    chord_sep: TextBuffer,
+    chord_sep_width: f32,
+}
+
+struct CachedShortcutsFooter {
+    mode: TextBuffer,
+    mode_width: f32,
+    up_key: (TextBuffer, f32),
+    down_key: (TextBuffer, f32),
+    scroll_label: (TextBuffer, f32),
+    esc_key: (TextBuffer, f32),
+    close_label: (TextBuffer, f32),
 }
 
 impl MenuText {
@@ -56,7 +75,7 @@ impl MenuText {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
                 label: Some("text.vertex.buffer"),
-                size: 256 * 1024,
+                size: 1024 * 1024,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -91,25 +110,170 @@ impl MenuText {
         if self.cache.len() > 8 && !self.cache.contains_key(&cache_key) {
             self.cache.clear();
         }
-        let shape = self
+        let shapes = self
             .cache
             .entry(cache_key)
             .or_insert_with(|| Self::build_cache(font_system, menu, scale_factor));
 
         let menu_x = menu.x * scale_factor;
         let menu_y = menu.y * scale_factor;
+        let menu_w = menu.width * scale_factor;
+        let menu_vis_h = menu.visible_height * scale_factor;
+        let is_dark = menu.uniform.text_rgba[0] > 0.5;
+        let is_shortcuts = menu.cache_key == MenuCacheKey::Shortcuts;
+        let has_scrollbar = is_shortcuts && menu.max_scroll() > 0.5;
+
         let icon_x = menu_x + MENU_TEXT_PADDING_X * scale_factor;
         let label_x = menu_x + (MENU_GUTTER_WIDTH + MENU_TEXT_PADDING_X) * scale_factor;
         let menu_top = menu_y;
-        let menu_bottom = menu_y + menu.visible_height * scale_factor;
+        let menu_bottom = menu_y + menu_vis_h;
 
-        let mut vertices: Vec<TextVertex> = {
-            let mut vertices = Vec::new();
+        let pinned_top_h = menu.pinned_top_height() * scale_factor;
+        let pinned_bottom_h = menu.pinned_bottom_height() * scale_factor;
+        let scroll_top = menu_top + pinned_top_h;
+        let scroll_bottom = menu_bottom - pinned_bottom_h;
+
+        let mut vertices = Vec::new();
+
+        if is_shortcuts {
+            let start_idx = usize::from(pinned_top_h > 0.0);
+            let end_idx = menu
+                .items
+                .len()
+                .saturating_sub(usize::from(pinned_bottom_h > 0.0));
+
+            // 1. Pinned top search bar.
+            if pinned_top_h > 0.0
+                && let (Some(MenuItem::SearchInput { .. }), Some(CachedShape::SearchInput(search))) =
+                    (menu.items.first(), shapes.first())
+            {
+                Self::render_shortcuts_search_bar(
+                    &mut vertices,
+                    atlas,
+                    queue,
+                    font_system,
+                    menu,
+                    search,
+                    menu_x,
+                    menu_y,
+                    menu_w,
+                    pinned_top_h,
+                    scale_factor,
+                    is_dark,
+                );
+            }
+
+            // 2. Scrollable shortcuts body (strictly clipped between header and footer).
+            let mut cursor_y = scroll_top + MENU_SHORTCUTS_BODY_PADDING * scale_factor
+                - menu.scroll * scale_factor;
+            for (item, shape) in menu.items[start_idx..end_idx]
+                .iter()
+                .zip(shapes[start_idx..end_idx].iter())
+            {
+                let item_top = cursor_y;
+                let item_h = item.height_for(menu.cache_key) * scale_factor;
+                cursor_y += item_h;
+                if item_top < scroll_top || item_top + item_h > scroll_bottom {
+                    continue;
+                }
+                match (item, shape) {
+                    (MenuItem::SectionHeader { .. }, CachedShape::SectionHeader(header)) => {
+                        let pad_x = 18.0 * scale_factor;
+                        let baseline = item_top + item_h - 7.0 * scale_factor;
+                        let mut color = menu.uniform.text_rgba;
+                        color[3] *= 0.46;
+                        vertices.extend(TextVertex::new(
+                            header,
+                            atlas,
+                            queue,
+                            font_system,
+                            (menu_x + pad_x, baseline),
+                            color,
+                        ));
+                    },
+                    (MenuItem::Shortcut { .. }, CachedShape::Shortcut(shortcut)) => {
+                        Self::render_shortcut_row(
+                            &mut vertices,
+                            atlas,
+                            queue,
+                            font_system,
+                            menu,
+                            shortcut,
+                            menu_x,
+                            item_top,
+                            menu_w,
+                            item_h,
+                            scale_factor,
+                            is_dark,
+                            has_scrollbar,
+                        );
+                    },
+                    _ => {},
+                }
+            }
+
+            // 3. Thin overlay scrollbar thumb when scrollable.
+            if has_scrollbar {
+                let track_pad = 6.0 * scale_factor;
+                let track_top = scroll_top + track_pad;
+                let track_h = (scroll_bottom - scroll_top - track_pad * 2.0).max(16.0);
+                let viewport_h =
+                    (menu.visible_height - menu.pinned_top_height() - menu.pinned_bottom_height())
+                        .max(1.0);
+                let content_h =
+                    (menu.height() - menu.pinned_top_height() - menu.pinned_bottom_height())
+                        .max(viewport_h);
+                let thumb_h = (track_h * (viewport_h / content_h))
+                    .max(24.0 * scale_factor)
+                    .min(track_h);
+                let progress = (menu.scroll / menu.max_scroll().max(1.0)).clamp(0.0, 1.0);
+                let thumb_y = track_top + (track_h - thumb_h) * progress;
+                let thumb_w = 4.0 * scale_factor;
+                let thumb_x = menu_x + menu_w - 8.0 * scale_factor;
+                let thumb_color = if is_dark {
+                    [1.0, 1.0, 1.0, 0.22]
+                } else {
+                    [0.0, 0.0, 0.0, 0.20]
+                };
+                Self::push_rounded_rect(
+                    &mut vertices,
+                    thumb_x,
+                    thumb_y,
+                    thumb_w,
+                    thumb_h,
+                    thumb_w * 0.5,
+                    thumb_color,
+                );
+            }
+
+            // 4. Pinned bottom footer bar.
+            if pinned_bottom_h > 0.0
+                && let (
+                    Some(MenuItem::ShortcutsFooter { .. }),
+                    Some(CachedShape::ShortcutsFooter(footer)),
+                ) = (menu.items.last(), shapes.last())
+            {
+                Self::render_shortcuts_footer(
+                    &mut vertices,
+                    atlas,
+                    queue,
+                    font_system,
+                    menu,
+                    footer,
+                    menu_x,
+                    scroll_bottom,
+                    menu_w,
+                    pinned_bottom_h,
+                    scale_factor,
+                    is_dark,
+                );
+            }
+        } else {
             let mut cursor_y = menu_y + MENU_PADDING * scale_factor - menu.scroll * scale_factor;
 
-            for (item, shape) in menu.items.iter().zip(shape.iter()) {
+            for (item, shape) in menu.items.iter().zip(shapes.iter()) {
                 let item_top = cursor_y;
-                let item_h = item.height() * scale_factor;
+                let item_h = item.height_for(menu.cache_key) * scale_factor;
                 cursor_y += item_h;
                 // Only draw fully visible rows so text cannot spill outside
                 // the menu rectangle while scrolling.
@@ -142,196 +306,35 @@ impl MenuText {
                         ));
                     },
                     (MenuItem::SearchInput { .. }, CachedShape::SearchInput(search)) => {
-                        let pad_x = MENU_PADDING * scale_factor;
-                        let box_x = menu_x + pad_x;
-                        let box_y = item_top + 4.0 * scale_factor;
-                        let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
-                        let box_h = (30.0 * scale_factor).max(1.0);
-
-                        let mut muted = menu.uniform.text_rgba;
-                        muted[3] *= 0.52;
-
-                        let icon_x = box_x + 6.0 * scale_factor;
-                        let text_x = box_x + 26.0 * scale_factor;
-                        let icon_baseline = box_y + (box_h + MENU_ICON_SIZE * scale_factor) * 0.5;
-                        let text_baseline =
-                            box_y + (box_h + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
-
-                        vertices.extend(TextVertex::new(
-                            &search.icon,
+                        Self::render_inline_search_input(
+                            &mut vertices,
                             atlas,
                             queue,
                             font_system,
-                            (icon_x, icon_baseline),
-                            muted,
-                        ));
-
-                        // Selection highlight quad behind selected input text.
-                        if let Some((sel_start, sel_end)) = search.selection_x
-                            && sel_end > sel_start
-                        {
-                            let sel_h = ((MENU_FONT_SIZE + 5.0) * scale_factor).round().max(1.0);
-                            let sel_y = box_y + (box_h - sel_h) * 0.5;
-                            let mut sel_col = menu.uniform.hover_rgba;
-                            sel_col[3] = sel_col[3].max(0.45);
-                            Self::push_quad(
-                                &mut vertices,
-                                text_x + sel_start,
-                                sel_y,
-                                sel_end - sel_start,
-                                sel_h,
-                                sel_col,
-                            );
-                        }
-
-                        let text_color = if search.is_placeholder {
-                            muted
-                        } else {
-                            menu.uniform.text_rgba
-                        };
-                        vertices.extend(TextVertex::new(
-                            &search.text,
-                            atlas,
-                            queue,
-                            font_system,
-                            (text_x, text_baseline),
-                            text_color,
-                        ));
-
-                        // Blinking vertical caret at the exact cursor position.
-                        if menu.cursor_visible {
-                            let caret_w = (1.5 * scale_factor).round().max(1.0);
-                            let caret_h = ((MENU_FONT_SIZE + 4.0) * scale_factor).round().max(1.0);
-                            let caret_x = text_x + search.caret_x_offset;
-                            let caret_y = box_y + (box_h - caret_h) * 0.5;
-                            let mut caret_color = menu.uniform.text_rgba;
-                            caret_color[3] = 0.92;
-                            Self::push_quad(
-                                &mut vertices,
-                                caret_x,
-                                caret_y,
-                                caret_w,
-                                caret_h,
-                                caret_color,
-                            );
-                        }
-
-                        let mut right_edge = box_x + box_w - 6.0 * scale_factor;
-
-                        // Optional `Aa` case-sensitivity toggle button.
-                        // The rounded SDF pill & hover state are rendered in `menu.wgsl`;
-                        // here we render only the optically aligned label.
-                        if let Some((ref label_buf, label_w, active)) = search.case_toggle {
-                            let [bx, _, bw, _] = menu.search_case_toggle_rect(
-                                item_top / scale_factor,
-                                (item_top + item_h) / scale_factor,
-                            );
-                            let bx = bx * scale_factor;
-                            let bw = bw * scale_factor;
-                            let lx = bx + (bw - label_w) * 0.5;
-                            let lcolor = if active {
-                                menu.uniform.text_rgba
-                            } else {
-                                muted
-                            };
-                            vertices.extend(TextVertex::new(
-                                label_buf,
-                                atlas,
-                                queue,
-                                font_system,
-                                (lx, text_baseline),
-                                lcolor,
-                            ));
-                            right_edge = bx - 8.0 * scale_factor;
-                        }
-
-                        if search.badge_width > 0.0 {
-                            let badge_x = right_edge - search.badge_width;
-                            let badge_color = if search.no_matches {
-                                [0.95, 0.44, 0.44, 0.92]
-                            } else {
-                                muted
-                            };
-                            vertices.extend(TextVertex::new(
-                                &search.badge,
-                                atlas,
-                                queue,
-                                font_system,
-                                (badge_x, text_baseline),
-                                badge_color,
-                            ));
-                        }
+                            menu,
+                            search,
+                            menu_x,
+                            item_top,
+                            item_h,
+                            scale_factor,
+                        );
                     },
                     (MenuItem::Shortcut { .. }, CachedShape::Shortcut(shortcut)) => {
-                        let label_baseline = item_top
-                            + (MENU_ITEM_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
-                        vertices.extend(TextVertex::new(
-                            &shortcut.label,
+                        Self::render_shortcut_row(
+                            &mut vertices,
                             atlas,
                             queue,
                             font_system,
-                            (icon_x, label_baseline),
-                            menu.uniform.text_rgba,
-                        ));
-
-                        // Render each shortcut token inside a crisp keycap badge pill.
-                        let cap_pad_x = 6.0 * scale_factor;
-                        let cap_gap = 4.0 * scale_factor;
-                        let cap_h = (MENU_ITEM_HEIGHT - 8.0) * scale_factor;
-                        let cap_y = item_top + 4.0 * scale_factor;
-                        let border_t = (1.0 * scale_factor).round().max(1.0);
-                        let mut cap_bg = menu.uniform.hover_rgba;
-                        cap_bg[3] = (cap_bg[3] * 0.95).clamp(0.22, 0.92);
-                        let cap_border = menu.uniform.border_rgba;
-
-                        let mut right_x = menu_x + (menu.width - MENU_PADDING - 4.0) * scale_factor;
-                        for (tok_buf, tok_w) in shortcut.keycaps.iter().rev() {
-                            let cap_w = (tok_w + cap_pad_x * 2.0).max(20.0 * scale_factor);
-                            let cap_x = right_x - cap_w;
-                            Self::push_quad(&mut vertices, cap_x, cap_y, cap_w, cap_h, cap_bg);
-                            Self::push_quad(
-                                &mut vertices,
-                                cap_x,
-                                cap_y,
-                                cap_w,
-                                border_t,
-                                cap_border,
-                            );
-                            Self::push_quad(
-                                &mut vertices,
-                                cap_x,
-                                cap_y + cap_h - border_t,
-                                cap_w,
-                                border_t,
-                                cap_border,
-                            );
-                            Self::push_quad(
-                                &mut vertices,
-                                cap_x,
-                                cap_y,
-                                border_t,
-                                cap_h,
-                                cap_border,
-                            );
-                            Self::push_quad(
-                                &mut vertices,
-                                cap_x + cap_w - border_t,
-                                cap_y,
-                                border_t,
-                                cap_h,
-                                cap_border,
-                            );
-                            let text_x = cap_x + (cap_w - tok_w) * 0.5;
-                            vertices.extend(TextVertex::new(
-                                tok_buf,
-                                atlas,
-                                queue,
-                                font_system,
-                                (text_x, label_baseline),
-                                menu.uniform.text_rgba,
-                            ));
-                            right_x = cap_x - cap_gap;
-                        }
+                            menu,
+                            shortcut,
+                            menu_x,
+                            item_top,
+                            menu_w,
+                            item_h,
+                            scale_factor,
+                            is_dark,
+                            false,
+                        );
                     },
                     (MenuItem::Header { .. }, CachedShape::Header(header)) => {
                         let baseline = item_top
@@ -387,7 +390,6 @@ impl MenuText {
                 let tx = bx * scale_factor + ((bw * scale_factor) - text_w) * 0.5;
                 let ty = by * scale_factor
                     + (bh * scale_factor + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
-                // Dark high-contrast text on the bright green accent pill.
                 let btn_text_color = [0.04, 0.08, 0.05, 1.0];
                 vertices.extend(TextVertex::new(
                     &btn_buf,
@@ -398,9 +400,7 @@ impl MenuText {
                     btn_text_color,
                 ));
             }
-
-            vertices
-        };
+        }
 
         let max_verts = self.buffer.size() as usize / std::mem::size_of::<TextVertex>();
         if vertices.len() > max_verts {
@@ -417,11 +417,574 @@ impl MenuText {
         self.count > 0
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn render_shortcuts_search_bar(
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        menu: &Menu,
+        search: &CachedSearchInput,
+        menu_x: f32,
+        top_y: f32,
+        menu_w: f32,
+        bar_h: f32,
+        sf: f32,
+        is_dark: bool,
+    ) {
+        let mut muted = menu.uniform.text_rgba;
+        muted[3] *= 0.48;
+
+        let icon_x = menu_x + 18.0 * sf;
+        let text_x = menu_x + 42.0 * sf;
+        let icon_baseline = top_y + (bar_h + (MENU_ICON_SIZE + 1.0) * sf) * 0.5;
+        let text_cap_h = (MENU_FONT_SIZE + 1.0) * 0.73 * sf;
+        let text_baseline = top_y + (bar_h + text_cap_h) * 0.5;
+
+        vertices.extend(TextVertex::new(
+            &search.icon,
+            atlas,
+            queue,
+            font_system,
+            (icon_x, icon_baseline),
+            muted,
+        ));
+
+        if let Some((sel_start, sel_end)) = search.selection_x
+            && sel_end > sel_start
+        {
+            let sel_h = ((MENU_FONT_SIZE + 6.0) * sf).round().max(1.0);
+            let sel_y = top_y + (bar_h - sel_h) * 0.5;
+            let sel_col = if is_dark {
+                [0.35, 0.55, 0.95, 0.34]
+            } else {
+                [0.18, 0.45, 0.92, 0.22]
+            };
+            Self::push_rounded_rect(
+                vertices,
+                text_x + sel_start,
+                sel_y,
+                sel_end - sel_start,
+                sel_h,
+                3.0 * sf,
+                sel_col,
+            );
+        }
+
+        let text_color = if search.is_placeholder {
+            muted
+        } else {
+            menu.uniform.text_rgba
+        };
+        vertices.extend(TextVertex::new(
+            &search.text,
+            atlas,
+            queue,
+            font_system,
+            (text_x, text_baseline),
+            text_color,
+        ));
+
+        if menu.cursor_visible {
+            let caret_w = (1.5 * sf).round().max(1.0);
+            let caret_h = ((MENU_FONT_SIZE + 5.0) * sf).round().max(1.0);
+            let caret_x = text_x + search.caret_x_offset;
+            let caret_y = top_y + (bar_h - caret_h) * 0.5;
+            let mut caret_color = menu.uniform.text_rgba;
+            caret_color[3] = 0.92;
+            Self::push_quad(vertices, caret_x, caret_y, caret_w, caret_h, caret_color);
+        }
+
+        // Right-aligned rounded pill badge (shortcut count / filter status).
+        if search.badge_width > 0.0 {
+            let pill_pad_x = 9.0 * sf;
+            let pill_h = 22.0 * sf;
+            let pill_w = search.badge_width + pill_pad_x * 2.0;
+            let pill_x = menu_x + menu_w - 16.0 * sf - pill_w;
+            let pill_y = top_y + (bar_h - pill_h) * 0.5;
+
+            let (pill_bg, pill_border, pill_text) = if search.no_matches {
+                (
+                    [0.92, 0.32, 0.32, if is_dark { 0.18 } else { 0.14 }],
+                    [0.95, 0.42, 0.42, 0.35],
+                    [0.96, 0.46, 0.46, 0.95],
+                )
+            } else if is_dark {
+                (
+                    [1.0, 1.0, 1.0, 0.07],
+                    [1.0, 1.0, 1.0, 0.10],
+                    [1.0, 1.0, 1.0, 0.62],
+                )
+            } else {
+                (
+                    [0.0, 0.0, 0.0, 0.05],
+                    [0.0, 0.0, 0.0, 0.09],
+                    [0.0, 0.0, 0.0, 0.58],
+                )
+            };
+
+            let r = pill_h * 0.5;
+            let bt = (1.0 * sf).round().max(1.0);
+            Self::push_rounded_rect(vertices, pill_x, pill_y, pill_w, pill_h, r, pill_border);
+            Self::push_rounded_rect(
+                vertices,
+                pill_x + bt,
+                pill_y + bt,
+                (pill_w - bt * 2.0).max(1.0),
+                (pill_h - bt * 2.0).max(1.0),
+                (r - bt).max(1.0),
+                pill_bg,
+            );
+
+            let badge_cap_h = (MENU_FONT_SIZE - 2.0) * 0.73 * sf;
+            let badge_y = pill_y + (pill_h + badge_cap_h) * 0.5;
+            vertices.extend(TextVertex::new(
+                &search.badge,
+                atlas,
+                queue,
+                font_system,
+                (pill_x + pill_pad_x, badge_y),
+                pill_text,
+            ));
+        }
+
+        // Full-width subtle bottom divider.
+        let div_h = (1.0 * sf).round().max(1.0);
+        Self::push_quad(
+            vertices,
+            menu_x + 1.0 * sf,
+            top_y + bar_h - div_h,
+            (menu_w - 2.0 * sf).max(1.0),
+            div_h,
+            menu.uniform.border_rgba,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_shortcut_row(
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        menu: &Menu,
+        shortcut: &CachedShortcut,
+        menu_x: f32,
+        item_top: f32,
+        menu_w: f32,
+        item_h: f32,
+        sf: f32,
+        is_dark: bool,
+        has_scrollbar: bool,
+    ) {
+        let pad_left = 18.0 * sf;
+        let pad_right = if has_scrollbar { 22.0 * sf } else { 18.0 * sf };
+        let label_baseline = item_top + (item_h + MENU_LABEL_CAP_HEIGHT * sf) * 0.5;
+
+        vertices.extend(TextVertex::new(
+            &shortcut.label,
+            atlas,
+            queue,
+            font_system,
+            (menu_x + pad_left, label_baseline),
+            menu.uniform.text_rgba,
+        ));
+
+        // Tactile 3D rounded keycap buttons aligned cleanly on the right.
+        let cap_h = 22.0 * sf;
+        let cap_y = item_top + (item_h - cap_h) * 0.5 - 0.5 * sf;
+        let cap_pad_x = 7.0 * sf;
+        let cap_min_w = 24.0 * sf;
+        let cap_gap = 4.0 * sf;
+        let sep_gap = 6.0 * sf;
+        let key_cap_h = (MENU_FONT_SIZE - 1.5).max(9.0) * 0.73 * sf;
+
+        let mut sep_color = menu.uniform.text_rgba;
+        sep_color[3] *= 0.42;
+
+        let mut right_x = menu_x + menu_w - pad_right;
+        for (chord_idx, chord) in shortcut.chords.iter().enumerate().rev() {
+            for (tok_buf, tok_w) in chord.iter().rev() {
+                let cap_w = (*tok_w + cap_pad_x * 2.0).max(cap_min_w);
+                let cap_x = right_x - cap_w;
+                Self::push_keycap(
+                    vertices,
+                    atlas,
+                    queue,
+                    font_system,
+                    cap_x,
+                    cap_y,
+                    cap_w,
+                    cap_h,
+                    sf,
+                    is_dark,
+                    tok_buf,
+                    *tok_w,
+                    key_cap_h,
+                    menu.uniform.text_rgba,
+                );
+                right_x = cap_x - cap_gap;
+            }
+            if chord_idx > 0 {
+                right_x -= sep_gap - cap_gap;
+                let sep_x = right_x - shortcut.chord_sep_width;
+                let sep_y = cap_y + (cap_h + key_cap_h) * 0.5;
+                vertices.extend(TextVertex::new(
+                    &shortcut.chord_sep,
+                    atlas,
+                    queue,
+                    font_system,
+                    (sep_x, sep_y),
+                    sep_color,
+                ));
+                right_x = sep_x - sep_gap;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_shortcuts_footer(
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        menu: &Menu,
+        footer: &CachedShortcutsFooter,
+        menu_x: f32,
+        footer_y: f32,
+        menu_w: f32,
+        footer_h: f32,
+        sf: f32,
+        is_dark: bool,
+    ) {
+        // Subtle top divider.
+        let div_h = (1.0 * sf).round().max(1.0);
+        Self::push_quad(
+            vertices,
+            menu_x + 1.0 * sf,
+            footer_y,
+            (menu_w - 2.0 * sf).max(1.0),
+            div_h,
+            menu.uniform.border_rgba,
+        );
+
+        let hint_cap_h = 11.0 * 0.73 * sf;
+        let label_baseline = footer_y + (footer_h + hint_cap_h) * 0.5;
+        let mut muted = menu.uniform.text_rgba;
+        muted[3] *= 0.54;
+
+        // Left: active keymap mode pill.
+        let pill_pad_x = 8.0 * sf;
+        let pill_h = 20.0 * sf;
+        let pill_w = footer.mode_width + pill_pad_x * 2.0;
+        let pill_x = menu_x + 16.0 * sf;
+        let pill_y = footer_y + (footer_h - pill_h) * 0.5;
+        let pill_bg = if is_dark {
+            [1.0, 1.0, 1.0, 0.06]
+        } else {
+            [0.0, 0.0, 0.0, 0.05]
+        };
+        Self::push_rounded_rect(vertices, pill_x, pill_y, pill_w, pill_h, 5.0 * sf, pill_bg);
+        vertices.extend(TextVertex::new(
+            &footer.mode,
+            atlas,
+            queue,
+            font_system,
+            (pill_x + pill_pad_x, label_baseline),
+            muted,
+        ));
+
+        // Right: mini keycap hints `[↑] [↓] Scroll   [Esc] Close`.
+        let cap_h = 18.0 * sf;
+        let cap_y = footer_y + (footer_h - cap_h) * 0.5 - 0.5 * sf;
+        let cap_pad_x = 5.0 * sf;
+        let cap_min_w = 19.0 * sf;
+        let key_cap_h = 10.5 * 0.73 * sf;
+        let mut rx = menu_x + menu_w - 16.0 * sf;
+
+        // "Close" label
+        rx -= footer.close_label.1;
+        vertices.extend(TextVertex::new(
+            &footer.close_label.0,
+            atlas,
+            queue,
+            font_system,
+            (rx, label_baseline),
+            muted,
+        ));
+        rx -= 6.0 * sf;
+
+        // [Esc] keycap
+        let esc_w = (footer.esc_key.1 + cap_pad_x * 2.0).max(cap_min_w);
+        rx -= esc_w;
+        Self::push_keycap(
+            vertices,
+            atlas,
+            queue,
+            font_system,
+            rx,
+            cap_y,
+            esc_w,
+            cap_h,
+            sf,
+            is_dark,
+            &footer.esc_key.0,
+            footer.esc_key.1,
+            key_cap_h,
+            muted,
+        );
+        rx -= 14.0 * sf;
+
+        // "Scroll" label
+        rx -= footer.scroll_label.1;
+        vertices.extend(TextVertex::new(
+            &footer.scroll_label.0,
+            atlas,
+            queue,
+            font_system,
+            (rx, label_baseline),
+            muted,
+        ));
+        rx -= 6.0 * sf;
+
+        // [↓] keycap
+        let down_w = (footer.down_key.1 + cap_pad_x * 2.0).max(cap_min_w);
+        rx -= down_w;
+        Self::push_keycap(
+            vertices,
+            atlas,
+            queue,
+            font_system,
+            rx,
+            cap_y,
+            down_w,
+            cap_h,
+            sf,
+            is_dark,
+            &footer.down_key.0,
+            footer.down_key.1,
+            key_cap_h,
+            muted,
+        );
+        rx -= 3.0 * sf;
+
+        // [↑] keycap
+        let up_w = (footer.up_key.1 + cap_pad_x * 2.0).max(cap_min_w);
+        rx -= up_w;
+        Self::push_keycap(
+            vertices,
+            atlas,
+            queue,
+            font_system,
+            rx,
+            cap_y,
+            up_w,
+            cap_h,
+            sf,
+            is_dark,
+            &footer.up_key.0,
+            footer.up_key.1,
+            key_cap_h,
+            muted,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_inline_search_input(
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        menu: &Menu,
+        search: &CachedSearchInput,
+        menu_x: f32,
+        item_top: f32,
+        item_h: f32,
+        scale_factor: f32,
+    ) {
+        let pad_x = MENU_PADDING * scale_factor;
+        let box_x = menu_x + pad_x;
+        let box_y = item_top + 4.0 * scale_factor;
+        let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
+        let box_h = (30.0 * scale_factor).max(1.0);
+
+        let mut muted = menu.uniform.text_rgba;
+        muted[3] *= 0.52;
+
+        let icon_x = box_x + 6.0 * scale_factor;
+        let text_x = box_x + 26.0 * scale_factor;
+        let icon_baseline = box_y + (box_h + MENU_ICON_SIZE * scale_factor) * 0.5;
+        let text_baseline = box_y + (box_h + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
+
+        vertices.extend(TextVertex::new(
+            &search.icon,
+            atlas,
+            queue,
+            font_system,
+            (icon_x, icon_baseline),
+            muted,
+        ));
+
+        if let Some((sel_start, sel_end)) = search.selection_x
+            && sel_end > sel_start
+        {
+            let sel_h = ((MENU_FONT_SIZE + 5.0) * scale_factor).round().max(1.0);
+            let sel_y = box_y + (box_h - sel_h) * 0.5;
+            let mut sel_col = menu.uniform.hover_rgba;
+            sel_col[3] = sel_col[3].max(0.45);
+            Self::push_quad(
+                vertices,
+                text_x + sel_start,
+                sel_y,
+                sel_end - sel_start,
+                sel_h,
+                sel_col,
+            );
+        }
+
+        let text_color = if search.is_placeholder {
+            muted
+        } else {
+            menu.uniform.text_rgba
+        };
+        vertices.extend(TextVertex::new(
+            &search.text,
+            atlas,
+            queue,
+            font_system,
+            (text_x, text_baseline),
+            text_color,
+        ));
+
+        if menu.cursor_visible {
+            let caret_w = (1.5 * scale_factor).round().max(1.0);
+            let caret_h = ((MENU_FONT_SIZE + 4.0) * scale_factor).round().max(1.0);
+            let caret_x = text_x + search.caret_x_offset;
+            let caret_y = box_y + (box_h - caret_h) * 0.5;
+            let mut caret_color = menu.uniform.text_rgba;
+            caret_color[3] = 0.92;
+            Self::push_quad(vertices, caret_x, caret_y, caret_w, caret_h, caret_color);
+        }
+
+        let mut right_edge = box_x + box_w - 6.0 * scale_factor;
+
+        if let Some((ref label_buf, label_w, active)) = search.case_toggle {
+            let [bx, _, bw, _] = menu.search_case_toggle_rect(
+                item_top / scale_factor,
+                (item_top + item_h) / scale_factor,
+            );
+            let bx = bx * scale_factor;
+            let bw = bw * scale_factor;
+            let lx = bx + (bw - label_w) * 0.5;
+            let lcolor = if active {
+                menu.uniform.text_rgba
+            } else {
+                muted
+            };
+            vertices.extend(TextVertex::new(
+                label_buf,
+                atlas,
+                queue,
+                font_system,
+                (lx, text_baseline),
+                lcolor,
+            ));
+            right_edge = bx - 8.0 * scale_factor;
+        }
+
+        if search.badge_width > 0.0 {
+            let badge_x = right_edge - search.badge_width;
+            let badge_color = if search.no_matches {
+                [0.95, 0.44, 0.44, 0.92]
+            } else {
+                muted
+            };
+            vertices.extend(TextVertex::new(
+                &search.badge,
+                atlas,
+                queue,
+                font_system,
+                (badge_x, text_baseline),
+                badge_color,
+            ));
+        }
+    }
+
+    /// Renders a tactile 3D rounded keycap button with bottom lip bevel,
+    /// crisp border, elevated face, top specular highlight, and centered glyph.
+    #[allow(clippy::too_many_arguments)]
+    fn push_keycap(
+        out: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        sf: f32,
+        is_dark: bool,
+        tok_buf: &TextBuffer,
+        tok_w: f32,
+        key_cap_h: f32,
+        text_color: [f32; 4],
+    ) {
+        let radius = 5.5 * sf;
+        let bt = (1.0 * sf).round().max(1.0);
+        let lip = (1.5 * sf).round().max(1.0);
+
+        let (lip_col, border_col, face_col, sheen_col) = if is_dark {
+            (
+                [0.03, 0.03, 0.05, 0.72],
+                [1.0, 1.0, 1.0, 0.16],
+                [0.21, 0.22, 0.25, 0.98],
+                [1.0, 1.0, 1.0, 0.10],
+            )
+        } else {
+            (
+                [0.0, 0.0, 0.0, 0.14],
+                [0.0, 0.0, 0.0, 0.16],
+                [1.0, 1.0, 1.0, 0.98],
+                [1.0, 1.0, 1.0, 0.85],
+            )
+        };
+
+        // 1. Subtle physical bottom lip / drop shadow.
+        Self::push_rounded_rect(out, x, y + lip, w, h, radius, lip_col);
+        // 2. Crisp rounded outer border.
+        Self::push_rounded_rect(out, x, y, w, h, radius, border_col);
+        // 3. Elevated inner keycap face (inset slightly more on bottom for 3D key depth).
+        let inner_x = x + bt;
+        let inner_y = y + bt;
+        let inner_w = (w - bt * 2.0).max(1.0);
+        let inner_h = (h - bt * 2.0 - (0.5 * sf).round()).max(1.0);
+        let inner_r = (radius - bt).max(1.0);
+        Self::push_rounded_rect(out, inner_x, inner_y, inner_w, inner_h, inner_r, face_col);
+        // 4. Hairline top specular sheen inside the flat top edge.
+        let sheen_inset = inner_r.min(inner_w * 0.4);
+        let sheen_w = (inner_w - sheen_inset * 2.0).max(0.0);
+        if sheen_w > 1.0 {
+            Self::push_quad(out, inner_x + sheen_inset, inner_y, sheen_w, bt, sheen_col);
+        }
+
+        // 5. Optically centered keycap label.
+        let text_x = x + (w - tok_w) * 0.5;
+        let text_y = y + (h + key_cap_h) * 0.5 - 0.5 * sf;
+        out.extend(TextVertex::new(
+            tok_buf,
+            atlas,
+            queue,
+            font_system,
+            (text_x, text_y),
+            text_color,
+        ));
+    }
+
     fn build_cache(
         font_system: &mut FontSystem,
         menu: &Menu,
         scale_factor: f32,
     ) -> Vec<CachedShape> {
+        let is_shortcuts = menu.cache_key == MenuCacheKey::Shortcuts;
         menu.items
             .iter()
             .map(|item| match item {
@@ -450,23 +1013,19 @@ impl MenuText {
                     case_sensitive,
                 } => {
                     let is_placeholder = query.is_empty();
-                    let icon = Self::shape(
-                        font_system,
-                        "\u{e155}",
-                        &FONT_ICON,
-                        (MENU_ICON_SIZE - 1.0).max(10.0) * scale_factor,
-                    );
-                    let badge_buf = Self::shape(
-                        font_system,
-                        badge,
-                        &FONT_UI,
-                        (MENU_FONT_SIZE - 1.5).max(8.0) * scale_factor,
-                    );
-                    let badge_width = badge_buf
-                        .layout_runs()
-                        .next()
-                        .map(|run| run.line_w)
-                        .unwrap_or(0.0);
+                    let icon_size = if is_shortcuts {
+                        (MENU_ICON_SIZE + 1.0) * scale_factor
+                    } else {
+                        (MENU_ICON_SIZE - 1.0).max(10.0) * scale_factor
+                    };
+                    let icon = Self::shape(font_system, "\u{e155}", &FONT_ICON, icon_size);
+                    let badge_font_size = if is_shortcuts {
+                        (MENU_FONT_SIZE - 2.0).max(9.0) * scale_factor
+                    } else {
+                        (MENU_FONT_SIZE - 1.5).max(8.0) * scale_factor
+                    };
+                    let badge_buf = Self::shape(font_system, badge, &FONT_UI, badge_font_size);
+                    let badge_width = Self::measure_width(&badge_buf);
 
                     let case_toggle = case_sensitive.map(|active| {
                         let buf = Self::shape(
@@ -475,19 +1034,31 @@ impl MenuText {
                             &FONT_UI,
                             (MENU_FONT_SIZE - 1.5).max(9.0) * scale_factor,
                         );
-                        let w = buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
+                        let w = Self::measure_width(&buf);
                         (buf, w, active)
                     });
 
-                    // Compute available horizontal space for the text field.
-                    let font_size = MENU_FONT_SIZE * scale_factor;
-                    let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
+                    let font_size = if is_shortcuts {
+                        (MENU_FONT_SIZE + 1.0) * scale_factor
+                    } else {
+                        MENU_FONT_SIZE * scale_factor
+                    };
+                    let box_w = if is_shortcuts {
+                        menu.width * scale_factor
+                    } else {
+                        (menu.width - MENU_PADDING * 2.0) * scale_factor
+                    };
                     let toggle_reserved = if case_toggle.is_some() {
                         38.0 * scale_factor
                     } else {
                         0.0
                     };
-                    let reserved = 40.0 * scale_factor + badge_width + toggle_reserved;
+                    let extra_reserved = if is_shortcuts {
+                        84.0 * scale_factor
+                    } else {
+                        40.0 * scale_factor
+                    };
+                    let reserved = extra_reserved + badge_width + toggle_reserved;
                     let max_text_w = (box_w - reserved).max(32.0 * scale_factor);
 
                     let measure = |fs: &mut FontSystem, s: &str| -> f32 {
@@ -495,7 +1066,7 @@ impl MenuText {
                             return 0.0;
                         }
                         let b = Self::shape(fs, s, &FONT_UI, font_size);
-                        b.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0)
+                        Self::measure_width(&b)
                     };
 
                     let (text, caret_x_offset, selection_x) = if is_placeholder {
@@ -506,12 +1077,10 @@ impl MenuText {
                         let len = chars.len();
                         let cur = (*cursor).min(len);
 
-                        // Choose a visible window `[win_start..win_end]` containing `cur`.
                         let mut win_start = 0usize;
                         let mut win_end = len;
                         let full_w = measure(font_system, query);
                         if full_w > max_text_w {
-                            // First anchor right edge at `cur` if `0..cur` exceeds max width.
                             let prefix: String = chars[..cur].iter().collect();
                             if measure(font_system, &prefix) > max_text_w {
                                 let mut lo = 1usize;
@@ -527,7 +1096,6 @@ impl MenuText {
                                 }
                                 win_start = lo.min(cur);
                             }
-                            // Then clip the right edge so `win_start..win_end` fits.
                             let mut lo = cur;
                             let mut hi = len;
                             while lo < hi {
@@ -570,28 +1138,65 @@ impl MenuText {
                         badge_width,
                         case_toggle,
                         is_placeholder,
-                        no_matches: badge == "0/0",
+                        no_matches: badge == "0/0" || badge == "0 matches",
                     }))
                 },
                 MenuItem::Shortcut { label, keys } => {
                     let label_buf =
                         Self::shape(font_system, label, &FONT_UI, MENU_FONT_SIZE * scale_factor);
-                    let key_font_size = (MENU_FONT_SIZE - 1.0).max(9.0) * scale_factor;
-                    let keycaps: Vec<(TextBuffer, f32)> = split_keycap_tokens(keys)
+                    let key_font_size = (MENU_FONT_SIZE - 1.5).max(9.0) * scale_factor;
+                    let chords: Vec<Vec<(TextBuffer, f32)>> = split_keycap_chords(keys)
                         .into_iter()
-                        .map(|tok| {
-                            let buf = Self::shape(font_system, &tok, &FONT_UI, key_font_size);
-                            let w = buf
-                                .layout_runs()
-                                .next()
-                                .map(|run| run.line_w)
-                                .unwrap_or(0.0);
-                            (buf, w)
+                        .map(|chord| {
+                            chord
+                                .into_iter()
+                                .map(|tok| {
+                                    let display = format_keycap_token(&tok);
+                                    let buf =
+                                        Self::shape(font_system, &display, &FONT_UI, key_font_size);
+                                    let w = Self::measure_width(&buf);
+                                    (buf, w)
+                                })
+                                .collect()
                         })
                         .collect();
+                    let chord_sep = Self::shape(font_system, "›", &FONT_UI, key_font_size);
+                    let chord_sep_width = Self::measure_width(&chord_sep);
                     CachedShape::Shortcut(Box::new(CachedShortcut {
                         label: label_buf,
-                        keycaps,
+                        chords,
+                        chord_sep,
+                        chord_sep_width,
+                    }))
+                },
+                MenuItem::SectionHeader { text } => CachedShape::SectionHeader(Self::shape(
+                    font_system,
+                    text,
+                    &FONT_UI,
+                    11.0 * scale_factor,
+                )),
+                MenuItem::ShortcutsFooter { mode } => {
+                    let hint_size = 11.0 * scale_factor;
+                    let key_size = 10.5 * scale_factor;
+                    let shape_pair = |fs: &mut FontSystem, s: &str, sz: f32| {
+                        let buf = Self::shape(fs, s, &FONT_UI, sz);
+                        let w = Self::measure_width(&buf);
+                        (buf, w)
+                    };
+                    let (mode_buf, mode_width) = shape_pair(font_system, mode, hint_size);
+                    let up_key = shape_pair(font_system, "↑", key_size);
+                    let down_key = shape_pair(font_system, "↓", key_size);
+                    let scroll_label = shape_pair(font_system, "Scroll", hint_size);
+                    let esc_key = shape_pair(font_system, "Esc", key_size);
+                    let close_label = shape_pair(font_system, "Close", hint_size);
+                    CachedShape::ShortcutsFooter(Box::new(CachedShortcutsFooter {
+                        mode: mode_buf,
+                        mode_width,
+                        up_key,
+                        down_key,
+                        scroll_label,
+                        esc_key,
+                        close_label,
                     }))
                 },
                 MenuItem::Header { text } => CachedShape::Header(Self::shape(
@@ -603,6 +1208,13 @@ impl MenuText {
                 MenuItem::Splitter => CachedShape::Splitter,
             })
             .collect()
+    }
+
+    fn measure_width(buf: &TextBuffer) -> f32 {
+        buf.layout_runs()
+            .next()
+            .map(|run| run.line_w)
+            .unwrap_or(0.0)
     }
 
     fn shape(
@@ -641,34 +1253,131 @@ impl MenuText {
         };
         out.extend_from_slice(&[tl, bl, br, tl, br, tr]);
     }
+
+    /// Emits a smooth rounded rectangle as a triangle fan (`uv = [-1, -1]`).
+    fn push_rounded_rect(
+        out: &mut Vec<TextVertex>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: [f32; 4],
+    ) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
+        if r < 0.5 {
+            Self::push_quad(out, x, y, w, h, color);
+            return;
+        }
+
+        const SEGS: usize = 4;
+        let solid = [-1.0, -1.0];
+        let cx = x + w * 0.5;
+        let cy = y + h * 0.5;
+        let center = TextVertex {
+            position: [cx, cy],
+            uv: solid,
+            color,
+        };
+
+        // Corner centers in clockwise order: top-right, bottom-right, bottom-left, top-left.
+        let corners = [
+            (x + w - r, y + r, -FRAC_PI_2, 0.0),
+            (x + w - r, y + h - r, 0.0, FRAC_PI_2),
+            (x + r, y + h - r, FRAC_PI_2, std::f32::consts::PI),
+            (
+                x + r,
+                y + r,
+                std::f32::consts::PI,
+                1.5 * std::f32::consts::PI,
+            ),
+        ];
+
+        let mut ring = Vec::with_capacity(4 * (SEGS + 1));
+        for &(kx, ky, a0, a1) in &corners {
+            for i in 0..=SEGS {
+                let t = i as f32 / SEGS as f32;
+                let angle = a0 + (a1 - a0) * t;
+                ring.push([kx + r * angle.cos(), ky + r * angle.sin()]);
+            }
+        }
+
+        let n = ring.len();
+        for i in 0..n {
+            let p0 = ring[i];
+            let p1 = ring[(i + 1) % n];
+            out.push(center);
+            out.push(TextVertex {
+                position: p0,
+                uv: solid,
+                color,
+            });
+            out.push(TextVertex {
+                position: p1,
+                uv: solid,
+                color,
+            });
+        }
+    }
 }
 
 /// Splits a formatted shortcut string (e.g. `"Cmd+Shift+D"` or `"Ctrl+B ,"`)
-/// into individual display tokens for modern keycap badge rendering.
-fn split_keycap_tokens(keys: &str) -> Vec<String> {
-    let mut out = Vec::new();
+/// into chords of individual keycap tokens.
+fn split_keycap_chords(keys: &str) -> Vec<Vec<String>> {
+    let mut chords = Vec::new();
     for chord in keys.split_whitespace() {
+        let mut tokens = Vec::new();
         let mut rest = chord;
         while !rest.is_empty() {
             if let Some(pos) = rest.find('+') {
                 let head = &rest[..pos];
                 if !head.is_empty() {
-                    out.push(head.to_owned());
+                    tokens.push(head.to_owned());
                 } else {
-                    out.push("+".to_owned());
+                    tokens.push("+".to_owned());
                 }
                 rest = &rest[pos + 1..];
                 if rest.is_empty() {
-                    out.push("+".to_owned());
+                    tokens.push("+".to_owned());
                 }
             } else {
-                out.push(rest.to_owned());
+                tokens.push(rest.to_owned());
                 break;
             }
         }
+        if !tokens.is_empty() {
+            chords.push(tokens);
+        }
     }
-    if out.is_empty() && !keys.trim().is_empty() {
-        out.push(keys.trim().to_owned());
+    if chords.is_empty() && !keys.trim().is_empty() {
+        chords.push(vec![keys.trim().to_owned()]);
     }
-    out
+    chords
+}
+
+/// Formats a raw key token into a crisp, platform-idiomatic keycap label.
+fn format_keycap_token(tok: &str) -> String {
+    if cfg!(target_os = "macos") {
+        match tok {
+            "Cmd" | "Meta" | "Super" => return "⌘".to_owned(),
+            "Shift" => return "⇧".to_owned(),
+            "Ctrl" | "Control" => return "⌃".to_owned(),
+            "Alt" | "Option" => return "⌥".to_owned(),
+            "Enter" | "Return" => return "↩".to_owned(),
+            "Backspace" => return "⌫".to_owned(),
+            "Delete" => return "⌦".to_owned(),
+            "Tab" => return "⇥".to_owned(),
+            _ => {},
+        }
+    }
+    match tok {
+        "Meta" => "Super".to_owned(),
+        "Control" => "Ctrl".to_owned(),
+        "Escape" => "Esc".to_owned(),
+        "Return" => "Enter".to_owned(),
+        other => other.to_owned(),
+    }
 }

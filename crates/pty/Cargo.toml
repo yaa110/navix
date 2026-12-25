@@ -6,7 +6,7 @@ license.workspace = true
 name = "navix-pty"
 readme = "README.md"
 repository.workspace = true
-version.workspace = true
+version = "1.0.1"
 
 [dependencies]
 libc.workspace = true

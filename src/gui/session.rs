@@ -202,6 +202,9 @@ pub enum SavedLayout {
         /// populated only for pinned tabs.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         history_files: Vec<Option<String>>,
+        /// Per-stacked-pane saved working directories (from OSC 7).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cwds: Vec<Option<String>>,
     },
     Split {
         orientation: SavedSplit,
@@ -321,22 +324,29 @@ fn capture_layout_snapshot(
         let leaf_idx = leaf_order.len();
         leaf_order.push(node_id);
         let mut history_files = Vec::new();
+        let mut cwds = Vec::new();
         let (stack_count, active_stack) = if let Some(stack) = pane_state.stacks.get(&node_id) {
-            if save_history {
-                for (stack_idx, pane) in stack.panes.iter().enumerate() {
-                    if let Some(pty) = pane.pty.as_ref() {
-                        let sb =
-                            Arc::clone(&pty.scrollback.read().unwrap_or_else(|e| e.into_inner()));
+            for (stack_idx, pane) in stack.panes.iter().enumerate() {
+                if let Some(pty) = pane.pty.as_ref() {
+                    let sb = Arc::clone(&pty.scrollback.read().unwrap_or_else(|e| e.into_inner()));
+                    cwds.push(sb.working_dir());
+                    if save_history {
                         let filename = format!("t{tab_idx}_l{leaf_idx}_s{stack_idx}.txt");
                         histories.push((filename.clone(), sb));
                         history_files.push(Some(filename));
-                    } else {
+                    }
+                } else {
+                    cwds.push(None);
+                    if save_history {
                         history_files.push(None);
                     }
                 }
-                if history_files.iter().all(Option::is_none) {
-                    history_files.clear();
-                }
+            }
+            if history_files.iter().all(Option::is_none) {
+                history_files.clear();
+            }
+            if cwds.iter().all(Option::is_none) {
+                cwds.clear();
             }
             (stack.panes.len().max(1), stack.active)
         } else {
@@ -346,6 +356,7 @@ fn capture_layout_snapshot(
             stack_count,
             active_stack,
             history_files,
+            cwds,
         }
     }
 }
@@ -541,7 +552,8 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
     let mut history_jobs: Vec<HistoryLoadJob> = Vec::new();
 
     for saved_tab in &state.tabs {
-        engine.tab_create(ctx, None, &saved_tab.title, TabPosition::Last);
+        let initial_cwd = first_leaf_cwd(&saved_tab.layout);
+        engine.tab_create_in_dir(ctx, None, &saved_tab.title, TabPosition::Last, initial_cwd);
         let tab_id = engine
             .renderer
             .chrome
@@ -685,11 +697,21 @@ fn apply_layout(
     pane_state.sync_restored_layout(&leaves, focused_leaf);
 }
 
+fn first_leaf_cwd(layout: &SavedLayout) -> Option<&str> {
+    match layout {
+        SavedLayout::Leaf { cwds, .. } => cwds
+            .first()
+            .and_then(|c| c.as_deref())
+            .filter(|p| Path::new(p).is_dir()),
+        SavedLayout::Split { first, .. } => first_leaf_cwd(first),
+    }
+}
+
 fn build_bsp_nodes(
     pane_state: &mut PaneState,
     node_id: NodeId,
     layout: &SavedLayout,
-    leaves: &mut Vec<(NodeId, usize, usize)>,
+    leaves: &mut Vec<(NodeId, usize, usize, Vec<Option<String>>)>,
     leaf_history: &mut Vec<(NodeId, Vec<Option<String>>)>,
 ) {
     match layout {
@@ -697,8 +719,9 @@ fn build_bsp_nodes(
             stack_count,
             active_stack,
             history_files,
+            cwds,
         } => {
-            leaves.push((node_id, (*stack_count).max(1), *active_stack));
+            leaves.push((node_id, (*stack_count).max(1), *active_stack, cwds.clone()));
             if !history_files.is_empty() {
                 leaf_history.push((node_id, history_files.clone()));
             }
@@ -717,7 +740,7 @@ fn build_bsp_nodes(
                 build_bsp_nodes(pane_state, first_id, first, leaves, leaf_history);
                 build_bsp_nodes(pane_state, second_id, second, leaves, leaf_history);
             } else {
-                leaves.push((node_id, 1, 0));
+                leaves.push((node_id, 1, 0, Vec::new()));
             }
         },
     }
@@ -745,6 +768,7 @@ mod tests {
                             stack_count: 1,
                             active_stack: 0,
                             history_files: vec![Some("t0_l0_s0.txt".into())],
+                            cwds: vec![Some("/tmp".into())],
                         }),
                         second: Box::new(SavedLayout::Split {
                             orientation: SavedSplit::Horizontal,
@@ -753,11 +777,13 @@ mod tests {
                                 stack_count: 2,
                                 active_stack: 1,
                                 history_files: vec![],
+                                cwds: vec![Some("/var".into()), None],
                             }),
                             second: Box::new(SavedLayout::Leaf {
                                 stack_count: 1,
                                 active_stack: 0,
                                 history_files: vec![],
+                                cwds: vec![],
                             }),
                         }),
                     },
@@ -771,6 +797,7 @@ mod tests {
                         stack_count: 1,
                         active_stack: 0,
                         history_files: vec![],
+                        cwds: vec![],
                     },
                     focused_leaf: 0,
                 },

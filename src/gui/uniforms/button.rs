@@ -3,7 +3,7 @@ use navix_macros::Std140;
 
 use crate::{color::Color, gui::handlers::HitObject};
 
-pub const BUTTON_RADIUS: f32 = 7.0;
+pub const BUTTON_RADIUS: f32 = 6.5;
 pub const BUTTON_MARGIN: f32 = 14.0;
 pub const BUTTON_SPACING: f32 = 22.0;
 

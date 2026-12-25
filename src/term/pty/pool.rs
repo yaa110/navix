@@ -95,6 +95,20 @@ impl ThreadPool {
         scrollback_size: u64,
         cell_size: (f32, f32),
     ) -> anyhow::Result<PtyHandle> {
+        self.create_pty_in_dir(exec, login, size, scrollback_size, cell_size, None)
+    }
+
+    /// Assigns a new device to a worker thread, optionally starting the child
+    /// shell in `cwd`.
+    pub fn create_pty_in_dir(
+        self: &Arc<Self>,
+        exec: (&str, &[String], &[(String, String)]),
+        login: bool,
+        size: (u16, u16),
+        scrollback_size: u64,
+        cell_size: (f32, f32),
+        cwd: Option<&str>,
+    ) -> anyhow::Result<PtyHandle> {
         let (command, args, envs) = exec;
         let (cols, rows) = size;
         let (cell_width, cell_height) = cell_size;
@@ -112,6 +126,18 @@ impl ThreadPool {
 
         let capacity = Self::scrollback_capacity(scrollback_size, cols as usize, rows as usize);
 
+        let mut env_pairs: Vec<(Box<str>, Box<str>)> = envs
+            .iter()
+            .map(|(k, v)| (Box::<str>::from(k.as_str()), Box::<str>::from(v.as_str())))
+            .collect();
+        if let Some(dir) = cwd {
+            if let Some((_, val)) = env_pairs.iter_mut().find(|(k, _)| k.as_ref() == "PWD") {
+                *val = Box::<str>::from(dir);
+            } else {
+                env_pairs.push((Box::<str>::from("PWD"), Box::<str>::from(dir)));
+            }
+        }
+
         let req = PtyRequest::Create(CreateRequestPayload {
             command: command.into(),
             args: args
@@ -119,11 +145,8 @@ impl ThreadPool {
                 .map(|s| Box::<str>::from(s.as_str()))
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
-            envs: envs
-                .iter()
-                .map(|(k, v)| (Box::<str>::from(k.as_str()), Box::<str>::from(v.as_str())))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
+            envs: env_pairs.into_boxed_slice(),
+            cwd: cwd.map(Box::<str>::from),
             login,
             cols,
             rows,

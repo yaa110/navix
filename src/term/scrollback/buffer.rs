@@ -244,6 +244,8 @@ pub struct ScrollbackBuffer {
     /// Latest OSC 0/2 shell window title and monotonic generation counter.
     pub title: Mutex<String>,
     pub title_gen: AtomicU64,
+    /// Latest OSC 7 shell working directory (decoded local path).
+    pub working_dir: Mutex<Option<String>>,
     pub cursor_gen: AtomicU64,
 }
 
@@ -270,8 +272,17 @@ impl ScrollbackBuffer {
             progress_state: std::sync::atomic::AtomicU16::new(0),
             title: Mutex::new(String::new()),
             title_gen: AtomicU64::new(0),
+            working_dir: Mutex::new(None),
             cursor_gen: AtomicU64::new(0),
         }
+    }
+
+    /// Returns the latest shell-reported working directory (from OSC 7), if any.
+    pub fn working_dir(&self) -> Option<String> {
+        self.working_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     #[inline]

@@ -26,6 +26,9 @@ pub struct MenuUniform {
     /// fill color. Alpha 0 disables the button (all non-toast menus).
     pub button_bounds: [f32; 4],
     pub button_rgba: [f32; 4],
+    /// Full-viewport dim backdrop behind modal dialogs (e.g. Shortcuts).
+    /// Alpha 0 disables the backdrop.
+    pub backdrop_rgba: [f32; 4],
 }
 
 impl MenuUniform {
@@ -46,13 +49,28 @@ impl MenuUniform {
             corner_radii: [10.0; 4],
             button_bounds: [0.0; 4],
             button_rgba: [0.0; 4],
+            backdrop_rgba: [0.0; 4],
         }
     }
 
-    /// Refreshes per-corner radii from the uniform radius: every corner for
-    /// regular menus, top-left only for the toast bar.
+    /// Refreshes per-corner radii and modal styling from the active menu type.
     pub fn sync_corner_radii(&mut self, cache_key: MenuCacheKey) {
         self.corner_radii = corner_radii_for(cache_key, self.radius);
+        self.shadow_softness = if cache_key == MenuCacheKey::Shortcuts {
+            28.0
+        } else {
+            16.0
+        };
+        let is_dark = self.rgba[0] < 0.5;
+        self.backdrop_rgba = if cache_key == MenuCacheKey::Shortcuts {
+            if is_dark {
+                [0.0, 0.0, 0.0, 0.38]
+            } else {
+                [0.0, 0.0, 0.0, 0.16]
+            }
+        } else {
+            [0.0; 4]
+        };
     }
 
     /// Updates all menu colors based on appearance.
@@ -118,6 +136,7 @@ impl MenuUniform {
 pub fn corner_radii_for(cache_key: MenuCacheKey, radius: f32) -> [f32; 4] {
     match cache_key {
         MenuCacheKey::Toast => [radius, 0.0, 0.0, 0.0],
+        MenuCacheKey::Shortcuts => [12.0; 4],
         _ => [radius; 4],
     }
 }

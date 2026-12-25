@@ -8,6 +8,11 @@ use crate::gui::{
 pub const MENU_WIDTH: f32 = 200.0;
 pub const MENU_PADDING: f32 = 8.0;
 pub const MENU_ITEM_HEIGHT: f32 = 24.0;
+pub const MENU_SHORTCUT_HEIGHT: f32 = 34.0;
+pub const MENU_SECTION_HEADER_HEIGHT: f32 = 30.0;
+pub const MENU_SHORTCUTS_SEARCH_HEIGHT: f32 = 48.0;
+pub const MENU_SHORTCUTS_FOOTER_HEIGHT: f32 = 36.0;
+pub const MENU_SHORTCUTS_BODY_PADDING: f32 = 6.0;
 pub const MENU_HEADER_HEIGHT: f32 = 20.0;
 pub const MENU_GUTTER_WIDTH: f32 = 24.0;
 pub const MENU_TEXT_PADDING_X: f32 = 16.0;
@@ -65,8 +70,10 @@ pub enum MenuItem {
         label: &'static str,
         icon: &'static str,
     },
-    /// A read-only section header (used by the shortcuts table).
+    /// A read-only section header (used by toasts and compact headers).
     Header { text: String },
+    /// A styled category section header inside the shortcuts modal.
+    SectionHeader { text: String },
     /// A single-line text input bar (used by the Find bar and Shortcuts modal).
     SearchInput {
         query: String,
@@ -79,6 +86,8 @@ pub enum MenuItem {
     },
     /// A read-only row in the keyboard shortcuts table.
     Shortcut { label: String, keys: String },
+    /// Pinned footer bar for the keyboard shortcuts modal.
+    ShortcutsFooter { mode: String },
     /// Visual separator.
     Splitter,
 }
@@ -106,9 +115,17 @@ impl Menu {
     /// Sets the current menu items and recomputes the menu height.
     pub fn set_items(&mut self, cache_key: MenuCacheKey, items: Vec<MenuItem>) -> &mut Self {
         self.cache_key = cache_key;
-        self.height = items
-            .iter()
-            .fold(MENU_PADDING * 2.0, |acc, item| acc + item.height());
+        self.height = if cache_key == MenuCacheKey::Shortcuts {
+            items
+                .iter()
+                .fold(MENU_SHORTCUTS_BODY_PADDING * 2.0, |acc, item| {
+                    acc + item.height_for(cache_key)
+                })
+        } else {
+            items.iter().fold(MENU_PADDING * 2.0, |acc, item| {
+                acc + item.height_for(cache_key)
+            })
+        };
         self.items = items;
         self.width = MENU_WIDTH;
         self.scroll = 0.0;
@@ -116,6 +133,28 @@ impl Menu {
         self.uniform.button_rgba = [0.0; 4];
         self.generation = self.generation.wrapping_add(1);
         self
+    }
+
+    /// Logical height of the pinned top header region (non-zero for Shortcuts modal).
+    pub fn pinned_top_height(&self) -> f32 {
+        if self.cache_key == MenuCacheKey::Shortcuts
+            && matches!(self.items.first(), Some(MenuItem::SearchInput { .. }))
+        {
+            MENU_SHORTCUTS_SEARCH_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Logical height of the pinned bottom footer region (non-zero for Shortcuts modal).
+    pub fn pinned_bottom_height(&self) -> f32 {
+        if self.cache_key == MenuCacheKey::Shortcuts
+            && matches!(self.items.last(), Some(MenuItem::ShortcutsFooter { .. }))
+        {
+            MENU_SHORTCUTS_FOOTER_HEIGHT
+        } else {
+            0.0
+        }
     }
 
     /// Sets a custom width (used by the shortcuts table).
@@ -138,7 +177,12 @@ impl Menu {
     pub fn scroll_by(&mut self, delta: f32) -> bool {
         let old = self.scroll;
         self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll());
-        (self.scroll - old).abs() > f32::EPSILON
+        let moved = (self.scroll - old).abs() > f32::EPSILON;
+        if moved {
+            self.hover_bounds = None;
+            self.uniform.hover_bounds = [0.0; 4];
+        }
+        moved
     }
 
     /// Displays the menu at the specified coordinates, clamping to screen bounds.
@@ -146,7 +190,13 @@ impl Menu {
         let w = ctx.screen.logical_width();
         let h = ctx.screen.logical_height();
 
-        let max_height = (h - 2.0 * MENU_PADDING).max(MENU_ITEM_HEIGHT);
+        let max_height = if self.cache_key == MenuCacheKey::Shortcuts {
+            (h * 0.74)
+                .clamp(240.0, 620.0)
+                .min((h - 32.0).max(MENU_ITEM_HEIGHT))
+        } else {
+            (h - 2.0 * MENU_PADDING).max(MENU_ITEM_HEIGHT)
+        };
         self.visible_height = self.height.min(max_height);
         self.scroll = self.scroll.min(self.max_scroll());
 
@@ -200,9 +250,16 @@ impl Menu {
                         && logical_mouse_y <= by + bh)
                         .then_some(rect)
                 },
-                MenuItem::Shortcut { .. }
-                | MenuItem::Header { .. }
+                MenuItem::Shortcut { .. } => Some([
+                    self.x + 8.0,
+                    top + 1.0,
+                    self.width - 16.0,
+                    (bottom - top - 2.0).max(1.0),
+                ]),
+                MenuItem::Header { .. }
+                | MenuItem::SectionHeader { .. }
                 | MenuItem::SearchInput { .. }
+                | MenuItem::ShortcutsFooter { .. }
                 | MenuItem::Splitter => None,
             });
         self.uniform.hover_bounds = self.hover_bounds.unwrap_or_default();
@@ -243,7 +300,9 @@ impl Menu {
                 // non-action so the menu stays open.
                 MenuItem::Shortcut { .. }
                 | MenuItem::Header { .. }
-                | MenuItem::SearchInput { .. } => HitObject::MenuSplitter,
+                | MenuItem::SectionHeader { .. }
+                | MenuItem::SearchInput { .. }
+                | MenuItem::ShortcutsFooter { .. } => HitObject::MenuSplitter,
                 MenuItem::Splitter => HitObject::MenuSplitter,
             })
             .unwrap_or(HitObject::MenuOutside)
@@ -264,10 +323,57 @@ impl Menu {
             return None;
         }
 
+        if self.cache_key == MenuCacheKey::Shortcuts {
+            let top_h = self.pinned_top_height();
+            let bottom_h = self.pinned_bottom_height();
+            if top_h > 0.0
+                && mouse_y >= self.y
+                && mouse_y <= self.y + top_h
+                && let Some(first) = self.items.first()
+            {
+                return Some((first, (self.y, self.y + top_h)));
+            }
+            if bottom_h > 0.0
+                && mouse_y >= self.y + self.visible_height - bottom_h
+                && mouse_y <= self.y + self.visible_height
+                && let Some(last) = self.items.last()
+            {
+                return Some((
+                    last,
+                    (
+                        self.y + self.visible_height - bottom_h,
+                        self.y + self.visible_height,
+                    ),
+                ));
+            }
+
+            let scroll_top = self.y + top_h;
+            let scroll_bottom = self.y + self.visible_height - bottom_h;
+            let start_idx = usize::from(top_h > 0.0);
+            let end_idx = self.items.len().saturating_sub(usize::from(bottom_h > 0.0));
+            return self.items[start_idx..end_idx]
+                .iter()
+                .scan(
+                    scroll_top + MENU_SHORTCUTS_BODY_PADDING - self.scroll,
+                    |offset, item| {
+                        let item_h = item.height_for(self.cache_key);
+                        let bounds = (*offset, *offset + item_h);
+                        *offset += item_h;
+                        Some((item, bounds))
+                    },
+                )
+                .find(|(_, (top, bottom))| {
+                    mouse_y >= *top
+                        && mouse_y <= *bottom
+                        && *top >= scroll_top
+                        && *bottom <= scroll_bottom
+                });
+        }
+
         self.items
             .iter()
             .scan(self.y + MENU_PADDING - self.scroll, |offset, item| {
-                let item_h = item.height();
+                let item_h = item.height_for(self.cache_key);
                 let bounds = (*offset, *offset + item_h);
                 *offset += item_h;
                 Some((item, bounds))
@@ -300,14 +406,28 @@ impl Menu {
 }
 
 impl MenuItem {
-    /// Returns the logical height of the menu item.
-    pub fn height(&self) -> f32 {
+    /// Returns the logical height of the menu item for a given menu type.
+    pub fn height_for(&self, cache_key: MenuCacheKey) -> f32 {
         match self {
-            MenuItem::Action { .. } | MenuItem::Shortcut { .. } => MENU_ITEM_HEIGHT,
+            MenuItem::Action { .. } => MENU_ITEM_HEIGHT,
+            MenuItem::Shortcut { .. } => MENU_SHORTCUT_HEIGHT,
             MenuItem::Header { .. } => MENU_HEADER_HEIGHT,
-            MenuItem::SearchInput { .. } => 38.0,
+            MenuItem::SectionHeader { .. } => MENU_SECTION_HEADER_HEIGHT,
+            MenuItem::SearchInput { .. } => {
+                if cache_key == MenuCacheKey::Shortcuts {
+                    MENU_SHORTCUTS_SEARCH_HEIGHT
+                } else {
+                    38.0
+                }
+            },
+            MenuItem::ShortcutsFooter { .. } => MENU_SHORTCUTS_FOOTER_HEIGHT,
             MenuItem::Splitter => MENU_SPLITTER_HEIGHT,
         }
+    }
+
+    /// Returns the logical height of the menu item.
+    pub fn height(&self) -> f32 {
+        self.height_for(MenuCacheKey::None)
     }
 
     /// Generates context menu items for a tab.
@@ -370,8 +490,8 @@ impl MenuItem {
             },
             MenuItem::Action {
                 action: Action::About,
-                label: "About Navix",
-                icon: "\u{e0f9}",
+                label: "GitHub Repository",
+                icon: "\u{e0e2}",
             },
             MenuItem::Splitter,
             MenuItem::Action {

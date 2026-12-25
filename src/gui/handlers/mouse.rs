@@ -39,8 +39,11 @@ fn cell_under_cursor<'a>(
     let stack = pane_state.stacks.get(&leaf_id)?;
     let active_pane = &stack.panes[stack.active];
     let pty = active_pane.pty.as_ref()?;
-    let pane_x = (logical_mouse_x - stack.bounds.x - pane_state.padding()).max(0.0);
-    let pane_y = (logical_mouse_y - stack.bounds.y - pane_state.padding()).max(0.0);
+    let content = pane_state
+        .stack_content_rect(leaf_id)
+        .unwrap_or(stack.bounds);
+    let pane_x = (logical_mouse_x - content.x - pane_state.padding()).max(0.0);
+    let pane_y = (logical_mouse_y - content.y - pane_state.padding()).max(0.0);
     let cell_w = pane_state.glyph_w().max(1.0);
     let cell_h = pane_state.glyph_h().max(1.0);
     let col = (pane_x / cell_w) as usize;
@@ -91,12 +94,15 @@ fn selection_geometry<'a>(
         return None;
     }
     let padding = pane_state.padding();
+    let content = pane_state
+        .stack_content_rect(pane_state.focused)
+        .unwrap_or(stack.bounds);
     Some((
         pty,
-        stack.bounds.x + padding,
-        stack.bounds.y + padding,
-        (stack.bounds.w - 2.0 * padding).max(1.0),
-        (stack.bounds.h - 2.0 * padding).max(1.0),
+        content.x + padding,
+        content.y + padding,
+        (content.w - 2.0 * padding).max(1.0),
+        (content.h - 2.0 * padding).max(1.0),
         pane_state.glyph_w().max(1.0),
         pane_state.glyph_h().max(1.0),
     ))
@@ -617,6 +623,14 @@ impl PointerMovedHandler {
         }
 
         let mut dirty = engine.floating_pane_update_hover(x / scale_factor, y / scale_factor);
+        if !fp_visible && !engine.renderer.menu.pipeline.bindings.menu.is_visible {
+            let (stack_dirty, over_header) =
+                engine.pane_stack_update_hover(ctx, logical_mouse_x, logical_mouse_y);
+            dirty |= stack_dirty;
+            if over_header {
+                engine.set_cursor_icon(ctx, CursorIcon::Pointer);
+            }
+        }
         dirty |= update_hovered_url(ctx, engine, logical_mouse_x, logical_mouse_y);
         if engine.renderer.term.hovered_url.is_some() {
             engine.set_cursor_icon(ctx, CursorIcon::Pointer);
@@ -960,6 +974,22 @@ impl PointerButtonHandler {
             },
             HitObject::Pane(id) => {
                 engine.tab_rename_cancel(ctx);
+                let header_hit = {
+                    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                    tab_bar
+                        .panes
+                        .get(&tab_bar.state.selected)
+                        .and_then(|ps| ps.stack_header_hit(id, logical_mouse_x, logical_mouse_y))
+                };
+                if let Some((idx, over_close)) = header_hit {
+                    if over_close {
+                        engine.pane_stack_close_at(ctx, id, idx);
+                        return true;
+                    }
+                    if engine.pane_stack_select_at(ctx, id, logical_mouse_y) {
+                        return true;
+                    }
+                }
                 let dirty = engine.pane_focus(ctx, id);
                 Self::start_selection(ctx, engine, logical_mouse_x, logical_mouse_y);
                 dirty

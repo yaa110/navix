@@ -21,6 +21,14 @@ pub trait TabOperator {
         title: &str,
         position: TabPosition,
     );
+    fn tab_create_in_dir(
+        &mut self,
+        ctx: &Context,
+        source_id: Option<TabId>,
+        title: &str,
+        position: TabPosition,
+        cwd: Option<&str>,
+    );
     #[allow(clippy::too_many_arguments)]
     fn tab_create_with_program(
         &mut self,
@@ -147,6 +155,25 @@ impl TabOperator for Engine {
         title: &str,
         position: TabPosition,
     ) {
+        let cwd = {
+            let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+            let ref_id = source_id.unwrap_or(tab_bar.state.selected);
+            tab_bar
+                .panes
+                .get(&ref_id)
+                .and_then(|pane_state| pane_state.focused_working_dir())
+        };
+        self.tab_create_in_dir(ctx, source_id, title, position, cwd.as_deref());
+    }
+
+    fn tab_create_in_dir(
+        &mut self,
+        ctx: &Context,
+        source_id: Option<TabId>,
+        title: &str,
+        position: TabPosition,
+        cwd: Option<&str>,
+    ) {
         if !ctx.config.window.toolbar && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
         {
             return;
@@ -154,7 +181,7 @@ impl TabOperator for Engine {
 
         self.renderer.on_escape(ctx, &self.device, &self.queue);
 
-        let pane = PaneState::new(ctx);
+        let pane = PaneState::new_in_dir(ctx, cwd);
 
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
         let id = bindings.tab_bar.create(source_id, title, position, pane);

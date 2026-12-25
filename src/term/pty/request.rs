@@ -41,6 +41,7 @@ pub struct CreateRequestPayload {
     pub command: Box<str>,
     pub args: Box<[Box<str>]>,
     pub envs: Box<[(Box<str>, Box<str>)]>,
+    pub cwd: Option<Box<str>>,
     pub login: bool,
     pub cols: u16,
     pub rows: u16,

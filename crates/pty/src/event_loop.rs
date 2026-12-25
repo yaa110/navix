@@ -97,7 +97,23 @@ impl EventLoop {
         cols: u16,
         rows: u16,
     ) -> Result<PtyId> {
-        let state = device::forkpty(command, args, env, login, cols, rows)?;
+        self.create_pty_in_dir(command, args, env, login, cols, rows, None)
+    }
+
+    /// Spawns a new PTY process in the optional working directory `cwd` and
+    /// registers it with the event loop.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_pty_in_dir(
+        &mut self,
+        command: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        login: bool,
+        cols: u16,
+        rows: u16,
+        cwd: Option<&str>,
+    ) -> Result<PtyId> {
+        let state = device::forkpty(command, args, env, login, cols, rows, cwd)?;
         let fd = state.primary_fd;
         let id = PtyId(self.next_id.fetch_add(1, Ordering::Relaxed));
 

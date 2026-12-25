@@ -31,7 +31,7 @@ impl TabText {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
                 label: Some("tabs.text.buffer"),
-                size: 2 * 1024 * 1024, // TODO enough?
+                size: 2 * 1024 * 1024,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),

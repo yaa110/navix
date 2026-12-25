@@ -17,7 +17,7 @@ pub const PANE_BORDER_HIT_AREA: f32 = 5.0;
 pub const PANE_BORDER_THICKNESS: f32 = 1.0;
 pub const PANE_BORDER_RADIUS: f32 = 6.0;
 pub const PANE_OUTER_GAP: f32 = 8.0;
-pub const PANE_STACK_OFFSET: f32 = 24.0;
+pub const PANE_STACK_OFFSET: f32 = 26.0;
 pub const PANE_TITLE_FONT_SIZE: f32 = 12.0;
 pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
@@ -66,6 +66,8 @@ pub struct PaneState {
     /// padding also depends on pane count and zoom, which change without a
     /// rect sync, so `process_pending_resize` re-syncs when it drifts.
     applied_padding: f32,
+    /// Currently hovered stacked-pane header: `(node_id, pane_index, over_close)`.
+    pub hovered_stack_header: Option<(NodeId, usize, bool)>,
 }
 
 /// Outcome of a pane close operation.
@@ -79,6 +81,11 @@ pub enum PaneCloseResult {
 impl PaneState {
     /// Creates a new pane state, initializing the BSP tree.
     pub fn new(ctx: &Context) -> Self {
+        Self::new_in_dir(ctx, None)
+    }
+
+    /// Creates a new pane state, optionally starting its shell in `cwd`.
+    pub fn new_in_dir(ctx: &Context, cwd: Option<&str>) -> Self {
         Self::new_inner(
             Arc::clone(&ctx.pty_pool),
             Arc::clone(&ctx.shell),
@@ -90,6 +97,7 @@ impl PaneState {
             ctx.config.window.decorations_state(),
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
+            cwd,
         )
     }
 
@@ -106,6 +114,7 @@ impl PaneState {
             ctx.config.window.decorations_state(),
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
+            None,
         )
     }
 
@@ -121,6 +130,7 @@ impl PaneState {
         decorations: crate::manifest::DecorationsState,
         logical_width: f32,
         logical_height: f32,
+        cwd: Option<&str>,
     ) -> Self {
         let top = Self::top(decorations.toolbar, decorations.custom_buttons);
         let bsp = BspTree::new(0.0, top, logical_width, logical_height - top);
@@ -131,13 +141,14 @@ impl PaneState {
         let mut stacks = FxHashMap::default();
         for (id, rect) in bsp.iter() {
             let (cols, rows) = policy.pty_size(&rect, glyph_w, glyph_h, total_panes, false);
-            let Ok(pty) = Self::create_pty(
+            let Ok(pty) = Self::create_pty_in_dir(
                 &pool,
                 shell.as_ref(),
                 scrollback_size,
                 glyph_w,
                 glyph_h,
                 (cols, rows),
+                cwd,
             )
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create pty for the pane");
@@ -163,6 +174,7 @@ impl PaneState {
             pending_resize: false,
             padding: policy,
             applied_padding: policy.effective(total_panes, false),
+            hovered_stack_header: None,
         }
     }
 
@@ -180,7 +192,11 @@ impl PaneState {
     /// Rebuilds `self.stacks` and spawns PTYs for a restored BSP tree layout,
     /// reusing the initial root PTY for the first leaf to avoid spawning an
     /// unnecessary extra shell.
-    pub fn sync_restored_layout(&mut self, leaves: &[(NodeId, usize, usize)], focused_leaf: usize) {
+    pub fn sync_restored_layout(
+        &mut self,
+        leaves: &[(NodeId, usize, usize, Vec<Option<String>>)],
+        focused_leaf: usize,
+    ) {
         if leaves.is_empty() {
             return;
         }
@@ -195,26 +211,33 @@ impl PaneState {
         // Size every restored pane for the final layout, not the empty one
         // `self.stacks` holds while it is being rebuilt.
         let policy = self.padding;
-        let total_panes: usize = leaves.iter().map(|&(_, count, _)| count.max(1)).sum();
-        for &(leaf_id, stack_count, active_stack) in leaves {
-            let Some(&rect) = rects.get(&leaf_id) else {
+        let total_panes: usize = leaves.iter().map(|(_, count, _, _)| (*count).max(1)).sum();
+        for (leaf_id, stack_count, active_stack, cwds) in leaves {
+            let Some(&rect) = rects.get(leaf_id) else {
                 continue;
             };
+            let count = (*stack_count).max(1);
+            let content = stack_content_rect_for(rect, count, *active_stack, false);
             let (cols, rows) =
-                policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, false);
-            let mut panes = Vec::with_capacity(stack_count);
-            for _ in 0..stack_count.max(1) {
+                policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, false);
+            let mut panes = Vec::with_capacity(count);
+            for stack_idx in 0..count {
+                let cwd = cwds
+                    .get(stack_idx)
+                    .and_then(|c| c.as_deref())
+                    .filter(|p| std::path::Path::new(p).is_dir());
                 let pty = if let Some(existing) = reused_pty.take() {
                     let _ = self.pool.resize(&existing, cols, rows);
                     Some(existing)
                 } else {
-                    Self::create_pty(
+                    Self::create_pty_in_dir(
                         &self.pool,
                         self.shell.as_ref(),
                         self.scrollback_size,
                         self.glyph_w,
                         self.glyph_h,
                         (cols, rows),
+                        cwd,
                     )
                     .map_err(|err| {
                         tracing::error!(error = %err, "failed to create pty for restored pane");
@@ -227,9 +250,9 @@ impl PaneState {
                 }
             }
             if !panes.is_empty() {
-                let active = active_stack.min(panes.len().saturating_sub(1));
+                let active = (*active_stack).min(panes.len().saturating_sub(1));
                 self.stacks.insert(
-                    leaf_id,
+                    *leaf_id,
                     PaneStack {
                         bounds: rect,
                         panes,
@@ -241,8 +264,8 @@ impl PaneState {
             }
         }
 
-        if let Some(&(target_leaf, _, _)) = leaves.get(focused_leaf).or_else(|| leaves.first()) {
-            self.focused = target_leaf;
+        if let Some((target_leaf, _, _, _)) = leaves.get(focused_leaf).or_else(|| leaves.first()) {
+            self.focused = *target_leaf;
         }
         self.sync_rects_inner(true);
     }
@@ -272,20 +295,38 @@ impl PaneState {
         self.glyph_h
     }
 
-    fn create_pty(
+    /// Returns the shell-reported working directory (OSC 7) of the active pane
+    /// in the specified stack (defaulting to the focused stack).
+    pub fn working_dir_of(&self, id: Option<NodeId>) -> Option<String> {
+        let target = id.unwrap_or(self.focused);
+        let stack = self.stacks.get(&target)?;
+        let pty = stack.panes.get(stack.active)?.pty.as_ref()?;
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let dir = sb.working_dir()?;
+        std::path::Path::new(&dir).is_dir().then_some(dir)
+    }
+
+    /// Returns the shell-reported working directory (OSC 7) of the focused pane.
+    pub fn focused_working_dir(&self) -> Option<String> {
+        self.working_dir_of(None)
+    }
+
+    fn create_pty_in_dir(
         pool: &Arc<ThreadPool>,
         shell: &Shell,
         scrollback_size: u64,
         glyph_w: f32,
         glyph_h: f32,
         (cols, rows): (u16, u16),
+        cwd: Option<&str>,
     ) -> anyhow::Result<PtyHandle> {
-        pool.create_pty(
+        pool.create_pty_in_dir(
             (&shell.command, &shell.args, &shell.envs),
             shell.login,
             (cols, rows),
             scrollback_size,
             (glyph_w, glyph_h),
+            cwd,
         )
     }
 
@@ -461,8 +502,10 @@ impl PaneState {
                 bsp_rect
             };
             if let Some(stack) = self.stacks.get_mut(&id) {
+                let content =
+                    stack_content_rect_for(rect, stack.panes.len(), stack.active, zoomed);
                 let (cols, rows) =
-                    policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, zoomed);
+                    policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, zoomed);
                 if stack.pty_cols != cols || stack.pty_rows != rows {
                     had_size_change = true;
                     if can_resize {
@@ -578,6 +621,7 @@ impl PaneState {
         // layout must never start at single-pane padding.
         let total_panes = self.total_panes() + 1;
         let id = id.unwrap_or(self.focused);
+        let cwd = self.working_dir_of(Some(id));
         let new_id = self.bsp.split(id, split);
 
         let first_id = self.bsp.sibling(new_id).unwrap();
@@ -616,13 +660,14 @@ impl PaneState {
 
         let rect = self.bsp.get_rect(new_id).unwrap_or_default();
         let (cols, rows) = policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, false);
-        let Ok(pty) = Self::create_pty(
+        let Ok(pty) = Self::create_pty_in_dir(
             &self.pool,
             self.shell.as_ref(),
             self.scrollback_size,
             self.glyph_w,
             self.glyph_h,
             (cols, rows),
+            cwd.as_deref(),
         )
         .map_err(|err| {
             tracing::error!(error = %err, "failed to create pty on split");
@@ -806,25 +851,24 @@ impl PaneState {
         // Size the new pane for the layout *after* it is added.
         let total_panes = self.total_panes() + 1;
         let target = id.unwrap_or(self.focused);
+        let cwd = self.working_dir_of(Some(target));
         let Some(stack) = self.stacks.get_mut(&target) else {
             return false;
         };
         self.focused = target;
-        let (cols, rows) = policy.pty_size(
-            &stack.bounds,
-            self.glyph_w,
-            self.glyph_h,
-            total_panes,
-            false,
-        );
+        let new_len = stack.panes.len() + 1;
+        let content = stack_content_rect_for(stack.bounds, new_len, new_len - 1, false);
+        let (cols, rows) =
+            policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, false);
         stack.panes.push(Pane::new(
-            Self::create_pty(
+            Self::create_pty_in_dir(
                 &self.pool,
                 self.shell.as_ref(),
                 self.scrollback_size,
                 self.glyph_w,
                 self.glyph_h,
                 (cols, rows),
+                cwd.as_deref(),
             )
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create pty for the first pane");
@@ -838,13 +882,14 @@ impl PaneState {
         true
     }
 
-    /// Cycles focus between panes within the active stack.
+    /// Cycles focus between panes within the active stack (wrapping around).
     pub fn stack_activate(&mut self, direction: Direction) -> bool {
         let was_zoomed = self.zoomed.take().is_some();
         let Some(stack) = self.stacks.get_mut(&self.focused) else {
             return false;
         };
-        if stack.panes.len() < 2 {
+        let len = stack.panes.len();
+        if len < 2 {
             if was_zoomed {
                 self.sync_rects_inner(true);
             }
@@ -852,20 +897,152 @@ impl PaneState {
         }
 
         let changed = match direction {
-            Direction::Down if stack.active < stack.panes.len() - 1 => {
-                stack.active += 1;
+            Direction::Down | Direction::Right => {
+                stack.active = (stack.active + 1) % len;
                 true
             },
-            Direction::Up if stack.active > 0 => {
-                stack.active -= 1;
+            Direction::Up | Direction::Left => {
+                stack.active = (stack.active + len - 1) % len;
                 true
             },
-            _ => false,
         };
         if was_zoomed {
             self.sync_rects_inner(true);
         }
         changed || was_zoomed
+    }
+
+    /// Returns the terminal content rectangle for a pane stack, inset vertically
+    /// by the stacked pane header strips when the stack has multiple panes and
+    /// is not zoomed.
+    pub fn stack_content_rect(&self, node_id: NodeId) -> Option<Rect> {
+        let stack = self.stacks.get(&node_id)?;
+        Some(stack_content_rect_for(
+            stack.bounds,
+            stack.panes.len(),
+            stack.active,
+            self.zoomed.is_some(),
+        ))
+    }
+
+    /// Returns `Some((pane_index, over_close))` when `(logical_x, logical_y)`
+    /// lies inside a stacked-pane header strip of `node_id`.
+    pub fn stack_header_hit(
+        &self,
+        node_id: NodeId,
+        logical_x: f32,
+        logical_y: f32,
+    ) -> Option<(usize, bool)> {
+        if self.zoomed.is_some() {
+            return None;
+        }
+        let stack = self.stacks.get(&node_id)?;
+        let num = stack.panes.len();
+        if num < 2 {
+            return None;
+        }
+        if logical_x < stack.bounds.x || logical_x > stack.bounds.x + stack.bounds.w {
+            return None;
+        }
+        let top_h = (stack.active + 1) as f32 * PANE_STACK_OFFSET;
+        let bottom_count = num - 1 - stack.active;
+        let bottom_h = bottom_count as f32 * PANE_STACK_OFFSET;
+
+        let idx = if logical_y >= stack.bounds.y && logical_y < stack.bounds.y + top_h {
+            let i = ((logical_y - stack.bounds.y) / PANE_STACK_OFFSET).floor() as usize;
+            Some(i.min(stack.active))
+        } else if bottom_count > 0
+            && logical_y >= stack.bounds.y + stack.bounds.h - bottom_h
+            && logical_y <= stack.bounds.y + stack.bounds.h
+        {
+            let rel = logical_y - (stack.bounds.y + stack.bounds.h - bottom_h);
+            let offset = (rel / PANE_STACK_OFFSET).floor() as usize;
+            Some((stack.active + 1 + offset).min(num - 1))
+        } else {
+            None
+        }?;
+
+        let close_left = stack.bounds.x + stack.bounds.w - 28.0;
+        let close_right = stack.bounds.x + stack.bounds.w - 4.0;
+        let over_close = logical_x >= close_left && logical_x <= close_right;
+        Some((idx, over_close))
+    }
+
+    /// Updates `hovered_stack_header` from logical pointer coordinates.
+    /// Returns `true` when the hovered header or close-button state changed.
+    pub fn update_stack_hover(&mut self, logical_x: f32, logical_y: f32) -> bool {
+        let next = self.find(logical_x, logical_y).and_then(|node_id| {
+            self.stack_header_hit(node_id, logical_x, logical_y)
+                .map(|(idx, over_close)| (node_id, idx, over_close))
+        });
+        if self.hovered_stack_header != next {
+            self.hovered_stack_header = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Closes a specific pane index inside a stack (used by the header `×` button).
+    pub fn stack_close_at(&mut self, node_id: NodeId, index: usize) -> PaneCloseResult {
+        self.hovered_stack_header = None;
+        self.zoomed = None;
+        let Some(stack) = self.stacks.get_mut(&node_id) else {
+            return PaneCloseResult::CloseTab;
+        };
+        if stack.panes.len() < 2 {
+            return self.close_stack(Some(node_id));
+        }
+        if index >= stack.panes.len() {
+            return PaneCloseResult::Merge;
+        }
+        if let Some(pty) = stack.panes.remove(index).pty
+            && let Err(err) = self.pool.close(&pty)
+        {
+            tracing::error!(error = %err, "failed to close stacked pty");
+        }
+        if stack.active >= stack.panes.len() {
+            stack.active = stack.panes.len() - 1;
+        } else if index < stack.active {
+            stack.active -= 1;
+        }
+        self.focused = node_id;
+        self.sync_rects_inner(true);
+        PaneCloseResult::Merge
+    }
+
+    /// If `logical_y` falls on a stacked pane header strip in `node_id`,
+    /// activates that pane in the stack and returns `Some(index)`.
+    pub fn stack_select_at(&mut self, node_id: NodeId, logical_y: f32) -> Option<usize> {
+        if self.zoomed.is_some() {
+            return None;
+        }
+        let stack = self.stacks.get_mut(&node_id)?;
+        let num = stack.panes.len();
+        if num < 2 {
+            return None;
+        }
+        let top_h = (stack.active + 1) as f32 * PANE_STACK_OFFSET;
+        let bottom_count = num - 1 - stack.active;
+        let bottom_h = bottom_count as f32 * PANE_STACK_OFFSET;
+
+        let target_idx = if logical_y >= stack.bounds.y && logical_y < stack.bounds.y + top_h {
+            let idx = ((logical_y - stack.bounds.y) / PANE_STACK_OFFSET).floor() as usize;
+            Some(idx.min(stack.active))
+        } else if bottom_count > 0
+            && logical_y >= stack.bounds.y + stack.bounds.h - bottom_h
+            && logical_y <= stack.bounds.y + stack.bounds.h
+        {
+            let rel = logical_y - (stack.bounds.y + stack.bounds.h - bottom_h);
+            let offset = (rel / PANE_STACK_OFFSET).floor() as usize;
+            Some((stack.active + 1 + offset).min(num - 1))
+        } else {
+            None
+        }?;
+
+        self.focused = node_id;
+        stack.active = target_idx;
+        Some(target_idx)
     }
 
     /// Returns the logical Y coordinate where panes start.
@@ -999,6 +1176,26 @@ impl PanePadding {
         zoomed: bool,
     ) -> (u16, u16) {
         calculate_pty_size(rect, glyph_w, glyph_h, self.effective(total_panes, zoomed))
+    }
+}
+
+/// Computes the active terminal content rectangle inside a pane stack's outer
+/// `bounds`, reserving `PANE_STACK_OFFSET` per header strip above and below
+/// when `num_panes > 1` and not zoomed.
+pub fn stack_content_rect_for(bounds: Rect, num_panes: usize, active: usize, zoomed: bool) -> Rect {
+    if num_panes <= 1 || zoomed {
+        return bounds;
+    }
+    let active = active.min(num_panes - 1);
+    // Trim 6px from the top inset so the active header sits tightly above its
+    // terminal content instead of stacking header bottom-margin + pane padding.
+    let top_inset = ((active + 1) as f32 * PANE_STACK_OFFSET - 6.0).max(0.0);
+    let bottom_inset = (num_panes - 1 - active) as f32 * PANE_STACK_OFFSET;
+    Rect {
+        x: bounds.x,
+        y: bounds.y + top_inset,
+        w: bounds.w,
+        h: (bounds.h - top_inset - bottom_inset).max(0.0),
     }
 }
 

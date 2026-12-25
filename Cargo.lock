@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "navix"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1815,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "navix-pty"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "io-uring",
  "libc",

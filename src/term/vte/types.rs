@@ -42,15 +42,7 @@ pub struct SavedMode {
     pub state: bool,
 }
 
-/// Kitty graphics protocol action (APC T).
-///
-/// TODO: The renderer should:
-/// 1. Maintain a texture atlas for uploaded images
-/// 2. For Transmit: decode base64 payload, create GPU texture
-/// 3. For Display: calculate pixel position from (row, col) + cell metrics, place inline image
-///    reference at that grid position
-/// 4. For Delete: remove image from texture atlas
-/// 5. For Query: respond with last displayed image ID via DCS
+/// Parsed Kitty graphics protocol action (APC T).
 #[derive(Clone, Debug)]
 pub enum KittyAction {
     /// Transmit data (action=100/'t').
@@ -83,14 +75,7 @@ pub enum KittyAction {
     Query,
 }
 
-/// Sixel graphics data (DCS q).
-///
-/// TODO: The renderer should:
-/// 1. Decode sixel pixel data (RLE-compressed per-color rows)
-/// 2. Convert to RGBA texture at (width × height)
-/// 3. Render at cursor position, sized to fit character cells
-/// 4. Support transparency (sixel supports transparent pixels)
-/// 5. Images scroll with the grid when scrolling
+/// Parsed Sixel graphics payload (DCS q).
 #[derive(Clone, Debug)]
 pub struct SixelData {
     pub width: u16,
@@ -98,14 +83,7 @@ pub struct SixelData {
     pub pixel_data: Vec<u8>,
 }
 
-/// An inline image placed on the terminal grid.
-/// TODO: Renderer should consume this to display images at the correct
-/// grid position. Each image occupies a virtual cell with width/height
-/// in character cells. The renderer needs to:
-/// 1. Look up images by ID from the image store
-/// 2. Calculate pixel position from grid (row, col) + cell metrics
-/// 3. Render the image texture at that position
-/// 4. Handle scrolling (images scroll with the grid)
+/// Metadata for an inline image placed on the terminal grid.
 #[derive(Clone, Debug)]
 pub struct InlineImage {
     pub image_id: u32,

@@ -139,6 +139,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let has_box = (is_frame + is_outline) * (1.0 - is_internal);
 
     let border_color = mix(pane.border_rgba, pane.focused_rgba, is_focused);
+    // Stacked pane separators use a softer, lower-contrast hairline inset from
+    // the outer pane edges so they read as secondary internal dividers rather
+    // than primary split borders.
+    let stack_color = vec4<f32>(pane.border_rgba.rgb, pane.border_rgba.a * 0.52);
+    let stack_inset = 10.0 * scale;
+    let stack_x_mask = step(stack_inset, in.local.x) * (1.0 - step(in.size.x - stack_inset, in.local.x));
 
     let half_ext = in.size * 0.5;
     let local_pos = in.local - half_ext;
@@ -156,9 +162,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let border_ring = outer_cov * (1.0 - inner_cov) * has_box;
 
-    // Internal line for Frame/Outline stacked panes
+    // Internal hairline for Frame/Outline stacked panes
     let internal_dist = abs(in.local.y - th * 0.5) - th * 0.5;
-    let internal_mask = coverage(internal_dist, aa) * is_internal * (is_frame + is_outline);
+    let internal_mask = coverage(internal_dist, aa) * is_internal * stack_x_mask * (is_frame + is_outline);
 
     // Title gap: mask out border in the title region (zellij-style)
     let gap_x = in.title_gap.x;
@@ -180,10 +186,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         -half_ext.y,
     );
 
-    let border_with_gap = (border_ring + internal_mask) * (1.0 - gap_cov);
+    let border_with_gap = border_ring * (1.0 - gap_cov);
 
     var color = vec4<f32>(0.0);
     color = composite(color, border_color.rgb, border_with_gap * border_color.a);
+    color = composite(color, stack_color.rgb, internal_mask * stack_color.a);
 
     // Compact: border lines
     let thickness = max(pane.border_thickness * scale, 1.0);
@@ -212,8 +219,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_unfocused = 1.0 - is_focused;
     let focused_mask = 1.0 - (inside_focused * is_unfocused * is_compact);
 
-    let compact_border = (top_mask + bot_mask + left_mask + right_mask) * (1.0 - gap_cov) * focused_mask;
-    color = composite(color, border_color.rgb, compact_border * border_color.a);
+    let compact_outer = (top_mask + bot_mask + left_mask + right_mask) * (1.0 - is_internal) * (1.0 - gap_cov) * focused_mask;
+    let compact_stack = top_mask * is_internal * stack_x_mask;
+    color = composite(color, border_color.rgb, compact_outer * border_color.a);
+    color = composite(color, stack_color.rgb, compact_stack * stack_color.a);
 
     // Broadcast icon (SDF)
     if has_bcast > 0.0 {

@@ -54,6 +54,15 @@ impl Keymap {
         self.in_prefix_mode
     }
 
+    /// Human-readable summary of the active keymap mode (shown in the shortcuts modal footer).
+    pub fn mode_summary(&self) -> String {
+        match self.spec.mapping {
+            KeyMapping::Direct => "Direct Mode".to_owned(),
+            KeyMapping::Prefix => format!("Prefix Mode · {}", self.spec.prefix_key.display()),
+            KeyMapping::None => "Keymap Disabled".to_owned(),
+        }
+    }
+
     /// Resolves a key binding into an action, accounting for prefix modes.
     pub fn action(&mut self, binding: KeyBinding) -> Option<Action> {
         match self.spec.mapping {

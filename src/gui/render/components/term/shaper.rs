@@ -63,7 +63,7 @@ impl Default for TermShaper {
             ascii_cache: [None; ASCII_CACHE_LEN],
             atlas_gen: 0,
             primary_baseline_y: None,
-            cell_cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
+            cell_cache: LruCache::new(NonZeroUsize::new(16384).unwrap()),
         }
     }
 }

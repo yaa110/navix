@@ -393,13 +393,14 @@ impl Runner {
                         .iter()
                         .map(|(k, v)| (k.as_ref(), v.as_ref()))
                         .collect();
-                    match event_loop.create_pty(
+                    match event_loop.create_pty_in_dir(
                         &payload.command,
                         &args_slice,
                         &envs_slice,
                         payload.login,
                         payload.cols,
                         payload.rows,
+                        payload.cwd.as_deref(),
                     ) {
                         Ok(pty_id) => {
                             let grid = TerminalGrid::new(
@@ -426,6 +427,7 @@ impl Runner {
                                     extra_table_source: Arc::clone(&payload.extra_table_source),
                                     published_extra_len: 0,
                                     published_title: String::new(),
+                                    published_working_dir: None,
                                     pending_write: Vec::new(),
                                 },
                             );
@@ -638,6 +640,16 @@ impl Runner {
             sb.title_gen.fetch_add(1, Ordering::Release);
             ctx.published_title = ctx.handler.window.title.clone();
         }
+        if needs_swap || ctx.handler.shell.working_dir != ctx.published_working_dir {
+            let parsed = ctx
+                .handler
+                .shell
+                .working_dir
+                .as_deref()
+                .and_then(parse_osc7_working_dir);
+            *sb.working_dir.lock().unwrap_or_else(|e| e.into_inner()) = parsed;
+            ctx.published_working_dir = ctx.handler.shell.working_dir.clone();
+        }
         let progress_packed: u16 = match ctx.handler.shell.progress {
             Some((state, pct)) => ((state as u16) << 8) | ((pct.min(100) as u16) & 0x7f),
             None => 0,
@@ -689,4 +701,43 @@ impl PtyHandler for Runner {
             self.needs_redraw = true;
         }
     }
+}
+
+/// Parses an OSC 7 payload (e.g. `file://hostname/Users/foo/my%20dir` or a
+/// bare `/path`) into a validated local directory path.
+fn parse_osc7_working_dir(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let encoded_path = if let Some(rest) = trimmed.strip_prefix("file://") {
+        // Format: `file://[hostname]/abs/path`
+        let slash = rest.find('/')?;
+        &rest[slash..]
+    } else if trimmed.starts_with('/') {
+        trimmed
+    } else {
+        return None;
+    };
+
+    let mut bytes = Vec::with_capacity(encoded_path.len());
+    let raw_bytes = encoded_path.as_bytes();
+    let mut i = 0;
+    while i < raw_bytes.len() {
+        if raw_bytes[i] == b'%'
+            && i + 2 < raw_bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (raw_bytes[i + 1] as char).to_digit(16),
+                (raw_bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            bytes.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        bytes.push(raw_bytes[i]);
+        i += 1;
+    }
+    let decoded = String::from_utf8(bytes).ok()?;
+    std::path::Path::new(&decoded).is_dir().then_some(decoded)
 }

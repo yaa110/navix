@@ -125,6 +125,7 @@ impl PaneText {
             x if x < 2.5 => PaneBorderStyle::Compact,
             _ => PaneBorderStyle::Borderless,
         };
+        let logical_width = ctx.screen.logical_width();
         let logical_height = ctx.screen.logical_height();
 
         if matches!(border, PaneBorderStyle::Borderless)
@@ -158,10 +159,12 @@ impl PaneText {
 
             let is_left_edge = (rect.x).abs() < f32::EPSILON;
             let is_top_edge = (rect.y - top).abs() < f32::EPSILON;
+            let is_right_edge = (rect.x + rect.w - logical_width).abs() < 1.0;
 
-            let (box_x, box_y, box_h) = match border {
+            let (box_x, box_y, box_w, box_h) = match border {
                 PaneBorderStyle::Frame | PaneBorderStyle::Outline => {
                     let left = if is_left_edge { gap } else { gap * 0.5 };
+                    let right = if is_right_edge { gap } else { gap * 0.5 };
                     let top_inset = if is_top_edge { gap } else { gap * 0.5 };
                     let bottom = if (rect.y + rect.h - logical_height).abs() < 1.0 {
                         gap
@@ -171,6 +174,7 @@ impl PaneText {
                     (
                         rect.x + left,
                         rect.y + top_inset,
+                        (rect.w - left - right).max(0.0),
                         rect.h - top_inset - bottom,
                     )
                 },
@@ -180,7 +184,7 @@ impl PaneText {
                     } else {
                         PANE_BORDER_THICKNESS
                     };
-                    (rect.x, rect.y + top_inset, rect.h - top_inset)
+                    (rect.x, rect.y + top_inset, rect.w, rect.h - top_inset)
                 },
                 PaneBorderStyle::Borderless => continue,
             };
@@ -191,45 +195,184 @@ impl PaneText {
                 uniform.border_rgba
             };
 
-            for i in 0..num_panes {
-                if i == 0 && !matches!(border, PaneBorderStyle::Frame) {
-                    continue;
+            if num_panes > 1 {
+                // Stacked panes: subtle tinted strips for collapsed headers,
+                // active left accent pill, right-aligned muted position badge
+                // on the active header only, and a hover `×` close button.
+                let sf = ctx.screen.scale_factor;
+                let cap_h = font_size * 0.73;
+                let badge_font_size = 11.0 * sf;
+                let badge_cap_h = badge_font_size * 0.73;
+                let close_font_size = 14.0 * sf;
+                let close_cap_h = close_font_size * 0.62;
+                let is_dark = ctx.is_dark;
+                let fg_rgba: [f32; 4] =
+                    (&ctx.config.theme(is_dark).surface.primary.foreground).into();
+                let strip_h_px = stack_offset * sf;
+                let bx_px = box_x * sf;
+                let bw_px = box_w * sf;
+
+                for i in 0..num_panes {
+                    let pane_title = stack
+                        .panes
+                        .get(i)
+                        .map(|pane| pane_display_title(pane, pane_state.shell_name()))
+                        .unwrap_or_else(|| pane_state.shell_name().to_owned());
+                    let is_active = i == active_idx;
+                    let hovered = pane_state
+                        .hovered_stack_header
+                        .filter(|&(nid, idx, _)| nid == *node_id && idx == i);
+                    let is_hovered = hovered.is_some();
+                    let over_close = hovered.is_some_and(|(_, _, oc)| oc);
+
+                    let strip_y = if i <= active_idx {
+                        box_y + i as f32 * stack_offset
+                    } else {
+                        box_y + box_h - (num_panes - i) as f32 * stack_offset
+                    };
+                    let sy_px = strip_y * sf;
+
+                    // 1. Active header left accent pill (`2.5px × 12px`).
+                    if is_active && is_focused {
+                        let pill_w = (2.5 * sf).round().max(2.0);
+                        let pill_h = (12.0 * sf).round();
+                        let pill_x = bx_px + 8.0 * sf;
+                        let pill_y = sy_px + (strip_h_px - pill_h) * 0.5;
+                        Self::push_rounded_rect(
+                            &mut vertices,
+                            pill_x,
+                            pill_y,
+                            pill_w,
+                            pill_h,
+                            pill_w * 0.5,
+                            uniform.focused_rgba,
+                        );
+                    }
+
+                    // 2. Clean title text.
+                    let cached = self.cache.get_or_insert_ref(&pane_title, || {
+                        CachedTitle::new(font_system, font_size, &pane_title)
+                    });
+                    let title_width = cached.width;
+                    let title_x = bx_px + 18.0 * sf;
+                    let title_y = sy_px + (strip_h_px + cap_h) * 0.5;
+                    let mut row_color = if is_active {
+                        if is_focused {
+                            fg_rgba
+                        } else {
+                            let mut c = fg_rgba;
+                            c[3] *= 0.72;
+                            c
+                        }
+                    } else {
+                        let mut c = fg_rgba;
+                        c[3] *= if is_hovered { 0.80 } else { 0.48 };
+                        c
+                    };
+                    row_color[3] = row_color[3].clamp(0.0, 1.0);
+                    vertices.extend(TextVertex::new(
+                        &cached.buffer,
+                        atlas,
+                        queue,
+                        font_system,
+                        (title_x, title_y),
+                        row_color,
+                    ));
+
+                    // 3. Inline position indicator `(i/N)` next to the title.
+                    let badge_str = format!("({}/{num_panes})", i + 1);
+                    let badge_key = format!("__stack_badge__:{badge_str}");
+                    let badge_cached = self.cache.get_or_insert_ref(&badge_key, || {
+                        CachedTitle::new(font_system, badge_font_size, &badge_str)
+                    });
+                    let badge_x = title_x + title_width + 7.0 * sf;
+                    let badge_y = sy_px + (strip_h_px + badge_cap_h) * 0.5;
+                    let max_badge_right = bx_px + bw_px - 30.0 * sf;
+                    if badge_x + badge_cached.width <= max_badge_right {
+                        let mut badge_col = fg_rgba;
+                        badge_col[3] *= if is_active { 0.46 } else { 0.34 };
+                        vertices.extend(TextVertex::new(
+                            &badge_cached.buffer,
+                            atlas,
+                            queue,
+                            font_system,
+                            (badge_x, badge_y),
+                            badge_col,
+                        ));
+                    }
+
+                    // 4. Hover `×` close button with rounded-rect background on the right edge.
+                    if is_hovered {
+                        let btn_sz = 18.0 * sf;
+                        let btn_x = bx_px + bw_px - 24.0 * sf;
+                        let btn_y = sy_px + (strip_h_px - btn_sz) * 0.5;
+                        if over_close {
+                            let btn_bg = if is_dark {
+                                [1.0, 1.0, 1.0, 0.14]
+                            } else {
+                                [0.0, 0.0, 0.0, 0.10]
+                            };
+                            Self::push_rounded_rect(
+                                &mut vertices,
+                                btn_x,
+                                btn_y,
+                                btn_sz,
+                                btn_sz,
+                                5.0 * sf,
+                                btn_bg,
+                            );
+                        }
+                        let close_key = "__stack_close__";
+                        let close_cached = self.cache.get_or_insert_ref(close_key, || {
+                            CachedTitle::new(font_system, close_font_size, "×")
+                        });
+                        let cx = btn_x + (btn_sz - close_cached.width) * 0.5;
+                        let cy = sy_px + (strip_h_px + close_cap_h) * 0.5;
+                        let mut close_col = fg_rgba;
+                        close_col[3] *= if over_close { 0.95 } else { 0.58 };
+                        vertices.extend(TextVertex::new(
+                            &close_cached.buffer,
+                            atlas,
+                            queue,
+                            font_system,
+                            (cx, cy),
+                            close_col,
+                        ));
+                    }
                 }
-                let pane_title = stack
-                    .panes
-                    .get(i)
-                    .map(|pane| pane_display_title(pane, pane_state.shell_name()))
-                    .unwrap_or_else(|| pane_state.shell_name().to_owned());
+            } else {
+                for i in 0..num_panes {
+                    if i == 0 && !matches!(border, PaneBorderStyle::Frame) {
+                        continue;
+                    }
+                    let pane_title = stack
+                        .panes
+                        .get(i)
+                        .map(|pane| pane_display_title(pane, pane_state.shell_name()))
+                        .unwrap_or_else(|| pane_state.shell_name().to_owned());
 
-                let cached = self.cache.get_or_insert_ref(&pane_title, || {
-                    CachedTitle::new(font_system, font_size, &pane_title)
-                });
+                    let cached = self.cache.get_or_insert_ref(&pane_title, || {
+                        CachedTitle::new(font_system, font_size, &pane_title)
+                    });
 
-                let y_offset = if i <= active_idx {
-                    i as f32 * stack_offset
-                } else {
-                    box_h - (num_panes - i) as f32 * stack_offset
-                };
+                    let title_x = (PANE_BORDER_THICKNESS + PANE_TITLE_GAP_PADDING + 8.0)
+                        * ctx.screen.scale_factor;
+                    let title_y = box_y * ctx.screen.scale_factor - (font_size * 0.5)
+                        + (PANE_BORDER_THICKNESS * ctx.screen.scale_factor * 0.5)
+                        + (font_size * 1.2 * 0.5)
+                        + 2.0 * ctx.screen.scale_factor;
+                    let x = box_x * ctx.screen.scale_factor + title_x;
+                    let y = title_y;
 
-                let current_y = box_y + y_offset;
-
-                let title_x = (PANE_BORDER_THICKNESS + PANE_TITLE_GAP_PADDING + 8.0)
-                    * ctx.screen.scale_factor;
-                let title_y = current_y * ctx.screen.scale_factor - (font_size * 0.5)
-                    + (PANE_BORDER_THICKNESS * ctx.screen.scale_factor * 0.5)
-                    + (font_size * 1.2 * 0.5)
-                    + 2.0 * ctx.screen.scale_factor;
-                let x = box_x * ctx.screen.scale_factor + title_x;
-                let y = title_y;
-
-                vertices.extend(TextVertex::new(
-                    &cached.buffer,
-                    atlas,
-                    queue,
-                    font_system,
-                    (x, y),
-                    color,
-                ));
+                    vertices.extend(TextVertex::new(
+                        &cached.buffer,
+                        atlas,
+                        queue,
+                        font_system,
+                        (x, y),
+                        color,
+                    ));
+                }
             }
         }
 
@@ -246,6 +389,99 @@ impl PaneText {
     /// Returns true if there is pane text to render.
     pub fn should_render(&self) -> bool {
         self.count > 0
+    }
+
+    fn push_rounded_rect(
+        out: &mut Vec<TextVertex>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: [f32; 4],
+    ) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
+        if r < 0.5 {
+            Self::push_quad(out, x, y, w, h, color);
+            return;
+        }
+
+        const SEGS: usize = 4;
+        let solid = [-1.0, -1.0];
+        let cx = x + w * 0.5;
+        let cy = y + h * 0.5;
+        let center = TextVertex {
+            position: [cx, cy],
+            uv: solid,
+            color,
+        };
+        let corners = [
+            (x + w - r, y + r, -std::f32::consts::FRAC_PI_2, 0.0),
+            (x + w - r, y + h - r, 0.0, std::f32::consts::FRAC_PI_2),
+            (
+                x + r,
+                y + h - r,
+                std::f32::consts::FRAC_PI_2,
+                std::f32::consts::PI,
+            ),
+            (
+                x + r,
+                y + r,
+                std::f32::consts::PI,
+                1.5 * std::f32::consts::PI,
+            ),
+        ];
+
+        let mut ring = Vec::with_capacity(4 * (SEGS + 1));
+        for &(kx, ky, a0, a1) in &corners {
+            for i in 0..=SEGS {
+                let t = i as f32 / SEGS as f32;
+                let angle = a0 + (a1 - a0) * t;
+                ring.push([kx + r * angle.cos(), ky + r * angle.sin()]);
+            }
+        }
+        let n = ring.len();
+        for i in 0..n {
+            out.push(center);
+            out.push(TextVertex {
+                position: ring[i],
+                uv: solid,
+                color,
+            });
+            out.push(TextVertex {
+                position: ring[(i + 1) % n],
+                uv: solid,
+                color,
+            });
+        }
+    }
+
+    fn push_quad(out: &mut Vec<TextVertex>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+        let solid = [-1.0, -1.0];
+        let tl = TextVertex {
+            position: [x, y],
+            uv: solid,
+            color,
+        };
+        let bl = TextVertex {
+            position: [x, y + h],
+            uv: solid,
+            color,
+        };
+        let br = TextVertex {
+            position: [x + w, y + h],
+            uv: solid,
+            color,
+        };
+        let tr = TextVertex {
+            position: [x + w, y],
+            uv: solid,
+            color,
+        };
+        out.extend_from_slice(&[tl, bl, br, tl, br, tr]);
     }
 
     /// Rasterizes and uploads floating pane title text to the GPU.

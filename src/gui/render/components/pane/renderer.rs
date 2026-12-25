@@ -205,12 +205,14 @@ impl PaneRenderer {
                         vertices
                     };
 
-                    let outer_gap_x = if matches!(border, PaneBorderStyle::Outline) {
+                    let outer_gap_x = if matches!(border, PaneBorderStyle::Outline) || num_panes > 1
+                    {
                         0.0
                     } else {
                         gap_x_physical
                     };
-                    let outer_gap_w = if matches!(border, PaneBorderStyle::Outline) {
+                    let outer_gap_w = if matches!(border, PaneBorderStyle::Outline) || num_panes > 1
+                    {
                         0.0
                     } else {
                         title_gap_w(0)
@@ -248,30 +250,45 @@ impl PaneRenderer {
                         _padding: [0.0; 2],
                     });
 
-                    for i in 1..num_panes {
-                        let y_offset = if i <= active_idx {
-                            i as f32 * stack_offset
-                        } else {
-                            box_h - (num_panes - i) as f32 * stack_offset
-                        };
-
-                        let splitter_y = box_y + y_offset;
-
-                        target_vertices.push(PaneVertex {
-                            origin: [
-                                box_x * ctx.screen.scale_factor,
-                                splitter_y * ctx.screen.scale_factor,
-                            ],
-                            size: [
-                                box_w * ctx.screen.scale_factor,
-                                stack_offset * ctx.screen.scale_factor,
-                            ],
-                            state: [is_focused.into(), 1.0, 1.0, 1.0],
-                            edges: [1.0, 2.0],
-                            title_gap: [gap_x_physical, title_gap_w(i)],
-                            broadcast_icon: bcast_icon_off,
-                            _padding: [0.0; 2],
-                        });
+                    if num_panes > 1 {
+                        // Draw horizontal dividers only between stacked panes (not
+                        // between the active pane's title and its content).
+                        for i in 1..=active_idx {
+                            let splitter_y = box_y + i as f32 * stack_offset;
+                            target_vertices.push(PaneVertex {
+                                origin: [
+                                    box_x * ctx.screen.scale_factor,
+                                    splitter_y * ctx.screen.scale_factor,
+                                ],
+                                size: [
+                                    box_w * ctx.screen.scale_factor,
+                                    stack_offset * ctx.screen.scale_factor,
+                                ],
+                                state: [is_focused.into(), 1.0, 1.0, 1.0],
+                                edges: [1.0, 2.0],
+                                title_gap: [0.0, 0.0],
+                                broadcast_icon: bcast_icon_off,
+                                _padding: [0.0; 2],
+                            });
+                        }
+                        for i in (active_idx + 1)..num_panes {
+                            let splitter_y = box_y + box_h - (num_panes - i) as f32 * stack_offset;
+                            target_vertices.push(PaneVertex {
+                                origin: [
+                                    box_x * ctx.screen.scale_factor,
+                                    splitter_y * ctx.screen.scale_factor,
+                                ],
+                                size: [
+                                    box_w * ctx.screen.scale_factor,
+                                    stack_offset * ctx.screen.scale_factor,
+                                ],
+                                state: [is_focused.into(), 1.0, 1.0, 1.0],
+                                edges: [1.0, 2.0],
+                                title_gap: [0.0, 0.0],
+                                broadcast_icon: bcast_icon_off,
+                                _padding: [0.0; 2],
+                            });
+                        }
                     }
                 },
                 PaneBorderStyle::Compact => {
@@ -332,33 +349,45 @@ impl PaneRenderer {
                         _padding: [0.0; 2],
                     });
 
-                    for i in 1..num_panes {
-                        let y_offset = if i <= active_idx {
-                            i as f32 * stack_offset
-                        } else {
-                            box_h - (num_panes - i) as f32 * stack_offset
-                        };
-                        let splitter_y = box_y + y_offset;
-
-                        pushing.push(PaneVertex {
-                            origin: [
-                                box_x * ctx.screen.scale_factor,
-                                splitter_y * ctx.screen.scale_factor,
-                            ],
-                            size: [
-                                box_w * ctx.screen.scale_factor,
-                                stack_offset * ctx.screen.scale_factor,
-                            ],
-                            state: [is_focused.into(), 0.0, 1.0, 0.0],
-                            edges: [0.0, 2.0],
-                            title_gap: [
-                                gap_x_physical,
-                                title_widths.get(&(*node_id, i)).copied().unwrap_or(0.0)
-                                    + gap_pad_physical,
-                            ],
-                            broadcast_icon: bcast_icon_off,
-                            _padding: [0.0; 2],
-                        });
+                    if num_panes > 1 {
+                        // Draw crisp horizontal dividers only between stacked panes
+                        // (not between the active pane's title and its content).
+                        for i in 1..=active_idx {
+                            let splitter_y = box_y + i as f32 * stack_offset;
+                            pushing.push(PaneVertex {
+                                origin: [
+                                    box_x * ctx.screen.scale_factor,
+                                    splitter_y * ctx.screen.scale_factor,
+                                ],
+                                size: [
+                                    box_w * ctx.screen.scale_factor,
+                                    stack_offset * ctx.screen.scale_factor,
+                                ],
+                                state: [is_focused.into(), 0.0, 1.0, 0.0],
+                                edges: [0.0, 2.0],
+                                title_gap: [0.0, 0.0],
+                                broadcast_icon: bcast_icon_off,
+                                _padding: [0.0; 2],
+                            });
+                        }
+                        for i in (active_idx + 1)..num_panes {
+                            let splitter_y = box_y + box_h - (num_panes - i) as f32 * stack_offset;
+                            pushing.push(PaneVertex {
+                                origin: [
+                                    box_x * ctx.screen.scale_factor,
+                                    splitter_y * ctx.screen.scale_factor,
+                                ],
+                                size: [
+                                    box_w * ctx.screen.scale_factor,
+                                    stack_offset * ctx.screen.scale_factor,
+                                ],
+                                state: [is_focused.into(), 0.0, 1.0, 0.0],
+                                edges: [0.0, 2.0],
+                                title_gap: [0.0, 0.0],
+                                broadcast_icon: bcast_icon_off,
+                                _padding: [0.0; 2],
+                            });
+                        }
                     }
                 },
                 PaneBorderStyle::Borderless => {

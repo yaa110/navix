@@ -104,7 +104,10 @@ pub fn show_context_menu(
                 let header = NSMenuItem::sectionHeaderWithTitle(&title, mtm);
                 ns_menu.addItem(&header);
             },
-            MenuItem::SearchInput { .. } | MenuItem::Shortcut { .. } => {},
+            MenuItem::SearchInput { .. }
+            | MenuItem::Shortcut { .. }
+            | MenuItem::SectionHeader { .. }
+            | MenuItem::ShortcutsFooter { .. } => {},
         }
     }
 

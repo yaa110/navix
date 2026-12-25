@@ -57,6 +57,7 @@ pub(crate) fn forkpty(
     login: bool,
     cols: u16,
     rows: u16,
+    cwd: Option<&str>,
 ) -> Result<PtyState> {
     fn nul_err(field: &str) -> Error {
         Error::Io(std::io::Error::new(
@@ -123,6 +124,10 @@ pub(crate) fn forkpty(
     envp.push(ptr::null());
 
     let cmd = CString::new(resolved).map_err(|_| nul_err("command path"))?;
+    let cwd_cstr = match cwd {
+        Some(dir) if !dir.is_empty() => Some(CString::new(dir).map_err(|_| nul_err("cwd"))?),
+        _ => None,
+    };
     let primary_fd = openpty()?;
     let buf = ptsname(primary_fd).inspect_err(|_err| {
         unsafe { libc::close(primary_fd) };
@@ -210,6 +215,12 @@ pub(crate) fn forkpty(
             libc::dup2(secondary, libc::STDERR_FILENO);
             if secondary > 2 {
                 libc::close(secondary);
+            }
+
+            // Change to the requested working directory before exec (prepared
+            // before fork so no heap allocation happens in the child).
+            if let Some(ref dir) = cwd_cstr {
+                libc::chdir(dir.as_ptr());
             }
 
             // argv and envp were prepared before fork; no heap allocation here.

@@ -93,7 +93,7 @@ impl Atlas {
             }),
             size,
             scale_ctx: ScaleContext::new(),
-            cache: FxHashMap::with_capacity_and_hasher(512, Default::default()),
+            cache: FxHashMap::with_capacity_and_hasher(2048, Default::default()),
             lru_heap: BinaryHeap::new(),
             access_counter: 0,
             generation: 0,

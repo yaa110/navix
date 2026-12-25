@@ -143,7 +143,8 @@ impl Vertices {
 
 impl TermRenderer {
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
-        let atlas = Atlas::new(device, 8192);
+        let atlas_size = 8192.min(device.limits().max_texture_dimension_2d);
+        let atlas = Atlas::new(device, atlas_size);
 
         let accum_texture = device.create_texture(&TextureDescriptor {
             label: Some("term.accum.texture"),
@@ -307,13 +308,16 @@ impl TermRenderer {
             } else {
                 (pty.scroll_accum.get().clamp(0.0, 0.9999) * glyph_wh.1).round()
             };
-            let inner_x = (stack.bounds.x * scale_factor + padding).round();
-            let inner_y = (stack.bounds.y * scale_factor + padding).round();
+            let content = pane_state
+                .stack_content_rect(*node_id)
+                .unwrap_or(stack.bounds);
+            let inner_x = (content.x * scale_factor + padding).round();
+            let inner_y = (content.y * scale_factor + padding).round();
             let origin = (
                 inner_x,
                 inner_y,
-                stack.bounds.w * scale_factor,
-                stack.bounds.h * scale_factor,
+                content.w * scale_factor,
+                content.h * scale_factor,
             );
 
             let tracker = self.dirty_trackers.entry(*node_id).or_default();
@@ -481,12 +485,15 @@ impl TermRenderer {
                 continue;
             };
 
-            let inner_x = (stack.bounds.x * scale_factor + padding).round();
-            let inner_y = (stack.bounds.y * scale_factor + padding).round();
-            let pane_left = stack.bounds.x * scale_factor;
-            let pane_right = (stack.bounds.x + stack.bounds.w) * scale_factor;
-            let pane_top = stack.bounds.y * scale_factor;
-            let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
+            let content = pane_state
+                .stack_content_rect(*node_id)
+                .unwrap_or(stack.bounds);
+            let inner_x = (content.x * scale_factor + padding).round();
+            let inner_y = (content.y * scale_factor + padding).round();
+            let pane_left = content.x * scale_factor;
+            let pane_right = (content.x + content.w) * scale_factor;
+            let pane_top = content.y * scale_factor;
+            let pane_bottom = (content.y + content.h) * scale_factor;
 
             let Some(snap) = pane_snaps.get(node_id) else {
                 continue;
@@ -884,12 +891,15 @@ impl TermRenderer {
             let Some(pty) = pane.pty.as_ref() else {
                 continue;
             };
-            let inner_x = (stack.bounds.x * scale_factor + padding).round();
-            let inner_y = (stack.bounds.y * scale_factor + padding).round();
-            let pane_left = stack.bounds.x * scale_factor;
-            let pane_right = (stack.bounds.x + stack.bounds.w) * scale_factor;
-            let pane_top = stack.bounds.y * scale_factor;
-            let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
+            let content = pane_state
+                .stack_content_rect(*node_id)
+                .unwrap_or(stack.bounds);
+            let inner_x = (content.x * scale_factor + padding).round();
+            let inner_y = (content.y * scale_factor + padding).round();
+            let pane_left = content.x * scale_factor;
+            let pane_right = (content.x + content.w) * scale_factor;
+            let pane_top = content.y * scale_factor;
+            let pane_bottom = (content.y + content.h) * scale_factor;
 
             let bg_start_idx = self.vertices.bg.len();
             let glyph_start_idx = self.vertices.glyph.len();
@@ -1374,12 +1384,15 @@ impl TermRenderer {
             let Some(snap) = pane_snaps.get(node_id) else {
                 continue;
             };
-            let pane_left = (stack.bounds.x * scale_factor).round();
-            let pane_top = (stack.bounds.y * scale_factor).round();
-            let pane_w = (stack.bounds.w * scale_factor).round();
-            let inner_x = (stack.bounds.x * scale_factor + padding).round();
-            let inner_y = (stack.bounds.y * scale_factor + padding).round();
-            let pane_bottom = (stack.bounds.y + stack.bounds.h) * scale_factor;
+            let content = pane_state
+                .stack_content_rect(*node_id)
+                .unwrap_or(stack.bounds);
+            let pane_left = (content.x * scale_factor).round();
+            let pane_top = (content.y * scale_factor).round();
+            let pane_w = (content.w * scale_factor).round();
+            let inner_x = (content.x * scale_factor + padding).round();
+            let inner_y = (content.y * scale_factor + padding).round();
+            let pane_bottom = (content.y + content.h) * scale_factor;
             let sb = &snap.sb;
             let mut progress_animating = false;
             push_progress_bar_vertices(

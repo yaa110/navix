@@ -19,6 +19,7 @@ struct MenuUniform {
     corner_radii: vec4<f32>,
     button_bounds: vec4<f32>,
     button_rgba: vec4<f32>,
+    backdrop_rgba: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -79,10 +80,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dist = sd_rounded_box_corners(local_pos, half_ext, corner_radii);
     let visibility = menu.is_visible;
 
-    // Fill
     let fill_mask = coverage(dist, aa);
+
+    // Optional full-viewport modal backdrop behind the dialog (e.g. Shortcuts).
+    var color = vec4<f32>(0.0);
+    let backdrop_a = menu.backdrop_rgba.a * visibility;
+    if backdrop_a > 0.001 {
+        color = composite(color, menu.backdrop_rgba.rgb, backdrop_a);
+    }
+
+    // Shadow (strictly outside the fill, rendered above the backdrop)
+    let shadow_softness = menu.shadow_softness * scale;
+    let outside = max(dist, 0.0);
+    let shadow_mask = (1.0 - smoothstep(0.0, shadow_softness, outside)) * (1.0 - fill_mask) * visibility;
+    color = composite(color, menu.shadow_rgba.rgb, shadow_mask * menu.shadow_rgba.a * 0.52);
+
+    // Fill
     let fill_a = fill_mask * menu.rgba.a * visibility;
-    var color = composite(vec4<f32>(0.0), menu.rgba.rgb, fill_a);
+    color = composite(color, menu.rgba.rgb, fill_a);
 
     // Toast action button (accent pill; hidden when alpha is 0).
     let btn = menu.button_bounds * scale;
@@ -95,7 +110,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let hover_bounds = menu.hover_bounds * scale;
     let hover_center = hover_bounds.xy + hover_bounds.zw * 0.5;
     let hover_local = local_pos - (hover_center - center);
-    let hover_dist = sd_rounded_box(hover_local, hover_bounds.zw * 0.5, 4.0 * scale);
+    let hover_dist = sd_rounded_box(hover_local, hover_bounds.zw * 0.5, 6.0 * scale);
     let is_hover_active = step(0.1, menu.hover_bounds.z);
     let hover_mask = coverage(hover_dist, aa) * is_hover_active * fill_mask * visibility;
     color = composite(color, menu.hover_rgba.rgb, hover_mask * menu.hover_rgba.a);
@@ -105,12 +120,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let border_mask = 1.0 - smoothstep(0.0, border_aa, abs(dist));
     let border_a = border_mask * menu.border_rgba.a * visibility;
     color = composite(color, menu.border_rgba.rgb, border_a);
-
-    // Shadow (strictly outside the fill so it never darkens the menu interior)
-    let shadow_softness = menu.shadow_softness * scale;
-    let outside = max(dist, 0.0);
-    let shadow_mask = (1.0 - smoothstep(0.0, shadow_softness, outside)) * (1.0 - fill_mask) * visibility;
-    color = composite(color, menu.shadow_rgba.rgb, shadow_mask * menu.shadow_rgba.a * 0.45);
 
     return color;
 }

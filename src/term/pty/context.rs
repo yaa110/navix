@@ -25,6 +25,8 @@ pub struct PtyContext {
     pub published_extra_len: usize,
     /// Last published OSC 0/2 window title so title changes only lock on delta.
     pub published_title: String,
+    /// Last published OSC 7 working directory URI so updates only lock on delta.
+    pub published_working_dir: Option<String>,
     /// Unsent input bytes buffered when the PTY write queue returns WouldBlock.
     pub pending_write: Vec<u8>,
 }
