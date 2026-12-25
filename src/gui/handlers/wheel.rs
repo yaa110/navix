@@ -71,8 +71,18 @@ impl MouseWheelHandler {
         }
 
         let dx = match delta {
-            MouseScrollDelta::LineDelta(dx, _) => dx * SCROLLBAR_WHEEL_STEP,
-            MouseScrollDelta::PixelDelta(p) => p.x as f32 / scale_factor.max(1.0),
+            MouseScrollDelta::LineDelta(dx, dy) => {
+                let raw = if dx.abs() > f32::EPSILON { dx } else { dy };
+                raw * SCROLLBAR_WHEEL_STEP
+            },
+            MouseScrollDelta::PixelDelta(p) => {
+                let raw = if (p.x as f32).abs() > f32::EPSILON {
+                    p.x as f32
+                } else {
+                    p.y as f32
+                };
+                raw / scale_factor.max(1.0)
+            },
             _ => 0.0,
         };
         if dx.abs() <= f32::EPSILON {

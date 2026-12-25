@@ -412,9 +412,21 @@ impl TabOperator for Engine {
 
         let scroll_dirty = {
             let bindings = &mut self.renderer.chrome.pipeline.bindings;
-            if bindings.tab_bar.has_overflow() {
+            let drag_pinned = bindings
+                .tab_bar
+                .state
+                .drag
+                .as_ref()
+                .is_some_and(|d| d.pinned);
+            let pinned_scrolls = bindings.tab_bar.pinned_scrolls();
+            if bindings.tab_bar.has_overflow() && (!drag_pinned || pinned_scrolls) {
                 let bounds = &bindings.tab_bar.bounds;
-                let left_edge = bounds.x + TAB_DRAG_EDGE_AUTOSCROLL;
+                let viewport_left = if pinned_scrolls {
+                    bounds.x
+                } else {
+                    bounds.x + bindings.tab_bar.pinned_region_width()
+                };
+                let left_edge = viewport_left + TAB_DRAG_EDGE_AUTOSCROLL;
                 let right_edge = bounds.x + bounds.width - TAB_DRAG_EDGE_AUTOSCROLL;
 
                 let into_left = (left_edge - logical_mouse_x).max(0.0);

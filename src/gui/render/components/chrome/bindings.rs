@@ -90,11 +90,11 @@ impl ChromeBindings {
             + NEW_TAB_GAP
             + NEW_TAB_SIZE_FIXED * 2.0
             + NEW_TAB_GAP;
-        let right = (logical_w - buttons_space).max(x + self.overflow.margin_right);
+        let width = (logical_w - buttons_space - x).max(0.0);
         self.tab_bar.relayout(TabBarBounds {
             x,
             y: TOOLBAR_HEIGHT - TAB_HEIGHT,
-            width: right - x,
+            width,
             height: TAB_HEIGHT,
         });
         self.new_tab.update_position(&self.tab_bar);

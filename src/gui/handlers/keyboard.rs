@@ -37,6 +37,20 @@ impl KeyboardInputHandler {
             return;
         };
 
+        if is_pressed
+            && !Self::is_modifier(key)
+            && engine
+                .renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tab_bar
+                .clear_selected_bell()
+        {
+            engine.renderer.render_tabs(ctx, &engine.queue);
+            ctx.window.request_redraw();
+        }
+
         // In-place tab title renaming (started by double-clicking a tab).
         if engine.tab_rename.is_some() {
             if is_pressed && !Self::is_modifier(key) {

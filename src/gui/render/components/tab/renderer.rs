@@ -102,7 +102,9 @@ impl TabRenderer {
 
             let w = tab_bar.tab_width_at(index) * scale_factor;
             let scroll = tab_bar.scroll_offset_for(index) * scale_factor;
-            let origin_x = bar_x + tab_bar.tab_left_local(index) * scale_factor - scroll;
+            let origin_x = bar_x
+                + (tab_bar.tab_left_local(index) + tab.visual_offset_x) * scale_factor
+                - scroll;
 
             vertices.push(TabVertex {
                 origin: [origin_x, y],
@@ -131,7 +133,8 @@ impl TabRenderer {
         ) {
             let is_pinned = index < tab_bar.state.pinned_count;
             let w = tab_bar.tab_width_at(index) * scale_factor;
-            let drag_x = (tab_bar.bounds.x + left_local) * scale_factor;
+            let scroll = tab_bar.scroll_offset_for(index);
+            let drag_x = (tab_bar.bounds.x + left_local - scroll) * scale_factor;
             vertices.push(TabVertex {
                 origin: [drag_x, y],
                 size: [w, h],
@@ -165,7 +168,7 @@ impl TabRenderer {
             tab_bar.bounds.x
         };
 
-        if tab_bar.state.scroll_offset > 0.0 {
+        if tab_bar.state.scroll_offset > 0.5 {
             fade_vertices.push(TabVertex {
                 origin: [left_fade_x * scale_factor, y],
                 size: [TAB_FADE_WIDTH * scale_factor, h],
@@ -174,7 +177,7 @@ impl TabRenderer {
                 _padding: [0.0, 0.0],
             });
         }
-        if tab_bar.state.scroll_offset < tab_bar.max_scroll() {
+        if tab_bar.state.scroll_offset + 0.5 < tab_bar.max_scroll() {
             let right_x = tab_bar.bounds.x + tab_bar.bounds.width - TAB_FADE_WIDTH;
             fade_vertices.push(TabVertex {
                 origin: [right_x * scale_factor, y],

@@ -88,6 +88,8 @@ pub struct Engine {
     pub settings_config_mtime: Option<Option<std::time::SystemTime>>,
     /// Last observed OSC 0/2 `title_gen` of the floating pane PTY.
     pub last_floating_title_gen: u64,
+    /// Last title pushed to `ctx.window.set_title` to avoid redundant OS calls.
+    pub last_window_title: String,
     /// Coalesces floating-pane PTY resize requests during drags.
     pub floating_resize_throttle: crate::gui::render::operators::FloatingResizeThrottle,
 }
@@ -362,6 +364,7 @@ impl Engine {
             pane_multi_click: std::cell::Cell::new(None),
             settings_config_mtime: None,
             last_floating_title_gen: u64::MAX,
+            last_window_title: env!("CARGO_PKG_NAME").to_owned(),
             floating_resize_throttle: Default::default(),
         })
     }

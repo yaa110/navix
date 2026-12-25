@@ -32,13 +32,33 @@ impl RedrawRequestedHandler {
         let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
         let loading_changed = tab_bar.poll_history_loading();
         let (shell_tabs_changed, pane_titles_changed) = tab_bar.sync_shell_titles(renaming_id);
-        if loading_changed || shell_tabs_changed {
+        let tab_animating = tab_bar.tick_animations(std::time::Instant::now());
+        if loading_changed || shell_tabs_changed || tab_animating {
             engine.renderer.render_tabs(ctx, &engine.queue);
+        }
+        if tab_animating {
+            ctx.window.request_redraw();
         }
         if pane_titles_changed {
             engine
                 .renderer
                 .render_pane_chrome(ctx, &engine.device, &engine.queue);
+        }
+
+        // Keep the OS window title synced with the selected tab's title.
+        let selected_title = {
+            let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+            tab_bar
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_bar.state.selected)
+                .map(|t| t.title.as_str())
+                .unwrap_or(env!("CARGO_PKG_NAME"))
+        };
+        if engine.last_window_title != selected_title {
+            let next = selected_title.to_owned();
+            ctx.window.set_title(&next);
+            engine.last_window_title = next;
         }
 
         // Apply any OSC 22 mouse cursor shape changes immediately without
@@ -376,6 +396,10 @@ impl RedrawRequestedHandler {
             if tiled_cursor_end > 0 {
                 pass.draw_term_cursor(&term.pipeline, 0..tiled_cursor_end);
             }
+
+            // Draw the horizontal tab bar scrollbar overlay above terminal panes
+            // so it is never occluded by pane backgrounds.
+            pass.draw_chrome_scrollbar(&engine.renderer.chrome.pipeline);
 
             // Composite the floating pane body *above* tiled panes, tiled
             // cursors, and tiled pane borders, then draw its chrome/top bar.

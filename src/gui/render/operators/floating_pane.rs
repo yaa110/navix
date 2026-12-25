@@ -9,23 +9,35 @@ use crate::gui::{
     },
 };
 
-/// Minimum interval between floating-pane PTY resizes, matching the throttle
-/// tiled panes apply during drags. Sending every mouse-move size makes the
-/// shell redraw its prompt for widths that are stale by the time the redraw
-/// arrives, which can leave duplicated prompt lines.
-const FLOATING_RESIZE_THROTTLE: Duration = Duration::from_millis(8);
+/// Minimum interval between floating-pane PTY resizes during a corner drag.
+/// Resizing both width and height simultaneously sends rapid `SIGWINCH` bursts;
+/// 60ms keeps live reflow responsive while giving shells (Fish/Zsh) time to
+/// finish each prompt redraw without leaving duplicated prompt lines, and the
+/// exact final size is flushed immediately on drag end.
+const FLOATING_RESIZE_THROTTLE: Duration = Duration::from_millis(60);
 
-/// Coalesces floating-pane PTY resize requests.
+/// Coalesces floating-pane PTY resize requests and suppresses duplicates.
 #[derive(Default)]
 pub struct FloatingResizeThrottle {
     last: Option<Instant>,
+    last_sent: Option<(u16, u16)>,
     pending: Option<(u16, u16)>,
 }
 
 impl FloatingResizeThrottle {
+    /// Records the initial PTY size when the floating pane is created.
+    fn set_initial(&mut self, size: (u16, u16)) {
+        self.last_sent = Some(size);
+        self.pending = None;
+    }
+
     /// Records a requested size and returns the size to apply now, if any.
     fn request(&mut self, now: Instant, size: (u16, u16), force: bool) -> Option<(u16, u16)> {
-        if self.pending == Some(size) {
+        if self.last_sent == Some(size) {
+            self.pending = None;
+            return None;
+        }
+        if !force && self.pending == Some(size) {
             return None;
         }
         let due = self
@@ -33,6 +45,7 @@ impl FloatingResizeThrottle {
             .is_none_or(|last| now.duration_since(last) >= FLOATING_RESIZE_THROTTLE);
         if force || due {
             self.last = Some(now);
+            self.last_sent = Some(size);
             self.pending = None;
             Some(size)
         } else {
@@ -43,11 +56,13 @@ impl FloatingResizeThrottle {
 
     /// Returns and clears the pending size (applied when the drag ends).
     fn flush(&mut self) -> Option<(u16, u16)> {
-        let pending = self.pending.take();
-        if pending.is_some() {
-            self.last = Some(Instant::now());
+        let pending = self.pending.take()?;
+        if self.last_sent == Some(pending) {
+            return None;
         }
-        pending
+        self.last = Some(Instant::now());
+        self.last_sent = Some(pending);
+        Some(pending)
     }
 }
 
@@ -83,6 +98,8 @@ impl Engine {
         let Some(pty) = &self.floating_pane_pty else {
             return;
         };
+        pty.scroll_accum.set(0.0);
+        pty.scroll_target.set(None);
         if let Err(err) = ctx.pty_pool.resize(pty, cols, rows) {
             tracing::error!(error = %err, cols, rows, "failed to resize floating pane pty");
         }
@@ -138,15 +155,20 @@ impl FloatingPaneOperator for Engine {
                 let cols = (body_w / glyph_w).max(2.0) as u16;
                 let rows = (body_h / glyph_h).max(1.0) as u16;
                 let shell = ctx.shell.as_ref();
+                let sf = ctx.screen.scale_factor;
                 match ctx.pty_pool.create_pty(
                     (&shell.command, &shell.args, &shell.envs),
                     shell.login,
                     (cols, rows),
                     ctx.config.terminal.scrollback_size,
-                    (glyph_w, glyph_h),
+                    (
+                        (glyph_w * sf).round().max(1.0),
+                        (glyph_h * sf).round().max(1.0),
+                    ),
                 ) {
                     Ok(pty) => {
                         self.floating_pane_pty = Some(pty);
+                        self.floating_resize_throttle.set_initial((cols, rows));
                     },
                     Err(err) => {
                         tracing::error!(error = %err, "failed to create floating pane pty");
@@ -390,16 +412,29 @@ mod throttle_tests {
         let now = Instant::now();
         assert_eq!(t.request(now, (80, 24), false), Some((80, 24)));
         assert_eq!(
-            t.request(now + Duration::from_millis(9), (81, 25), false),
+            t.request(now + Duration::from_millis(65), (81, 25), false),
             Some((81, 25))
         );
         assert_eq!(
-            t.request(now + Duration::from_millis(10), (82, 26), false),
+            t.request(now + Duration::from_millis(70), (82, 26), false),
             None
         );
         assert_eq!(
-            t.request(now + Duration::from_millis(11), (83, 27), true),
+            t.request(now + Duration::from_millis(75), (83, 27), true),
             Some((83, 27))
+        );
+        assert_eq!(t.flush(), None);
+    }
+
+    #[test]
+    fn throttle_suppresses_duplicate_already_sent_size() {
+        let mut t = FloatingResizeThrottle::default();
+        let now = Instant::now();
+        t.set_initial((80, 24));
+        assert_eq!(t.request(now, (80, 24), false), None);
+        assert_eq!(
+            t.request(now + Duration::from_millis(100), (80, 24), true),
+            None
         );
         assert_eq!(t.flush(), None);
     }

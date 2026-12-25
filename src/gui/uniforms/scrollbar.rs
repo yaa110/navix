@@ -47,18 +47,18 @@ impl ScrollbarUniform {
 
     fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(30, 30, 30, 1.0)
+            Color::new(255, 255, 255, 0.02)
         } else {
-            Color::new(245, 245, 245, 1.0)
+            Color::new(0, 0, 0, 0.03)
         }
         .into()
     }
 
     fn thumb_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(20, 20, 20, 1.0)
+            Color::new(255, 255, 255, 0.12)
         } else {
-            Color::new(255, 255, 255, 1.0)
+            Color::new(0, 0, 0, 0.16)
         }
         .into()
     }

@@ -1046,8 +1046,8 @@ impl TermRenderer {
                     .round();
                 // If the pane narrowed (e.g. after splitting or resizing) so an
                 // auto-sized image would overflow horizontally, scale it down
-                // proportionally to fit the available pane width.
-                let avail_w = (clip_r - padding - dst_x0).max(1.0);
+                // proportionally to fit the available inner pane width.
+                let avail_w = (clip_r - dst_x0).max(1.0);
                 let (dst_w, dst_h) = if p.explicit_cols == 0
                     && p.explicit_rows == 0
                     && dst_w > avail_w
@@ -1179,10 +1179,10 @@ impl TermRenderer {
             let inner_x = (content.x * scale_factor + padding).round();
             let inner_y = (content.y * scale_factor + padding).round();
             let clip_rect = [
-                content.x * scale_factor,
-                content.y * scale_factor,
-                (content.x + content.w) * scale_factor,
-                (content.y + content.h) * scale_factor,
+                inner_x,
+                inner_y,
+                ((content.x + content.w) * scale_factor - padding).round(),
+                ((content.y + content.h) * scale_factor - padding).round(),
             ];
             push_pane_images(pty.pty_id.0, snap, inner_x, inner_y, clip_rect, false);
         }
@@ -1193,10 +1193,10 @@ impl TermRenderer {
             let inner_x = (fx * scale_factor + fp_padding).round();
             let inner_y = (fy * scale_factor + fp_padding).round();
             let clip_rect = [
-                fx * scale_factor,
-                fy * scale_factor,
-                (fx + fw) * scale_factor,
-                (fy + fh) * scale_factor,
+                inner_x,
+                inner_y,
+                ((fx + fw) * scale_factor - fp_padding).round(),
+                ((fy + fh) * scale_factor - fp_padding).round(),
             ];
             push_pane_images(fp_pty.pty_id.0, snap, inner_x, inner_y, clip_rect, true);
         }

@@ -93,7 +93,9 @@ impl TabText {
 
             let tab_w = tab_bar.tab_width_at(index) * scale_factor;
             let scroll = tab_bar.scroll_offset_for(index) * scale_factor;
-            let tab_x = bar_x + tab_bar.tab_left_local(index) * scale_factor - scroll;
+            let tab_x = bar_x
+                + (tab_bar.tab_left_local(index) + tab.visual_offset_x) * scale_factor
+                - scroll;
 
             if is_pinned {
                 self.render_pinned_glyph(
@@ -108,27 +110,50 @@ impl TabText {
                         uniform.pinned_index_rgba,
                     ),
                 );
-                if tab.has_bell && tab.id != tab_bar.state.selected {
-                    Self::push_bell_dot(
+                if tab.has_bell {
+                    self.render_bell_icon(
                         &mut vertices,
-                        tab_x + tab_w - 10.0 * scale_factor,
+                        atlas,
+                        queue,
+                        font_system,
+                        tab_x + tab_w - 14.0 * scale_factor,
                         y + 9.0 * scale_factor,
-                        scale_factor,
+                        10.0 * scale_factor,
+                        [0.95, 0.72, 0.22, 1.0],
                     );
                 }
                 continue;
             }
 
-            if tab.has_bell && tab.id != tab_bar.state.selected {
-                Self::push_bell_dot(
-                    &mut vertices,
-                    tab_x + 11.0 * scale_factor,
-                    y + (TAB_HEIGHT * 0.5) * scale_factor,
-                    scale_factor,
-                );
-            }
+            let is_selected = tab_bar.is_selected(tab.id);
+            let is_hovered = tab_bar.is_hovered(tab.id);
 
-            let left_pad = TAB_PADDING_LEFT * scale_factor;
+            let color = if is_selected {
+                uniform.title_selected_rgba
+            } else if is_hovered {
+                uniform.title_hover_rgba
+            } else {
+                uniform.title_normal_rgba
+            };
+
+            let bell_advance = if tab.has_bell {
+                let bell_size = 12.0 * scale_factor;
+                self.render_bell_icon(
+                    &mut vertices,
+                    atlas,
+                    queue,
+                    font_system,
+                    tab_x + 12.0 * scale_factor,
+                    y + (TAB_HEIGHT * 0.5) * scale_factor,
+                    bell_size,
+                    [0.95, 0.72, 0.22, 1.0],
+                );
+                14.0 * scale_factor
+            } else {
+                0.0
+            };
+
+            let left_pad = TAB_PADDING_LEFT * scale_factor + bell_advance;
             let right_reserved = (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
             let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
             let max_title_px = max_title_w.floor() as u32;
@@ -141,17 +166,6 @@ impl TabText {
                     max_title_w,
                 )
             });
-
-            let is_selected = tab_bar.is_selected(tab.id);
-            let is_hovered = tab_bar.is_hovered(tab.id);
-
-            let color = if is_selected {
-                uniform.title_selected_rgba
-            } else if is_hovered {
-                uniform.title_hover_rgba
-            } else {
-                uniform.title_normal_rgba
-            };
 
             if max_title_w > 0.0 {
                 let title_x = tab_x + left_pad;
@@ -239,7 +253,8 @@ impl TabText {
         {
             let is_pinned = drag_index < pc;
             let tab_w = tab_bar.tab_width_at(drag_index) * scale_factor;
-            let drag_x = (tab_bar.bounds.x + left_local) * scale_factor;
+            let scroll = tab_bar.scroll_offset_for(drag_index);
+            let drag_x = (tab_bar.bounds.x + left_local - scroll) * scale_factor;
 
             if is_pinned {
                 self.render_pinned_glyph(
@@ -305,32 +320,63 @@ impl TabText {
         }
     }
 
-    /// Draws a subtle circular amber bell indicator dot centered at `(cx, cy)`.
-    fn push_bell_dot(out: &mut Vec<TextVertex>, cx: f32, cy: f32, sf: f32) {
-        let r = 3.0 * sf;
-        let color = [0.96, 0.65, 0.22, 0.95];
-        let solid = [-1.0, -1.0];
-        let center = TextVertex {
-            position: [cx, cy],
-            uv: solid,
-            color,
-        };
-        const SEGS: usize = 12;
-        for i in 0..SEGS {
-            let a0 = (i as f32 / SEGS as f32) * std::f32::consts::TAU;
-            let a1 = ((i + 1) as f32 / SEGS as f32) * std::f32::consts::TAU;
-            out.push(center);
-            out.push(TextVertex {
-                position: [cx + r * a0.cos(), cy + r * a0.sin()],
-                uv: solid,
-                color,
-            });
-            out.push(TextVertex {
-                position: [cx + r * a1.cos(), cy + r * a1.sin()],
-                uv: solid,
-                color,
-            });
+    /// Renders a Lucide bell icon (`\u{e059}`) vertically centered at `center_y`
+    /// starting at `left_x`.
+    #[allow(clippy::too_many_arguments)]
+    fn render_bell_icon(
+        &mut self,
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        left_x: f32,
+        center_y: f32,
+        font_size: f32,
+        color: [f32; 4],
+    ) {
+        const BELL_GLYPH: &str = "\u{e059}";
+        let size_px = font_size.round() as u32;
+        let cache_key = format!("bell:{size_px}");
+        let buf = self.cache.get_or_insert_ref(&cache_key, || {
+            Self::build_cache(font_system, BELL_GLYPH, font_size, &FONT_ICON)
+        });
+
+        let mut min_top = f32::INFINITY;
+        let mut max_bottom = f32::NEG_INFINITY;
+        for run in buf.layout_runs() {
+            for layout_glyph in run.glyphs.iter() {
+                if layout_glyph.x.is_nan()
+                    || layout_glyph.y.is_nan()
+                    || layout_glyph.x.is_infinite()
+                    || layout_glyph.y.is_infinite()
+                {
+                    continue;
+                }
+                let physical_glyph = layout_glyph.physical((0.0, 0.0), 1.0);
+                let Some(glyph) = atlas.get(queue, font_system, physical_glyph.cache_key) else {
+                    continue;
+                };
+                let top = -(glyph.offset[1] as f32);
+                let bottom = top + glyph.size[1] as f32;
+                min_top = min_top.min(top);
+                max_bottom = max_bottom.max(bottom);
+            }
         }
+
+        let baseline_y = if min_top.is_finite() && max_bottom.is_finite() {
+            center_y - (min_top + max_bottom) * 0.5
+        } else {
+            center_y
+        };
+
+        vertices.extend(TextVertex::new(
+            buf,
+            atlas,
+            queue,
+            font_system,
+            (left_x, baseline_y),
+            color,
+        ));
     }
 
     /// Returns true if there is tab text to render.

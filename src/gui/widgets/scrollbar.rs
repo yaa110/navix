@@ -4,10 +4,12 @@ use crate::gui::{
     widgets::TabBar,
 };
 
-pub const SCROLLBAR_HEIGHT: f32 = 4.0;
+pub const SCROLLBAR_HEIGHT: f32 = 3.0;
 pub const SCROLLBAR_THUMB_MIN: f32 = 24.0;
-pub const SCROLLBAR_THUMB_RADIUS: f32 = 2.0;
-pub const SCROLLBAR_HIDE_FACTOR: f32 = 2.0;
+pub const SCROLLBAR_THUMB_RADIUS: f32 = 1.5;
+pub const SCROLLBAR_HIT_TOP_SLOP: f32 = 3.0;
+pub const SCROLLBAR_HIT_BOTTOM_SLOP: f32 = 12.0;
+pub const SCROLLBAR_THUMB_HIT_SLOP_X: f32 = 6.0;
 pub const SCROLLBAR_WHEEL_STEP: f32 = 40.0;
 
 /// Logical state for a UI scrollbar.
@@ -37,15 +39,18 @@ impl Scrollbar {
             return HitObject::None;
         }
 
-        let top = TOOLBAR_HEIGHT;
-        let bottom = top + self.uniform.height;
+        let top = TOOLBAR_HEIGHT - SCROLLBAR_HIT_TOP_SLOP;
+        let bottom = TOOLBAR_HEIGHT + self.uniform.height + SCROLLBAR_HIT_BOTTOM_SLOP;
 
         if logical_mouse_y < top || logical_mouse_y > bottom {
             return HitObject::None;
         }
 
-        let thumb_left = self.uniform.track_x + self.uniform.thumb_x;
-        let thumb_right = thumb_left + self.uniform.thumb_width;
+        let thumb_left = self.uniform.track_x + self.uniform.thumb_x - SCROLLBAR_THUMB_HIT_SLOP_X;
+        let thumb_right = self.uniform.track_x
+            + self.uniform.thumb_x
+            + self.uniform.thumb_width
+            + SCROLLBAR_THUMB_HIT_SLOP_X;
         if logical_mouse_x >= thumb_left && logical_mouse_x <= thumb_right {
             return HitObject::TabsScrollbarThumb;
         }
@@ -101,10 +106,18 @@ impl Scrollbar {
         show_toolbar: bool,
         logical_mouse_y: f32,
     ) -> bool {
-        let tab_viewport = tab_bar.bounds.width;
-        let tab_content = tab_bar.content_width();
+        let (tab_viewport, tab_content) = if tab_bar.pinned_scrolls() {
+            (tab_bar.bounds.width, tab_bar.content_width())
+        } else {
+            let pinned_w = tab_bar.pinned_region_width();
+            (
+                (tab_bar.bounds.width - pinned_w).max(0.0),
+                tab_bar.unpinned_count() as f32 * tab_bar.tab_width,
+            )
+        };
         let scroll_offset = tab_bar.state.scroll_offset;
-        let has_overflow = tab_bar.has_overflow();
+        let max_scroll = tab_bar.max_scroll();
+        let has_overflow = max_scroll > 0.0;
 
         let track = window_width.max(0.0);
         self.uniform.track_x = 0.0;
@@ -117,7 +130,6 @@ impl Scrollbar {
         } else {
             0.0
         };
-        let max_scroll = (tab_content - tab_viewport).max(0.0);
         let thumb_x = if max_scroll > 0.0 {
             (scroll_offset / max_scroll) * (track - thumb_w)
         } else {
@@ -126,7 +138,8 @@ impl Scrollbar {
         self.uniform.thumb_width = thumb_w;
         self.uniform.thumb_x = thumb_x;
 
-        let in_zone = logical_mouse_y < TOOLBAR_HEIGHT + SCROLLBAR_HEIGHT * SCROLLBAR_HIDE_FACTOR;
+        let in_zone =
+            logical_mouse_y <= TOOLBAR_HEIGHT + SCROLLBAR_HEIGHT + SCROLLBAR_HIT_BOTTOM_SLOP + 2.0;
         let was_visible = self.uniform.is_visible;
         self.uniform.is_visible =
             (show_toolbar && has_overflow && (in_zone || self.is_dragging())).into();

@@ -207,46 +207,45 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             },
             52 => {
                 if let Some((prefix, data)) = payload.split_once(';') {
-                    match prefix {
-                        "c" => {
-                            if data.is_empty() || data.contains('?') {
-                                let encoded = base64_encode(handler.clipboard.data.as_bytes());
-                                handler.queue_response_always(
-                                    format!("\x1b]52;c;{}\x07", encoded).as_bytes(),
-                                );
-                            } else {
-                                handler.clipboard.data = TermHandler::decode_base64(data);
-                                handler.clipboard.dirty = true;
-                                *handler
-                                    .grid
-                                    .state
-                                    .scrollback
-                                    .clipboard_data
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner()) =
-                                    handler.clipboard.data.clone();
-                                handler
-                                    .grid
-                                    .state
-                                    .scrollback
-                                    .clipboard_pending
-                                    .store(true, Ordering::Release);
-                            }
-                        },
-                        "p" => {
-                            if data.is_empty() || data.contains('?') {
-                                let sel_data = handler.clipboard.selection.as_deref().unwrap_or("");
-                                let encoded = base64_encode(sel_data.as_bytes());
-                                handler.queue_response_always(
-                                    format!("\x1b]52;p;{}\x07", encoded).as_bytes(),
-                                );
-                            } else {
-                                handler.clipboard.selection =
-                                    Some(TermHandler::decode_base64(data));
-                                handler.clipboard.selection_dirty = true;
-                            }
-                        },
-                        _ => {},
+                    let targets_clipboard = prefix.is_empty() || prefix.contains('c');
+                    let targets_primary = prefix.contains('p');
+                    let is_query = data.is_empty() || data.contains('?');
+                    let decoded = (!is_query).then(|| TermHandler::decode_base64(data));
+                    if targets_clipboard {
+                        if let Some(ref text) = decoded {
+                            handler.clipboard.data = text.clone();
+                            handler.clipboard.dirty = true;
+                            *handler
+                                .grid
+                                .state
+                                .scrollback
+                                .clipboard_data
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner()) = text.clone();
+                            handler
+                                .grid
+                                .state
+                                .scrollback
+                                .clipboard_pending
+                                .store(true, Ordering::Release);
+                        } else {
+                            let encoded = base64_encode(handler.clipboard.data.as_bytes());
+                            handler.queue_response_always(
+                                format!("\x1b]52;c;{}\x07", encoded).as_bytes(),
+                            );
+                        }
+                    }
+                    if targets_primary {
+                        if let Some(text) = decoded {
+                            handler.clipboard.selection = Some(text);
+                            handler.clipboard.selection_dirty = true;
+                        } else {
+                            let sel_data = handler.clipboard.selection.as_deref().unwrap_or("");
+                            let encoded = base64_encode(sel_data.as_bytes());
+                            handler.queue_response_always(
+                                format!("\x1b]52;p;{}\x07", encoded).as_bytes(),
+                            );
+                        }
                     }
                 }
             },

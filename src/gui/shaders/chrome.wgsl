@@ -213,14 +213,20 @@ fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, scale: f32) -> vec4<f32> {
     var result = composite(color, tabs_scrollbar.rgba.rgb, bg_a);
 
     let thumb_x = (tabs_scrollbar.track_x + tabs_scrollbar.thumb_x) * scale;
-    let thumb_w = tabs_scrollbar.thumb_width * scale;
-    let cx = thumb_x + thumb_w * 0.5;
+    let thumb_w = max(tabs_scrollbar.thumb_width * scale - 4.0 * scale, 8.0 * scale);
+    let cx = thumb_x + tabs_scrollbar.thumb_width * scale * 0.5;
     let cy = top + height * 0.5;
     let local_pos = pos - vec2<f32>(cx, cy);
     let half_ext = vec2<f32>(thumb_w * 0.5, height * 0.5);
     let r = min(tabs_scrollbar.thumb_radius * scale, min(half_ext.x, half_ext.y));
     let dist = sd_rounded_box(local_pos, half_ext, r);
-    let thumb_a = coverage(dist, aa) * visibility * tabs_scrollbar.thumb_rgba.a;
+    let mouse_in_x = step(thumb_x - 6.0 * scale, state.mouse_position.x)
+        * (1.0 - step(thumb_x + tabs_scrollbar.thumb_width * scale + 6.0 * scale, state.mouse_position.x));
+    let mouse_in_y = step(top - 3.0 * scale, state.mouse_position.y)
+        * (1.0 - step(bottom + 12.0 * scale, state.mouse_position.y));
+    let thumb_hover = mouse_in_x * mouse_in_y;
+    let hover_boost = mix(1.0, 1.65, thumb_hover);
+    let thumb_a = coverage(dist, aa) * visibility * min(tabs_scrollbar.thumb_rgba.a * hover_boost, 0.35);
 
     return composite(result, tabs_scrollbar.thumb_rgba.rgb, thumb_a);
 }
@@ -243,7 +249,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var color = state.background_rgba;
 
     color = apply_toolbar(color, local_pos, scale);
-    color = apply_scrollbar(color, local_pos, scale);
     color = apply_new_tab(color, local_pos, res, scale);
     color = apply_overflow(color, local_pos, res, scale);
 
@@ -276,4 +281,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let centered_pos = local_pos - res * 0.5;
     color = apply_window_mask(color, centered_pos, res * 0.5, scale);
     return color;
+}
+
+@fragment
+fn fs_scrollbar(in: VertexOutput) -> @location(0) vec4<f32> {
+    return apply_scrollbar(vec4<f32>(0.0), in.position.xy, state.scale_factor);
 }

@@ -14,6 +14,7 @@ fn test_find_settings_returns_singleton_id() {
         has_bell: false,
         is_settings: true,
         history_loading: None,
+        visual_offset_x: 0.0,
     });
     bar.tabs.push(Tab {
         id: 9,
@@ -26,6 +27,7 @@ fn test_find_settings_returns_singleton_id() {
         has_bell: false,
         is_settings: false,
         history_loading: None,
+        visual_offset_x: 0.0,
     });
     assert_eq!(bar.find_settings(), Some(7));
 }

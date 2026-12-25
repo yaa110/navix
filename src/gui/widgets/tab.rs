@@ -49,6 +49,8 @@ pub struct TabBar {
     /// Tab ID whose in-place rename text is currently selected-all (draws a
     /// visible selection highlight rectangle behind the title text).
     pub rename_selected: Option<TabId>,
+    /// Last frame timestamp used for exponential tab-reorder glide animations.
+    last_anim_tick: Option<std::time::Instant>,
 }
 
 /// Dynamic state for the tab bar.
@@ -96,6 +98,9 @@ pub struct Tab {
     pub is_settings: bool,
     /// Active background history-restore indicator: `(original_title, done_flag)`.
     pub history_loading: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// Temporary horizontal offset (logical px) for smooth Chrome-style tab
+    /// swap and drop-settle glide animations. Always `0.0` when idle.
+    pub visual_offset_x: f32,
 }
 
 /// Layout bounds for the tab bar.
@@ -135,6 +140,7 @@ impl TabBar {
             },
             dirty: true,
             rename_selected: None,
+            last_anim_tick: None,
         }
     }
 
@@ -368,6 +374,7 @@ impl TabBar {
         }
 
         let pinned = index < self.state.pinned_count;
+        self.tabs[index].visual_offset_x = 0.0;
         let cursor_local = (logical_mouse_x - self.bounds.x) + self.scroll_offset_for(index);
         let grab_offset = (cursor_local - self.tab_left_local(index)).clamp(0.0, w);
         self.state.drag = Some(TabDrag {
@@ -381,14 +388,59 @@ impl TabBar {
         true
     }
 
-    /// Ends the current tab drag interaction.
+    /// Ends the current tab drag interaction, smoothly gliding the released
+    /// tab into its final slot.
     pub fn end_drag(&mut self) -> bool {
-        if self.state.drag.take().is_some() {
-            self.dirty = true;
-            true
-        } else {
-            false
+        let Some(drag) = self.state.drag.take() else {
+            return false;
+        };
+        if let Some(index) = self.position(drag.id) {
+            let drag_left_local =
+                (drag.cursor_x - self.bounds.x) + self.scroll_offset_for(index) - drag.grab_offset;
+            let delta = drag_left_local - self.tab_left_local(index);
+            if delta.abs() >= 0.25 {
+                self.tabs[index].visual_offset_x = delta;
+                self.last_anim_tick
+                    .get_or_insert_with(std::time::Instant::now);
+            }
         }
+        self.dirty = true;
+        true
+    }
+
+    /// Advances active tab-swap / drop-settle glide animations. Returns `true`
+    /// while at least one tab is still gliding (caller should re-render tabs
+    /// and request the next VSync frame). Zero-cost when idle.
+    pub fn tick_animations(&mut self, now: std::time::Instant) -> bool {
+        let any_active = self.tabs.iter().any(|t| t.visual_offset_x != 0.0);
+        if !any_active {
+            self.last_anim_tick = None;
+            return false;
+        }
+        let dt = self
+            .last_anim_tick
+            .map(|prev| now.duration_since(prev).as_secs_f32().clamp(0.001, 0.05))
+            .unwrap_or(1.0 / 60.0);
+        self.last_anim_tick = Some(now);
+
+        // Frame-rate-independent exponential decay (~120ms Chrome-like glide).
+        let decay = (-dt * 22.0).exp();
+        let mut still_moving = false;
+        for tab in &mut self.tabs {
+            if tab.visual_offset_x != 0.0 {
+                tab.visual_offset_x *= decay;
+                if tab.visual_offset_x.abs() < 0.25 {
+                    tab.visual_offset_x = 0.0;
+                } else {
+                    still_moving = true;
+                }
+            }
+        }
+        if !still_moving {
+            self.last_anim_tick = None;
+        }
+        self.dirty = true;
+        true
     }
 
     /// Updates the dragged tab's position and reorders tabs if necessary.
@@ -436,7 +488,9 @@ impl TabBar {
                 let neighbor_left = self.tab_left_local(index + 1);
                 let neighbor_w = self.tab_width_at(index + 1);
                 if tab_right_local > neighbor_left + neighbor_w * 0.5 {
+                    let new_neighbor_left = self.tab_left_local(index);
                     self.tabs.swap(index, index + 1);
+                    self.tabs[index].visual_offset_x += neighbor_left - new_neighbor_left;
                     swapped = true;
                     continue;
                 }
@@ -445,7 +499,9 @@ impl TabBar {
                 let neighbor_left = self.tab_left_local(index - 1);
                 let neighbor_w = self.tab_width_at(index - 1);
                 if tab_left_local < neighbor_left + neighbor_w * 0.5 {
+                    let new_neighbor_left = self.tab_left_local(index);
                     self.tabs.swap(index, index - 1);
+                    self.tabs[index].visual_offset_x += neighbor_left - new_neighbor_left;
                     swapped = true;
                     continue;
                 }
@@ -453,6 +509,8 @@ impl TabBar {
             break;
         }
         if swapped {
+            self.last_anim_tick
+                .get_or_insert_with(std::time::Instant::now);
             self.dirty = true;
         }
 
@@ -525,6 +583,7 @@ impl TabBar {
                 has_bell: false,
                 is_settings,
                 history_loading: None,
+                visual_offset_x: 0.0,
             },
         );
 
@@ -622,14 +681,11 @@ impl TabBar {
             }
             if bell_sum != tab.last_bell_gen_sum {
                 tab.last_bell_gen_sum = bell_sum;
-                if tab.id != selected_id && !tab.has_bell {
+                if !tab.has_bell {
                     tab.has_bell = true;
+                    self.dirty = true;
                     tabs_changed = true;
                 }
-            }
-            if tab.id == selected_id && tab.has_bell {
-                tab.has_bell = false;
-                tabs_changed = true;
             }
 
             if tab.custom_title
@@ -806,6 +862,20 @@ impl TabBar {
         true
     }
 
+    /// Clears the bell indicator on the currently selected tab (called on key
+    /// input). Returns `true` if a bell was active and cleared.
+    pub fn clear_selected_bell(&mut self) -> bool {
+        let selected = self.state.selected;
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == selected)
+            && tab.has_bell
+        {
+            tab.has_bell = false;
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
     /// Sets the selected tab by ID.
     pub fn select(&mut self, id: TabId) -> bool {
         let Some(index) = self.position(id) else {
@@ -816,6 +886,7 @@ impl TabBar {
         }
         self.state.previous_selected = Some(self.state.selected);
         self.state.selected = id;
+        self.tabs[index].has_bell = false;
         self.dirty = true;
         self.ensure_visible(index);
         true
