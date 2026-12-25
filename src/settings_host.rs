@@ -95,7 +95,7 @@ impl Host for NavixHost {
             "pane.border" => "compact",
             "pane.focused_color" => "foreground",
             "pane.resize_step" => "16",
-            "pane.padding" => "4.0",
+            "pane.padding" => "8.0",
             "pane.equalize_mode" => "axis",
             "terminal.scrollback_size" => "2097152",
             "terminal.scroll_speed" => "1.0",

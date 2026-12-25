@@ -17,6 +17,9 @@ impl ScaleFactorChangedHandler {
         _surface_size_writer: SurfaceSizeWriter,
     ) {
         ctx.screen.scale_factor = (scale_factor * ctx.config.scale_factor) as _;
+        let size = ctx.window.surface_size();
+        ctx.screen.width = size.width.max(1);
+        ctx.screen.height = size.height.max(1);
         ctx.glyph_size =
             Context::measure_glyph(&ctx.config, ctx.font_size, ctx.screen.scale_factor);
         let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
@@ -26,7 +29,7 @@ impl ScaleFactorChangedHandler {
         if engine.floating_pane_is_visible() {
             engine.floating_pane_resize(ctx, 0.0, 0.0);
         }
-        engine.update_screen(ctx);
+        engine.configure(ctx);
         ctx.window.request_redraw();
     }
 }

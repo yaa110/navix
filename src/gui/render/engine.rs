@@ -70,8 +70,9 @@ pub struct Engine {
         crate::click::DoubleClick,
     ),
     /// Last observed config file mtime while the settings tab is open.
-    /// `None` means "not yet sampled".
-    pub settings_config_mtime: Option<std::time::SystemTime>,
+    /// `None` means "not yet sampled"; `Some(None)` means sampled when the
+    /// file did not yet exist on disk.
+    pub settings_config_mtime: Option<Option<std::time::SystemTime>>,
     /// Last observed OSC 0/2 `title_gen` of the floating pane PTY.
     pub last_floating_title_gen: u64,
     /// Coalesces floating-pane PTY resize requests during drags.

@@ -181,7 +181,12 @@ impl Context {
         self.publish_theme_colors();
 
         engine.update_config(self);
-        Ok(is_appearance_changed || is_decorations_changed || is_pane_changed || is_font_changed)
+        let changed =
+            is_appearance_changed || is_decorations_changed || is_pane_changed || is_font_changed;
+        if changed {
+            self.window.request_redraw();
+        }
+        Ok(changed)
     }
 
     /// Publishes the active theme's dark/light flag and default fg/bg RGB

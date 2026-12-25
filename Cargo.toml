@@ -5,17 +5,19 @@ description = "A high-performance, GPU-accelerated terminal emulator"
 edition.workspace = true
 exclude = [
   ".github/",
+  "Casks/",
   "Formula/",
   "Makefile",
   "docs/",
   "navix.png",
+  "scripts/",
 ]
 keywords = ["terminal", "emulator", "gpu", "wgpu", "tty"]
 license.workspace = true
 name = "navix"
 readme = "README.md"
 repository.workspace = true
-version.workspace = true
+version = "1.0.1"
 
 [workspace]
 members = [

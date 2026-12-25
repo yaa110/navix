@@ -27,6 +27,8 @@ pub enum Commands {
         #[arg(short, long, value_name = "PATH")]
         config: Option<String>,
     },
+    /// Print the Navix version.
+    Version,
 }
 
 impl Args {

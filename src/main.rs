@@ -30,6 +30,10 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         },
+        Some(navix::cmd::Commands::Version) => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        },
         None => {
             if let Err(err) = Terminal::run(args.config) {
                 eprintln!("failed to run the terminal: {err}");

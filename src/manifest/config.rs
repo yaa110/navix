@@ -420,7 +420,7 @@ impl Default for Pane {
             border: PaneBorderStyle::default(),
             focused_color: Tint::default(),
             resize_step: 16,
-            padding: 4.0,
+            padding: 8.0,
             equalize_mode: PaneEqualizeMode::default(),
         }
     }
@@ -507,7 +507,7 @@ impl Default for Config {
                 border: PaneBorderStyle::default(),
                 focused_color: Tint::default(),
                 resize_step: 16,
-                padding: 4.0,
+                padding: 8.0,
                 equalize_mode: PaneEqualizeMode::default(),
             },
             terminal: Terminal {

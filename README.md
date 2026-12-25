@@ -27,17 +27,28 @@
 
 ## Installation
 
-### Homebrew (macOS & Linux)
+### Homebrew (macOS — Standalone App Cask)
+
+Always builds from the latest `main` branch using Homebrew's latest Rust and installs `Navix.app` into `/Applications` along with the `navix` CLI:
+
+```bash
+brew tap yaa110/navix https://github.com/yaa110/navix
+brew install --cask yaa110/navix/navix
+```
+
+To upgrade to the latest `main` build:
+
+```bash
+brew upgrade --cask --greedy navix
+```
+
+### Homebrew (Linux / CLI Formula)
+
+Always builds from the latest `main` branch using Homebrew's latest Rust:
 
 ```bash
 brew tap yaa110/navix https://github.com/yaa110/navix
 brew install yaa110/navix/navix
-```
-
-To build the latest `main` branch from source via Homebrew:
-
-```bash
-brew install --HEAD yaa110/navix/navix
 ```
 
 ### Cargo (crates.io)
