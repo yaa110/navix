@@ -41,6 +41,12 @@ pub trait Handler {
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, final_byte: char);
     /// Executes a C0 or C1 control character.
     fn execute(&mut self, byte: u8);
+    /// Executes `count` consecutive LF (`0x0a`) control characters in one batch.
+    fn execute_newlines(&mut self, count: usize) {
+        for _ in 0..count {
+            self.execute(0x0a);
+        }
+    }
     /// Finalizes an Operating System Command (OSC) sequence.
     fn osc_end(&mut self);
     /// Finalizes an OSC sequence, indicating whether it was terminated by BEL (0x07).

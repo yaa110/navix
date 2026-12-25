@@ -42,6 +42,13 @@ impl Handler for TermHandler {
     fn execute(&mut self, byte: u8) {
         print::dispatch_execute(self, byte);
     }
+    fn execute_newlines(&mut self, count: usize) {
+        self.grid.clear_pending_wrap();
+        self.grid.newlines(count);
+        if self.modes & MODE_NEWLINE != 0 {
+            self.grid.carriage_return();
+        }
+    }
     fn csi_dispatch(
         &mut self,
         params: &[u16],

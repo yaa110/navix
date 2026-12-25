@@ -1,11 +1,12 @@
 use std::{
     hash::{Hash, Hasher},
     num::NonZeroUsize,
+    sync::Arc,
 };
 
-use cosmic_text::{Buffer, CacheKey, Family, Metrics, Shaping, Style, Weight};
+use cosmic_text::{Buffer, CacheKey, CacheKeyFlags, Family, Font, Metrics, Shaping, Style, Weight};
 use lru::LruCache;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHasher};
 use wgpu::Queue;
 
 use crate::{
@@ -41,7 +42,7 @@ const DECORATION_FLAGS: u16 = FLAG_UNDERLINE
     | FLAG_FRAMED;
 
 pub struct TermShaper {
-    cache: LruCache<u64, CachedGlyphs>,
+    cache: LruCache<u64, CachedGlyphs, FxBuildHasher>,
     /// Flat O(1) zero-hash glyph + atlas-metadata cache for printable ASCII
     /// × {normal, bold, italic, bold+italic}. Eliminates both HashMap lookups
     /// and `FontSystem` borrows on every ASCII cell!
@@ -52,20 +53,50 @@ pub struct TermShaper {
     /// Primary monospace font baseline (`run.line_y`) so fallback fonts (CJK,
     /// symbols) share the exact same vertical baseline as ASCII.
     primary_baseline_y: Option<f32>,
-    /// Per-character glyph cache for non-ASCII simple LTR rows.
-    cell_cache: LruCache<CellCacheKey, CachedCell>,
+    /// Per-character resolved glyph cache for non-ASCII simple LTR rows.
+    /// Stores `Option<CachedAscii>` so missing glyphs (`None`) are negatively
+    /// cached and never re-trigger expensive system font fallback scans, while
+    /// hits return `Glyph` directly without borrowing `FontSystem` or hashing
+    /// `Atlas`.
+    cell_cache: LruCache<CellCacheKey, Option<CachedAscii>, FxBuildHasher>,
+    /// Atlas-eviction-proof L2 cache mapping `(ch, style_flags)` to the
+    /// resolved `(CacheKey, baseline_y)`. Survives `atlas.generation()` bumps
+    /// so atlas evictions only re-rasterize the glyph without re-running font
+    /// fallback or HarfRust shaping.
+    glyph_key_cache: LruCache<CellCacheKey, Option<CachedCell>, FxBuildHasher>,
+    /// Per-style-bucket (`normal`, `bold`, `italic`, `bold+italic`) discovered
+    /// fonts (primary at index 0, color fonts next, then monochrome fallbacks).
+    /// Enables ~20ns direct `swash` CMAP lookups for single-codepoint cells
+    /// without invoking `cosmic_text::Buffer::shape_until_scroll` / HarfRust
+    /// `hb_ot_shape_plan_t::new`.
+    fallback_fonts: [Vec<CachedFallbackFont>; 4],
+    /// Tracks `scaled_font_size.to_bits()` so font size / DPI changes
+    /// invalidate `glyph_key_cache` automatically.
+    last_font_size_bits: u32,
 }
 
 impl Default for TermShaper {
     fn default() -> Self {
         Self {
-            cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
+            cache: LruCache::with_hasher(NonZeroUsize::new(8192).unwrap(), FxBuildHasher),
             ascii_cache: [None; ASCII_CACHE_LEN],
             atlas_gen: 0,
             primary_baseline_y: None,
-            cell_cache: LruCache::new(NonZeroUsize::new(16384).unwrap()),
+            cell_cache: LruCache::with_hasher(NonZeroUsize::new(16384).unwrap(), FxBuildHasher),
+            glyph_key_cache: LruCache::with_hasher(
+                NonZeroUsize::new(65536).unwrap(),
+                FxBuildHasher,
+            ),
+            fallback_fonts: std::array::from_fn(|_| Vec::new()),
+            last_font_size_bits: 0,
         }
     }
+}
+
+struct CachedFallbackFont {
+    font: Arc<Font>,
+    weight: Weight,
+    flags: CacheKeyFlags,
 }
 
 #[derive(Clone, Copy)]
@@ -75,14 +106,17 @@ struct CachedAscii {
 }
 
 #[inline]
+fn style_bucket(style_flags: u16) -> usize {
+    usize::from(style_flags & FLAG_BOLD != 0) | (usize::from(style_flags & FLAG_ITALIC != 0) << 1)
+}
+
+#[inline]
 fn ascii_cache_index(ch: char, style_flags: u16) -> Option<usize> {
     let code = ch as u32;
     if !(0x20..0x80).contains(&code) {
         return None;
     }
-    let style_idx = usize::from(style_flags & FLAG_BOLD != 0)
-        | (usize::from(style_flags & FLAG_ITALIC != 0) << 1);
-    Some((code as usize - ASCII_CACHE_START) * 4 + style_idx)
+    Some((code as usize - ASCII_CACHE_START) * 4 + style_bucket(style_flags))
 }
 
 #[inline]
@@ -206,6 +240,7 @@ impl TermShaper {
 
         if self.atlas_gen != atlas.generation() {
             self.ascii_cache.fill(None);
+            self.cell_cache.clear();
             self.atlas_gen = atlas.generation();
         }
 
@@ -219,6 +254,11 @@ impl TermShaper {
             || glyph_wh.1.is_nan()
         {
             return;
+        }
+        let font_size_bits = scaled_font_size.to_bits();
+        if self.last_font_size_bits != font_size_bits {
+            self.glyph_key_cache.clear();
+            self.last_font_size_bits = font_size_bits;
         }
         let metrics = Metrics::new(scaled_font_size, glyph_wh.1);
         let total_cols = cells.len();
@@ -628,32 +668,33 @@ impl TermShaper {
                         }
                     }
                 } else {
-                    let fs = font_system.get_or_insert_with(|| {
-                        ctx.config.terminal.font_family.font_system().borrow_mut()
-                    });
                     let key = CellCacheKey {
                         ch: cell.ch,
                         flags: style_flags,
                     };
-                    let cached = if let Some(&c) = self.cell_cache.get(&key) {
-                        Some(c)
+                    if let Some(&hit) = self.cell_cache.get(&key) {
+                        hit.map(|h| (h.glyph, primary_baseline.unwrap_or(h.baseline_y)))
                     } else {
+                        let fs = font_system.get_or_insert_with(|| {
+                            ctx.config.terminal.font_family.font_system().borrow_mut()
+                        });
                         let attrs = lazy_base_attrs
                             .get_or_insert_with(|| ctx.config.terminal.font_family.attrs());
-                        if let Some(c) =
-                            Self::shape_cell(fs, metrics, cell.ch, style_flags, attrs, queue, atlas)
-                        {
-                            self.cell_cache.put(key, c);
-                            Some(c)
-                        } else {
-                            None
-                        }
-                    };
-                    cached.and_then(|c| {
-                        atlas
-                            .get(queue, fs, c.cache_key)
-                            .map(|m| (m, primary_baseline.unwrap_or(c.baseline_y)))
-                    })
+                        let entry = self.resolve_cell_direct(
+                            fs,
+                            metrics,
+                            cell.ch,
+                            style_flags,
+                            attrs,
+                            queue,
+                            atlas,
+                        );
+                        self.atlas_gen = atlas.generation();
+                        // Cache BOTH hits and misses (`None`) so unsupported codepoints
+                        // never re-scan all installed system fonts on future frames.
+                        self.cell_cache.put(key, entry);
+                        entry.map(|h| (h.glyph, primary_baseline.unwrap_or(h.baseline_y)))
+                    }
                 };
 
                 if let Some((meta, baseline_y)) = resolved {
@@ -789,6 +830,137 @@ impl TermShaper {
                 glyph_wh,
                 base_fg,
             );
+        }
+    }
+
+    fn record_fallback_font(
+        &mut self,
+        style_idx: usize,
+        font_system: &mut cosmic_text::FontSystem,
+        cache_key: CacheKey,
+        is_color: bool,
+    ) {
+        const MAX_FALLBACK_FONTS: usize = 64;
+        let list = &mut self.fallback_fonts[style_idx];
+        if list.len() >= MAX_FALLBACK_FONTS || list.iter().any(|f| f.font.id() == cache_key.font_id)
+        {
+            return;
+        }
+        let Some(font) = font_system.get_font(cache_key.font_id, cache_key.font_weight) else {
+            return;
+        };
+        let entry = CachedFallbackFont {
+            font,
+            weight: cache_key.font_weight,
+            flags: cache_key.flags,
+        };
+        if list.is_empty() {
+            list.push(entry);
+        } else if is_color {
+            // Keep color emoji fonts immediately after the primary font,
+            // matching `cosmic_text`'s `FontMatchKey` priority.
+            list.insert(1, entry);
+        } else {
+            list.push(entry);
+        }
+    }
+
+    /// Resolves a single standalone codepoint (no RTL, combining marks, or
+    /// ligatures) using:
+    /// 1. L2 `glyph_key_cache` (survives atlas eviction — zero shaping).
+    /// 2. Direct `swash` CMAP lookup across already-discovered primary & fallback fonts (~20ns,
+    ///    zero HarfRust `hb_ot_shape_plan_t::new`).
+    /// 3. `Self::shape_cell` discovery fallback (only on first encounter of a new fallback font or
+    ///    unsupported codepoint).
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_cell_direct(
+        &mut self,
+        font_system: &mut cosmic_text::FontSystem,
+        metrics: Metrics,
+        ch: char,
+        style_flags: u16,
+        base_attrs: &cosmic_text::Attrs<'_>,
+        queue: &Queue,
+        atlas: &mut Atlas,
+    ) -> Option<CachedAscii> {
+        let key = CellCacheKey {
+            ch,
+            flags: style_flags,
+        };
+
+        // L2: atlas-eviction-proof CacheKey cache.
+        if let Some(&cached_opt) = self.glyph_key_cache.get(&key) {
+            return cached_opt.and_then(|cached| {
+                atlas
+                    .get(queue, font_system, cached.cache_key)
+                    .map(|meta| CachedAscii {
+                        glyph: meta,
+                        baseline_y: cached.baseline_y,
+                    })
+            });
+        }
+
+        // L3: direct CMAP lookup on primary + already-discovered fallback fonts.
+        let style_idx = style_bucket(style_flags);
+        if let Some(baseline_y) = self.primary_baseline_y {
+            let mut matched: Option<CacheKey> = None;
+            for entry in &self.fallback_fonts[style_idx] {
+                let gid = entry.font.as_swash().charmap().map(ch);
+                if gid != 0 {
+                    let (ck, _, _) = CacheKey::new(
+                        entry.font.id(),
+                        gid,
+                        metrics.font_size,
+                        (0.0, 0.0),
+                        entry.weight,
+                        entry.flags,
+                    );
+                    matched = Some(ck);
+                    break;
+                }
+            }
+            if let Some(cache_key) = matched {
+                let meta = atlas.get(queue, font_system, cache_key);
+                if let Some(meta) = meta {
+                    self.glyph_key_cache.put(
+                        key,
+                        Some(CachedCell {
+                            cache_key,
+                            baseline_y,
+                        }),
+                    );
+                    return Some(CachedAscii {
+                        glyph: meta,
+                        baseline_y,
+                    });
+                }
+            }
+        }
+
+        // L4: discover fallback font via cosmic_text once, then cache it.
+        let shaped = Self::shape_cell(
+            font_system,
+            metrics,
+            ch,
+            style_flags,
+            base_attrs,
+            queue,
+            atlas,
+        );
+        if let Some(shaped) = shaped {
+            self.glyph_key_cache.put(key, Some(shaped));
+            if let Some(meta) = atlas.get(queue, font_system, shaped.cache_key) {
+                self.record_fallback_font(style_idx, font_system, shaped.cache_key, meta.is_color);
+                Some(CachedAscii {
+                    glyph: meta,
+                    baseline_y: shaped.baseline_y,
+                })
+            } else {
+                None
+            }
+        } else {
+            self.glyph_key_cache.put(key, None);
+            None
         }
     }
 
@@ -1366,6 +1538,11 @@ impl TermShaper {
         self.ascii_cache.fill(None);
         self.primary_baseline_y = None;
         self.cell_cache.clear();
+        self.glyph_key_cache.clear();
+        for list in &mut self.fallback_fonts {
+            list.clear();
+        }
+        self.last_font_size_bits = 0;
     }
 
     /// Warm the per-cell glyph cache for printable ASCII in the common
@@ -1380,6 +1557,7 @@ impl TermShaper {
         let mut font_system = ctx.config.terminal.font_family.font_system().borrow_mut();
 
         for flags in [0, FLAG_BOLD, FLAG_ITALIC, FLAG_BOLD | FLAG_ITALIC] {
+            let style_idx = style_bucket(flags);
             for byte in 0x21u8..=0x7e {
                 let ch = byte as char;
                 let Some(idx) = ascii_cache_index(ch, flags) else {
@@ -1401,6 +1579,14 @@ impl TermShaper {
                     if flags == 0 && ch == 'M' {
                         self.primary_baseline_y = Some(cached.baseline_y);
                     }
+                    if self.fallback_fonts[style_idx].is_empty() {
+                        self.record_fallback_font(
+                            style_idx,
+                            &mut font_system,
+                            cached.cache_key,
+                            meta.is_color,
+                        );
+                    }
                     self.ascii_cache[idx] = Some(CachedAscii {
                         glyph: meta,
                         baseline_y: cached.baseline_y,
@@ -1408,6 +1594,7 @@ impl TermShaper {
                 }
             }
         }
+        self.last_font_size_bits = scaled.to_bits();
         self.atlas_gen = atlas.generation();
     }
 }

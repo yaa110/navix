@@ -268,20 +268,50 @@ impl TerminalGrid {
         }
     }
 
-    /// Fast-path bulk writer for printable ASCII runs on the main screen when
-    /// insert mode, underline color, and hyperlinks are inactive.
+    /// Fast-path bulk writer for printable ASCII runs when insert mode,
+    /// underline color, and hyperlinks are inactive.
     #[inline]
     pub fn write_ascii_slice(&mut self, bytes: &[u8], fg: u32, bg: u32, flags: u16) {
         self.ensure_row();
-        self.state.write_ascii_slice(
-            bytes,
-            fg,
-            bg,
-            flags,
-            &mut self.cursor,
-            &self.formatting,
-            self.auto_wrap,
-        );
+        if self.is_alt {
+            self.alt.write_ascii_slice(bytes, fg, bg, flags);
+            self.cursor.col = self.alt.state.cursor_col;
+            self.cursor.row = self.alt.state.cursor_row;
+            self.cursor.pending_wrap = self.alt.state.pending_wrap;
+        } else {
+            self.state.write_ascii_slice(
+                bytes,
+                fg,
+                bg,
+                flags,
+                &mut self.cursor,
+                &self.formatting,
+                self.auto_wrap,
+            );
+        }
+    }
+
+    /// Fast-path bulk writer for UTF-8 strings on both main and alt screens.
+    #[inline]
+    pub fn write_str_fast(&mut self, s: &str, fg: u32, bg: u32, flags: u16) -> usize {
+        self.ensure_row();
+        if self.is_alt {
+            let consumed = self.alt.write_str_fast(s, fg, bg, flags);
+            self.cursor.col = self.alt.state.cursor_col;
+            self.cursor.row = self.alt.state.cursor_row;
+            self.cursor.pending_wrap = self.alt.state.pending_wrap;
+            consumed
+        } else {
+            self.state.write_str_fast(
+                s,
+                fg,
+                bg,
+                flags,
+                &mut self.cursor,
+                &self.formatting,
+                self.auto_wrap,
+            )
+        }
     }
 
     pub fn push_blanks(&mut self, n: usize) {
@@ -290,9 +320,35 @@ impl TerminalGrid {
     }
 
     pub fn newline(&mut self) {
+        self.newlines(1);
+    }
+
+    pub fn newlines(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
         self.cursor.pending_wrap = false;
         if self.is_alt {
-            self.alt.newline();
+            self.alt.state.pending_wrap = false;
+            let bottom = self
+                .alt
+                .state
+                .scroll_region_bottom
+                .min(self.alt.rows.saturating_sub(1));
+            if self.alt.state.cursor_row < bottom {
+                let room = bottom - self.alt.state.cursor_row;
+                if count <= room {
+                    self.alt.state.cursor_row += count;
+                } else {
+                    self.alt.state.cursor_row = bottom;
+                    self.alt.scroll_up(count - room);
+                }
+            } else if self.alt.state.cursor_row == bottom {
+                self.alt.scroll_up(count);
+            } else {
+                let max_row = self.alt.rows.saturating_sub(1);
+                self.alt.state.cursor_row = (self.alt.state.cursor_row + count).min(max_row);
+            }
             self.cursor.col = self.alt.state.cursor_col;
             self.cursor.row = self.alt.state.cursor_row;
         } else {
@@ -301,24 +357,39 @@ impl TerminalGrid {
             let max_bottom = sb_rows.saturating_sub(1);
             let screen_bottom = viewport_start + max_bottom;
             let region_bottom = viewport_start + self.scroll_region_bottom.min(max_bottom);
-            if self.cursor.row == region_bottom {
-                let ec = self.erase_cell();
-                if self.scroll_region_top == 0 && self.scroll_region_bottom >= max_bottom {
-                    // Full-screen scroll: append a new row so history scrolls into scrollback.
-                    self.cursor.row = self.state.scrollback.push_blank(ec);
-                } else {
-                    self.state.scroll_region_up(
-                        1,
-                        self.scroll_region_top,
-                        self.scroll_region_bottom,
-                        sb_rows,
-                        ec,
-                    );
-                    self.cursor.row = region_bottom;
-                }
-            } else if self.cursor.row < screen_bottom {
-                self.cursor.row += 1;
+            let mut rem = count;
+            if self.cursor.row < region_bottom {
+                let step = rem.min(region_bottom - self.cursor.row);
+                self.cursor.row += step;
                 self.ensure_row();
+                rem -= step;
+            }
+            if rem > 0 {
+                if self.cursor.row == region_bottom {
+                    let ec = self.erase_cell();
+                    if self.scroll_region_top == 0 && self.scroll_region_bottom >= max_bottom {
+                        // Full-screen scroll: push `rem` blank rows in one batch.
+                        if rem == 1 {
+                            self.cursor.row = self.state.scrollback.push_blank(ec);
+                        } else {
+                            self.state.scrollback.push_blanks(rem, ec);
+                            self.cursor.row = self.state.scrollback.len().saturating_sub(1);
+                        }
+                    } else {
+                        self.state.scroll_region_up(
+                            rem,
+                            self.scroll_region_top,
+                            self.scroll_region_bottom,
+                            sb_rows,
+                            ec,
+                        );
+                        self.cursor.row = region_bottom;
+                    }
+                } else if self.cursor.row < screen_bottom {
+                    let step = rem.min(screen_bottom - self.cursor.row);
+                    self.cursor.row += step;
+                    self.ensure_row();
+                }
             }
         }
     }
@@ -415,6 +486,9 @@ impl TerminalGrid {
         if self.is_alt {
             if self.cursor.row < self.alt.line_types.len() {
                 self.alt.line_types[self.cursor.row] = line_type;
+                if line_type != LINE_NORMAL {
+                    self.alt.has_non_normal_line_type = true;
+                }
             }
         } else {
             self.state
@@ -1370,37 +1444,22 @@ impl TerminalGrid {
         self.state.viewport_top = final_len.saturating_sub(rows).saturating_sub(reader);
     }
 
-    pub fn sync_alt_to_scrollback(&self) {
+    pub fn sync_alt_to_scrollback(&mut self) {
         if !self.is_alt {
             return;
         }
         let rows = self.state.rows;
         let sb_len = self.state.scrollback.len();
         let start_logical = sb_len.saturating_sub(rows);
-        // Reuse one row buffer instead of allocating per row per PTY chunk.
-        let mut current = vec![Cell::BLANK; self.state.cols];
-        for r in 0..rows {
-            let alt_row = self.alt.row(r);
-            // Only write and dirty rows that actually changed to minimize render churn.
-            current.fill(Cell::BLANK);
-            let _ = self.state.scrollback.read_alt_row(r, &mut current);
-            if current != alt_row {
-                let cols = current.len().min(alt_row.len());
-                let first_diff = (0..cols).find(|&c| current[c] != alt_row[c]).unwrap_or(0);
-                let last_diff = (0..cols)
-                    .rev()
-                    .find(|&c| current[c] != alt_row[c])
-                    .map(|c| c + 1)
-                    .unwrap_or(cols);
-                self.state.scrollback.write_alt_row(r, alt_row);
-                let logical = start_logical + r;
-                if logical < sb_len {
-                    self.state
-                        .scrollback
-                        .mark_row_dirty_cols(logical, first_diff, last_diff);
-                }
-            }
-        }
+        self.state.scrollback.sync_alt_rows(
+            &self.alt.cells,
+            &self.alt.row_map,
+            &mut self.alt.dirty_rows,
+            &mut self.alt.dirty_overflow,
+            rows,
+            start_logical,
+            sb_len,
+        );
     }
 
     pub fn get_cell(&self, col: usize, row: usize) -> Cell {

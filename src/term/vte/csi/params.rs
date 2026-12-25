@@ -1,21 +1,28 @@
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CsiParams {
-    pub params: Vec<u16>,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CsiParams<'a> {
+    pub params: &'a [u16],
     pub subparams: u32,
-    pub intermediates: Vec<u8>,
+    pub intermediates: &'a [u8],
     pub final_byte: char,
 }
 
-impl CsiParams {
-    pub fn new(params: &[u16], subparams: u32, intermediates: &[u8], final_byte: char) -> Self {
+impl<'a> CsiParams<'a> {
+    #[inline]
+    pub fn new(
+        params: &'a [u16],
+        subparams: u32,
+        intermediates: &'a [u8],
+        final_byte: char,
+    ) -> Self {
         Self {
-            params: params.to_vec(),
+            params,
             subparams,
-            intermediates: intermediates.to_vec(),
+            intermediates,
             final_byte,
         }
     }
 
+    #[inline]
     pub fn get(&self, index: usize, default: u16) -> u16 {
         self.params
             .get(index)
@@ -24,14 +31,17 @@ impl CsiParams {
             .unwrap_or(default)
     }
 
+    #[inline]
     pub fn cursor_row(&self) -> u16 {
         self.get(0, 1)
     }
 
+    #[inline]
     pub fn cursor_col(&self) -> u16 {
         self.get(1, 1)
     }
 
+    #[inline]
     pub fn has_intermediate(&self, byte: u8) -> bool {
         self.intermediates.contains(&byte)
     }

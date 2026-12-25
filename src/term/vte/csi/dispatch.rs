@@ -75,7 +75,7 @@ pub fn dispatch(
     }
 }
 
-fn dispatch_m(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
+fn dispatch_m(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
     if p.has_intermediate(b'>') {
         csi::keyboard::modify_other_keys(handler, params);
     } else if p.has_intermediate(b'?') && params.first() == Some(&4) {
@@ -100,7 +100,7 @@ fn dispatch_m(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
     }
 }
 
-fn dispatch_w(handler: &mut TermHandler, p: &CsiParams) {
+fn dispatch_w(handler: &mut TermHandler, p: &CsiParams<'_>) {
     match p.get(0, 0) {
         0 => handler.grid.tab_set(),
         2 => handler.grid.tab_clear(0),
@@ -137,7 +137,7 @@ fn dispatch_b(handler: &mut TermHandler, params: &[u16]) {
     }
 }
 
-fn dispatch_n(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], p: &CsiParams) {
+fn dispatch_n(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], p: &CsiParams<'_>) {
     use crate::term::vte::response;
     if p.has_intermediate(b'>') {
         for &p in params {
@@ -180,7 +180,7 @@ fn dispatch_n(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], 
     }
 }
 
-fn dispatch_c(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
+fn dispatch_c(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
     use crate::term::vte::response;
     if p.has_intermediate(b'>') {
         response::respond_da2(handler);
@@ -191,7 +191,7 @@ fn dispatch_c(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
     }
 }
 
-fn dispatch_q(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
+fn dispatch_q(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
     use crate::term::vte::response;
     if p.has_intermediate(b' ') {
         csi::keyboard::set_cursor_shape(handler, p);
@@ -206,7 +206,7 @@ fn dispatch_q(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
     }
 }
 
-fn dispatch_p(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], p: &CsiParams) {
+fn dispatch_p(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], p: &CsiParams<'_>) {
     use crate::term::vte::response;
     if p.has_intermediate(b'$') {
         let is_private = p.has_intermediate(b'?');
@@ -224,7 +224,7 @@ fn dispatch_p(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], 
     }
 }
 
-fn dispatch_rect_fill(handler: &mut TermHandler, params: &[u16], _p: &CsiParams) {
+fn dispatch_rect_fill(handler: &mut TermHandler, params: &[u16], _p: &CsiParams<'_>) {
     let ch = params.first().copied().unwrap_or(32) as u8 as char;
     let top = param_or(params, 1, 1).saturating_sub(1) as usize;
     let left = param_or(params, 2, 1).saturating_sub(1) as usize;
@@ -241,7 +241,7 @@ fn dispatch_rect_fill_space(handler: &mut TermHandler, params: &[u16]) {
     handler.grid.rect_fill(' ', top, left, bottom, right);
 }
 
-fn dispatch_rect_copy(handler: &mut TermHandler, params: &[u16], _p: &CsiParams) {
+fn dispatch_rect_copy(handler: &mut TermHandler, params: &[u16], _p: &CsiParams<'_>) {
     let src_t = param_or(params, 0, 1).saturating_sub(1) as usize;
     let src_l = param_or(params, 1, 1).saturating_sub(1) as usize;
     let src_b = param_or(params, 2, handler.grid.active_rows() as u16).saturating_sub(1) as usize;
@@ -253,7 +253,7 @@ fn dispatch_rect_copy(handler: &mut TermHandler, params: &[u16], _p: &CsiParams)
         .rect_copy(src_t, src_l, src_b, src_r, dst_t, dst_l);
 }
 
-fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p: &CsiParams) {
+fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p: &CsiParams<'_>) {
     if p.has_intermediate(b'$') {
         // DECCARA (CSI ... $ r) — rectangular attribute change; do not touch scroll margins.
     } else if !intermediates.is_empty() {
@@ -288,7 +288,7 @@ fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p
     }
 }
 
-fn dispatch_s(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
+fn dispatch_s(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
     if p.has_intermediate(b'?') {
         for &mode in params {
             handler.saved_modes.push(SavedMode {
@@ -303,7 +303,7 @@ fn dispatch_s(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
     }
 }
 
-fn dispatch_u(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
+fn dispatch_u(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
     if p.has_intermediate(b'>') {
         // CSI > flags u: push current flags onto stack, then set new flags
         // from params[0]. Without applying params[0] the stack-push is a

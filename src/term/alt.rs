@@ -9,7 +9,22 @@ use crate::term::{
 /// worker thread exclusively so no synchronisation is required.
 pub struct AlternateScreen {
     pub cells: Box<[Cell]>,
+    pub row_map: Box<[u16]>,
+    /// High-water written column count per **physical** row. Cells at
+    /// `col >= written[phys]` are guaranteed to be `Cell::BLANK`, so blanking a
+    /// recycled row on scroll only touches the written prefix.
+    written: Box<[u32]>,
+    /// Per-logical-row dirty bitmask (rows `0..128`) consumed by
+    /// `sync_alt_to_scrollback` so marking a scroll region dirty is a single
+    /// register bitwise OR (zero `memset` calls).
+    pub dirty_rows: u128,
+    /// Fallback dirty flag for terminals taller than 128 rows.
+    pub dirty_overflow: bool,
     pub line_types: Box<[u8]>,
+    /// True once any row receives a non-`LINE_NORMAL` type (DECDHL/DECDWL),
+    /// allowing `scroll_up`/`scroll_down` to skip rotating `line_types` in the
+    /// 99.99% normal case.
+    pub has_non_normal_line_type: bool,
     pub cols: usize,
     pub rows: usize,
     pub state: GridState,
@@ -32,7 +47,21 @@ impl AlternateScreen {
         state.margin_right = cols.saturating_sub(1);
         Self {
             cells: vec![Cell::BLANK; cols * rows].into_boxed_slice(),
+            row_map: (0..rows)
+                .map(|r| r as u16)
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            written: vec![0u32; rows].into_boxed_slice(),
+            dirty_rows: if rows >= 128 {
+                u128::MAX
+            } else if rows == 0 {
+                0
+            } else {
+                (1u128 << rows) - 1
+            },
+            dirty_overflow: rows > 128,
             line_types: vec![LINE_NORMAL; rows].into_boxed_slice(),
+            has_non_normal_line_type: false,
             cols,
             rows,
             state,
@@ -40,8 +69,35 @@ impl AlternateScreen {
         }
     }
 
+    #[inline]
+    fn mark_dirty_row(&mut self, row: usize) {
+        if row < 128 {
+            self.dirty_rows |= 1u128 << row;
+        } else {
+            self.dirty_overflow = true;
+        }
+    }
+
+    #[inline]
+    fn mark_dirty_range(&mut self, top: usize, bottom: usize) {
+        if top < 128 {
+            let hi = bottom.min(127);
+            let count = hi - top + 1;
+            let mask = if count >= 128 {
+                u128::MAX
+            } else {
+                ((1u128 << count) - 1) << top
+            };
+            self.dirty_rows |= mask;
+        }
+        if bottom >= 128 {
+            self.dirty_overflow = true;
+        }
+    }
+
+    #[inline]
     pub fn index(&self, col: usize, row: usize) -> usize {
-        row * self.cols + col
+        self.row_map[row] as usize * self.cols + col
     }
 
     pub fn get(&self, col: usize, row: usize) -> &Cell {
@@ -51,6 +107,37 @@ impl AlternateScreen {
     pub fn set(&mut self, col: usize, row: usize, cell: Cell) {
         let i = self.index(col, row);
         self.cells[i] = cell;
+        let w = &mut self.written[self.row_map[row] as usize];
+        *w = (*w).max(col as u32 + 1);
+        self.mark_dirty_row(row);
+    }
+
+    /// Blanks row `row` with `ec`. When `ec` is `Cell::BLANK` only the
+    /// previously written prefix is touched.
+    #[inline]
+    fn fill_row(&mut self, row: usize, ec: Cell) {
+        let phys = self.row_map[row] as usize;
+        let start = phys * self.cols;
+        if ec == Cell::BLANK {
+            let hi = (self.written[phys] as usize).min(self.cols);
+            if hi > 0 {
+                self.cells[start..start + hi].fill(Cell::BLANK);
+                self.written[phys] = 0;
+                self.mark_dirty_row(row);
+            }
+        } else {
+            self.cells[start..start + self.cols].fill(ec);
+            self.written[phys] = self.cols as u32;
+            self.mark_dirty_row(row);
+        }
+    }
+
+    #[inline]
+    fn mark_all_written(&mut self) {
+        self.written.fill(self.cols as u32);
+        if self.rows > 0 {
+            self.mark_dirty_range(0, self.rows - 1);
+        }
     }
 
     pub fn row(&self, row: usize) -> &[Cell] {
@@ -59,8 +146,194 @@ impl AlternateScreen {
     }
 
     pub fn row_mut(&mut self, row: usize) -> &mut [Cell] {
+        self.written[self.row_map[row] as usize] = self.cols as u32;
+        self.mark_dirty_row(row);
         let s = self.index(0, row);
         &mut self.cells[s..s + self.cols]
+    }
+
+    /// Bulk-writes a contiguous slice of printable ASCII bytes (`0x20..=0x7e`)
+    /// directly into `self.cells`, updating `written` and `dirty_rows` once
+    /// per row instead of once per character.
+    pub fn write_ascii_slice(&mut self, bytes: &[u8], fg: u32, bg: u32, flags: u16) {
+        if bytes.is_empty() || self.cols == 0 {
+            return;
+        }
+        let cols = self.cols;
+        let auto_wrap = self.state.auto_wrap;
+        let mut offset = 0usize;
+        while offset < bytes.len() {
+            if self.state.pending_wrap {
+                if auto_wrap {
+                    self.carriage_return();
+                    self.newline();
+                } else {
+                    self.state.cursor_col = cols - 1;
+                }
+                self.state.pending_wrap = false;
+            }
+            let wc = self.state.cursor_col.min(cols - 1);
+            let row = self.state.cursor_row;
+            let avail = cols - wc;
+            let count = (bytes.len() - offset).min(avail);
+            let end_col = wc + count;
+            let phys = self.row_map[row] as usize;
+            let base = phys * cols;
+            for (dst, &b) in self.cells[base + wc..base + end_col]
+                .iter_mut()
+                .zip(&bytes[offset..offset + count])
+            {
+                *dst = Cell {
+                    ch: b as char,
+                    fg,
+                    bg,
+                    flags,
+                    extra_index: 0,
+                };
+            }
+            let w = &mut self.written[phys];
+            if (end_col as u32) > *w {
+                *w = end_col as u32;
+            }
+            self.mark_dirty_row(row);
+            offset += count;
+            self.state.cursor_col = end_col;
+            if self.state.cursor_col >= cols {
+                if auto_wrap {
+                    self.state.pending_wrap = true;
+                } else {
+                    self.state.cursor_col = cols - 1;
+                }
+            }
+        }
+    }
+
+    /// Bulk-writes a UTF-8 string directly into `self.cells` using the O(1)
+    /// `char_width_class` LUT. Stops before any zero-width / combining /
+    /// extender character so the caller can handle it via `attach_extender`.
+    /// Returns the number of leading bytes consumed.
+    pub fn write_str_fast(&mut self, s: &str, fg: u32, bg: u32, flags: u16) -> usize {
+        if s.is_empty() || self.cols == 0 {
+            return 0;
+        }
+        let cols = self.cols;
+        // If the preceding cell has an `extra_index` (e.g. a trailing ZWJ from
+        // the previous chunk), let the caller handle the first char via
+        // `attach_extender` so Mode 2027 grapheme joining is preserved.
+        if !self.state.pending_wrap && self.state.cursor_col > 0 {
+            let prev_col = self.state.cursor_col - 1;
+            if prev_col < cols {
+                let phys = self.row_map[self.state.cursor_row] as usize;
+                let base = phys * cols;
+                let check_col = if self.cells[base + prev_col].ch == WIDE_CONT && prev_col > 0 {
+                    prev_col - 1
+                } else {
+                    prev_col
+                };
+                if self.cells[base + check_col].extra_index != 0 {
+                    return 0;
+                }
+            }
+        }
+        let auto_wrap = self.state.auto_wrap;
+        let bytes = s.as_bytes();
+        let mut byte_pos = 0usize;
+
+        while byte_pos < bytes.len() {
+            if self.state.pending_wrap {
+                if auto_wrap {
+                    self.carriage_return();
+                    self.newline();
+                } else {
+                    self.state.cursor_col = cols - 1;
+                }
+                self.state.pending_wrap = false;
+            }
+            let wc = self.state.cursor_col.min(cols - 1);
+            let row = self.state.cursor_row;
+            let phys = self.row_map[row] as usize;
+            let base = phys * cols;
+            let row_slice = &mut self.cells[base..base + cols];
+
+            let mut col = wc;
+            let mut stop_at_extender = false;
+            let mut need_wrap_for_wide = false;
+            let start_byte = byte_pos;
+
+            for (rel, ch) in s[byte_pos..].char_indices() {
+                let cls = scrollback::char_width_class(ch);
+                if cls == 0 || cls == 3 {
+                    stop_at_extender = true;
+                    break;
+                }
+                let w = cls as usize;
+                if w == 2 && col + 1 >= cols {
+                    if auto_wrap {
+                        need_wrap_for_wide = true;
+                        break;
+                    }
+                    // No auto-wrap: cannot fit 2-cell char in last col; overwrite last col.
+                    row_slice[cols - 1] = Cell {
+                        ch,
+                        fg,
+                        bg,
+                        flags,
+                        extra_index: 0,
+                    };
+                    byte_pos = start_byte + rel + ch.len_utf8();
+                    col = cols;
+                    break;
+                }
+                let cell = Cell {
+                    ch,
+                    fg,
+                    bg,
+                    flags,
+                    extra_index: 0,
+                };
+                row_slice[col] = cell;
+                if w == 2 {
+                    row_slice[col + 1] = Cell {
+                        ch: WIDE_CONT,
+                        ..cell
+                    };
+                }
+                col += w;
+                byte_pos = start_byte + rel + ch.len_utf8();
+                if col >= cols {
+                    break;
+                }
+            }
+
+            if col > wc {
+                let hi = &mut self.written[phys];
+                if (col as u32) > *hi {
+                    *hi = col as u32;
+                }
+                self.mark_dirty_row(row);
+            }
+
+            if need_wrap_for_wide {
+                self.carriage_return();
+                self.newline();
+                self.state.pending_wrap = false;
+                continue;
+            }
+
+            self.state.cursor_col = col;
+            if self.state.cursor_col >= cols {
+                if auto_wrap {
+                    self.state.pending_wrap = true;
+                } else {
+                    self.state.cursor_col = cols - 1;
+                }
+            }
+
+            if stop_at_extender {
+                break;
+            }
+        }
+        byte_pos
     }
 
     pub fn advance_cursor(&mut self, cell: Cell) {
@@ -231,7 +504,7 @@ impl AlternateScreen {
                     self.set(c, row, ec);
                 }
             },
-            _ => self.row_mut(row).fill(ec),
+            _ => self.fill_row(row, ec),
         }
     }
 
@@ -242,22 +515,23 @@ impl AlternateScreen {
             0 => {
                 self.erase_line(0);
                 for r in (row + 1)..self.rows {
-                    self.row_mut(r).fill(ec);
+                    self.fill_row(r, ec);
                 }
             },
             1 => {
                 self.erase_line(1);
                 for r in 0..row {
-                    self.row_mut(r).fill(ec);
+                    self.fill_row(r, ec);
                 }
             },
             2 => {
                 for r in 0..self.rows {
-                    self.row_mut(r).fill(ec);
+                    self.fill_row(r, ec);
                 }
             },
             3 => {
                 self.cells.fill(ec);
+                self.mark_all_written();
             },
             _ => {},
         }
@@ -269,18 +543,45 @@ impl AlternateScreen {
             .state
             .scroll_region_bottom
             .min(self.rows.saturating_sub(1));
-        let count = n.min(bottom.saturating_sub(top).wrapping_add(1));
+        if top > bottom {
+            return;
+        }
+        let region_len = bottom - top + 1;
+        let count = n.min(region_len);
         if count == 0 {
             return;
         }
-        let width = self.cols;
-        if bottom + 1 > top + count {
-            self.cells
-                .copy_within((top + count) * width..(bottom + 1) * width, top * width);
+        if count < region_len {
+            if count == 1 {
+                let map = &mut self.row_map[top..=bottom];
+                let last_idx = map.len() - 1;
+                let first = map[0];
+                let ptr = map.as_mut_ptr();
+                for i in 0..last_idx {
+                    // SAFETY: `i + 1 <= last_idx < map.len()`.
+                    unsafe { *ptr.add(i) = *ptr.add(i + 1) };
+                }
+                map[last_idx] = first;
+                if self.has_non_normal_line_type {
+                    let lt = &mut self.line_types[top..=bottom];
+                    let first_lt = lt[0];
+                    lt.copy_within(1.., 0);
+                    lt[last_idx] = first_lt;
+                }
+            } else {
+                self.row_map[top..=bottom].rotate_left(count);
+                if self.has_non_normal_line_type {
+                    self.line_types[top..=bottom].rotate_left(count);
+                }
+            }
+            self.mark_dirty_range(top, bottom);
         }
         let ec = self.erase_cell();
-        for r in (bottom + 1).saturating_sub(count)..=bottom {
-            self.row_mut(r).fill(ec);
+        for r in (bottom + 1 - count)..=bottom {
+            self.fill_row(r, ec);
+            if self.has_non_normal_line_type {
+                self.line_types[r] = LINE_NORMAL;
+            }
         }
     }
 
@@ -290,20 +591,45 @@ impl AlternateScreen {
             .state
             .scroll_region_bottom
             .min(self.rows.saturating_sub(1));
-        let count = n.min(bottom.saturating_sub(top).wrapping_add(1));
+        if top > bottom {
+            return;
+        }
+        let region_len = bottom - top + 1;
+        let count = n.min(region_len);
         if count == 0 {
             return;
         }
-        let width = self.cols;
-        if bottom + 1 > top + count {
-            self.cells.copy_within(
-                top * width..(bottom + 1 - count) * width,
-                (top + count) * width,
-            );
+        if count < region_len {
+            if count == 1 {
+                let map = &mut self.row_map[top..=bottom];
+                let last_idx = map.len() - 1;
+                let last = map[last_idx];
+                let ptr = map.as_mut_ptr();
+                for i in (1..=last_idx).rev() {
+                    // SAFETY: `i <= last_idx < map.len()` and `i >= 1`.
+                    unsafe { *ptr.add(i) = *ptr.add(i - 1) };
+                }
+                map[0] = last;
+                if self.has_non_normal_line_type {
+                    let lt = &mut self.line_types[top..=bottom];
+                    let last_lt = lt[last_idx];
+                    lt.copy_within(..last_idx, 1);
+                    lt[0] = last_lt;
+                }
+            } else {
+                self.row_map[top..=bottom].rotate_right(count);
+                if self.has_non_normal_line_type {
+                    self.line_types[top..=bottom].rotate_right(count);
+                }
+            }
+            self.mark_dirty_range(top, bottom);
         }
         let ec = self.erase_cell();
         for r in top..top + count {
-            self.row_mut(r).fill(ec);
+            self.fill_row(r, ec);
+            if self.has_non_normal_line_type {
+                self.line_types[r] = LINE_NORMAL;
+            }
         }
     }
 
@@ -317,22 +643,42 @@ impl AlternateScreen {
         if cursor < top || cursor > bottom {
             return;
         }
-        let count = n.min(bottom.saturating_sub(cursor).wrapping_add(1));
+        let region_len = bottom - cursor + 1;
+        let count = n.min(region_len);
         if count == 0 {
             return;
         }
-        let width = self.cols;
-        let shift_start = cursor;
-        let shift_end = bottom + 1 - count;
-        if shift_end > shift_start {
-            self.cells.copy_within(
-                shift_start * width..shift_end * width,
-                (shift_start + count) * width,
-            );
+        if count < region_len {
+            if count == 1 {
+                let map = &mut self.row_map[cursor..=bottom];
+                let last_idx = map.len() - 1;
+                let last = map[last_idx];
+                let ptr = map.as_mut_ptr();
+                for i in (1..=last_idx).rev() {
+                    // SAFETY: `i <= last_idx < map.len()` and `i >= 1`.
+                    unsafe { *ptr.add(i) = *ptr.add(i - 1) };
+                }
+                map[0] = last;
+                if self.has_non_normal_line_type {
+                    let lt = &mut self.line_types[cursor..=bottom];
+                    let last_lt = lt[last_idx];
+                    lt.copy_within(..last_idx, 1);
+                    lt[0] = last_lt;
+                }
+            } else {
+                self.row_map[cursor..=bottom].rotate_right(count);
+                if self.has_non_normal_line_type {
+                    self.line_types[cursor..=bottom].rotate_right(count);
+                }
+            }
+            self.mark_dirty_range(cursor, bottom);
         }
         let ec = self.erase_cell();
-        for r in 0..count {
-            self.row_mut(shift_start + r).fill(ec);
+        for r in cursor..cursor + count {
+            self.fill_row(r, ec);
+            if self.has_non_normal_line_type {
+                self.line_types[r] = LINE_NORMAL;
+            }
         }
     }
 
@@ -346,19 +692,42 @@ impl AlternateScreen {
         if cursor < top || cursor > bottom {
             return;
         }
-        let count = n.min(bottom.saturating_sub(cursor).wrapping_add(1));
+        let region_len = bottom - cursor + 1;
+        let count = n.min(region_len);
         if count == 0 {
             return;
         }
-        let width = self.cols;
-        let shift_start = cursor + count;
-        if shift_start <= bottom {
-            self.cells
-                .copy_within(shift_start * width..(bottom + 1) * width, cursor * width);
+        if count < region_len {
+            if count == 1 {
+                let map = &mut self.row_map[cursor..=bottom];
+                let last_idx = map.len() - 1;
+                let first = map[0];
+                let ptr = map.as_mut_ptr();
+                for i in 0..last_idx {
+                    // SAFETY: `i + 1 <= last_idx < map.len()`.
+                    unsafe { *ptr.add(i) = *ptr.add(i + 1) };
+                }
+                map[last_idx] = first;
+                if self.has_non_normal_line_type {
+                    let lt = &mut self.line_types[cursor..=bottom];
+                    let first_lt = lt[0];
+                    lt.copy_within(1.., 0);
+                    lt[last_idx] = first_lt;
+                }
+            } else {
+                self.row_map[cursor..=bottom].rotate_left(count);
+                if self.has_non_normal_line_type {
+                    self.line_types[cursor..=bottom].rotate_left(count);
+                }
+            }
+            self.mark_dirty_range(cursor, bottom);
         }
         let ec = self.erase_cell();
-        for r in (bottom + 1).saturating_sub(count)..=bottom {
-            self.row_mut(r).fill(ec);
+        for r in (bottom + 1 - count)..=bottom {
+            self.fill_row(r, ec);
+            if self.has_non_normal_line_type {
+                self.line_types[r] = LINE_NORMAL;
+            }
         }
     }
 
@@ -429,7 +798,7 @@ impl AlternateScreen {
         let copy_cols = old_cols.min(cols);
         let copy_rows = old_rows.min(rows);
         for r in 0..copy_rows {
-            let src_start = r * old_cols;
+            let src_start = self.row_map[r] as usize * old_cols;
             let dst_start = r * cols;
             cells[dst_start..dst_start + copy_cols]
                 .copy_from_slice(&self.cells[src_start..src_start + copy_cols]);
@@ -450,6 +819,19 @@ impl AlternateScreen {
         }
 
         self.cells = cells;
+        self.written = vec![cols as u32; rows].into_boxed_slice();
+        self.dirty_rows = if rows >= 128 {
+            u128::MAX
+        } else if rows == 0 {
+            0
+        } else {
+            (1u128 << rows) - 1
+        };
+        self.dirty_overflow = rows > 128;
+        self.row_map = (0..rows)
+            .map(|r| r as u16)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         self.line_types = line_types;
         self.cols = cols;
         self.rows = rows;
@@ -469,6 +851,7 @@ impl AlternateScreen {
     pub fn alignment_test(&mut self) {
         let ec = self.erase_cell();
         self.cells.fill(Cell { ch: 'E', ..ec });
+        self.mark_all_written();
     }
 
     pub fn rect_fill(&mut self, ch: char, top: usize, left: usize, bottom: usize, right: usize) {
@@ -526,10 +909,11 @@ impl AlternateScreen {
                 .extend_from_slice(&self.cells[start..start + actual_width]);
         }
 
-        let cols = self.cols;
         for row in dt..dt + actual_height {
             let idx = (row - dt) * actual_width;
-            let dst_start = row * cols + dl;
+            let dst_start = self.index(dl, row);
+            self.written[self.row_map[row] as usize] = self.cols as u32;
+            self.mark_dirty_row(row);
             self.cells[dst_start..dst_start + actual_width]
                 .copy_from_slice(&self.rect_buf[idx..idx + actual_width]);
         }

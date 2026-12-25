@@ -1,6 +1,6 @@
 use crate::term::vte::{csi::params::CsiParams, handler::TermHandler, types::MODE_PROTECT};
 
-pub fn erase_display(handler: &mut TermHandler, params: &CsiParams) {
+pub fn erase_display(handler: &mut TermHandler, params: &CsiParams<'_>) {
     if params.has_intermediate(b'?') {
         handler.modes |= MODE_PROTECT;
     }
@@ -16,7 +16,7 @@ pub fn erase_display(handler: &mut TermHandler, params: &CsiParams) {
     }
 }
 
-pub fn erase_line(handler: &mut TermHandler, params: &CsiParams) {
+pub fn erase_line(handler: &mut TermHandler, params: &CsiParams<'_>) {
     if params.has_intermediate(b'?') {
         handler.modes |= MODE_PROTECT;
     }
@@ -26,22 +26,22 @@ pub fn erase_line(handler: &mut TermHandler, params: &CsiParams) {
     }
 }
 
-pub fn erase_chars(handler: &mut TermHandler, params: &CsiParams) {
+pub fn erase_chars(handler: &mut TermHandler, params: &CsiParams<'_>) {
     handler.grid.erase_chars(params.get(0, 1) as usize);
 }
 
-pub fn insert_lines(handler: &mut TermHandler, params: &CsiParams) {
+pub fn insert_lines(handler: &mut TermHandler, params: &CsiParams<'_>) {
     handler.grid.insert_lines(params.get(0, 1) as usize);
 }
 
-pub fn delete_lines(handler: &mut TermHandler, params: &CsiParams) {
+pub fn delete_lines(handler: &mut TermHandler, params: &CsiParams<'_>) {
     handler.grid.delete_lines(params.get(0, 1) as usize);
 }
 
-pub fn delete_chars(handler: &mut TermHandler, params: &CsiParams) {
+pub fn delete_chars(handler: &mut TermHandler, params: &CsiParams<'_>) {
     handler.grid.delete_chars(params.get(0, 1) as usize);
 }
 
-pub fn insert_chars(handler: &mut TermHandler, params: &CsiParams) {
+pub fn insert_chars(handler: &mut TermHandler, params: &CsiParams<'_>) {
     handler.grid.insert_chars(params.get(0, 1) as usize);
 }

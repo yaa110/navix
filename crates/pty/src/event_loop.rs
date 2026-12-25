@@ -81,7 +81,7 @@ impl EventLoop {
             // read_fd iteration time is `handler_cost_per_8KB` rather than
             // `handler_cost_per_64KB`, which matters on Linux where the PTY
             // kernel buffer can hand us tens of KB per syscall.
-            read_buf: vec![0u8; 8 * 1024],
+            read_buf: vec![0u8; 64 * 1024],
             waker_fd: None,
             poll_timeout_override: None,
         })

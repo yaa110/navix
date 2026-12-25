@@ -245,7 +245,8 @@ impl Runner {
                 poll_override = Some(poll_override.map_or(rem, |cur| cur.min(rem)));
             }
             if !self.dirty_ptys.is_empty() {
-                let mut soonest = REDRAW_MIN_INTERVAL;
+                let mut soonest =
+                    REDRAW_MIN_INTERVAL.saturating_sub(self.last_redraw_request.elapsed());
                 for &pty_id in &self.dirty_ptys {
                     if let Some(ctx) = self.contexts.get(&pty_id)
                         && ctx.handler.grid.sync_output
@@ -268,11 +269,15 @@ impl Runner {
                 break;
             }
 
-            // Publish state once per dirty PTY per poll batch rather than on
-            // every 4KB chunk. While DEC 2026 Synchronized Output is active,
-            // hold publication until `CSI ? 2026 l` arrives (or the 1s safety
-            // timeout expires).
-            if !self.dirty_ptys.is_empty() {
+            // Publish state at the ~120Hz frame cadence (`REDRAW_MIN_INTERVAL`)
+            // rather than on every 4–64 KiB read chunk: interactive input still
+            // publishes with 0ms latency (elapsed >= 8ms), while flood output
+            // avoids redundant 96 KiB alt-screen copies between frames.
+            // While DEC 2026 Synchronized Output is active, hold publication
+            // until `CSI ? 2026 l` arrives (or the 1s safety timeout expires).
+            if !self.dirty_ptys.is_empty()
+                && self.last_redraw_request.elapsed() >= REDRAW_MIN_INTERVAL
+            {
                 let mut still_syncing = Vec::new();
                 for pty_id in self.dirty_ptys.drain() {
                     if let Some(ctx) = self.contexts.get_mut(&pty_id) {
@@ -765,15 +770,23 @@ impl Runner {
             sb.cursor_gen.fetch_add(1, Ordering::Release);
         }
 
-        // Fast path: skip the RwLock::write and Vec::clone_from completely
-        // whenever extra_table has not changed since the last publish.
+        // Fast path: skip the RwLock::write completely whenever extra_table has
+        // not changed; when only new entries were appended, extend O(delta)
+        // instead of cloning the full Vec.
         let cur_extra_len = ctx.handler.grid.extra_table.len();
         if cur_extra_len != ctx.published_extra_len || ctx.handler.grid.extra_dirty {
             let mut shared = ctx
                 .extra_table_source
                 .write()
                 .unwrap_or_else(|e| e.into_inner());
-            shared.clone_from(&ctx.handler.grid.extra_table);
+            if !ctx.handler.grid.extra_dirty
+                && cur_extra_len > ctx.published_extra_len
+                && shared.len() == ctx.published_extra_len
+            {
+                shared.extend_from_slice(&ctx.handler.grid.extra_table[ctx.published_extra_len..]);
+            } else {
+                shared.clone_from(&ctx.handler.grid.extra_table);
+            }
             ctx.published_extra_len = cur_extra_len;
             ctx.handler.grid.extra_dirty = false;
         }
@@ -783,7 +796,7 @@ impl Runner {
 impl PtyHandler for Runner {
     fn output(&mut self, id: PtyId, data: &[u8]) -> bool {
         if let Some(ctx) = self.contexts.get_mut(&id) {
-            ctx.handler.grid.reset_dirty_cache();
+            ctx.handler.grid.state.last_marked_row.set(None);
             ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
             self.dirty_ptys.insert(id);
         }

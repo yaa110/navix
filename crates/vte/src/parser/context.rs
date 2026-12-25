@@ -112,7 +112,21 @@ impl ParserContext {
                 // Ultra-fast Ground-state control & CSI (`ESC [`) dispatch:
                 // avoids `advance()` + `TRANSITIONS` table lookups on the
                 // hottest terminal bytes (\n, \r, and CSI SGR/CUP/erase).
-                if byte == 0x0a || byte == 0x0d || byte == 0x08 || byte == 0x09 {
+                if byte == 0x0a {
+                    let start = i;
+                    i += 1;
+                    while i < data.len() && data[i] == 0x0a {
+                        i += 1;
+                    }
+                    let count = i - start;
+                    if count == 1 {
+                        handler.execute(0x0a);
+                    } else {
+                        handler.execute_newlines(count);
+                    }
+                    continue;
+                }
+                if byte == 0x0d || byte == 0x08 || byte == 0x09 {
                     handler.execute(byte);
                     i += 1;
                     continue;

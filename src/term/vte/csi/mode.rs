@@ -4,25 +4,25 @@ use crate::term::vte::{
     types::{MODE_INSERT, MODE_NEWLINE},
 };
 
-pub fn set_mode(handler: &mut TermHandler, params: &CsiParams) {
+pub fn set_mode(handler: &mut TermHandler, params: &CsiParams<'_>) {
     if params.has_intermediate(b'?') {
-        for &p in &params.params {
+        for &p in params.params {
             crate::term::vte::mode::set(handler, p, true);
         }
     } else if params.intermediates.is_empty() {
-        for &p in &params.params {
+        for &p in params.params {
             set_ansi_mode(handler, p, true);
         }
     }
 }
 
-pub fn reset_mode(handler: &mut TermHandler, params: &CsiParams) {
+pub fn reset_mode(handler: &mut TermHandler, params: &CsiParams<'_>) {
     if params.has_intermediate(b'?') {
-        for &p in &params.params {
+        for &p in params.params {
             crate::term::vte::mode::set(handler, p, false);
         }
     } else if params.intermediates.is_empty() {
-        for &p in &params.params {
+        for &p in params.params {
             set_ansi_mode(handler, p, false);
         }
     }

@@ -1,6 +1,6 @@
 use crate::term::vte::{csi::params::CsiParams, handler::TermHandler};
 
-pub fn window_manipulation(handler: &mut TermHandler, params: &CsiParams) {
+pub fn window_manipulation(handler: &mut TermHandler, params: &CsiParams<'_>) {
     let cmd = params.get(0, 0);
     let rest: Vec<u16> = params.params.iter().skip(1).copied().collect();
     match cmd {

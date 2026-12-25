@@ -22,7 +22,7 @@ pub fn modify_other_keys(handler: &mut TermHandler, params: &[u16]) {
     }
 }
 
-pub fn set_cursor_shape(handler: &mut TermHandler, params: &CsiParams) {
+pub fn set_cursor_shape(handler: &mut TermHandler, params: &CsiParams<'_>) {
     handler.cursor.shape = match params.get(0, 0) {
         0 => CursorShape::Default,
         1 => CursorShape::BlinkingBlock,
@@ -35,7 +35,7 @@ pub fn set_cursor_shape(handler: &mut TermHandler, params: &CsiParams) {
     };
 }
 
-pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams) {
+pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams<'_>) {
     use crate::term::vte::types::{MODE_LR_MARGIN, SavedState};
     if handler.modes & MODE_LR_MARGIN != 0 {
         let left = params.get(0, 1).saturating_sub(1) as usize;
@@ -68,7 +68,7 @@ pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams) {
     handler.grid.save_cursor();
 }
 
-pub fn restore_cursor(handler: &mut TermHandler, _params: &CsiParams) {
+pub fn restore_cursor(handler: &mut TermHandler, _params: &CsiParams<'_>) {
     if let Some(s) = handler.saved.last().cloned() {
         handler.sgr = s.sgr;
         handler.grid.set_erase_bg(handler.sgr.bg);

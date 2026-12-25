@@ -13,6 +13,8 @@ use crate::term::scrollback::{Cell, LINE_NORMAL, PAGE_ROWS, Page};
 /// released before any per-page lock-free row access.
 struct PageList {
     pages: VecDeque<Arc<Page>>,
+    /// Recycled evicted pages ready for O(1) reuse without heap allocation.
+    free_pages: Vec<Arc<Page>>,
     /// Monotonic counter – total rows ever written.
     total_rows: usize,
     /// Absolute row index of the first *valid* (non-evicted) row.
@@ -30,6 +32,7 @@ impl PageList {
     fn new(max_rows: usize) -> Self {
         Self {
             pages: VecDeque::new(),
+            free_pages: Vec::with_capacity(4),
             total_rows: 0,
             first_row: 0,
             first_page_abs_start: 0,
@@ -75,13 +78,21 @@ impl PageList {
         let new_first = self.first_row + excess;
         self.first_row = new_first;
 
-        // Drop pages whose rows are entirely before new_first.
+        // Drop pages whose rows are entirely before new_first, recycling
+        // unshared pages to avoid heap allocation churn during continuous scroll.
         let mut offset = self.first_page_abs_start;
         while let Some(page) = self.pages.front() {
             if offset + page.row_count() <= new_first {
                 offset += page.row_count();
                 self.first_page_abs_start = offset;
-                self.pages.pop_front();
+                if let Some(popped) = self.pages.pop_front()
+                    && self.free_pages.len() < 4
+                    && let Ok(mut owned) = Arc::try_unwrap(popped)
+                {
+                    let cols = owned.cols;
+                    owned.clear(cols);
+                    self.free_pages.push(Arc::new(owned));
+                }
             } else {
                 break;
             }
@@ -226,6 +237,10 @@ pub struct ScrollbackBuffer {
     max_rows: usize,
     /// Lock-free atomic shadow of `inner.len()` for O(1) wait-free reads.
     cached_len: AtomicUsize,
+    /// Lock-free atomic shadow of `inner.first_row` for O(1) wait-free reads.
+    cached_first_row: AtomicUsize,
+    /// Lock-free atomic shadow of `inner.clear_gen` for O(1) wait-free reads.
+    cached_clear_gen: AtomicU64,
     /// Lock-free atomic shadow of `inner.epoch()` for O(1) wait-free reads.
     cached_epoch: AtomicU64,
 
@@ -270,6 +285,8 @@ impl ScrollbackBuffer {
             cols,
             max_rows,
             cached_len: AtomicUsize::new(0),
+            cached_first_row: AtomicUsize::new(0),
+            cached_clear_gen: AtomicU64::new(0),
             cached_epoch: AtomicU64::new(0),
             alt_cells: RwLock::new(alt_cells),
             alt_rows: AtomicUsize::new(rows),
@@ -305,8 +322,22 @@ impl ScrollbackBuffer {
     #[inline]
     fn sync_cached_meta(&self, inner: &PageList) {
         self.cached_len.store(inner.len(), Ordering::Release);
+        self.cached_first_row
+            .store(inner.first_row, Ordering::Release);
+        self.cached_clear_gen
+            .store(inner.clear_gen, Ordering::Release);
         let ep = (inner.first_row as u64) ^ (inner.clear_gen.wrapping_shl(48));
         self.cached_epoch.store(ep, Ordering::Release);
+    }
+
+    #[inline]
+    pub fn first_row(&self) -> usize {
+        self.cached_first_row.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub fn clear_gen(&self) -> u64 {
+        self.cached_clear_gen.load(Ordering::Acquire)
     }
 
     pub fn cols(&self) -> usize {
@@ -332,20 +363,15 @@ impl ScrollbackBuffer {
         self.max_rows
     }
 
-    /// Returns `(page_logical_start, Arc<Page>)` for `logical` so single-writer
+    /// Returns `(page_abs_start, Arc<Page>)` for `logical` so single-writer
     /// callers (e.g. `GridState`) can cache the active page and perform
-    /// subsequent cell writes with zero `PageList` lock acquisitions.
-    pub fn locate_page(&self, logical: usize) -> Option<(usize, Arc<Page>)> {
+    /// subsequent cell writes with zero `PageList` lock acquisitions — even
+    /// across scrollback evictions.
+    pub fn locate_page_abs(&self, logical: usize) -> Option<(usize, Arc<Page>)> {
         let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let (page_idx, page, _) = inner.locate(logical)?;
         let page_abs_start = inner.first_page_abs_start + page_idx * PAGE_ROWS;
-        // Note: if the front page was partially evicted, its row 0 is at
-        // `first_page_abs_start < first_row`; return `None` in that rare edge
-        // case so the caller falls back to `with_row_mut_range`.
-        if page_abs_start < inner.first_row {
-            return None;
-        }
-        Some((page_abs_start - inner.first_row, Arc::clone(page)))
+        Some((page_abs_start, Arc::clone(page)))
     }
 
     /// Alias kept for compatibility.
@@ -355,7 +381,215 @@ impl ScrollbackBuffer {
 
     fn ensure_last_page(&self, inner: &mut PageList) {
         if inner.pages.is_empty() || inner.pages.back().unwrap().is_full() {
-            inner.pages.push_back(Arc::new(Page::new(self.cols)));
+            let page = inner
+                .free_pages
+                .pop()
+                .filter(|p| p.cols == self.cols)
+                .unwrap_or_else(|| Arc::new(Page::new(self.cols)));
+            inner.pages.push_back(page);
+        }
+    }
+
+    /// Scrolls logical rows `[region_top..=region_bottom]` up by `count` lines
+    /// in-place using a single `PageList` read lock and zero heap allocations.
+    pub fn scroll_region_up(
+        &self,
+        region_top: usize,
+        region_bottom: usize,
+        count: usize,
+        ec: Cell,
+    ) {
+        if region_top > region_bottom || count == 0 {
+            return;
+        }
+        let region_len = region_bottom - region_top + 1;
+        let count = count.min(region_len);
+        let shift_rows = region_len - count;
+
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let Some((top_p_idx, top_page, top_local)) = inner.locate(region_top) else {
+            return;
+        };
+        let Some((bot_p_idx, _, bot_local)) = inner.locate(region_bottom) else {
+            return;
+        };
+        if top_p_idx == bot_p_idx {
+            // Fast path: entire scroll region resides in a single Page.
+            let page = Arc::clone(top_page);
+            drop(inner);
+            page.scroll_rows_up(top_local, bot_local, count, ec);
+            return;
+        }
+
+        // Region spans 2+ pages: collect only those Arc<Page>s under one lock.
+        let first_row = inner.first_row;
+        let first_page_abs = inner.first_page_abs_start;
+        let page_span = bot_p_idx - top_p_idx + 1;
+        let mut stack_pages: [Option<Arc<Page>>; 4] = [None, None, None, None];
+        let mut heap_pages: Vec<Arc<Page>> = Vec::new();
+        if page_span <= stack_pages.len() {
+            for (slot, i) in stack_pages.iter_mut().zip(top_p_idx..=bot_p_idx) {
+                *slot = inner.pages.get(i).map(Arc::clone);
+            }
+        } else {
+            heap_pages
+                .extend((top_p_idx..=bot_p_idx).filter_map(|i| inner.pages.get(i).map(Arc::clone)));
+        }
+        drop(inner);
+
+        let locate_in = |logical: usize| -> Option<(&Page, usize)> {
+            let abs = first_row + logical;
+            let rel = abs.checked_sub(first_page_abs)?;
+            let p_idx = rel / PAGE_ROWS;
+            let row_in_page = rel % PAGE_ROWS;
+            let off = p_idx.checked_sub(top_p_idx)?;
+            let page = if page_span <= stack_pages.len() {
+                stack_pages.get(off)?.as_deref()?
+            } else {
+                heap_pages.get(off)?.as_ref()
+            };
+            Some((page, row_in_page))
+        };
+
+        if page_span == 2
+            && let (Some(p0), Some(p1)) = (stack_pages[0].as_deref(), stack_pages[1].as_deref())
+        {
+            let p0_last = p0.row_count().saturating_sub(1);
+            let p0_len = p0_last.saturating_sub(top_local) + 1;
+            let p1_len = bot_local + 1;
+            if count <= p0_len && count <= p1_len {
+                // O(1) rotation on both pages + copy only `count` boundary rows.
+                p0.scroll_rows_up(top_local, p0_last, count, ec);
+                let dst_start = p0_last + 1 - count;
+                for i in 0..count {
+                    p0.copy_row_from(dst_start + i, p1, i);
+                }
+                p1.scroll_rows_up(0, bot_local, count, ec);
+                return;
+            }
+        }
+
+        for i in 0..shift_rows {
+            let dst_logical = region_top + i;
+            let src_logical = dst_logical + count;
+            if let (Some((dst_p, dst_r)), Some((src_p, src_r))) =
+                (locate_in(dst_logical), locate_in(src_logical))
+            {
+                dst_p.copy_row_from(dst_r, src_p, src_r);
+            }
+        }
+        // Blank `[region_top + shift_rows ..= region_bottom]` page-by-page.
+        let mut cur = region_top + shift_rows;
+        while cur <= region_bottom {
+            let Some((p, start_r)) = locate_in(cur) else {
+                break;
+            };
+            let max_in_page = p.row_count().saturating_sub(1);
+            let rem = region_bottom - cur;
+            let end_r = (start_r + rem).min(max_in_page);
+            p.fill_rows_blank(start_r, end_r, ec);
+            cur += end_r - start_r + 1;
+        }
+    }
+
+    /// Scrolls logical rows `[region_top..=region_bottom]` down by `count`
+    /// lines in-place using a single `PageList` read lock and zero heap
+    /// allocations.
+    pub fn scroll_region_down(
+        &self,
+        region_top: usize,
+        region_bottom: usize,
+        count: usize,
+        ec: Cell,
+    ) {
+        if region_top > region_bottom || count == 0 {
+            return;
+        }
+        let region_len = region_bottom - region_top + 1;
+        let count = count.min(region_len);
+        let shift_rows = region_len - count;
+
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let Some((top_p_idx, top_page, top_local)) = inner.locate(region_top) else {
+            return;
+        };
+        let Some((bot_p_idx, _, bot_local)) = inner.locate(region_bottom) else {
+            return;
+        };
+        if top_p_idx == bot_p_idx {
+            let page = Arc::clone(top_page);
+            drop(inner);
+            page.scroll_rows_down(top_local, bot_local, count, ec);
+            return;
+        }
+
+        let first_row = inner.first_row;
+        let first_page_abs = inner.first_page_abs_start;
+        let page_span = bot_p_idx - top_p_idx + 1;
+        let mut stack_pages: [Option<Arc<Page>>; 4] = [None, None, None, None];
+        let mut heap_pages: Vec<Arc<Page>> = Vec::new();
+        if page_span <= stack_pages.len() {
+            for (slot, i) in stack_pages.iter_mut().zip(top_p_idx..=bot_p_idx) {
+                *slot = inner.pages.get(i).map(Arc::clone);
+            }
+        } else {
+            heap_pages
+                .extend((top_p_idx..=bot_p_idx).filter_map(|i| inner.pages.get(i).map(Arc::clone)));
+        }
+        drop(inner);
+
+        let locate_in = |logical: usize| -> Option<(&Page, usize)> {
+            let abs = first_row + logical;
+            let rel = abs.checked_sub(first_page_abs)?;
+            let p_idx = rel / PAGE_ROWS;
+            let row_in_page = rel % PAGE_ROWS;
+            let off = p_idx.checked_sub(top_p_idx)?;
+            let page = if page_span <= stack_pages.len() {
+                stack_pages.get(off)?.as_deref()?
+            } else {
+                heap_pages.get(off)?.as_ref()
+            };
+            Some((page, row_in_page))
+        };
+
+        if page_span == 2
+            && let (Some(p0), Some(p1)) = (stack_pages[0].as_deref(), stack_pages[1].as_deref())
+        {
+            let p0_last = p0.row_count().saturating_sub(1);
+            let p0_len = p0_last.saturating_sub(top_local) + 1;
+            let p1_len = bot_local + 1;
+            if count <= p0_len && count <= p1_len {
+                // O(1) rotation on both pages + copy only `count` boundary rows.
+                p1.scroll_rows_down(0, bot_local, count, ec);
+                let src_start = p0_last + 1 - count;
+                for i in 0..count {
+                    p1.copy_row_from(i, p0, src_start + i);
+                }
+                p0.scroll_rows_down(top_local, p0_last, count, ec);
+                return;
+            }
+        }
+
+        for i in (0..shift_rows).rev() {
+            let src_logical = region_top + i;
+            let dst_logical = src_logical + count;
+            if let (Some((dst_p, dst_r)), Some((src_p, src_r))) =
+                (locate_in(dst_logical), locate_in(src_logical))
+            {
+                dst_p.copy_row_from(dst_r, src_p, src_r);
+            }
+        }
+        let blank_end = region_top + count - 1;
+        let mut cur = region_top;
+        while cur <= blank_end {
+            let Some((p, start_r)) = locate_in(cur) else {
+                break;
+            };
+            let max_in_page = p.row_count().saturating_sub(1);
+            let rem = blank_end - cur;
+            let end_r = (start_r + rem).min(max_in_page);
+            p.fill_rows_blank(start_r, end_r, ec);
+            cur += end_r - start_r + 1;
         }
     }
 
@@ -367,7 +601,7 @@ impl ScrollbackBuffer {
     /// At the very bottom (`reader == 0`) this is a no-op, which preserves the
     /// normal "follow the output" behaviour.
     fn anchor_reader_after_push(&self, pushed: usize) {
-        if pushed == 0 {
+        if pushed == 0 || self.reader.load(Ordering::Relaxed) <= 0 {
             return;
         }
         let max_reader = self
@@ -842,15 +1076,16 @@ impl ScrollbackBuffer {
             if self.read_row(row, &mut buf).is_none() {
                 continue;
             }
+            let right_excl = end_col.saturating_add(1).min(self.cols);
             let (left, right) = if row == start_row && row == end_row {
                 (
                     start_col.min(self.cols),
-                    end_col.min(self.cols).max(start_col.min(self.cols)),
+                    right_excl.max(start_col.min(self.cols)),
                 )
             } else if row == start_row {
                 (start_col.min(self.cols), self.cols)
             } else if row == end_row {
-                (0, end_col.min(self.cols))
+                (0, right_excl)
             } else {
                 (0, self.cols)
             };
@@ -906,6 +1141,106 @@ impl ScrollbackBuffer {
         let copy = out.len().min(self.cols);
         out[..copy].copy_from_slice(&guard[start..start + copy]);
         Some(())
+    }
+
+    /// Batched alt-screen publish: skips clean rows with zero locks/memcmp,
+    /// acquires `alt_cells.write()` at most ONCE for all dirty rows, and marks
+    /// only the changed column spans dirty.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_alt_rows(
+        &self,
+        alt_cells: &[Cell],
+        row_map: &[u16],
+        dirty_rows: &mut u128,
+        dirty_overflow: &mut bool,
+        rows: usize,
+        start_logical: usize,
+        sb_len: usize,
+    ) {
+        if self.cols == 0 || rows == 0 {
+            return;
+        }
+        let rows = rows.min(row_map.len());
+        let mask = *dirty_rows;
+        let overflow = *dirty_overflow;
+        if mask == 0 && !overflow {
+            return;
+        }
+        *dirty_rows = 0;
+        *dirty_overflow = false;
+
+        let cols = self.cols;
+        let needed = rows * cols;
+        let mut guard = self.alt_cells.write().unwrap_or_else(|e| e.into_inner());
+        if guard.len() < needed {
+            guard.resize(needed, Cell::BLANK);
+        }
+        let mut dirty_spans: Vec<(usize, usize, usize)> = Vec::new();
+        for (r, &phys) in row_map[..rows].iter().enumerate() {
+            let is_dirty = if r < 128 {
+                (mask >> r) & 1 != 0
+            } else {
+                overflow
+            };
+            if !is_dirty {
+                continue;
+            }
+            let src_start = phys as usize * cols;
+            if src_start + cols > alt_cells.len() {
+                continue;
+            }
+            let src = &alt_cells[src_start..src_start + cols];
+            let dst_start = r * cols;
+            let dst = &mut guard[dst_start..dst_start + cols];
+            if crate::term::scrollback::cells_bytes_eq(dst, src) {
+                continue;
+            }
+            let first = (0..cols).find(|&c| dst[c] != src[c]).unwrap_or(0);
+            let last = (0..cols)
+                .rev()
+                .find(|&c| dst[c] != src[c])
+                .map_or(cols, |c| c + 1);
+            dst[first..last].copy_from_slice(&src[first..last]);
+            let logical = start_logical + r;
+            if logical < sb_len {
+                dirty_spans.push((logical, first, last));
+            }
+        }
+        drop(guard);
+        for (logical, first, last) in dirty_spans {
+            self.mark_row_dirty_cols(logical, first, last);
+        }
+    }
+
+    /// Publishes `src` as alt-screen row `row` only when it differs from the
+    /// published copy. Compares in place with a single `memcmp` (no row copy,
+    /// no write lock for unchanged rows). Returns the changed column span
+    /// `(first_diff, last_diff_exclusive)` when the row was updated.
+    pub fn sync_alt_row(&self, row: usize, src: &[Cell]) -> Option<(usize, usize)> {
+        if self.cols == 0 {
+            return None;
+        }
+        let start = row.checked_mul(self.cols)?;
+        let end = start.checked_add(self.cols)?;
+        let span = {
+            let guard = self.alt_cells.read().unwrap_or_else(|e| e.into_inner());
+            if end <= guard.len() && src.len() == self.cols {
+                let cur = &guard[start..end];
+                if crate::term::scrollback::cells_bytes_eq(cur, src) {
+                    return None;
+                }
+                let first = (0..self.cols).find(|&c| cur[c] != src[c]).unwrap_or(0);
+                let last = (0..self.cols)
+                    .rev()
+                    .find(|&c| cur[c] != src[c])
+                    .map_or(self.cols, |c| c + 1);
+                (first, last)
+            } else {
+                (0, self.cols)
+            }
+        };
+        self.write_alt_row(row, src);
+        Some(span)
     }
 
     pub fn write_alt_row(&self, row: usize, src: &[Cell]) {

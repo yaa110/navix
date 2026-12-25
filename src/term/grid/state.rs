@@ -30,7 +30,29 @@ impl GridState {
     }
 
     #[inline]
-    fn with_row_mut_cached<F, R>(
+    fn clear_wrapped_cached(&self, logical: usize) {
+        let sb_ptr = Arc::as_ptr(&self.scrollback) as usize;
+        let clear_gen = self.scrollback.clear_gen();
+        let abs = self.scrollback.first_row() + logical;
+        {
+            let cache = self.write_page_cache.borrow();
+            if let Some((cached_ptr, cached_gen, page_abs_start, ref page)) = *cache
+                && cached_ptr == sb_ptr
+                && cached_gen == clear_gen
+                && abs >= page_abs_start
+            {
+                let row_in_page = abs - page_abs_start;
+                if row_in_page < page.row_count() {
+                    page.set_wrapped(row_in_page, false);
+                    return;
+                }
+            }
+        }
+        self.scrollback.set_wrapped(logical, false);
+    }
+
+    #[inline]
+    pub(crate) fn with_row_mut_cached<F, R>(
         &self,
         logical: usize,
         dirty_start: usize,
@@ -41,24 +63,25 @@ impl GridState {
         F: FnOnce(&mut [Cell]) -> R,
     {
         let sb_ptr = Arc::as_ptr(&self.scrollback) as usize;
-        let epoch = self.scrollback.epoch();
+        let clear_gen = self.scrollback.clear_gen();
+        let abs = self.scrollback.first_row() + logical;
         {
             let cache = self.write_page_cache.borrow();
-            if let Some((cached_ptr, cached_epoch, page_base, ref page)) = *cache
+            if let Some((cached_ptr, cached_gen, page_abs_start, ref page)) = *cache
                 && cached_ptr == sb_ptr
-                && cached_epoch == epoch
-                && logical >= page_base
+                && cached_gen == clear_gen
+                && abs >= page_abs_start
             {
-                let row_in_page = logical - page_base;
+                let row_in_page = abs - page_abs_start;
                 if row_in_page < page.row_count() {
                     return page.with_row_mut_range(row_in_page, dirty_start, dirty_end, f);
                 }
             }
         }
-        if let Some((page_base, page)) = self.scrollback.locate_page(logical) {
-            let row_in_page = logical - page_base;
+        if let Some((page_abs_start, page)) = self.scrollback.locate_page_abs(logical) {
+            let row_in_page = abs.saturating_sub(page_abs_start);
             let res = page.with_row_mut_range(row_in_page, dirty_start, dirty_end, f);
-            *self.write_page_cache.borrow_mut() = Some((sb_ptr, epoch, page_base, page));
+            *self.write_page_cache.borrow_mut() = Some((sb_ptr, clear_gen, page_abs_start, page));
             return res;
         }
         self.scrollback
@@ -135,7 +158,7 @@ impl GridState {
         let wc = cursor.col.min(self.cols.saturating_sub(1));
         let wr = cursor.row;
         if wc == 0 && !was_wrapped {
-            self.scrollback.set_wrapped(wr, false);
+            self.clear_wrapped_cached(wr);
         }
         let dirty_start = wc;
         let dirty_end = if insert_mode {
@@ -205,7 +228,7 @@ impl GridState {
         let wc = cursor.col.min(self.cols.saturating_sub(1));
         let wr = cursor.row;
         if wc == 0 && !was_wrapped {
-            self.scrollback.set_wrapped(wr, false);
+            self.clear_wrapped_cached(wr);
         }
         let dirty_start = wc;
         let dirty_end = if insert_mode {
@@ -318,6 +341,134 @@ impl GridState {
                 }
             }
         }
+    }
+
+    /// Fast-path bulk writer for UTF-8 strings containing non-combining
+    /// characters (ASCII and Unicode) on the main screen when insert mode,
+    /// underline color, hyperlinks, and grapheme clustering are inactive.
+    ///
+    /// Returns the number of leading bytes consumed from `s`. Stops before any
+    /// zero-width / combining / control-like character so the caller can handle
+    /// that single character via `attach_extender`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_str_fast(
+        &self,
+        s: &str,
+        fg: u32,
+        bg: u32,
+        flags: u16,
+        cursor: &mut CursorState,
+        formatting: &FormattingState,
+        auto_wrap: bool,
+    ) -> usize {
+        if s.is_empty() || self.cols == 0 {
+            return 0;
+        }
+        let cols = self.cols;
+        let mut byte_pos = 0usize;
+        let bytes = s.as_bytes();
+
+        while byte_pos < bytes.len() {
+            let mut was_wrapped = false;
+            if cursor.pending_wrap {
+                if auto_wrap {
+                    self.advance_wrapped_row(cursor, formatting);
+                    was_wrapped = true;
+                } else {
+                    cursor.col = cols - 1;
+                }
+                cursor.pending_wrap = false;
+            }
+
+            let wc = cursor.col.min(cols - 1);
+            let wr = cursor.row;
+            if wc == 0 && !was_wrapped {
+                self.clear_wrapped_cached(wr);
+            }
+
+            let mut col = wc;
+            let mut stop_at_extender = false;
+            let mut need_wrap_for_wide = false;
+            let start_byte = byte_pos;
+
+            self.with_row_mut_cached(wr, wc, cols, |row| {
+                // If entering the fast path right after a cell with `extra_index`
+                // (e.g. a trailing ZWJ from a prior chunk), pause so the caller
+                // handles the first character via `attach_extender`.
+                if start_byte == 0 && !was_wrapped && wc > 0 && wc <= row.len() {
+                    let prev_col = wc - 1;
+                    let check_col = if row[prev_col].ch == WIDE_CONT && prev_col > 0 {
+                        prev_col - 1
+                    } else {
+                        prev_col
+                    };
+                    if row[check_col].extra_index != 0 {
+                        stop_at_extender = true;
+                        return;
+                    }
+                }
+                for (rel, ch) in s[byte_pos..].char_indices() {
+                    let cls = crate::term::scrollback::char_width_class(ch);
+                    if cls == 0 || cls == 3 {
+                        stop_at_extender = true;
+                        break;
+                    }
+                    let w = cls as usize;
+
+                    if w == 2 && col + 1 >= cols {
+                        if auto_wrap {
+                            need_wrap_for_wide = true;
+                            break;
+                        }
+                        // Non-wrapping right margin: drop wide char at last column.
+                        byte_pos = start_byte + rel + ch.len_utf8();
+                        continue;
+                    }
+
+                    let cell = Cell {
+                        ch,
+                        fg,
+                        bg,
+                        flags,
+                        extra_index: 0,
+                    };
+                    row[col] = cell;
+                    if w == 2 {
+                        row[col + 1] = Cell {
+                            ch: WIDE_CONT,
+                            ..cell
+                        };
+                    }
+                    col += w;
+                    byte_pos = start_byte + rel + ch.len_utf8();
+
+                    if col >= cols {
+                        break;
+                    }
+                }
+            });
+
+            if col > wc {
+                cursor.col = col;
+                if cursor.col >= cols {
+                    if auto_wrap {
+                        cursor.pending_wrap = true;
+                    } else {
+                        cursor.col = cols - 1;
+                    }
+                }
+            }
+
+            if need_wrap_for_wide {
+                self.advance_wrapped_row(cursor, formatting);
+                cursor.pending_wrap = false;
+                continue;
+            }
+            if stop_at_extender || byte_pos == start_byte {
+                break;
+            }
+        }
+        byte_pos
     }
 
     pub fn visible_rows(&self) -> usize {
@@ -467,13 +618,27 @@ impl GridState {
     pub fn scroll_buffer_up(
         &self,
         n: usize,
-        _cursor: &mut CursorState,
+        cursor: &mut CursorState,
         sb_rows: usize,
         scroll_region_top: usize,
         scroll_region_bottom: usize,
         ec: Cell,
     ) {
-        self.scroll_region_up(n, scroll_region_top, scroll_region_bottom, sb_rows, ec);
+        let count = n.max(1);
+        let max_bottom = sb_rows.saturating_sub(1);
+        let sb_len = self.scrollback.len();
+        if scroll_region_top == 0 && scroll_region_bottom >= max_bottom && sb_len >= sb_rows {
+            // Full-screen scroll up: push blank lines to scrollback in O(count)
+            // instead of shifting every visible row in place.
+            let viewport_start = sb_len.saturating_sub(sb_rows);
+            let screen_row = cursor.row.saturating_sub(viewport_start).min(max_bottom);
+            self.scrollback.push_blanks(count, ec);
+            let new_len = self.scrollback.len();
+            let new_viewport = new_len.saturating_sub(sb_rows);
+            cursor.row = (new_viewport + screen_row).min(new_len.saturating_sub(1));
+            return;
+        }
+        self.scroll_region_up(count, scroll_region_top, scroll_region_bottom, sb_rows, ec);
     }
 
     pub fn scroll_buffer_down(
@@ -500,27 +665,8 @@ impl GridState {
         if region_top > region_bottom {
             return;
         }
-        let count = count.min(region_bottom.saturating_sub(region_top).saturating_add(1));
-        for r in (region_top + count..=region_bottom).rev() {
-            let mut buf = vec![Cell::BLANK; self.cols];
-            let src = r - count;
-            let wrapped = self.scrollback.is_wrapped(src);
-            let lt = self.scrollback.line_type(src);
-            let _ = self.scrollback.with_row(src, |s| {
-                buf.copy_from_slice(s);
-            });
-            let _ = self.scrollback.with_row_mut(r, |d| {
-                d.copy_from_slice(&buf);
-            });
-            self.scrollback.set_wrapped(r, wrapped);
-            self.scrollback.set_line_type(r, lt);
-        }
-        for r in region_top..region_top + count {
-            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
-            self.scrollback.set_wrapped(r, false);
-            self.scrollback
-                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
-        }
+        self.scrollback
+            .scroll_region_down(region_top, region_bottom, count, ec);
     }
 
     /// Scrolls the active scroll region up by `n` lines (moves content up,
@@ -540,30 +686,8 @@ impl GridState {
         if region_top > region_bottom {
             return;
         }
-        let region_len = region_bottom.saturating_sub(region_top).saturating_add(1);
-        let count = count.min(region_len);
-        let shift_rows = region_len.saturating_sub(count);
-        let mut buf = vec![Cell::BLANK; self.cols];
-        for i in 0..shift_rows {
-            let r = region_top + i;
-            let src = r + count;
-            let wrapped = self.scrollback.is_wrapped(src);
-            let lt = self.scrollback.line_type(src);
-            let _ = self.scrollback.with_row(src, |s| {
-                buf.copy_from_slice(s);
-            });
-            let _ = self.scrollback.with_row_mut(r, |d| {
-                d.copy_from_slice(&buf);
-            });
-            self.scrollback.set_wrapped(r, wrapped);
-            self.scrollback.set_line_type(r, lt);
-        }
-        for r in (region_top + shift_rows)..=region_bottom {
-            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
-            self.scrollback.set_wrapped(r, false);
-            self.scrollback
-                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
-        }
+        self.scrollback
+            .scroll_region_up(region_top, region_bottom, count, ec);
     }
 
     pub fn rect_fill(
@@ -688,28 +812,8 @@ impl GridState {
         if cursor.row < region_top || cursor.row > region_bottom {
             return;
         }
-        let count = count.min(region_bottom.saturating_sub(cursor.row).saturating_add(1));
-        // Shift lines down within the region, preserving wrapped/line_type metadata.
-        for r in (cursor.row + count..=region_bottom).rev() {
-            let mut buf = vec![Cell::BLANK; self.cols];
-            let src = r - count;
-            let wrapped = self.scrollback.is_wrapped(src);
-            let lt = self.scrollback.line_type(src);
-            let _ = self.scrollback.with_row(src, |s| {
-                buf.copy_from_slice(s);
-            });
-            let _ = self.scrollback.with_row_mut(r, |d| {
-                d.copy_from_slice(&buf);
-            });
-            self.scrollback.set_wrapped(r, wrapped);
-            self.scrollback.set_line_type(r, lt);
-        }
-        for r in cursor.row..cursor.row + count {
-            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
-            self.scrollback.set_wrapped(r, false);
-            self.scrollback
-                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
-        }
+        self.scrollback
+            .scroll_region_down(cursor.row, region_bottom, count, ec);
         cursor.col = 0;
         cursor.pending_wrap = false;
     }
@@ -738,31 +842,8 @@ impl GridState {
         if cursor.row < region_top || cursor.row > region_bottom {
             return;
         }
-        let region_len = region_bottom.saturating_sub(cursor.row).saturating_add(1);
-        let count = count.min(region_len);
-        let shift_rows = region_len.saturating_sub(count);
-        let mut buf = vec![Cell::BLANK; self.cols];
-        // Shift lines up within the region, preserving wrapped/line_type metadata.
-        for i in 0..shift_rows {
-            let r = cursor.row + i;
-            let src = r + count;
-            let wrapped = self.scrollback.is_wrapped(src);
-            let lt = self.scrollback.line_type(src);
-            let _ = self.scrollback.with_row(src, |s| {
-                buf.copy_from_slice(s);
-            });
-            let _ = self.scrollback.with_row_mut(r, |d| {
-                d.copy_from_slice(&buf);
-            });
-            self.scrollback.set_wrapped(r, wrapped);
-            self.scrollback.set_line_type(r, lt);
-        }
-        for r in (cursor.row + shift_rows)..=region_bottom {
-            let _ = self.scrollback.with_row_mut(r, |d| d.fill(ec));
-            self.scrollback.set_wrapped(r, false);
-            self.scrollback
-                .set_line_type(r, crate::term::scrollback::LINE_NORMAL);
-        }
+        self.scrollback
+            .scroll_region_up(cursor.row, region_bottom, count, ec);
         cursor.col = 0;
         cursor.pending_wrap = false;
     }
@@ -791,10 +872,10 @@ mod tests {
 
         let old_buffer = Arc::new(ScrollbackBuffer::new(92, 24, 256));
         old_buffer.push_blank(Cell::BLANK);
-        let (_, old_page) = old_buffer.locate_page(0).expect("old page 0 exists");
+        let (_, old_page) = old_buffer.locate_page_abs(0).expect("old page 0 exists");
         *state.write_page_cache.borrow_mut() = Some((
             Arc::as_ptr(&state.scrollback) as usize,
-            state.scrollback.epoch(),
+            state.scrollback.clear_gen(),
             0,
             old_page,
         ));

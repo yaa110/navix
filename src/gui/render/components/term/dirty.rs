@@ -73,15 +73,42 @@ impl DirtyTracker {
         pty: &PtyHandle,
         origin: (f32, f32, f32, f32),
     ) -> DirtyResult {
-        self.check_with_state(
+        let selection = pty.selection.get();
+        let prev_epoch = self.last_epoch;
+        let prev_len = self.last_len;
+        let selection_unchanged = selection.active && self.last_selection == Some(selection);
+        let mut result = self.check_with_state(
             sb,
             viewport_start,
             viewport_end,
             pty.pty_id.0,
-            pty.selection.get(),
+            selection,
             pty.scroll_accum.get(),
             origin,
-        )
+        );
+
+        // Like Ghostty/kitty: when terminal content under an active selection
+        // changes (output rewrote the selected rows, or history was evicted),
+        // drop the selection so a stale highlight never lingers.
+        if selection_unchanged {
+            let (sr, _, er, _) = selection.normalized();
+            let content_changed = match &result {
+                DirtyResult::Partial(rows) => rows.iter().any(|&(r, _, _)| r >= sr && r <= er),
+                DirtyResult::Scroll { dirty_rows, .. } => dirty_rows
+                    .iter()
+                    .any(|&(r, _, _)| r >= sr && r <= er && r < prev_len),
+                DirtyResult::All => sb.epoch() != prev_epoch || sb.len() < prev_len,
+                DirtyResult::Clean => false,
+            };
+            if content_changed {
+                let mut cleared = selection;
+                cleared.active = false;
+                pty.selection.set(cleared);
+                self.last_selection = None;
+                result = DirtyResult::All;
+            }
+        }
+        result
     }
 
     #[allow(clippy::too_many_arguments)]

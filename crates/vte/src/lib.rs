@@ -17,6 +17,10 @@
 
 #![no_std]
 
+// Required for runtime CPU feature detection (`is_x86_feature_detected!`).
+#[cfg(target_arch = "x86_64")]
+extern crate std;
+
 pub mod constants;
 mod handler;
 mod parse;
