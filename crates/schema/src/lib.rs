@@ -1,8 +1,8 @@
 //! Runtime schema types for the settings TUI.
 //!
-//! Split from `zepix-macros` because proc-macro crates cannot export
-//! runtime items. The `ConfigMeta` derive in `zepix-macros` generates
-//! `impl ::zepix_schema::ConfigMeta` blocks referring to these types.
+//! Split from `navix-macros` because proc-macro crates cannot export
+//! runtime items. The `ConfigMeta` derive in `navix-macros` generates
+//! `impl ::navix_schema::ConfigMeta` blocks referring to these types.
 
 /// One settings field in dotted-path form (e.g. `terminal.font_size`).
 #[derive(Clone, Debug)]

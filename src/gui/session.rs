@@ -9,9 +9,9 @@ use std::{
 };
 
 use directories::ProjectDirs;
+use navix_bsp_tree::{NodeId, Split};
+use navix_pty::PtyId;
 use serde::{Deserialize, Serialize};
-use zepix_bsp_tree::{NodeId, Split};
-use zepix_pty::PtyId;
 
 use crate::{
     gui::{
@@ -58,7 +58,7 @@ fn session_saver() -> &'static mpsc::Sender<SaveJob> {
     SAVER.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<SaveJob>();
         let _ = std::thread::Builder::new()
-            .name("zepix-session-saver".to_owned())
+            .name("navix-session-saver".to_owned())
             .spawn(move || {
                 while let Ok(mut job) = rx.recv() {
                     // Coalesce bursty layout mutations: drain any queued jobs
@@ -630,7 +630,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
         let pool = Arc::clone(&ctx.pty_pool);
         let window = Arc::clone(&ctx.window);
         let _ = std::thread::Builder::new()
-            .name("zepix-history-restore".into())
+            .name("navix-history-restore".into())
             .spawn(move || {
                 for job in history_jobs {
                     let mut pane_flags = Vec::with_capacity(job.panes.len());
@@ -729,7 +729,7 @@ mod tests {
 
     #[test]
     fn test_session_yaml_round_trip() {
-        let dir = std::env::temp_dir().join(format!("zepix_session_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("navix_session_test_{}", std::process::id()));
         let path = dir.join("session.yaml");
         let state = SessionState {
             selected_tab: 1,

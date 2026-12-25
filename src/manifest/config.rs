@@ -2,8 +2,8 @@ use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
 use duration_str::deserialize_duration;
+use navix_macros::ConfigMeta;
 use serde::Deserialize;
-use zepix_macros::ConfigMeta;
 
 use crate::{
     color::Color,
@@ -524,10 +524,10 @@ impl Default for Config {
 
 /// Single-select options for an enum-typed settings field.
 ///
-/// `type_name` comes from [`FieldKind::Enum`](zepix_schema::FieldKind).
+/// `type_name` comes from [`FieldKind::Enum`](navix_schema::FieldKind).
 /// New enum variants appear here automatically via the derive.
 pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
-    use zepix_schema::EnumMeta as _;
+    use navix_schema::EnumMeta as _;
     Some(match type_name {
         "Appearance" => Appearance::VARIANTS,
         "ContextMenuStyle" => ContextMenuStyle::VARIANTS,

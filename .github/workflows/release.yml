@@ -66,13 +66,13 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          ARCHIVE="zepix-${TAG}-${{ matrix.target }}.tar.gz"
+          ARCHIVE="navix-${TAG}-${{ matrix.target }}.tar.gz"
           STAGE="dist/stage"
           mkdir -p "${STAGE}"
-          cp "target/${{ matrix.target }}/release/zepix" "${STAGE}/zepix"
+          cp "target/${{ matrix.target }}/release/navix" "${STAGE}/navix"
           cp LICENSE README.md "${STAGE}/"
           if [ "${{ matrix.linux_assets }}" = "true" ]; then
-            cp assets/zepix.desktop assets/icon-256.png "${STAGE}/"
+            cp assets/navix.desktop assets/icon-256.png "${STAGE}/"
           fi
           tar -C "${STAGE}" -czf "dist/${ARCHIVE}" .
           if command -v shasum >/dev/null 2>&1; then
@@ -109,7 +109,7 @@ jobs:
           cat artifacts/*.sha256 | sort -k2 > artifacts/SHA256SUMS.txt
 
           sha_for() {
-            awk -v f="zepix-${TAG}-$1.tar.gz" '$2 == f { print $1 }' artifacts/SHA256SUMS.txt
+            awk -v f="navix-${TAG}-$1.tar.gz" '$2 == f { print $1 }' artifacts/SHA256SUMS.txt
           }
 
           MAC_ARM64="$(sha_for aarch64-apple-darwin)"
@@ -117,31 +117,31 @@ jobs:
           LIN_ARM64="$(sha_for aarch64-unknown-linux-gnu)"
           LIN_X64="$(sha_for x86_64-unknown-linux-gnu)"
 
-          cat > artifacts/zepix.rb <<EOF
-          class Zepix < Formula
+          cat > artifacts/navix.rb <<EOF
+          class Navix < Formula
             desc "High-performance, GPU-accelerated terminal emulator written in Rust"
-            homepage "https://github.com/zepixterm/zepix"
+            homepage "https://github.com/navixterm/navix"
             version "${VERSION}"
             license "MIT"
 
-            head "https://github.com/zepixterm/zepix.git", branch: "main"
+            head "https://github.com/navixterm/navix.git", branch: "main"
 
             on_macos do
               if Hardware::CPU.arm?
-                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-aarch64-apple-darwin.tar.gz"
+                url "https://github.com/navixterm/navix/releases/download/${TAG}/navix-${TAG}-aarch64-apple-darwin.tar.gz"
                 sha256 "${MAC_ARM64}"
               else
-                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-x86_64-apple-darwin.tar.gz"
+                url "https://github.com/navixterm/navix/releases/download/${TAG}/navix-${TAG}-x86_64-apple-darwin.tar.gz"
                 sha256 "${MAC_X64}"
               end
             end
 
             on_linux do
               if Hardware::CPU.arm?
-                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-aarch64-unknown-linux-gnu.tar.gz"
+                url "https://github.com/navixterm/navix/releases/download/${TAG}/navix-${TAG}-aarch64-unknown-linux-gnu.tar.gz"
                 sha256 "${LIN_ARM64}"
               else
-                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
+                url "https://github.com/navixterm/navix/releases/download/${TAG}/navix-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
                 sha256 "${LIN_X64}"
               end
             end
@@ -152,16 +152,16 @@ jobs:
               if build.head?
                 system "cargo", "install", *std_cargo_args
               else
-                bin.install "zepix"
+                bin.install "navix"
                 if OS.linux?
-                  (share/"applications").install "zepix.desktop" if File.exist?("zepix.desktop")
-                  (share/"icons/hicolor/256x256/apps").install "icon-256.png" => "zepix.png" if File.exist?("icon-256.png")
+                  (share/"applications").install "navix.desktop" if File.exist?("navix.desktop")
+                  (share/"icons/hicolor/256x256/apps").install "icon-256.png" => "navix.png" if File.exist?("icon-256.png")
                 end
               end
             end
 
             test do
-              assert_match version.to_s, shell_output("#{bin}/zepix --version")
+              assert_match version.to_s, shell_output("#{bin}/navix --version")
             end
           end
           EOF
@@ -173,20 +173,20 @@ jobs:
           files: |
             artifacts/*.tar.gz
             artifacts/SHA256SUMS.txt
-            artifacts/zepix.rb
+            artifacts/navix.rb
 
-      - name: Update Formula/zepix.rb on main
+      - name: Update Formula/navix.rb on main
         shell: bash
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           git fetch origin main
           git checkout -B main origin/main
-          cp artifacts/zepix.rb Formula/zepix.rb
-          if ! git diff --quiet Formula/zepix.rb; then
+          cp artifacts/navix.rb Formula/navix.rb
+          if ! git diff --quiet Formula/navix.rb; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add Formula/zepix.rb
+            git add Formula/navix.rb
             git commit -m "chore: update Homebrew formula for ${TAG}"
             git push origin main
           fi
@@ -230,7 +230,7 @@ jobs:
         run: |
           set -euo pipefail
           # Tier 1: Leaf crates with no internal workspace dependencies
-          for pkg in zepix-schema zepix-bsp-tree zepix-vte zepix-pty; do
+          for pkg in navix-schema navix-bsp-tree navix-vte navix-pty; do
             cargo package -p "${pkg}" --locked
             cargo publish -p "${pkg}" --locked || true
           done
@@ -239,13 +239,13 @@ jobs:
           sleep 20
 
           # Tier 2: Crates depending on Tier 1
-          for pkg in zepix-macros zepix-settings; do
+          for pkg in navix-macros navix-settings; do
             cargo package -p "${pkg}" --locked
             cargo publish -p "${pkg}" --locked || true
           done
 
           sleep 20
 
-          # Tier 3: Main zepix binary crate
-          cargo package -p zepix --locked
-          cargo publish -p zepix --locked
+          # Tier 3: Main navix binary crate
+          cargo package -p navix --locked
+          cargo publish -p navix --locked

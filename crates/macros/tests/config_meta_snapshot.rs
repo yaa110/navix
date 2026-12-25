@@ -1,6 +1,6 @@
+use navix_macros::ConfigMeta;
+use navix_schema::{ConfigMeta as _, EnumMeta as _, FieldKind};
 use serde::Deserialize;
-use zepix_macros::ConfigMeta;
-use zepix_schema::{ConfigMeta as _, EnumMeta as _, FieldKind};
 
 #[derive(ConfigMeta)]
 #[allow(dead_code)]

@@ -1,3 +1,3 @@
-# Zepix Schema
+# Navix Schema
 
-Shared configuration schema types for Zepix, generated and consumed by the settings system.
+Shared configuration schema types for Navix, generated and consumed by the settings system.

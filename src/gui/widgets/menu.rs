@@ -370,7 +370,7 @@ impl MenuItem {
             },
             MenuItem::Action {
                 action: Action::About,
-                label: "About Zepix",
+                label: "About Navix",
                 icon: "\u{e0f9}",
             },
             MenuItem::Splitter,

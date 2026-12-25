@@ -1,7 +1,7 @@
 use std::{sync::atomic::Ordering, time::Instant};
 
+use navix_bsp_tree::{Direction, NodeId, Split};
 use winit::event_loop::ActiveEventLoop;
-use zepix_bsp_tree::{Direction, NodeId, Split};
 
 use crate::gui::{
     Context,

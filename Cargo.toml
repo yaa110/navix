@@ -8,13 +8,13 @@ exclude = [
   "Formula/",
   "Makefile",
   "docs/",
-  "zepix.png",
+  "navix.png",
 ]
 keywords = ["terminal", "emulator", "gpu", "wgpu", "tty"]
 license = "MIT"
-name = "zepix"
+name = "navix"
 readme = "README.md"
-repository = "https://github.com/zepixterm/zepix"
+repository = "https://github.com/navixterm/navix"
 version = "1.0.0"
 
 [workspace]
@@ -57,12 +57,12 @@ unicode-bidi = "0.3"
 unicode-width = "0.2"
 wgpu = {version = "31.0", default-features = false, features = ["gles", "metal", "std", "vulkan", "wgsl"]}
 winit = "0.31.0-beta.5"
-zepix-bsp-tree = {path = "./crates/bsp-tree", version = "1.0"}
-zepix-macros = {path = "./crates/macros", version = "1.0"}
-zepix-schema = {path = "./crates/schema", version = "1.0"}
-zepix-settings = {path = "./crates/settings", version = "1.0"}
-zepix-pty = {path = "./crates/pty", version = "1.0"}
-zepix-vte = {path = "./crates/vte", version = "1.0"}
+navix-bsp-tree = {path = "./crates/bsp-tree", version = "1.0"}
+navix-macros = {path = "./crates/macros", version = "1.0"}
+navix-schema = {path = "./crates/schema", version = "1.0"}
+navix-settings = {path = "./crates/settings", version = "1.0"}
+navix-pty = {path = "./crates/pty", version = "1.0"}
+navix-vte = {path = "./crates/vte", version = "1.0"}
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -77,8 +77,8 @@ anyhow = "1.0"
 askama = "0.16"
 serde = {version = "1.0", features = ["derive"]}
 serde-saphyr = "3.1"
-zepix-macros = {path = "./crates/macros", version = "1.0"}
-zepix-schema = {path = "./crates/schema", version = "1.0"}
+navix-macros = {path = "./crates/macros", version = "1.0"}
+navix-schema = {path = "./crates/schema", version = "1.0"}
 
 [dev-dependencies]
 tempfile = "3.27"

@@ -1,4 +1,4 @@
-use zepix_schema::FieldKind;
+use navix_schema::FieldKind;
 
 use crate::{
     Host, ThemePreview,

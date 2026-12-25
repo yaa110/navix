@@ -1,21 +1,21 @@
-//! Bridge between the `zepix-settings` TUI crate and this application.
+//! Bridge between the `navix-settings` TUI crate and this application.
 //!
 //! The settings editor is generic over the schema (`ConfigMeta`) and reads
 //! every manifest-owned lookup — the enum option registry, the sidebar
-//! categories, and the theme list/preview — through [`zepix_settings::Host`],
-//! so the crate never depends on `zepix` itself.
+//! categories, and the theme list/preview — through [`navix_settings::Host`],
+//! so the crate never depends on `navix` itself.
 
-use zepix_settings::{Host, ThemePreview};
+use navix_settings::{Host, ThemePreview};
 
 use crate::{
     color::Color,
     manifest::{Config, Theme, enum_variants},
 };
 
-/// Manifest-backed lookups for the `zepix config` editor.
-pub struct ZepixHost;
+/// Manifest-backed lookups for the `navix config` editor.
+pub struct NavixHost;
 
-impl Host for ZepixHost {
+impl Host for NavixHost {
     fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
         enum_variants(type_name)
     }

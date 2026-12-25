@@ -4,7 +4,7 @@ Implementation: `crates/vte/src/utils.rs`, `crates/vte/src/parser/context.rs`, `
 
 ## Overview
 
-`zepix-vte` is a `#![no_std]` zero-copy VT100/VT220/ECMA-48 parser. Incoming PTY byte slices are scanned in bulk while in the `Ground` state, bypassing the per-byte transition table for printable ASCII, common C0 controls, UTF-8 text runs, and complete CSI sequences.
+`navix-vte` is a `#![no_std]` zero-copy VT100/VT220/ECMA-48 parser. Incoming PTY byte slices are scanned in bulk while in the `Ground` state, bypassing the per-byte transition table for printable ASCII, common C0 controls, UTF-8 text runs, and complete CSI sequences.
 
 ## Ground-State Fast Paths
 

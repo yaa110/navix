@@ -1,4 +1,4 @@
-# Zepix Custom Theme Manifest
+# Navix Custom Theme Manifest
 # Reference this file path from `spec.theme.dark` or `spec.theme.light` in config.yaml.
 version: v1
 kind: Theme

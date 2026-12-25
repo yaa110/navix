@@ -8,9 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use navix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper};
+use navix_vte::parser::ParserState;
 use rustc_hash::{FxHashMap, FxHashSet};
-use zepix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper};
-use zepix_vte::parser::ParserState;
 
 use crate::{
     collections::Queue,
@@ -345,7 +345,7 @@ impl Runner {
                             continue;
                         }
                     },
-                    Err(zepix_pty::Error::Io(ref err))
+                    Err(navix_pty::Error::Io(ref err))
                         if err.kind() == std::io::ErrorKind::WouldBlock =>
                     {
                         continue;
@@ -367,7 +367,7 @@ impl Runner {
                             break;
                         }
                     },
-                    Err(zepix_pty::Error::Io(ref err))
+                    Err(navix_pty::Error::Io(ref err))
                         if err.kind() == std::io::ErrorKind::WouldBlock =>
                     {
                         ctx.pending_write.extend_from_slice(&buf[..n]);
@@ -498,7 +498,7 @@ impl Runner {
                             .scrollback()
                             .is_closed
                             .load(Ordering::Acquire);
-                        ctx.parser_state = zepix_vte::parser::ParserState::new();
+                        ctx.parser_state = navix_vte::parser::ParserState::new();
                         crate::term::vte::reset::hard(&mut ctx.handler);
                         let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
                         if was_closed {
@@ -667,7 +667,7 @@ impl PtyHandler for Runner {
     fn output(&mut self, id: PtyId, data: &[u8]) -> bool {
         if let Some(ctx) = self.contexts.get_mut(&id) {
             ctx.handler.grid.reset_dirty_cache();
-            ctx.parser_state = zepix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
+            ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
             self.dirty_ptys.insert(id);
         }
         true

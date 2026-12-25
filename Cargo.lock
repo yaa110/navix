@@ -1749,6 +1749,104 @@ dependencies = [
 ]
 
 [[package]]
+name = "navix"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "askama",
+ "bytemuck",
+ "clap",
+ "cosmic-text",
+ "cursor-icon",
+ "directories",
+ "duration-str",
+ "etagere",
+ "image",
+ "libc",
+ "lru 0.19.2",
+ "navix-bsp-tree",
+ "navix-macros",
+ "navix-pty",
+ "navix-schema",
+ "navix-settings",
+ "navix-vte",
+ "num_cpus",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "pollster",
+ "rolling-file",
+ "rustc-hash 2.1.5",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "strum",
+ "strum_macros",
+ "swash",
+ "tempfile",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "unicode-bidi",
+ "unicode-width",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "navix-bsp-tree"
+version = "1.0.0"
+dependencies = [
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "navix-macros"
+version = "1.0.0"
+dependencies = [
+ "navix-macros",
+ "navix-schema",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "navix-pty"
+version = "1.0.0"
+dependencies = [
+ "io-uring",
+ "libc",
+ "mio",
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "navix-schema"
+version = "1.0.0"
+
+[[package]]
+name = "navix-settings"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "duration-str",
+ "fuzzy-matcher",
+ "navix-schema",
+ "ratatui",
+ "serde-saphyr",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "navix-vte"
+version = "1.0.0"
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4605,104 +4703,6 @@ name = "zeno"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
-
-[[package]]
-name = "zepix"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "arboard",
- "askama",
- "bytemuck",
- "clap",
- "cosmic-text",
- "cursor-icon",
- "directories",
- "duration-str",
- "etagere",
- "image",
- "libc",
- "lru 0.19.2",
- "num_cpus",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "pollster",
- "rolling-file",
- "rustc-hash 2.1.5",
- "serde",
- "serde-saphyr",
- "serde_json",
- "strum",
- "strum_macros",
- "swash",
- "tempfile",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "unicode-bidi",
- "unicode-width",
- "wgpu",
- "winit",
- "zepix-bsp-tree",
- "zepix-macros",
- "zepix-pty",
- "zepix-schema",
- "zepix-settings",
- "zepix-vte",
-]
-
-[[package]]
-name = "zepix-bsp-tree"
-version = "1.0.0"
-dependencies = [
- "rustc-hash 2.1.5",
-]
-
-[[package]]
-name = "zepix-macros"
-version = "1.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "syn 3.0.10",
- "zepix-macros",
- "zepix-schema",
-]
-
-[[package]]
-name = "zepix-pty"
-version = "1.0.0"
-dependencies = [
- "io-uring",
- "libc",
- "mio",
- "rustc-hash 2.1.5",
-]
-
-[[package]]
-name = "zepix-schema"
-version = "1.0.0"
-
-[[package]]
-name = "zepix-settings"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "crossterm",
- "duration-str",
- "fuzzy-matcher",
- "ratatui",
- "serde-saphyr",
- "serde_json",
- "tempfile",
- "zepix-schema",
-]
-
-[[package]]
-name = "zepix-vte"
-version = "1.0.0"
 
 [[package]]
 name = "zerocopy"

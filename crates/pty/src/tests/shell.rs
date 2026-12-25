@@ -11,7 +11,7 @@ fn test_environment() {
         env.iter()
             .any(|(k, v)| k == "TERM_PROGRAM_VERSION" && v == "1.0")
     );
-    assert!(env.iter().any(|(k, _)| k == "ZEPIX_SHELL_FEATURES"));
+    assert!(env.iter().any(|(k, _)| k == "NAVIX_SHELL_FEATURES"));
 }
 
 #[test]

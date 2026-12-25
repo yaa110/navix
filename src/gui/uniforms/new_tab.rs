@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use zepix_macros::Std140;
+use navix_macros::Std140;
 
 use crate::gui::{
     uniforms::{OverflowUniform, TOOLBAR_HEIGHT},

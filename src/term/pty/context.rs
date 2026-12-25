@@ -1,6 +1,6 @@
 use std::sync::{Arc, RwLock};
 
-use zepix_vte::parser::ParserState;
+use navix_vte::parser::ParserState;
 
 use crate::{
     collections::RingReadHalf,

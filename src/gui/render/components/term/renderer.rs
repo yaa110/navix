@@ -1,11 +1,11 @@
 use std::{sync::Arc, time::Instant};
 
+use navix_bsp_tree::NodeId;
 use rustc_hash::FxHashMap;
 use wgpu::{
     Color, Device, Extent3d, LoadOp, Queue, Texture, TextureDimension, TextureFormat,
     TextureUsages, TextureView, TextureViewDescriptor, wgt::TextureDescriptor,
 };
-use zepix_bsp_tree::NodeId;
 
 use crate::{
     gui::{

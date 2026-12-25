@@ -80,15 +80,15 @@ fn dispatch_m(handler: &mut TermHandler, params: &[u16], p: &CsiParams) {
         csi::keyboard::modify_other_keys(handler, params);
     } else if p.has_intermediate(b'?') && params.first() == Some(&4) {
         let level = match handler.keyboard.modify_other_keys {
-            zepix_vte::ModifyOtherKeys::Off => 0u16,
-            zepix_vte::ModifyOtherKeys::CursorKeys => 1,
-            zepix_vte::ModifyOtherKeys::FunctionKeys => 2,
-            zepix_vte::ModifyOtherKeys::OtherKeysAll => 4,
-            zepix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
+            navix_vte::ModifyOtherKeys::Off => 0u16,
+            navix_vte::ModifyOtherKeys::CursorKeys => 1,
+            navix_vte::ModifyOtherKeys::FunctionKeys => 2,
+            navix_vte::ModifyOtherKeys::OtherKeysAll => 4,
+            navix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
         };
         let sub = if matches!(
             handler.keyboard.modify_other_keys,
-            zepix_vte::ModifyOtherKeys::OtherKeysNumeric
+            navix_vte::ModifyOtherKeys::OtherKeysNumeric
         ) {
             2
         } else {

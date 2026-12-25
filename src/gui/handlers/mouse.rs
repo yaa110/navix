@@ -477,7 +477,7 @@ impl PointerMovedHandler {
             } else if border_count >= 2 {
                 CursorIcon::Move
             } else if let Some(direction) = engine.pane_border_drag_direction() {
-                use zepix_bsp_tree::Direction;
+                use navix_bsp_tree::Direction;
                 match direction {
                     Direction::Up | Direction::Down => CursorIcon::NsResize,
                     Direction::Left | Direction::Right => CursorIcon::EwResize,
@@ -512,7 +512,7 @@ impl PointerMovedHandler {
                 } else if borders.len() >= 2 {
                     CursorIcon::Move
                 } else if let Some((_, split)) = borders.first() {
-                    use zepix_bsp_tree::Split;
+                    use navix_bsp_tree::Split;
                     match split {
                         Split::Vertical => CursorIcon::EwResize,
                         Split::Horizontal => CursorIcon::NsResize,

@@ -1,7 +1,7 @@
+use navix_bsp_tree::{Direction, Split};
 use serde::Deserialize;
 use strum_macros::EnumIter;
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
-use zepix_bsp_tree::{Direction, Split};
 
 use crate::{
     gui::{
@@ -349,7 +349,7 @@ impl ActionHandler {
 
         match action {
             Action::About => {
-                const URL: &str = "https://github.com/zepixterm/zepix";
+                const URL: &str = "https://github.com/navixterm/navix";
                 #[cfg(target_os = "macos")]
                 let _ = std::process::Command::new("open").arg(URL).spawn();
                 #[cfg(target_os = "linux")]
@@ -392,7 +392,7 @@ impl ActionHandler {
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default();
                 engine.pending_screenshot = Some(dir.join(format!(
-                    "zepix-screenshot-{}-{}.png",
+                    "navix-screenshot-{}-{}.png",
                     ts.as_secs(),
                     ts.subsec_nanos()
                 )));
@@ -684,7 +684,7 @@ impl ActionHandler {
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default();
                 let path = dir.join(format!(
-                    "zepix-scrollback-{}-{}.txt",
+                    "navix-scrollback-{}-{}.txt",
                     ts.as_secs(),
                     ts.subsec_nanos()
                 ));
@@ -873,7 +873,7 @@ impl ActionHandler {
                 true
             },
             Action::SettingsOpen => {
-                // Singleton `Settings` tab running `zepix config`.
+                // Singleton `Settings` tab running `navix config`.
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(id) = tab_bar.find_settings() {
                     return engine.tab_select(ctx, id);
@@ -899,8 +899,8 @@ impl ActionHandler {
                     return false;
                 };
                 let mut envs = std::collections::HashMap::new();
-                envs.insert("ZEPIX_SETTINGS".to_owned(), "1".to_owned());
-                envs.insert("ZEPIX_CONFIG_PATH".to_owned(), conf_path.to_owned());
+                envs.insert("NAVIX_SETTINGS".to_owned(), "1".to_owned());
+                envs.insert("NAVIX_CONFIG_PATH".to_owned(), conf_path.to_owned());
                 let args = vec![
                     "config".to_owned(),
                     "--config".to_owned(),

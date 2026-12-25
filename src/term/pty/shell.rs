@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use navix_pty::ShellIntegration;
 use rustc_hash::FxHashSet;
-use zepix_pty::ShellIntegration;
 
 use crate::manifest::ShellIntegrationName;
 
@@ -135,8 +135,8 @@ impl Shell {
     /// - **zsh**: `ZDOTDIR` points to a temp directory containing `.zshrc`. Zsh sources
     ///   `$ZDOTDIR/.zshrc` instead of `~/.zshrc`, so we write a stub that sources the real
     ///   `~/.zshrc` first, then the integration.
-    /// - **fish / others**: `ZEPIX_INTEGRATION_SCRIPT` is set so that fish's config.fish can pick
-    ///   it up via `source $ZEPIX_INTEGRATION_SCRIPT`. For POSIX shells, POSIX sh sources `ENV` if
+    /// - **fish / others**: `NAVIX_INTEGRATION_SCRIPT` is set so that fish's config.fish can pick
+    ///   it up via `source $NAVIX_INTEGRATION_SCRIPT`. For POSIX shells, POSIX sh sources `ENV` if
     ///   set.
     fn integration_suffix() -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -235,7 +235,7 @@ impl Shell {
                 if skip_rcfile {
                     return;
                 }
-                let path: PathBuf = tmp.join(format!("zepix_bash_{suffix}.sh"));
+                let path: PathBuf = tmp.join(format!("navix_bash_{suffix}.sh"));
                 let preamble = if login {
                     "if [[ -f /etc/profile ]]; then source /etc/profile; fi\n\
                      if [[ -f \"$HOME/.bash_profile\" ]]; then source \"$HOME/.bash_profile\";\n\
@@ -261,12 +261,12 @@ impl Shell {
                 // dir, forward .zshenv/.zprofile/.zlogin to the user's real
                 // ZDOTDIR, and restore (or unset) ZDOTDIR in .zshrc before
                 // sourcing the user's .zshrc + our integration (matching Ghostty).
-                let zdotdir: PathBuf = tmp.join(format!("zepix_zdotdir_{suffix}"));
+                let zdotdir: PathBuf = tmp.join(format!("navix_zdotdir_{suffix}"));
                 if let Err(err) = Self::create_private_root(&zdotdir) {
                     tracing::warn!(error = %err, path = %zdotdir.display(), "failed to create zsh integration temp dir");
                     return;
                 }
-                let script_path: PathBuf = zdotdir.join("zepix_integration.zsh");
+                let script_path: PathBuf = zdotdir.join("navix_integration.zsh");
                 let zshrc_path: PathBuf = zdotdir.join(".zshrc");
                 if let Err(err) = Self::write_integration_file(&script_path, script) {
                     tracing::warn!(error = %err, path = %script_path.display(), "failed to write zsh integration script");
@@ -274,33 +274,33 @@ impl Shell {
                 }
                 let _ = Self::write_integration_file(
                     &zdotdir.join(".zshenv"),
-                    "if [[ -f \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zshenv\" ]]; then source \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zshenv\"; fi\n",
+                    "if [[ -f \"${NAVIX_ZDOTDIR_ORIG:-$HOME}/.zshenv\" ]]; then source \"${NAVIX_ZDOTDIR_ORIG:-$HOME}/.zshenv\"; fi\n",
                 );
                 let _ = Self::write_integration_file(
                     &zdotdir.join(".zprofile"),
-                    "if [[ -f \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zprofile\" ]]; then source \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zprofile\"; fi\n",
+                    "if [[ -f \"${NAVIX_ZDOTDIR_ORIG:-$HOME}/.zprofile\" ]]; then source \"${NAVIX_ZDOTDIR_ORIG:-$HOME}/.zprofile\"; fi\n",
                 );
                 let _ = Self::write_integration_file(
                     &zdotdir.join(".zlogin"),
-                    "if [[ -f \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zlogin\" ]]; then source \"${ZEPIX_ZDOTDIR_ORIG:-$HOME}/.zlogin\"; fi\n",
+                    "if [[ -f \"${NAVIX_ZDOTDIR_ORIG:-$HOME}/.zlogin\" ]]; then source \"${NAVIX_ZDOTDIR_ORIG:-$HOME}/.zlogin\"; fi\n",
                 );
                 let zshrc_content = format!(
-                    "if [[ -n \"${{ZEPIX_ZDOTDIR_ORIG+x}}\" ]]; then\n\
-                       ZDOTDIR=\"$ZEPIX_ZDOTDIR_ORIG\"\n\
-                       unset ZEPIX_ZDOTDIR_ORIG\n\
+                    "if [[ -n \"${{NAVIX_ZDOTDIR_ORIG+x}}\" ]]; then\n\
+                       ZDOTDIR=\"$NAVIX_ZDOTDIR_ORIG\"\n\
+                       unset NAVIX_ZDOTDIR_ORIG\n\
                      else\n\
                        unset ZDOTDIR\n\
                      fi\n\
-                     _zepix_user_zdotdir=\"${{ZDOTDIR:-$HOME}}\"\n\
-                     [[ -f \"$_zepix_user_zdotdir/.zshrc\" ]] && source \"$_zepix_user_zdotdir/.zshrc\"\n\
-                     unset _zepix_user_zdotdir\n\
+                     _navix_user_zdotdir=\"${{ZDOTDIR:-$HOME}}\"\n\
+                     [[ -f \"$_navix_user_zdotdir/.zshrc\" ]] && source \"$_navix_user_zdotdir/.zshrc\"\n\
+                     unset _navix_user_zdotdir\n\
                      source \"{}\"\n",
                     script_path.to_string_lossy()
                 );
                 match Self::write_integration_file(&zshrc_path, &zshrc_content) {
                     Ok(()) => {
                         if let Some((_, orig)) = env.iter().find(|(k, _)| k == "ZDOTDIR").cloned() {
-                            Self::set_env(env, "ZEPIX_ZDOTDIR_ORIG", orig);
+                            Self::set_env(env, "NAVIX_ZDOTDIR_ORIG", orig);
                         }
                         Self::set_env(env, "ZDOTDIR", zdotdir.to_string_lossy().into_owned());
                     },
@@ -314,7 +314,7 @@ impl Shell {
                 // $XDG_DATA_DIRS/fish/vendor_conf.d/ on startup (Ghostty's
                 // zero-config Fish injection mechanism). The script strips this
                 // temporary directory back out of XDG_DATA_DIRS immediately.
-                let xdg_root: PathBuf = tmp.join(format!("zepix_fish_xdg_{suffix}"));
+                let xdg_root: PathBuf = tmp.join(format!("navix_fish_xdg_{suffix}"));
                 let conf_dir = match Self::create_private_subdir(
                     &xdg_root,
                     Path::new("fish/vendor_conf.d"),
@@ -325,18 +325,18 @@ impl Shell {
                         return;
                     },
                 };
-                let path = conf_dir.join("zepix-shell-integration.fish");
+                let path = conf_dir.join("navix-shell-integration.fish");
                 match Self::write_integration_file(&path, script) {
                     Ok(()) => {
                         Self::prepend_xdg_data_dir(env, &xdg_root);
                         Self::set_env(
                             env,
-                            "ZEPIX_FISH_XDG_DIR",
+                            "NAVIX_FISH_XDG_DIR",
                             xdg_root.to_string_lossy().into_owned(),
                         );
                         Self::set_env(
                             env,
-                            "ZEPIX_FISH_INTEGRATION_SCRIPT",
+                            "NAVIX_FISH_INTEGRATION_SCRIPT",
                             path.to_string_lossy().into_owned(),
                         );
                     },
@@ -348,7 +348,7 @@ impl Shell {
             "nushell" | "nu" => {
                 // Nushell 0.99+ autoloads *.nu files from
                 // $XDG_DATA_DIRS/nushell/vendor/autoload/.
-                let xdg_root: PathBuf = tmp.join(format!("zepix_nu_xdg_{suffix}"));
+                let xdg_root: PathBuf = tmp.join(format!("navix_nu_xdg_{suffix}"));
                 let autoload_dir = match Self::create_private_subdir(
                     &xdg_root,
                     Path::new("nushell/vendor/autoload"),
@@ -359,18 +359,18 @@ impl Shell {
                         return;
                     },
                 };
-                let path = autoload_dir.join("zepix-shell-integration.nu");
+                let path = autoload_dir.join("navix-shell-integration.nu");
                 match Self::write_integration_file(&path, script) {
                     Ok(()) => {
                         Self::prepend_xdg_data_dir(env, &xdg_root);
                         Self::set_env(
                             env,
-                            "ZEPIX_NU_XDG_DIR",
+                            "NAVIX_NU_XDG_DIR",
                             xdg_root.to_string_lossy().into_owned(),
                         );
                         Self::set_env(
                             env,
-                            "ZEPIX_NUSHELL_INTEGRATION_SCRIPT",
+                            "NAVIX_NUSHELL_INTEGRATION_SCRIPT",
                             path.to_string_lossy().into_owned(),
                         );
                     },
@@ -381,7 +381,7 @@ impl Shell {
             },
             _ => {
                 // POSIX sh: use the ENV variable (sourced by interactive POSIX shells).
-                let path: PathBuf = tmp.join(format!("zepix_sh_{suffix}.sh"));
+                let path: PathBuf = tmp.join(format!("navix_sh_{suffix}.sh"));
                 match Self::write_integration_file(&path, script) {
                     Ok(()) => Self::set_env(env, "ENV", path.to_string_lossy().into_owned()),
                     Err(err) => {

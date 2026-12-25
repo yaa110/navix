@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use cosmic_text::FontSystem;
+use navix_pty::EventLoopConfig;
 use winit::{
     event_loop::ActiveEventLoop,
     keyboard::ModifiersState,
     window::{Theme, Window, WindowAttributes, WindowButtons},
 };
-use zepix_pty::EventLoopConfig;
 
 use crate::{
     gui::render::Engine,
@@ -272,7 +272,7 @@ impl Context {
     }
 
     /// Sets the macOS Dock icon directly from the embedded PNG so even bare
-    /// binaries (`cargo run`) display the Zepix icon.
+    /// binaries (`cargo run`) display the Navix icon.
     #[cfg(target_os = "macos")]
     fn apply_app_icon() {
         use objc2::AnyThread;

@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, io::Write, path::Path};
 ///
 /// Values are parsed as YAML scalars when possible (`true`, `18.0`, `dark`);
 /// anything else is stored as a string. The result is written atomically
-/// (tmp file + fsync + rename) so concurrent `zepix` windows never observe
+/// (tmp file + fsync + rename) so concurrent `navix` windows never observe
 /// a truncated file.
 pub fn save_config(path: &str, edits: &BTreeMap<String, String>) -> anyhow::Result<()> {
     let raw = std::fs::read_to_string(path)

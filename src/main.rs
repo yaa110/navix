@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use zepix::cmd::{Args, Terminal};
+use navix::cmd::{Args, Terminal};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("This application only supports Linux and macOS.");
@@ -10,11 +10,11 @@ fn main() -> ExitCode {
     let args = Args::parse();
 
     match args.command {
-        Some(zepix::cmd::Commands::Config { config }) => {
+        Some(navix::cmd::Commands::Config { config }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = zepix_settings::run_config_tui::<
-                zepix::manifest::Config,
-                zepix::settings_host::ZepixHost,
+            if let Err(err) = navix_settings::run_config_tui::<
+                navix::manifest::Config,
+                navix::settings_host::NavixHost,
             >(&conf_path)
             {
                 eprintln!("failed to run settings editor: {err}");
@@ -22,7 +22,7 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         },
-        Some(zepix::cmd::Commands::Run { config }) => {
+        Some(navix::cmd::Commands::Run { config }) => {
             let conf_path = config.unwrap_or(args.config);
             if let Err(err) = Terminal::run(conf_path) {
                 eprintln!("failed to run the terminal: {err}");

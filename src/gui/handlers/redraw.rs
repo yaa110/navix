@@ -441,7 +441,7 @@ impl RedrawRequestedHandler {
                 let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
                 let buffer_size = (padded_bytes_per_row * height) as u64;
                 let buffer = engine.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("zepix_screenshot_readback"),
+                    label: Some("navix_screenshot_readback"),
                     size: buffer_size,
                     usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                     mapped_at_creation: false,
@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn png_writer_emits_valid_chunks() {
-        let path = std::env::temp_dir().join(format!("zepix-png-test-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("navix-png-test-{}.png", std::process::id()));
         let rgb = [255u8, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
         write_png_rgb(&path, 2, 2, &rgb).unwrap();
         let data = std::fs::read(&path).unwrap();

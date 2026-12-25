@@ -1,9 +1,9 @@
 [Desktop Entry]
-Name=Zepix
+Name=Navix
 Comment=High-performance GPU-accelerated terminal emulator
-Exec=zepix
-Icon=zepix
+Exec=navix
+Icon=navix
 Type=Application
 Categories=System;TerminalEmulator;
-StartupWMClass=zepix
+StartupWMClass=navix
 Keywords=terminal;shell;console;pty;

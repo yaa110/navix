@@ -3,7 +3,7 @@
 //! Returns the canonical string to persist, or a human-readable reason the
 //! input is rejected (shown inline, save stays blocked for that field).
 
-use zepix_schema::FieldKind;
+use navix_schema::FieldKind;
 
 use crate::Host;
 
@@ -82,7 +82,7 @@ fn is_hex_color(s: &str) -> bool {
 ///
 /// This is the single entry point for the save path: scalars go through
 /// [`validate_scalar`], while `Enum` values are checked against the
-/// [`EnumMeta`](zepix_schema::EnumMeta) registry (scalar validation
+/// [`EnumMeta`](navix_schema::EnumMeta) registry (scalar validation
 /// unconditionally rejects enums — they are set through their own widget).
 pub fn validate_pending_edit<H: Host>(kind: &FieldKind, input: &str) -> Result<String, String> {
     match kind {

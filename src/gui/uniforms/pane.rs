@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use zepix_macros::Std140;
+use navix_macros::Std140;
 
 use crate::{
     gui::widgets::{PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS, PANE_OUTER_GAP},

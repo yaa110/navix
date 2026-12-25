@@ -1,4 +1,4 @@
-use zepix_vte::parser::ParserState;
+use navix_vte::parser::ParserState;
 
 use crate::term::{
     TerminalGrid,
@@ -12,7 +12,7 @@ fn test_osc_133_semantic_prompts() {
     let mut state = ParserState::default();
 
     // Parse prompt start: \x1b]133;A\x07
-    state = zepix_vte::parse(&state, b"\x1b]133;A\x07", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b]133;A\x07", &mut handler);
     assert_eq!(handler.shell.semantic_zones.len(), 1);
     assert_eq!(
         handler.shell.semantic_zones[0],
@@ -20,7 +20,7 @@ fn test_osc_133_semantic_prompts() {
     );
 
     // Parse command start: \x1b]133;B\x07
-    state = zepix_vte::parse(&state, b"\x1b]133;B\x07", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b]133;B\x07", &mut handler);
     assert_eq!(handler.shell.semantic_zones.len(), 2);
     assert_eq!(
         handler.shell.semantic_zones[1],
@@ -28,7 +28,7 @@ fn test_osc_133_semantic_prompts() {
     );
 
     // Parse command executed: \x1b]133;C\x07
-    state = zepix_vte::parse(&state, b"\x1b]133;C\x07", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b]133;C\x07", &mut handler);
     assert_eq!(handler.shell.semantic_zones.len(), 3);
     assert_eq!(
         handler.shell.semantic_zones[2],
@@ -36,7 +36,7 @@ fn test_osc_133_semantic_prompts() {
     );
 
     // Parse command finished: \x1b]133;D\x07
-    let _ = zepix_vte::parse(&state, b"\x1b]133;D\x07", &mut handler);
+    let _ = navix_vte::parse(&state, b"\x1b]133;D\x07", &mut handler);
     assert_eq!(handler.shell.semantic_zones.len(), 4);
     assert_eq!(
         handler.shell.semantic_zones[3],
@@ -224,9 +224,9 @@ fn test_dectcem_toggles_published_cursor_visibility() {
     let mut state = ParserState::default();
 
     assert!(handler.cursor.visible);
-    state = zepix_vte::parse(&state, b"\x1b[?25l", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b[?25l", &mut handler);
     assert!(!handler.cursor.visible, "DECTCEM hide must be honored");
-    let _ = zepix_vte::parse(&state, b"\x1b[?25h", &mut handler);
+    let _ = navix_vte::parse(&state, b"\x1b[?25h", &mut handler);
     assert!(handler.cursor.visible, "DECTCEM show must be honored");
 }
 
@@ -237,8 +237,8 @@ fn test_alt_screen_resize_preserves_content() {
     let mut state = ParserState::default();
 
     // Enter alt screen, then write a marker in the top-left cell.
-    state = zepix_vte::parse(&state, b"\x1b[?1049h", &mut handler);
-    let _ = zepix_vte::parse(&state, b"\x1b[HX", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b[?1049h", &mut handler);
+    let _ = navix_vte::parse(&state, b"\x1b[HX", &mut handler);
     assert_eq!(handler.grid.get_cell(0, 0).ch, 'X');
 
     handler.grid.resize(10, 6);
@@ -272,14 +272,14 @@ fn test_decrqm_private_mode_and_ansi_separation() {
     let mut state = ParserState::default();
 
     // Private mode 4 (DECSCLM) must NOT enable ANSI insert mode (IRM).
-    state = zepix_vte::parse(&state, b"\x1b[?4h", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b[?4h", &mut handler);
     assert!(!handler.grid.insert_mode);
     // ANSI mode 4 (CSI 4 h) enables insert mode.
-    state = zepix_vte::parse(&state, b"\x1b[4h", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b[4h", &mut handler);
     assert!(handler.grid.insert_mode);
 
     // Private DECRQM (CSI ? 2026 $ p) must produce a DECRPM response.
-    state = zepix_vte::parse(&state, b"\x1b[?2026h\x1b[?2026$p", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b[?2026h\x1b[?2026$p", &mut handler);
     let _ = state;
     let resps = handler.flush_responses();
     assert!(
@@ -302,8 +302,8 @@ fn test_csi_3j_preserves_cursor_line() {
     let mut handler = TermHandler::new(grid);
     let mut state = ParserState::default();
 
-    state = zepix_vte::parse(&state, b"hello", &mut handler);
-    let _ = zepix_vte::parse(&state, b"\x1b[3J", &mut handler);
+    state = navix_vte::parse(&state, b"hello", &mut handler);
+    let _ = navix_vte::parse(&state, b"\x1b[3J", &mut handler);
     assert_eq!(handler.grid.get_cell(0, 0).ch, 'h');
 }
 
@@ -313,7 +313,7 @@ fn test_newline_preserves_scrollback_and_column() {
     let mut handler = TermHandler::new(grid);
     let mut state = ParserState::default();
 
-    state = zepix_vte::parse(&state, b"line1\r\nline2\r\nline3", &mut handler);
+    state = navix_vte::parse(&state, b"line1\r\nline2\r\nline3", &mut handler);
     let _ = state;
     assert!(
         handler.grid.scrollback().len() >= 3,
@@ -332,7 +332,7 @@ fn test_decrqss_and_xtgettcap_and_osc4_query() {
     let mut state = ParserState::default();
 
     // DECRQSS for cursor style (" q") after setting steady bar (6).
-    state = zepix_vte::parse(&state, b"\x1b[6 q\x1bP$q q\x1b\\", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b[6 q\x1bP$q q\x1b\\", &mut handler);
     let resps = handler.flush_responses();
     assert!(
         resps.iter().any(|r| r == b"\x1bP1$r6 q\x1b\\"),
@@ -341,7 +341,7 @@ fn test_decrqss_and_xtgettcap_and_osc4_query() {
     );
 
     // XTGETTCAP for "TN" (hex 544E).
-    state = zepix_vte::parse(&state, b"\x1bP+q544E\x1b\\", &mut handler);
+    state = navix_vte::parse(&state, b"\x1bP+q544E\x1b\\", &mut handler);
     let resps = handler.flush_responses();
     assert!(
         resps.iter().any(|r| r.starts_with(b"\x1bP1+r544E=")),
@@ -350,7 +350,7 @@ fn test_decrqss_and_xtgettcap_and_osc4_query() {
     );
 
     // OSC 4 palette query for index 0.
-    state = zepix_vte::parse(&state, b"\x1b]4;0;?\x07", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b]4;0;?\x07", &mut handler);
     let _ = state;
     let resps = handler.flush_responses();
     assert!(
@@ -368,13 +368,13 @@ fn test_alt_screen_sync_only_dirties_changed_rows() {
     let mut handler = TermHandler::new(grid);
     let mut state = ParserState::default();
 
-    state = zepix_vte::parse(&state, b"\x1b[?1049h\x1b[Hrow0", &mut handler);
+    state = navix_vte::parse(&state, b"\x1b[?1049h\x1b[Hrow0", &mut handler);
     handler.grid.sync_alt_to_scrollback();
     let sb = handler.grid.scrollback();
     let _ = sb.flush_dirty_range(0, sb.len());
 
     // Modify only row 2 on alt screen.
-    let _ = zepix_vte::parse(&state, b"\x1b[3;1Hchanged", &mut handler);
+    let _ = navix_vte::parse(&state, b"\x1b[3;1Hchanged", &mut handler);
     handler.grid.sync_alt_to_scrollback();
     let dirty = sb.flush_dirty_range(0, sb.len());
     assert_eq!(
@@ -393,7 +393,7 @@ fn test_ghostty_reflow_shrink_expand_and_cursor_tracking() {
 
     // Write a 12-char line and leave cursor at col 12 (with trailing blanks on row 0,
     // and empty screen-padding rows below).
-    state = zepix_vte::parse(&state, b"abcdefghijkl", &mut handler);
+    state = navix_vte::parse(&state, b"abcdefghijkl", &mut handler);
     let _ = state;
     assert_eq!(handler.grid.cursor.row, 0);
     assert_eq!(handler.grid.cursor.col, 12);
@@ -422,7 +422,7 @@ fn test_wrap_on_top_row_advances_in_place_not_bottom() {
     let state = ParserState::default();
 
     // Writing 7 chars on row 0 of a 10-row terminal must wrap to row 1 (not row 10!).
-    let _ = zepix_vte::parse(&state, b"abcdefg", &mut handler);
+    let _ = navix_vte::parse(&state, b"abcdefg", &mut handler);
     assert_eq!(handler.grid.cursor.row, 1);
     assert_eq!(handler.grid.cursor.col, 2);
     assert!(handler.grid.scrollback().is_wrapped(1));
@@ -440,7 +440,7 @@ fn test_reflow_after_partial_page_eviction() {
 
     for i in 0..15 {
         let line = format!("line{:02}_abc\r\n", i);
-        state = zepix_vte::parse(&state, line.as_bytes(), &mut handler);
+        state = navix_vte::parse(&state, line.as_bytes(), &mut handler);
     }
     let _ = state;
 
@@ -506,7 +506,7 @@ fn test_wrapped_selection_preserves_trailing_space() {
     let state = ParserState::default();
 
     // "hello " fills all 6 cols on row 0, then "world" wraps onto row 1.
-    let _ = zepix_vte::parse(&state, b"hello world", &mut handler);
+    let _ = navix_vte::parse(&state, b"hello world", &mut handler);
     let sb = handler.grid.scrollback();
     assert!(sb.is_wrapped(1));
     assert_eq!(sb.selected_text(0, 0, 1, 5), "hello world");
@@ -518,17 +518,17 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
     let mut handler = TermHandler::new(grid);
     let mut state = ParserState::default();
 
-    let prompt = "navid.fathollahzadehmasoule@DWV2G9Y2L0 zepix % ";
+    let prompt = "navid.fathollahzadehmasoule@DWV2G9Y2L0 navix % ";
     let cmd = "echo hello";
     let init = format!("previous output\r\n\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
-    state = zepix_vte::parse(&state, init.as_bytes(), &mut handler);
+    state = navix_vte::parse(&state, init.as_bytes(), &mut handler);
     assert_eq!(handler.grid.cursor.row, 1);
     assert_eq!(handler.grid.prompt_start_row, Some(1));
 
     // Shrink 80 -> 30: zsh sends 0 CUUs (\r\r\x1b[J + prompt + cmd).
     handler.grid.resize(30, 24);
     let redraw1 = format!("\r\r\x1b[J\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
-    state = zepix_vte::parse(&state, redraw1.as_bytes(), &mut handler);
+    state = navix_vte::parse(&state, redraw1.as_bytes(), &mut handler);
     assert_eq!(handler.grid.prompt_start_row, Some(1));
     assert_eq!(handler.grid.cursor.row, 2); // 57 chars wraps across rows 1..=2
     let sb = handler.grid.scrollback();
@@ -538,7 +538,7 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
     // Shrink 30 -> 20: zsh remembers prompt was 2 rows tall (ovln=1), sends 1 CUU (\x1b[A).
     handler.grid.resize(20, 24);
     let redraw2 = format!("\r\r\x1b[A\x1b[J\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
-    state = zepix_vte::parse(&state, redraw2.as_bytes(), &mut handler);
+    state = navix_vte::parse(&state, redraw2.as_bytes(), &mut handler);
     assert_eq!(handler.grid.prompt_start_row, Some(1));
     assert_eq!(handler.grid.cursor.row, 3); // 57 chars wraps across rows 1..=3
     let sb = handler.grid.scrollback();
@@ -548,7 +548,7 @@ fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
     // Expand 20 -> 80: zsh remembers prompt was 3 rows tall (ovln=2), sends 2 CUUs (\x1b[2A).
     handler.grid.resize(80, 24);
     let redraw3 = format!("\r\r\x1b[2A\x1b[J\x1b]133;A;cl=line\x07{prompt}\x1b]133;B\x07{cmd}");
-    let _ = zepix_vte::parse(&state, redraw3.as_bytes(), &mut handler);
+    let _ = navix_vte::parse(&state, redraw3.as_bytes(), &mut handler);
     assert_eq!(handler.grid.prompt_start_row, Some(1));
     assert_eq!(handler.grid.cursor.row, 1);
     let sb = handler.grid.scrollback();
@@ -716,7 +716,7 @@ fn test_exit_alt_screen_1049_preserves_main_cursor_and_content() {
     let mut parser = ParserState::default();
 
     // Print 4 lines of shell history on main screen.
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"line1\r\nline2\r\nline3\r\nprompt$ ",
         &mut handler,
@@ -726,7 +726,7 @@ fn test_exit_alt_screen_1049_preserves_main_cursor_and_content() {
 
     // Enter alt screen like htop (CSI ?1049h), save cursor inside alt screen,
     // draw something, then exit alt screen (CSI ?1049l).
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"\x1b[?1049h\x1b[1;1Hhtop\x1b7\x1b[5;5Hcpu\x1b8\x1b[?1049l",
         &mut handler,
@@ -739,7 +739,7 @@ fn test_exit_alt_screen_1049_preserves_main_cursor_and_content() {
 
     // Even if the shell immediately emits CSI J (erase to end of screen) to
     // redraw its prompt, previous lines 0..3 must remain intact!
-    let _ = zepix_vte::parse(&parser, b"\x1b[J", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1b[J", &mut handler);
     let sb = handler.grid.scrollback();
     assert_eq!(row_str(&sb, 0), "line1");
     assert_eq!(row_str(&sb, 1), "line2");
@@ -794,17 +794,17 @@ fn test_dirty_cell_column_range_tracking() {
     let mut handler = TermHandler::new(grid);
     let mut parser = ParserState::default();
 
-    parser = zepix_vte::parse(&parser, b"hello world", &mut handler);
+    parser = navix_vte::parse(&parser, b"hello world", &mut handler);
     let sb = handler.grid.scrollback();
     let _ = sb.flush_dirty_range_with_cols(0, sb.len());
 
     // Typing a single char at col 11 should dirty ONLY [11, 12).
-    parser = zepix_vte::parse(&parser, b"!", &mut handler);
+    parser = navix_vte::parse(&parser, b"!", &mut handler);
     let dirty = sb.flush_dirty_range_with_cols(0, sb.len());
     assert_eq!(dirty, vec![(0, 11, 12)]);
 
     // Typing 3 chars at cols 12..15 widens the span to [12, 15).
-    let _ = zepix_vte::parse(&parser, b"abc", &mut handler);
+    let _ = navix_vte::parse(&parser, b"abc", &mut handler);
     let dirty = sb.flush_dirty_range_with_cols(0, sb.len());
     assert_eq!(dirty, vec![(0, 12, 15)]);
 
@@ -821,7 +821,7 @@ fn test_fe0f_emoji_cluster_widens_to_two_cells() {
     let mut parser = ParserState::default();
 
     // U+1F6E1 (shield) + U+FE0F (VS16) followed by "\n" literal text.
-    parser = zepix_vte::parse(&parser, "A\u{1F6E1}\u{FE0F}\\n".as_bytes(), &mut handler);
+    parser = navix_vte::parse(&parser, "A\u{1F6E1}\u{FE0F}\\n".as_bytes(), &mut handler);
 
     // Col 0: 'A', Col 1: shield, Col 2: WIDE_CONT, Col 3: '\', Col 4: 'n' -> cursor at col 5.
     assert_eq!(handler.grid.cursor.col, 5);
@@ -838,7 +838,7 @@ fn test_fe0f_emoji_cluster_widens_to_two_cells() {
     assert_eq!(extra.suffix[0], '\u{FE0F}');
 
     // Also verify alt-screen path widens U+1F6E1 + U+FE0F to 2 cells.
-    let _ = zepix_vte::parse(
+    let _ = navix_vte::parse(
         &parser,
         "\x1b[?1049h\u{1F6E1}\u{FE0F}X".as_bytes(),
         &mut handler,
@@ -862,7 +862,7 @@ fn test_resize_in_alt_screen_then_exit_swaps_and_continues_scrolling() {
     let mut parser = ParserState::default();
 
     // Write initial main screen lines, enter alt screen, resize while in alt screen.
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"before1\r\nbefore2\r\n\x1b[?1049h\x1b[Halt-row",
         &mut handler,
@@ -874,7 +874,7 @@ fn test_resize_in_alt_screen_then_exit_swaps_and_continues_scrolling() {
     assert!(handler.grid.is_alt);
 
     // Exit alt screen: triggers deferred reflow and replaces grid.scrollback().
-    parser = zepix_vte::parse(&parser, b"\x1b[?1049l", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?1049l", &mut handler);
     assert!(!handler.grid.is_alt);
     let sb_after = handler.grid.scrollback();
     assert!(!Arc::ptr_eq(&sb_before, &sb_after));
@@ -883,7 +883,7 @@ fn test_resize_in_alt_screen_then_exit_swaps_and_continues_scrolling() {
 
     // Subsequent output must land in the new scrollback buffer and scroll normally.
     let len_before = sb_after.len();
-    let _ = zepix_vte::parse(&parser, b"after-exit\r\nnext-line", &mut handler);
+    let _ = navix_vte::parse(&parser, b"after-exit\r\nnext-line", &mut handler);
     assert!(sb_after.len() >= len_before);
     let mut buf = vec![Cell::BLANK; 60];
     let last_row = handler.grid.cursor.row;
@@ -899,23 +899,23 @@ fn test_vttest_cursor_scroll_region_pending_wrap_decsc_and_cpr() {
     let mut parser = ParserState::default();
 
     // 1. Backspace & CUB from right margin with pending_wrap must move left to col 8 (0-indexed).
-    parser = zepix_vte::parse(&parser, b"0123456789\x08", &mut handler);
+    parser = navix_vte::parse(&parser, b"0123456789\x08", &mut handler);
     assert_eq!(handler.grid.cursor.col, 8);
     assert!(!handler.grid.cursor.pending_wrap);
 
     // 2. Scroll region rows 3..=6 (1-indexed -> 2..=5 0-indexed).
     // Cursor placed ABOVE region (row 1 = index 0): CUU must stay at 0 (not jump down to 2!),
     // RI must stay at 0 without scrolling.
-    parser = zepix_vte::parse(&parser, b"\x1b[3;6r\x1b[1;1H\x1b[A\x1bM", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[3;6r\x1b[1;1H\x1b[A\x1bM", &mut handler);
     assert_eq!(handler.grid.cursor.row, 0);
 
     // Cursor placed BELOW region (row 8 = index 7): CUD must stay at 7 (not jump up to 5!),
     // LF must stay at 7 without scrolling.
-    parser = zepix_vte::parse(&parser, b"\x1b[8;1H\x1b[B\n", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[8;1H\x1b[B\n", &mut handler);
     assert_eq!(handler.grid.cursor.row, 7);
 
     // 3. DECSC / DECRC must save & restore DEC Special Graphics charset and DECOM.
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"\x1b[?6h\x1b(0\x1b7\x1b[?6l\x1b(B\x1b8",
         &mut handler,
@@ -927,12 +927,12 @@ fn test_vttest_cursor_scroll_region_pending_wrap_decsc_and_cpr() {
     assert_ne!(handler.modes & crate::term::vte::types::MODE_ORIGIN, 0);
 
     // 4. DSR 6 (CPR) under DECOM reports row relative to scroll_region_top (row 1).
-    parser = zepix_vte::parse(&parser, b"\x1b[1;3H\x1b[6n", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[1;3H\x1b[6n", &mut handler);
     let responses = handler.flush_responses();
     assert_eq!(responses, vec![b"\x1b[1;3R".to_vec()]);
 
     // 5. DECALN (ESC # 8) resets margins, clears DECOM, and homes cursor to (0, 0).
-    let _ = zepix_vte::parse(&parser, b"\x1b#8", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1b#8", &mut handler);
     assert_eq!(handler.modes & crate::term::vte::types::MODE_ORIGIN, 0);
     assert_eq!(handler.grid.scroll_region_top, 0);
     assert_eq!(handler.grid.scroll_region_bottom, 7);
@@ -970,14 +970,14 @@ fn test_csi_2j_preserves_history_in_scrollback_and_allows_scrolling() {
     let mut parser = ParserState::default();
 
     // Prior history before clear.
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"history-line-1\r\nhistory-line-2\r\n",
         &mut handler,
     );
 
     // Run ESC[H ESC[2J followed by new output.
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"\x1b[H\x1b[2J0123456789ABCDEF\r\nTab:\tA\tB\tC\r\n\x1b[4;5H[Row4Col5] \x1b[4;18HOverwriteTest\r\n",
         &mut handler,
@@ -1022,7 +1022,7 @@ fn test_zwj_emoji_sequence_occupies_two_columns_without_trailing_gap() {
     let parser = ParserState::default();
 
     let input = "|🚀|✨|🧪|🛡\u{FE0F}|👨\u{200D}👩\u{200D}👧\u{200D}👦|";
-    let _ = zepix_vte::parse(&parser, input.as_bytes(), &mut handler);
+    let _ = navix_vte::parse(&parser, input.as_bytes(), &mut handler);
 
     // 6 pipes (6 cols) + 5 emojis (10 cols) = 16 columns total, zero trailing gap!
     assert_eq!(handler.grid.cursor.col, 16);
@@ -1044,7 +1044,7 @@ fn test_zwj_emoji_sequence_occupies_two_columns_without_trailing_gap() {
     );
 
     // Verify alt-screen path handles ZWJ clusters identically.
-    let _ = zepix_vte::parse(
+    let _ = navix_vte::parse(
         &parser,
         "\x1b[?1049h|👨\u{200D}👩\u{200D}👧\u{200D}👦|".as_bytes(),
         &mut handler,
@@ -1067,7 +1067,7 @@ fn test_sgr_strikethrough_and_curly_underline_color() {
     let parser = ParserState::default();
 
     let input = b"\x1b[4:3m\x1b[58;2;255;90;90mCurlyRed\x1b[0m \x1b[9mStrike\x1b[0m | AfterReset";
-    let _ = zepix_vte::parse(&parser, input, &mut handler);
+    let _ = navix_vte::parse(&parser, input, &mut handler);
 
     let sb = handler.grid.scrollback();
     let mut row = vec![Cell::BLANK; 60];
@@ -1102,7 +1102,7 @@ fn test_ucs_detect_flag_keycap_skintone_and_combining_marks() {
     // Flag (🇺🇸 = U+1F1FA U+1F1F8), keycap (1️⃣ = '1' U+FE0F U+20E3),
     // narrow base + skin tone (☝🏽 = U+261D U+1F3FD), and Hebrew combining mark.
     let input = "|🇺🇸|1\u{FE0F}\u{20E3}|\u{261D}\u{1F3FD}|e\u{0301}|";
-    let _ = zepix_vte::parse(&parser, input.as_bytes(), &mut handler);
+    let _ = navix_vte::parse(&parser, input.as_bytes(), &mut handler);
 
     // 5 pipes (5) + 3 wide emojis (6) + 1 narrow 'e' with combining accent (1) = 12 cols
     assert_eq!(handler.grid.cursor.col, 12);
@@ -1134,7 +1134,7 @@ fn test_alt_screen_shrink_blanks_split_wide_char_at_margin() {
 
     // Enter alt screen and write "AB日本" -> cols 0='A', 1='B', 2='日', 3=WIDE_CONT, 4='本',
     // 5=WIDE_CONT.
-    let _ = zepix_vte::parse(&parser, "\x1b[?1049hAB日本".as_bytes(), &mut handler);
+    let _ = navix_vte::parse(&parser, "\x1b[?1049hAB日本".as_bytes(), &mut handler);
     assert!(handler.grid.is_alt);
     assert_eq!(handler.grid.alt.row(0)[2].ch, '日');
     assert_eq!(handler.grid.alt.row(0)[3].ch, WIDE_CONT);
@@ -1157,12 +1157,12 @@ fn test_mode_2027_grapheme_cluster_enabled_by_default_and_dec_box() {
     let mut parser = ParserState::default();
 
     // DECRQM for ?2027 must report 1 (set) by default so Fish 4 / modern shells
-    // agree with Zepix on 2-cell ZWJ/VS16 grapheme cluster widths.
-    parser = zepix_vte::parse(&parser, b"\x1b[?2027$p", &mut handler);
+    // agree with Navix on 2-cell ZWJ/VS16 grapheme cluster widths.
+    parser = navix_vte::parse(&parser, b"\x1b[?2027$p", &mut handler);
     assert_eq!(handler.flush_responses(), vec![b"\x1b[?2027;1$y".to_vec()]);
 
     // Verify DEC Special Graphics (\e(0 ... \e(B) translates multi-line boxes accurately.
-    let _ = zepix_vte::parse(
+    let _ = navix_vte::parse(
         &parser,
         b"\x1b(0lqqwqqk\r\nx  x  x\r\ntqqnqqu\r\nmqqvqqj\x1b(B",
         &mut handler,
@@ -1192,9 +1192,9 @@ fn test_csi_2j_marks_new_viewport_dirty_and_decstbm_su_sd_respect_margins() {
     let mut parser = ParserState::default();
 
     // Seed partial history (< visible_rows), then run CSI H CSI 2 J + DECSTBM + wrap.
-    parser = zepix_vte::parse(&parser, b"old-1\r\nold-2\r\n", &mut handler);
+    parser = navix_vte::parse(&parser, b"old-1\r\nold-2\r\n", &mut handler);
     let seq = b"\x1b[H\x1b[2J0123456789ABCDEF\r\nTab:\tA\tB\tC\r\n\x1b[5;8H[R5C8]\x1b[5;20HOverwrite\r\n\x1b[7;10r\x1b[7;1HScrollTop\x1b[10;1HScrollBot\x1b[r\x1b[12;1HWrapTest: 1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\r\n";
-    parser = zepix_vte::parse(&parser, seq, &mut handler);
+    parser = navix_vte::parse(&parser, seq, &mut handler);
 
     let sb = handler.grid.scrollback();
     let len = sb.len();
@@ -1224,7 +1224,7 @@ fn test_csi_2j_marks_new_viewport_dirty_and_decstbm_su_sd_respect_margins() {
     }
 
     // Verify CSI S (SU) and CSI T (SD) respect both top and bottom DECSTBM margins.
-    let _ = zepix_vte::parse(&parser, b"\x1b[7;10r\x1b[1S", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1b[7;10r\x1b[1S", &mut handler);
     assert_eq!(row_str(0), "0123456789ABCDEF"); // outside region: untouched
     assert_eq!(row_str(6), ""); // ScrollTop scrolled off top of 7..10
     assert_eq!(row_str(8), "ScrollBot"); // moved up from row 9 to row 8
@@ -1242,7 +1242,7 @@ fn test_ghostty_decstbm_il_irm_dch_sequence_no_duplicates_or_stray_quote() {
 
     // Simulate a prior wrapped command line ending with a lone wrapped '"'
     // plus prior TopLeft/InsertedLine content on screen before CSI H CSI 2 J.
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"TopLeft\r\nInsertedLine\r\nprintf \"...InsertedLine\\n\"\r\n\"\r\n",
         &mut handler,
@@ -1250,7 +1250,7 @@ fn test_ghostty_decstbm_il_irm_dch_sequence_no_duplicates_or_stray_quote() {
     let epoch_before = handler.grid.scrollback().epoch();
 
     let seq = b"\x1b[H\x1b[2J\x1b[7;10r\x1b[7;1HScrollTop\r\n\x1b[10;1HScrollBot\r\n\x1b[10;1HScrollUp1\r\n\x1b[r\r\n\x1b[12;1HInsert/Delete: \x1b[4hINS\x1b[4l \x1b[2Pdel\x1b[1;1HTopLeft\x1b[2;1H\x1b[LInsertedLine\r\n";
-    let _ = zepix_vte::parse(&parser, seq, &mut handler);
+    let _ = navix_vte::parse(&parser, seq, &mut handler);
 
     let sb = handler.grid.scrollback();
     // CSI 2 J must bump structural epoch so DirtyTracker does a full rebuild.
@@ -1306,7 +1306,7 @@ fn test_ech_vpa_and_truecolor_sequence_conformance() {
     let parser = ParserState::default();
 
     let seq = b"\x1b[H\x1b[2J\x1b[1;5HLine1Col5\x1b[2;1H\tTabCol9\x1b[3;1H\x1b[5XErase5: ABCDEFGHIJ\x1b[4;1H\x1b[3dRow4Col1\x1b[5;1H\x1b[1;3mBoldItalic\x1b[0m \x1b[38;2;255;165;0mOrangeFG\x1b[48;2;40;40;60mDarkBG\x1b[0m\r\n";
-    let _ = zepix_vte::parse(&parser, seq, &mut handler);
+    let _ = navix_vte::parse(&parser, seq, &mut handler);
 
     let sb = handler.grid.scrollback();
     let vp_start = sb.len().saturating_sub(24);
@@ -1353,7 +1353,7 @@ fn test_adversarial_vte_edge_cases() {
     let mut handler = TermHandler::new(grid);
     let mut parser = ParserState::default();
     assert_eq!(handler.grid.scrollback().len(), 0);
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         "\x1b[?1049h|👨\u{200D}👩\u{200D}👧\u{200D}👦|".as_bytes(),
         &mut handler,
@@ -1364,19 +1364,19 @@ fn test_adversarial_vte_edge_cases() {
     assert_eq!(handler.grid.alt.row(0)[3].ch, '|');
 
     // 2. Disabling Mode 2027 (?2027l) disables ZWJ joining & VS16 widening.
-    parser = zepix_vte::parse(&parser, b"\x1b[?1049l\x1b[?2027l", &mut handler);
-    parser = zepix_vte::parse(&parser, "\u{1F6E1}\u{FE0F}X".as_bytes(), &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?1049l\x1b[?2027l", &mut handler);
+    parser = navix_vte::parse(&parser, "\u{1F6E1}\u{FE0F}X".as_bytes(), &mut handler);
     assert_eq!(handler.grid.cursor.col, 2); // narrow U+1F6E1 (1) + 'X' (1)
 
     // 3. Re-enabling Mode 2027 (?2027h) + suffix saturation ending in ZWJ
     // must NOT swallow subsequent non-ASCII characters.
-    parser = zepix_vte::parse(&parser, b"\x1b[?2027h\r\n", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?2027h\r\n", &mut handler);
     let mut saturated = String::from("👨");
     for _ in 0..15 {
         saturated.push('\u{200D}');
     }
     saturated.push('日');
-    parser = zepix_vte::parse(&parser, saturated.as_bytes(), &mut handler);
+    parser = navix_vte::parse(&parser, saturated.as_bytes(), &mut handler);
     // '👨' (2 cols) + '日' (2 cols) = 4 cols (not swallowed!)
     assert_eq!(handler.grid.cursor.col, 4);
 
@@ -1388,7 +1388,7 @@ fn test_adversarial_vte_edge_cases() {
         sb.read_row(0, &mut buf);
         buf[0].ch
     };
-    parser = zepix_vte::parse(&parser, b"\x1b[8;10r\x1b[1S\x1b[1;1H\x1b[1M", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[8;10r\x1b[1S\x1b[1;1H\x1b[1M", &mut handler);
     let row0_after = {
         let mut buf = vec![Cell::BLANK; 40];
         sb.read_row(0, &mut buf);
@@ -1398,7 +1398,7 @@ fn test_adversarial_vte_edge_cases() {
 
     // 5. Hard reset (ESC c) sets extra_dirty so worker republishes cleared extra_table.
     handler.grid.extra_dirty = false;
-    let _ = zepix_vte::parse(&parser, b"\x1bc", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1bc", &mut handler);
     assert!(handler.grid.extra_dirty);
 }
 
@@ -1409,48 +1409,48 @@ fn test_osc_9_4_progress_all_states_terminators_clamping_and_reset() {
     let mut parser = ParserState::default();
 
     // State 3 (indeterminate) with omitted progress and 7-bit ST (`ESC \`).
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;3\x1b\\", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;3\x1b\\", &mut handler);
     assert_eq!(handler.shell.progress, Some((3, 0)));
 
     // State 3 with explicit optional progress and BEL (`\x07`).
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;3;0\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;3;0\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((3, 0)));
 
     // State 1 (normal) with BEL terminator.
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;1;42\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;1;42\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((1, 42)));
 
     // State 2 (error) with 7-bit ST and clamping > 100 (including > 255).
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;2;150\x1b\\", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;2;150\x1b\\", &mut handler);
     assert_eq!(handler.shell.progress, Some((2, 100)));
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;2;999\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;2;999\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((2, 100)));
 
     // State 4 (paused/warning) with 8-bit C1 OSC (0x9d) and C1 ST (0x9c).
-    parser = zepix_vte::parse(&parser, b"\x9d9;4;4;65\x9c", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x9d9;4;4;65\x9c", &mut handler);
     assert_eq!(handler.shell.progress, Some((4, 65)));
 
     // Malformed / unknown states must NOT corrupt or clear active progress.
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;99;50\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;99;50\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((4, 65)));
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;abc;10\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;abc;10\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((4, 65)));
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;1;notanumber\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;1;notanumber\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((4, 65)));
 
     // State 0 clears progress (both `9;4;0` and `9;4;0;0`).
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;0\x1b\\", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;0\x1b\\", &mut handler);
     assert_eq!(handler.shell.progress, None);
 
     // DECSTR (`CSI ! p`) and RIS (`ESC c`) both clear active progress.
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;1;80\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;1;80\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((1, 80)));
-    parser = zepix_vte::parse(&parser, b"\x1b[!p", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[!p", &mut handler);
     assert_eq!(handler.shell.progress, None);
 
-    parser = zepix_vte::parse(&parser, b"\x1b]9;4;3\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]9;4;3\x07", &mut handler);
     assert_eq!(handler.shell.progress, Some((3, 0)));
-    let _ = zepix_vte::parse(&parser, b"\x1bc", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1bc", &mut handler);
     assert_eq!(handler.shell.progress, None);
 }
 
@@ -1463,34 +1463,34 @@ fn test_sync_output_mode_2026_decrqm_dectcem_and_el_wide_chars() {
     let mut parser = ParserState::default();
 
     // 1. Synchronized Output Mode 2026 + DECRQM (`CSI ? 2026 $ p`).
-    parser = zepix_vte::parse(&parser, b"\x1b[?2026$p", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?2026$p", &mut handler);
     assert_eq!(handler.flush_responses(), vec![b"\x1b[?2026;2$y".to_vec()]);
     assert!(!handler.grid.sync_output);
     assert!(handler.grid.sync_output_since.is_none());
 
-    parser = zepix_vte::parse(&parser, b"\x1b[?2026h\x1b[?2026$p", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?2026h\x1b[?2026$p", &mut handler);
     assert!(handler.grid.sync_output);
     assert!(handler.grid.sync_output_since.is_some());
     assert_eq!(handler.flush_responses(), vec![b"\x1b[?2026;1$y".to_vec()]);
 
-    parser = zepix_vte::parse(&parser, b"\x1b[?2026l\x1b[?2026$p", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?2026l\x1b[?2026$p", &mut handler);
     assert!(!handler.grid.sync_output);
     assert!(handler.grid.sync_output_since.is_none());
     assert_eq!(handler.flush_responses(), vec![b"\x1b[?2026;2$y".to_vec()]);
 
     // 2. DECTCEM (`CSI ? 25 l` / `CSI ? 25 h`) + reset restoration.
     assert!(handler.cursor.visible);
-    parser = zepix_vte::parse(&parser, b"\x1b[?25l", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?25l", &mut handler);
     assert!(!handler.cursor.visible);
-    parser = zepix_vte::parse(&parser, b"\x1b[?25h", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?25h", &mut handler);
     assert!(handler.cursor.visible);
     // Hiding cursor and issuing DECSTR restores visibility to true.
-    parser = zepix_vte::parse(&parser, b"\x1b[?25l\x1b[!p", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[?25l\x1b[!p", &mut handler);
     assert!(handler.cursor.visible);
 
     // 3. CR + EL (`\r\x1b[K`) overwriting wide UTF-8 spinner status line.
-    parser = zepix_vte::parse(&parser, "🚀 Loading 日本語...".as_bytes(), &mut handler);
-    parser = zepix_vte::parse(&parser, b"\r\x1b[KDone!", &mut handler);
+    parser = navix_vte::parse(&parser, "🚀 Loading 日本語...".as_bytes(), &mut handler);
+    parser = navix_vte::parse(&parser, b"\r\x1b[KDone!", &mut handler);
     let mut row0 = vec![Cell::BLANK; 40];
     handler.grid.scrollback().read_row(0, &mut row0);
     let text: String = row0.iter().map(|c| c.ch).collect();
@@ -1498,9 +1498,9 @@ fn test_sync_output_mode_2026_decrqm_dectcem_and_el_wide_chars() {
 
     // 4. EL mode 0 starting on the trailing half of a wide char blanks its
     // orphaned leading half too.
-    parser = zepix_vte::parse(&parser, "\r\n日本語".as_bytes(), &mut handler);
+    parser = navix_vte::parse(&parser, "\r\n日本語".as_bytes(), &mut handler);
     // Move to col 1 (second half of '日') and erase to end of line.
-    let _ = zepix_vte::parse(&parser, b"\x1b[2;2H\x1b[0K", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1b[2;2H\x1b[0K", &mut handler);
     let mut row1 = vec![Cell::BLANK; 40];
     handler.grid.scrollback().read_row(1, &mut row1);
     assert!(
@@ -1526,24 +1526,24 @@ fn test_wrapped_command_followed_by_256_color_blocks_no_overlap() {
     // Fill the viewport near the bottom so the 256-color blocks trigger scrolling.
     for i in 0..10 {
         let line = format!("history line {i:02}\r\n");
-        parser = zepix_vte::parse(&parser, line.as_bytes(), &mut handler);
+        parser = navix_vte::parse(&parser, line.as_bytes(), &mut handler);
     }
 
     // Emit a wrapped command (> 80 columns) followed by CR+LF and 4 rows of 64
     // 256-color background blocks inside a synchronized-output (`?2026`) block.
     let wrapped_cmd = "prompt> for i in (seq 0 255); printf \"\\e[48;5;%sm \\e[0m\" $i; if test (math \"($i + 1) % 64\") -eq 0; echo; end; end";
     assert!(wrapped_cmd.len() > cols);
-    parser = zepix_vte::parse(&parser, wrapped_cmd.as_bytes(), &mut handler);
-    parser = zepix_vte::parse(&parser, b"\r\n\x1b[?2026h", &mut handler);
+    parser = navix_vte::parse(&parser, wrapped_cmd.as_bytes(), &mut handler);
+    parser = navix_vte::parse(&parser, b"\r\n\x1b[?2026h", &mut handler);
 
     for i in 0..256u16 {
         let seq = format!("\x1b[48;5;{i}m \x1b[0m");
-        parser = zepix_vte::parse(&parser, seq.as_bytes(), &mut handler);
+        parser = navix_vte::parse(&parser, seq.as_bytes(), &mut handler);
         if (i + 1) % 64 == 0 {
-            parser = zepix_vte::parse(&parser, b"\r\n", &mut handler);
+            parser = navix_vte::parse(&parser, b"\r\n", &mut handler);
         }
     }
-    let _ = zepix_vte::parse(&parser, b"\x1b[?2026l", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1b[?2026l", &mut handler);
 
     let sb = handler.grid.scrollback();
     let len = sb.len();
@@ -1614,7 +1614,7 @@ fn test_alt_screen_colored_background_with_text_preserves_glyphs() {
     let parser = ParserState::default();
 
     // Enter alt screen, write colored background + text on consecutive rows.
-    let _ = zepix_vte::parse(
+    let _ = navix_vte::parse(
         &parser,
         b"\x1b[?1049h\x1b[1;1H\x1b[48;5;24m\x1b[38;5;231mHeaderText\x1b[0m\x1b[2;1H\x1b[48;5;196m    \x1b[0mPlain",
         &mut handler,
@@ -1657,7 +1657,7 @@ fn test_color_flood_does_not_yank_scrolled_viewport() {
     // Fill scrollback, then scroll up 5 rows (reader = distance from bottom).
     for i in 0..20 {
         let line = format!("history line {i:02}\r\n");
-        parser = zepix_vte::parse(&parser, line.as_bytes(), &mut handler);
+        parser = navix_vte::parse(&parser, line.as_bytes(), &mut handler);
     }
     let sb = handler.grid.scrollback();
     sb.reader.store(5, Ordering::Release);
@@ -1671,14 +1671,14 @@ fn test_color_flood_does_not_yank_scrolled_viewport() {
     // The reported 256-color + truecolor flood.
     for i in 0u16..256 {
         let seq = format!("\x1b[48;5;{i}m \x1b[0m");
-        parser = zepix_vte::parse(&parser, seq.as_bytes(), &mut handler);
+        parser = navix_vte::parse(&parser, seq.as_bytes(), &mut handler);
     }
-    parser = zepix_vte::parse(&parser, b"\r\n", &mut handler);
+    parser = navix_vte::parse(&parser, b"\r\n", &mut handler);
     for x in 0..40usize {
         let seq = format!("\x1b[48;2;{r};{g};0m ", r = x * 6, g = 255 - x * 6);
-        parser = zepix_vte::parse(&parser, seq.as_bytes(), &mut handler);
+        parser = navix_vte::parse(&parser, seq.as_bytes(), &mut handler);
     }
-    let _ = zepix_vte::parse(&parser, b"\r\necho-done\r\n", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\r\necho-done\r\n", &mut handler);
 
     // Viewport must not jump to the end: `reader` counts rows from the
     // bottom, so it grows with appended rows to keep `viewport_start` fixed.
@@ -1714,7 +1714,7 @@ fn test_output_preserves_scrolled_viewport() {
     let mut parser = ParserState::default();
     for i in 0..20 {
         let line = format!("history line {i:02}\r\n");
-        parser = zepix_vte::parse(&parser, line.as_bytes(), &mut handler);
+        parser = navix_vte::parse(&parser, line.as_bytes(), &mut handler);
     }
     let vp = |handler: &TermHandler| {
         let sb = handler.grid.scrollback();
@@ -1726,12 +1726,12 @@ fn test_output_preserves_scrolled_viewport() {
     handler.grid.scrollback().reader.store(5, Ordering::Release);
     let pinned = vp(&handler);
     // Plain output, colored output, and wrapped output must not move it.
-    parser = zepix_vte::parse(&parser, b"hello\r\n", &mut handler);
+    parser = navix_vte::parse(&parser, b"hello\r\n", &mut handler);
     assert_eq!(vp(&handler), pinned);
-    parser = zepix_vte::parse(&parser, b"\x1b[48;5;200m \x1b[0m\r\n", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b[48;5;200m \x1b[0m\r\n", &mut handler);
     assert_eq!(vp(&handler), pinned);
     let long_cmd = "prompt> ".to_owned() + &"x".repeat(cols + 10) + "\r\n";
-    let _ = zepix_vte::parse(&parser, long_cmd.as_bytes(), &mut handler);
+    let _ = navix_vte::parse(&parser, long_cmd.as_bytes(), &mut handler);
     assert_eq!(
         vp(&handler),
         pinned,
@@ -1748,7 +1748,7 @@ fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
     let mut parser = ParserState::default();
 
     // Active SGR fg/bg must NEVER pollute OSC 10/11 default color queries.
-    parser = zepix_vte::parse(
+    parser = navix_vte::parse(
         &parser,
         b"\x1b[38;2;255;0;0m\x1b[48;2;255;255;255m\x1b[?996n\x1b]10;?\x07\x1b]11;?\x07",
         &mut handler,
@@ -1768,7 +1768,7 @@ fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
     assert!(!color_is_palette(black));
 
     // SGR 7 / 27 / 39 / 49 / 0 must not leak across resets.
-    let _ = zepix_vte::parse(
+    let _ = navix_vte::parse(
         &parser,
         b"\x1b[7mA\x1b[27mB\x1b[39;49mC\x1b[0mD",
         &mut handler,
@@ -1792,7 +1792,7 @@ fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
         (0x22, 0x22, 0x22),
         pal,
     );
-    let _ = zepix_vte::parse(
+    let _ = navix_vte::parse(
         &parser,
         b"\x1b]4;1;?\x07\x1b]4;2;?\x07\x1b]4;5;?\x07\x1b]11;?\x07",
         &mut handler,
@@ -1814,7 +1814,7 @@ fn test_colored_wrap_does_not_bleed_bg_to_right_margin_and_resize_preserves_titl
     let mut parser = ParserState::default();
 
     // Set an OSC 2 title, then write 12 colored spaces (wrapping onto row 1 cols 0..2).
-    parser = zepix_vte::parse(&parser, b"\x1b]2;my-shell\x07", &mut handler);
+    parser = navix_vte::parse(&parser, b"\x1b]2;my-shell\x07", &mut handler);
     {
         let sb = handler.grid.scrollback();
         *sb.title.lock().unwrap() = handler.window.title.clone();
@@ -1822,7 +1822,7 @@ fn test_colored_wrap_does_not_bleed_bg_to_right_margin_and_resize_preserves_titl
             .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
     for _ in 0..12 {
-        parser = zepix_vte::parse(&parser, b"\x1b[48;2;200;50;50m \x1b[0m", &mut handler);
+        parser = navix_vte::parse(&parser, b"\x1b[48;2;200;50;50m \x1b[0m", &mut handler);
     }
 
     // Row 1 cols 0..2 have the red bg, while cols 2..10 must stay default bg!

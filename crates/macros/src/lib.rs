@@ -1,4 +1,4 @@
-//! Procedural macros for the Zepix terminal emulator.
+//! Procedural macros for the Navix terminal emulator.
 //!
 //! This crate provides macros for automating repetitive tasks and ensuring
 //! compile-time safety for memory layouts, particularly for GPU-related structures.
@@ -22,7 +22,7 @@ pub fn std140_derive(input: TokenStream) -> TokenStream {
 ///
 /// Leaf `display_name` falls back to Title Case of the field name.
 /// Non-primitive field types flatten via their own `ConfigMeta::fields()`
-/// with the field name as path prefix. Runtime types live in `zepix-schema`.
+/// with the field name as path prefix. Runtime types live in `navix-schema`.
 #[proc_macro_derive(ConfigMeta, attributes(config))]
 pub fn config_meta_derive(input: TokenStream) -> TokenStream {
     config_meta::derive(input)

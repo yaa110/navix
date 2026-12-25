@@ -3,7 +3,7 @@ use crate::manifest::{Config, Spec as _};
 #[test]
 fn test_reload_after_external_save_changes_font_size() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("zepix.yaml");
+    let path = dir.path().join("navix.yaml");
     std::fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_size: 14.0\n",
@@ -21,7 +21,7 @@ fn test_reload_after_external_save_changes_font_size() {
 }
 
 /// The GUI must reload the running config when the singleton settings tab
-/// closes (covers saves made by the `zepix config` child). This is wired in
+/// closes (covers saves made by the `navix config` child). This is wired in
 /// `ActionHandler::handle` for `TabClose`/`TabCloseOthers` when the closed id
 /// resolves to `TabBar::find_settings()`.
 #[test]

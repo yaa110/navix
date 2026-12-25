@@ -6,7 +6,7 @@ use objc2::{
     runtime::{AnyObject, NSObject},
     sel,
 };
-use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSApplication, NSImage, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
 use winit::{
     dpi::PhysicalPosition,
@@ -27,9 +27,9 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = MenuTargetIvars]
-    struct ZepixMenuTarget;
+    struct NavixMenuTarget;
 
-    impl ZepixMenuTarget {
+    impl NavixMenuTarget {
         #[unsafe(method(menuItemClicked:))]
         fn menu_item_clicked(&self, sender: &NSMenuItem) {
             let tag = sender.tag();
@@ -40,7 +40,7 @@ define_class!(
     }
 );
 
-impl ZepixMenuTarget {
+impl NavixMenuTarget {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MenuTargetIvars {
             selected: Cell::new(None),
@@ -63,7 +63,7 @@ pub fn show_context_menu(
     };
     let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
 
-    let target = ZepixMenuTarget::new(mtm);
+    let target = NavixMenuTarget::new(mtm);
     let target_obj: &AnyObject = &target;
     let ns_menu = NSMenu::new(mtm);
     ns_menu.setMinimumWidth(MENU_WIDTH as f64);
@@ -86,6 +86,14 @@ pub fn show_context_menu(
                 };
                 unsafe { ns_item.setTarget(Some(target_obj)) };
                 ns_item.setTag(idx as isize);
+                if let Some(symbol) = sf_symbol_for(*action, label) {
+                    let sym_name = NSString::from_str(symbol);
+                    if let Some(image) =
+                        NSImage::imageWithSystemSymbolName_accessibilityDescription(&sym_name, None)
+                    {
+                        ns_item.setImage(Some(&image));
+                    }
+                }
                 ns_menu.addItem(&ns_item);
             },
             MenuItem::Splitter => {
@@ -129,4 +137,37 @@ pub fn show_context_menu(
         .selected
         .get()
         .and_then(|idx| actions.get(idx).copied())
+}
+
+/// Maps a context menu action to its macOS SF Symbol name.
+fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
+    Some(match action {
+        Action::Copy => "doc.on.doc",
+        Action::Paste => "doc.on.clipboard",
+        Action::PaneSplitHorizontal(_) => "rectangle.split.1x2",
+        Action::PaneSplitVertical(_) => "rectangle.split.2x1",
+        Action::PaneStackAdd(_) => "square.stack",
+        Action::PaneResizeEqualize => "equal.square",
+        Action::PaneZoom(_) => "arrow.up.left.and.arrow.down.right",
+        Action::PaneOpenFloating => {
+            if label.starts_with("Close") {
+                "xmark"
+            } else {
+                "macwindow.on.rectangle"
+            }
+        },
+        Action::PaneBroadcast => "dot.radiowaves.left.and.right",
+        Action::PaneClose(_) | Action::TabClose(_) => "xmark",
+        Action::PaneCloseOthers(_) | Action::TabCloseOthers(_) => "xmark.rectangle",
+        Action::Reset => "arrow.counterclockwise",
+        Action::TabNew(_) => "plus.square",
+        Action::TabPin(_) => {
+            if label == "Unpin" {
+                "pin.slash"
+            } else {
+                "pin"
+            }
+        },
+        _ => return None,
+    })
 }

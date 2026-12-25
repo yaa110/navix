@@ -753,8 +753,8 @@ mod toast_tests {
     #[test]
     fn test_success_message_shows_basename_without_click_hint() {
         // The Open button carries the affordance now; the text stays clean.
-        let msg = toast_success_message(std::path::Path::new("/tmp/Desktop/zepix-shot.png"));
-        assert!(msg.contains("zepix-shot.png"), "{msg}");
+        let msg = toast_success_message(std::path::Path::new("/tmp/Desktop/navix-shot.png"));
+        assert!(msg.contains("navix-shot.png"), "{msg}");
         assert!(!msg.contains("/tmp/Desktop"), "{msg}");
         assert!(!msg.to_lowercase().contains("click"), "{msg}");
     }

@@ -153,7 +153,7 @@ impl ApplicationHandler for App {
                 engine.close_exited_panes(ctx, event_loop);
 
                 // Live-reload while the singleton settings tab is open: the
-                // `zepix config` child writes the file, the parent notices the
+                // `navix config` child writes the file, the parent notices the
                 // mtime change on the next frame and applies it immediately.
                 let settings_open = engine
                     .renderer

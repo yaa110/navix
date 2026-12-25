@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
-use zepix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 
 use crate::{
     gui::{Context, Screen, uniforms::TOOLBAR_HEIGHT},
@@ -1014,7 +1014,7 @@ fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32, padding: f32) -> 
 
 #[cfg(test)]
 mod content_padding_tests {
-    use zepix_bsp_tree::Rect;
+    use navix_bsp_tree::Rect;
 
     use super::{PanePadding, pane_content_padding};
     use crate::manifest::PaneBorderStyle;

@@ -1,4 +1,4 @@
-use zepix_vte::CursorShape;
+use navix_vte::CursorShape;
 
 use crate::term::vte::{csi::params::CsiParams, handler::TermHandler};
 
@@ -7,15 +7,15 @@ pub fn modify_other_keys(handler: &mut TermHandler, params: &[u16]) {
         return;
     }
     match params[0] {
-        0 => handler.keyboard.modify_other_keys = zepix_vte::ModifyOtherKeys::Off,
-        1 => handler.keyboard.modify_other_keys = zepix_vte::ModifyOtherKeys::CursorKeys,
-        2 => handler.keyboard.modify_other_keys = zepix_vte::ModifyOtherKeys::FunctionKeys,
+        0 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::Off,
+        1 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::CursorKeys,
+        2 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::FunctionKeys,
         4 => {
             let sub = if params.len() > 1 { params[1] } else { 0 };
             handler.keyboard.modify_other_keys = match sub {
-                0 => zepix_vte::ModifyOtherKeys::Off,
-                2 => zepix_vte::ModifyOtherKeys::OtherKeysNumeric,
-                _ => zepix_vte::ModifyOtherKeys::OtherKeysAll,
+                0 => navix_vte::ModifyOtherKeys::Off,
+                2 => navix_vte::ModifyOtherKeys::OtherKeysNumeric,
+                _ => navix_vte::ModifyOtherKeys::OtherKeysAll,
             };
         },
         _ => {},

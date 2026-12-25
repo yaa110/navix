@@ -413,7 +413,7 @@ pub fn dispatch_print_ascii_bulk(handler: &mut TermHandler, bytes: &[u8]) {
 pub fn dispatch_execute(handler: &mut TermHandler, byte: u8) {
     handler.grid.clear_pending_wrap();
     match byte {
-        0x05 => handler.queue_response_always(b"zepix\r"),
+        0x05 => handler.queue_response_always(b"navix\r"),
         0x07 => {
             handler.output.bell_pending = true;
         },

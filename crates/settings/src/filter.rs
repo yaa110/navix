@@ -5,7 +5,7 @@
 //! and dotted path.
 
 use fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
-use zepix_schema::FieldMeta;
+use navix_schema::FieldMeta;
 
 /// Fields matching `query`, best score first: `(score, field)`.
 ///

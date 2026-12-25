@@ -1,20 +1,20 @@
 <p align="left">
-  <img src="assets/icon-256.png" alt="Zepix icon" width="72" height="72" />
+  <img src="assets/icon-256.png" alt="Navix icon" width="72" height="72" />
 </p>
 
-# Zepix
+# Navix
 
 A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.
 
-![Zepix screenshot](zepix.png)
+![Navix screenshot](navix.png)
 
 ## Why another terminal?
 
-I started Zepix because I wanted to learn how terminal emulators and GPU rendering actually work under the hood — PTYs, VT escape sequence parsing, text shaping, glyph atlases, and GPU render pipelines.
+I started Navix because I wanted to learn how terminal emulators and GPU rendering actually work under the hood — PTYs, VT escape sequence parsing, text shaping, glyph atlases, and GPU render pipelines.
 
 Once I had learned those pieces and built the core foundation of the terminal, I ran out of time and lost the momentum to push everything across the finish line on my own. To finish the project, I brought in multiple AI agents to help with code completion while keeping the chrome design and architectural decisions in my own hands.
 
-Even with that help, Zepix is not a toy project — it is my daily-driver terminal. Issues reported by users will genuinely be looked at and fixed, though please keep in mind that I only work on Zepix outside of working hours in my free time.
+Even with that help, Navix is not a toy project — it is my daily-driver terminal. Issues reported by users will genuinely be looked at and fixed, though please keep in mind that I only work on Navix outside of working hours in my free time.
 
 ## Features
 
@@ -24,9 +24,9 @@ Even with that help, Zepix is not a toy project — it is my daily-driver termin
 - **Persistent floating pane**: A toggleable, draggable, resizable scratchpad pane that persists across all tabs.
 - **Per-pane search (Find)**: Isolated per-pane scrollback history search with an interactive find bar, match counter, case-sensitivity toggle (`Aa` / `Alt+C`), and next/previous/clear shortcuts.
 - **Background session restore**: Tabs, pinned state, pinned-tab scrollback history, and per-tab BSP pane layouts are persisted asynchronously on layout changes and restored on startup.
-- **Built-in Settings TUI**: Open settings right inside a singleton tab (`zepix config`) with fuzzy search, live validation, inline sliders/toggles/color pickers, atomic YAML saves, and instant live reload.
+- **Built-in Settings TUI**: Open settings right inside a singleton tab (`navix config`) with fuzzy search, live validation, inline sliders/toggles/color pickers, atomic YAML saves, and instant live reload.
 - **Native & custom menus**: Native macOS `NSMenu` right-click context menus (configurable via `window.context_menu: native | custom`) alongside custom GPU-rendered menus on Linux and macOS.
-- **Modern terminal emulation**: SIMD-accelerated `zepix-vte` parser, TrueColor (24-bit RGB), 256-color, curly/double/colored underlines, strikethrough, synchronized output (`DEC 2026`), alternate screen, and logical-line reflow on resize.
+- **Modern terminal emulation**: SIMD-accelerated `navix-vte` parser, TrueColor (24-bit RGB), 256-color, curly/double/colored underlines, strikethrough, synchronized output (`DEC 2026`), alternate screen, and logical-line reflow on resize.
 - **Rich text & Unicode**: Full UTF-8, CJK wide characters, color emoji & ZWJ clusters (`Mode 2027`), box-drawing alignment, Unicode BiDi (RTL), and built-in `Vazir Code` shaping for Persian/Arabic alongside `Source Code Pro`.
 - **Input & shell integration**: Kitty keyboard protocol, `modifyOtherKeys`, SGR mouse tracking, configurable scroll speed (`terminal.scroll_speed`), bracketed paste, and automatic shell integration (`OSC 7` / `OSC 133`) for Fish, Zsh, Bash, and Nushell.
 - **Themes & keymaps**: Built-in dark and light themes with automatic system appearance switching, configurable padding/fonts/cursor, and standardized Direct and Prefix (`Ctrl+B`) keymaps.
@@ -36,14 +36,14 @@ Even with that help, Zepix is not a toy project — it is my daily-driver termin
 ### Homebrew (macOS & Linux)
 
 ```bash
-brew tap zepixterm/zepix https://github.com/zepixterm/zepix
-brew install zepixterm/zepix/zepix
+brew tap navixterm/navix https://github.com/navixterm/navix
+brew install navixterm/navix/navix
 ```
 
 To build the latest `main` branch from source via Homebrew:
 
 ```bash
-brew install --HEAD zepixterm/zepix/zepix
+brew install --HEAD navixterm/navix/navix
 ```
 
 ### Cargo (crates.io)
@@ -51,7 +51,7 @@ brew install --HEAD zepixterm/zepix/zepix
 Requires Rust 1.85+ (edition 2024):
 
 ```bash
-cargo install zepix
+cargo install navix
 ```
 
 > [!NOTE]
@@ -64,25 +64,25 @@ cargo install zepix
 
 ### Pre-built Binaries
 
-Download pre-built release archives for macOS (`aarch64`, `x86_64`) and Linux (`x86_64`, `aarch64`) from [GitHub Releases](https://github.com/zepixterm/zepix/releases).
+Download pre-built release archives for macOS (`aarch64`, `x86_64`) and Linux (`x86_64`, `aarch64`) from [GitHub Releases](https://github.com/navixterm/navix/releases).
 
 ### Building from Source
 
 ```bash
-git clone https://github.com/zepixterm/zepix.git
-cd zepix
+git clone https://github.com/navixterm/navix.git
+cd navix
 cargo run --release
 ```
 
 To open the standalone configuration TUI from any terminal:
 
 ```bash
-zepix config
+navix config
 ```
 
 ## Configuration
 
-Zepix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) for configuration, custom themes, and custom keymaps. See the [`example/`](example/) directory for ready-to-use manifests:
+Navix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) for configuration, custom themes, and custom keymaps. See the [`example/`](example/) directory for ready-to-use manifests:
 
 - [`example/config.yaml`](example/config.yaml) — `kind: Config` (appearance, window, context menu, tabs, panes, scroll speed, fonts, cursor, shell)
 - [`example/theme.yaml`](example/theme.yaml) — `kind: Theme` (16-color ANSI palette + primary, selection, and cursor surfaces)
@@ -90,7 +90,7 @@ Zepix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) f
 
 ## Documentation
 
-For technical details on how Zepix handles its performance-critical hot paths, see the [`docs/`](docs/) directory:
+For technical details on how Navix handles its performance-critical hot paths, see the [`docs/`](docs/) directory:
 
 - [VTE Parser](docs/vte-parser.md) — SIMD ASCII/UTF-8 scanning, inline CSI fast path, and transition table fallback.
 - [Grid & Scrollback](docs/grid-and-scrollback.md) — Paged scrollback, per-row seqlocks, bulk ASCII row writes, and logical-line reflow.

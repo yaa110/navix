@@ -1,4 +1,4 @@
-# Zepix Custom Keymap Manifest
+# Navix Custom Keymap Manifest
 # Reference this file path from `spec.keymap` in config.yaml.
 version: v1
 kind: Keymap

@@ -1,5 +1,5 @@
+use navix_bsp_tree::{Direction, NodeId, Split};
 use rustc_hash::FxHashMap;
-use zepix_bsp_tree::{Direction, NodeId, Split};
 
 use crate::{
     gui::{
@@ -88,7 +88,7 @@ pub struct Tab {
     /// Sum of `title_gen` across all panes in this tab (detects title changes
     /// in unfocused split/stacked panes so pane chrome re-renders).
     pub last_panes_title_gen_sum: u64,
-    /// True for the singleton `Settings` tab running `zepix config`.
+    /// True for the singleton `Settings` tab running `navix config`.
     pub is_settings: bool,
     /// Active background history-restore indicator: `(original_title, done_flag)`.
     pub history_loading: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,

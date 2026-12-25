@@ -1,7 +1,7 @@
 #![allow(unused_variables, dead_code)]
 
+use navix_macros::ConfigMeta;
 use serde::Deserialize;
-use zepix_macros::ConfigMeta;
 
 use crate::color::Color;
 

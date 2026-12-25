@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use zepix_pty::PtyId;
+use navix_pty::PtyId;
 
 use crate::{
     collections::RingWriteHalf,

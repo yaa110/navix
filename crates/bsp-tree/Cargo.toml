@@ -1,11 +1,11 @@
 [package]
 authors = ["Navid <yaa110@gmail.com>"]
-description = "Binary Space Partitioning (BSP) tree for Zepix terminal pane layouts"
+description = "Binary Space Partitioning (BSP) tree for Navix terminal pane layouts"
 edition = "2024"
 license = "MIT"
-name = "zepix-bsp-tree"
+name = "navix-bsp-tree"
 readme = "README.md"
-repository = "https://github.com/zepixterm/zepix"
+repository = "https://github.com/navixterm/navix"
 version = "1.0.0"
 
 [dependencies]

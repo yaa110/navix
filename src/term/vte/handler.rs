@@ -1,4 +1,4 @@
-use zepix_vte::Handler;
+use navix_vte::Handler;
 
 use crate::term::{
     charset::CharsetState,

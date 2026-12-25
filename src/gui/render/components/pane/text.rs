@@ -2,9 +2,9 @@ use std::num::NonZeroUsize;
 
 use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
+use navix_bsp_tree::NodeId;
 use rustc_hash::FxHashMap;
 use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
-use zepix_bsp_tree::NodeId;
 
 use crate::gui::{
     Context, FONT_UI,

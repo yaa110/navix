@@ -1,8 +1,8 @@
 use std::mem;
 
 use bytemuck::{Pod, Zeroable};
+use navix_macros::Std140;
 use wgpu::{VertexAttribute, VertexBufferLayout, VertexFormat, VertexStepMode};
-use zepix_macros::Std140;
 
 /// GPU instance for a terminal cell background rectangle.
 #[repr(C)]

@@ -1,6 +1,6 @@
-# Zepix Macros
+# Navix Macros
 
-Procedural macros for the Zepix terminal emulator.
+Procedural macros for the Navix terminal emulator.
 
 ## Features
 
@@ -9,7 +9,7 @@ Procedural macros for the Zepix terminal emulator.
 ## Getting Started
 
 ```rust
-use zepix_macros::Std140;
+use navix_macros::Std140;
 
 #[derive(Std140)]
 struct MyUniform {

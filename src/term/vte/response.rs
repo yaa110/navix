@@ -53,7 +53,7 @@ pub fn respond_da3(handler: &mut TermHandler) {
 }
 
 pub fn respond_xtversion(handler: &mut TermHandler) {
-    queue(handler, b"\x1bP>|zepix\x1b\\");
+    queue(handler, b"\x1bP>|navix\x1b\\");
 }
 
 pub fn respond_dsr(handler: &mut TermHandler, mode: u16) {
@@ -269,12 +269,12 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
         },
         1 => {
             let style = match handler.cursor.shape {
-                zepix_vte::CursorShape::BlinkingBlock => 1,
-                zepix_vte::CursorShape::SteadyBlock => 2,
-                zepix_vte::CursorShape::BlinkingUnderline => 3,
-                zepix_vte::CursorShape::SteadyUnderline => 4,
-                zepix_vte::CursorShape::BlinkingBar => 5,
-                zepix_vte::CursorShape::SteadyBar => 6,
+                navix_vte::CursorShape::BlinkingBlock => 1,
+                navix_vte::CursorShape::SteadyBlock => 2,
+                navix_vte::CursorShape::BlinkingUnderline => 3,
+                navix_vte::CursorShape::SteadyUnderline => 4,
+                navix_vte::CursorShape::BlinkingBar => 5,
+                navix_vte::CursorShape::SteadyBar => 6,
                 _ => 0,
             };
             let response = format!("\x1bP1$r{} q\x1b\\", style);

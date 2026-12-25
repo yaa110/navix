@@ -7,10 +7,10 @@ pub mod validate;
 mod validate_tests;
 
 pub use host::{Host, ThemePreview};
+use navix_schema::ConfigMeta;
 pub use save::save_config;
-use zepix_schema::ConfigMeta;
 
-/// Runs the fullscreen `zepix config` settings TUI for the given config path,
+/// Runs the fullscreen `navix config` settings TUI for the given config path,
 /// using the schema metadata provided by `C` and the manifest lookups
 /// provided by `H`.
 pub fn run_config_tui<C: ConfigMeta, H: Host>(conf_path: &str) -> anyhow::Result<()> {

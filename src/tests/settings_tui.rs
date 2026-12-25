@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use zepix_schema::ConfigMeta as _;
-use zepix_settings::{
+use navix_schema::ConfigMeta as _;
+use navix_settings::{
     Host as _,
     app::{render_value, startup_status},
     filter::rank_fields,
@@ -10,13 +10,13 @@ use zepix_settings::{
 
 use crate::{
     manifest::{Config, Spec as _, Theme},
-    settings_host::ZepixHost,
+    settings_host::NavixHost,
 };
 
 #[test]
 fn test_save_preserves_unknown_keys_and_applies_edit() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("zepix.yaml");
+    let path = dir.path().join("navix.yaml");
     std::fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n  future_key_xyz: 42\n",
@@ -36,7 +36,7 @@ fn test_save_preserves_unknown_keys_and_applies_edit() {
 #[test]
 fn test_save_adds_keys_missing_from_original_file() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("zepix.yaml");
+    let path = dir.path().join("navix.yaml");
     std::fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n",
@@ -95,7 +95,7 @@ fn test_corrupt_file_produces_startup_banner() {
 #[test]
 fn test_corrupt_file_falls_back_without_panic() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("zepix.yaml");
+    let path = dir.path().join("navix.yaml");
     std::fs::write(&path, "::: not yaml ::: [\n").unwrap();
     assert!(Config::new(&path).is_err());
     save_config(
@@ -130,18 +130,18 @@ fn test_fuzzy_filter_matches_description_and_path() {
 #[test]
 fn test_host_bridges_manifest_registry_and_categories() {
     // The settings crate owns no manifest data; the host must supply it.
-    assert!(ZepixHost::enum_variants("Appearance").is_some_and(|v| v.contains(&"dark")));
-    assert!(ZepixHost::enum_variants("NoSuchEnum").is_none());
-    let cats = ZepixHost::categories();
+    assert!(NavixHost::enum_variants("Appearance").is_some_and(|v| v.contains(&"dark")));
+    assert!(NavixHost::enum_variants("NoSuchEnum").is_none());
+    let cats = NavixHost::categories();
     assert_eq!(cats.len(), 8);
     assert!(cats.iter().any(|(t, _)| *t == "Theme Dark"));
 }
 
 #[test]
 fn test_host_theme_preview_matches_loaded_theme() {
-    let names = ZepixHost::theme_names();
+    let names = NavixHost::theme_names();
     assert!(!names.is_empty(), "host must expose the builtin themes");
-    let preview = ZepixHost::theme_preview(names[0]);
+    let preview = NavixHost::theme_preview(names[0]);
     let theme = Theme::load(names[0]);
     // The bridge must hand the TUI exactly the colors the GUI renders.
     assert_eq!(

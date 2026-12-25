@@ -178,7 +178,7 @@ pub mod gui {
     pub use self::{app::*, context::*, fonts::*};
 }
 
-pub use zepix_settings as settings;
+pub use navix_settings as settings;
 
 pub mod settings_host;
 

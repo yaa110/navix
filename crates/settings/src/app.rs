@@ -9,6 +9,7 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
+use navix_schema::{FieldKind, FieldMeta};
 use ratatui::{
     Terminal,
     backend::CrosstermBackend,
@@ -20,7 +21,6 @@ use ratatui::{
         Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
     },
 };
-use zepix_schema::{FieldKind, FieldMeta};
 
 use crate::{
     Host,
@@ -45,9 +45,9 @@ pub fn run<H: Host>(
     disable_raw_mode()?;
     execute!(term.backend_mut(), LeaveAlternateScreen)?;
     term.show_cursor()?;
-    // Notify a hosting `zepix` GUI (which polls the config mtime) that a save happened.
+    // Notify a hosting `navix` GUI (which polls the config mtime) that a save happened.
     if app.saved {
-        println!("\x1b]1337;zepix-config-saved={conf_path}\x07");
+        println!("\x1b]1337;navix-config-saved={conf_path}\x07");
     }
     res
 }
@@ -292,28 +292,28 @@ impl<H: Host> App<H> {
         let (cur, _) = self.shown(&path);
         let cur = if cur == "(unset)" { String::new() } else { cur };
         match &meta.kind {
-            zepix_schema::FieldKind::Bool => {
+            navix_schema::FieldKind::Bool => {
                 let next = if cur == "true" { "false" } else { "true" };
                 self.edited.insert(path, next.to_owned());
                 self.errors.remove(meta.path);
             },
-            zepix_schema::FieldKind::Enum { .. } => {
+            navix_schema::FieldKind::Enum { .. } => {
                 self.mode = Mode::EnumPopup;
                 self.popup_sel = 0;
             },
-            zepix_schema::FieldKind::Color => {
+            navix_schema::FieldKind::Color => {
                 self.mode = Mode::ColorPopup;
                 self.popup_sel = 0;
                 self.buffer.clear();
             },
-            zepix_schema::FieldKind::StringList => {
+            navix_schema::FieldKind::StringList => {
                 self.scratch = parse_seq(&cur);
                 self.popup_sel = 0;
                 self.scratch_edit = false;
                 self.buffer.clear();
                 self.mode = Mode::ListEdit;
             },
-            zepix_schema::FieldKind::StringMap => {
+            navix_schema::FieldKind::StringMap => {
                 self.scratch_map = parse_map(&cur);
                 self.popup_sel = 0;
                 self.scratch_edit = false;
@@ -361,7 +361,7 @@ impl<H: Host> App<H> {
             return Vec::new();
         };
         match &meta.kind {
-            zepix_schema::FieldKind::Enum { type_name } => H::enum_variants(type_name)
+            navix_schema::FieldKind::Enum { type_name } => H::enum_variants(type_name)
                 .unwrap_or(&[])
                 .iter()
                 .map(|s| (*s).to_owned())
@@ -404,7 +404,7 @@ impl<H: Host> App<H> {
         } else {
             // "custom hex…" row → validate buffer as hex.
             let hex = self.buffer.trim().to_owned();
-            let probe = zepix_schema::FieldKind::Color;
+            let probe = navix_schema::FieldKind::Color;
             match validate_scalar::<H>(&probe, &hex) {
                 Ok(canonical) if canonical.starts_with('#') => {
                     if let Some(meta) = self.field_at_sel() {
@@ -554,7 +554,7 @@ impl<H: Host> App<H> {
                         // Quick toggle for booleans without opening the editor.
                         if self
                             .field_at_sel()
-                            .is_some_and(|m| matches!(m.kind, zepix_schema::FieldKind::Bool))
+                            .is_some_and(|m| matches!(m.kind, navix_schema::FieldKind::Bool))
                         {
                             self.start_edit();
                         }
@@ -828,7 +828,7 @@ impl<H: Host> App<H> {
 
         let title = Line::from(vec![
             Span::styled(
-                " ⚙ ZEPIX SETTINGS ",
+                " ⚙ NAVIX SETTINGS ",
                 Style::default()
                     .fg(Color::Rgb(15, 20, 24))
                     .bg(ACCENT)
@@ -1695,7 +1695,7 @@ impl<H: Host> App<H> {
             let preview_lines = vec![
                 Line::from(vec![
                     Span::styled(
-                        "~/projects/zepix ",
+                        "~/projects/navix ",
                         Style::default()
                             .bg(bg)
                             .fg(c_blu)
@@ -1727,7 +1727,7 @@ impl<H: Host> App<H> {
                             .fg(c_grn)
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled("zepix v1.0.0", base),
+                    Span::styled("navix v1.0.0", base),
                 ]),
                 Line::from(vec![
                     Span::styled(

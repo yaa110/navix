@@ -15,7 +15,7 @@ pub struct Args {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    /// Start the Zepix terminal emulator.
+    /// Start the Navix terminal emulator.
     Run {
         /// Path to the configuration file.
         #[arg(short, long, value_name = "PATH")]

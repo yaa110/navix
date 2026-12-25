@@ -101,8 +101,8 @@ pub fn derive(input: TokenStream) -> TokenStream {
             && let Some(inner) = nested_inner
         {
             push_stmts.push(quote! {
-                for mut f in <#inner as ::zepix_schema::ConfigMeta>::fields() {
-                    f.path = ::zepix_schema::__private::join_path(#field_str, f.path);
+                for mut f in <#inner as ::navix_schema::ConfigMeta>::fields() {
+                    f.path = ::navix_schema::__private::join_path(#field_str, f.path);
                     out.push(f);
                 }
             });
@@ -118,7 +118,7 @@ pub fn derive(input: TokenStream) -> TokenStream {
             explicit_kind,
         );
         push_stmts.push(quote! {
-            out.push(::zepix_schema::FieldMeta {
+            out.push(::navix_schema::FieldMeta {
                 path: #field_str,
                 display_name: #display,
                 description: #desc,
@@ -128,8 +128,8 @@ pub fn derive(input: TokenStream) -> TokenStream {
     }
 
     let expanded = quote! {
-        impl ::zepix_schema::ConfigMeta for #name {
-            fn fields() -> Vec<::zepix_schema::FieldMeta> {
+        impl ::navix_schema::ConfigMeta for #name {
+            fn fields() -> Vec<::navix_schema::FieldMeta> {
                 let mut out = Vec::new();
                 #(#push_stmts)*
                 out
@@ -211,7 +211,7 @@ fn kind_tokens(
 ) -> proc_macro2::TokenStream {
     if let Some(k) = explicit {
         let ident = format_ident!("{}", k);
-        return quote!(::zepix_schema::FieldKind::#ident);
+        return quote!(::navix_schema::FieldKind::#ident);
     }
     let base: String = ty
         .trim_start_matches('&')
@@ -223,40 +223,40 @@ fn kind_tokens(
         .unwrap_or(ty)
         .to_string();
     match base.as_str() {
-        "bool" => quote!(::zepix_schema::FieldKind::Bool),
+        "bool" => quote!(::navix_schema::FieldKind::Bool),
         "Theme" | "Keymap" => {
-            quote!(::zepix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
+            quote!(::navix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
         },
         "f32" | "f64" => {
             let min = opt_f64(min_lit);
             let max = opt_f64(max_lit);
-            quote!(::zepix_schema::FieldKind::Float { min: #min, max: #max })
+            quote!(::navix_schema::FieldKind::Float { min: #min, max: #max })
         },
         "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32" | "i64" | "i128"
         | "isize" => {
             let min = opt_i128(min_lit);
             let max = opt_i128(max_lit);
-            quote!(::zepix_schema::FieldKind::Int { min: #min, max: #max })
+            quote!(::navix_schema::FieldKind::Int { min: #min, max: #max })
         },
         "String" | "str" => {
-            quote!(::zepix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
+            quote!(::navix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
         },
-        "Duration" => quote!(::zepix_schema::FieldKind::Duration),
-        "Color" | "Tint" => quote!(::zepix_schema::FieldKind::Color),
-        _ if ty.contains("HashMap") => quote!(::zepix_schema::FieldKind::StringMap),
+        "Duration" => quote!(::navix_schema::FieldKind::Duration),
+        "Color" | "Tint" => quote!(::navix_schema::FieldKind::Color),
+        _ if ty.contains("HashMap") => quote!(::navix_schema::FieldKind::StringMap),
         _ if ty.starts_with("Vec<") || ty.starts_with("Vec <") => {
-            quote!(::zepix_schema::FieldKind::StringList)
+            quote!(::navix_schema::FieldKind::StringList)
         },
         _ if ty.starts_with("Option<") || ty.starts_with("Option <") => {
-            quote!(::zepix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
+            quote!(::navix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
         },
         _ => {
-            quote!(::zepix_schema::FieldKind::Enum { type_name: #base })
+            quote!(::navix_schema::FieldKind::Enum { type_name: #base })
         },
     }
 }
 
-/// Derives [`EnumMeta`](::zepix_schema::EnumMeta) for fieldless enums.
+/// Derives [`EnumMeta`](::navix_schema::EnumMeta) for fieldless enums.
 ///
 /// Only unit variants become options (tuple/struct variants like
 /// `Tint::Color(Color)` are skipped). A `#[serde(rename_all = "lowercase")]`
@@ -291,7 +291,7 @@ fn derive_enum(name: &syn::Ident, attrs: &[syn::Attribute], data: &syn::DataEnum
         names.push(v);
     }
     let expanded = quote! {
-        impl ::zepix_schema::EnumMeta for #name {
+        impl ::navix_schema::EnumMeta for #name {
             const VARIANTS: &'static [&'static str] = &[#(#names),*];
         }
     };
