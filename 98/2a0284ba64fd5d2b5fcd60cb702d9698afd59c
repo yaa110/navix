@@ -1,0 +1,20 @@
+Cargo.toml
+  h_20fc4d483d1064 60-61
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 1207-1239,1261-1271,1291-1294,1296-1310,1312,1323-1330
+src/gui/native_menu.rs
+  h_20fc4d483d1064 1-121
+src/lib.rs
+  h_20fc4d483d1064 23-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "982a0284ba64fd5d2b5fcd60cb702d9698afd59c",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
