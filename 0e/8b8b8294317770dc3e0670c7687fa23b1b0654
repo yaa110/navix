@@ -1,0 +1,24 @@
+src/lib.rs
+  h_20fc4d483d1064 219
+src/term/notify.rs
+  h_20fc4d483d1064 1-96
+src/term/pty/worker.rs
+  h_20fc4d483d1064 646-650
+src/term/vte/osc.rs
+  h_20fc4d483d1064 138-140,143-147,336-342,350-414
+src/term/vte/state/shell.rs
+  h_20fc4d483d1064 15-16
+src/tests/vte.rs
+  h_20fc4d483d1064 385-421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0e8b8b8294317770dc3e0670c7687fa23b1b0654",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
