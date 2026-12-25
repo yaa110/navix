@@ -1,0 +1,16 @@
+src/gui/session.rs
+  h_20fc4d483d1064 846-864
+src/term/grid.rs
+  h_20fc4d483d1064 1303-1312,1314-1325,1335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4d88cd59ec5e865e7740178fbb2132e614af95d6",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
