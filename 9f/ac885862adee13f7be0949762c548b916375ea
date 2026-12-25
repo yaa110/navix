@@ -1,0 +1,34 @@
+example/config.yaml
+  h_20fc4d483d1064 44-45
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 20-22,102-104,190-192,338-362,364-396,398,404,431,438,441-445,447,453-455,459-463,469,471-506,510-513,515-553,555-561,563-591,593-629,1134-1136,1142,1192-1194,1203,1211-1215,1218-1223,1225,1228-1230
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 206-239,242-262,264-297,326-336
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 107-108,110,112-113,115,117,119-128,182-183,1369,1389-1391,1397,1400,1422-1424,1426,1429,1453,1455,1467
+src/gui/widgets/menu.rs
+  h_20fc4d483d1064 32-33
+src/manifest/config.rs
+  h_20fc4d483d1064 205-212,410,491,549
+src/manifest/keymap.rs
+  h_20fc4d483d1064 52-56,410-412,508-510,595-597
+src/term/pty/handle.rs
+  h_20fc4d483d1064 2,89-102,163-165
+src/term/pty/pool.rs
+  h_20fc4d483d1064 166
+src/tests/manifest.rs
+  h_20fc4d483d1064 62
+src/tests/settings_schema.rs
+  h_20fc4d483d1064 18-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9fac885862adee13f7be0949762c548b916375ea",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
