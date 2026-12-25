@@ -1,0 +1,36 @@
+Cargo.toml
+  h_20fc4d483d1064 60
+example/config.yaml
+  h_20fc4d483d1064 25-26
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 9,12,14,359,790-793
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 9,109,127,132,157,246,256,264,268,271,286,290,330-331,334
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 621,641-642,644-651,661,1036-1051,1065,1071,1073-1079
+src/gui/handlers/search.rs
+  h_20fc4d483d1064 1-328
+src/gui/handlers/shortcuts.rs
+  h_20fc4d483d1064 1-135
+src/gui/native_menu.rs
+  h_20fc4d483d1064 9,16-20,69,107-113,115-124,126-131
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 21
+src/lib.rs
+  h_20fc4d483d1064 49-50,54
+src/manifest/config.rs
+  h_20fc4d483d1064 91-113,391,501,533,553-558
+src/tests/settings_schema.rs
+  h_20fc4d483d1064 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "040891fba27ab88180bcf59e8f8e94b273a58f12",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
