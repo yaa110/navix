@@ -1,0 +1,20 @@
+crates/settings/src/app.rs
+  h_20fc4d483d1064 53-55,127-128,179,516-533
+crates/settings/src/keymap_editor.rs
+  h_20fc4d483d1064 1,31-38,60,83,118-146,185-187,224-232,251-262,265,268-269,272,279-285,291-292,295,300,321,326,361-378,381,635,637-643,659,665,675,677,679-815,817-827,829-852,854-867,869-883,997-1014
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 275-303,306
+src/term/keyboard.rs
+  h_20fc4d483d1064 187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d65d202f80eab8b6813ae56f7c75ceec5ffd71c3",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
