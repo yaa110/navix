@@ -20,6 +20,8 @@ pub mod gui {
     mod app;
     mod context;
     mod fonts;
+    #[cfg(target_os = "macos")]
+    pub mod native_menu;
     pub mod session;
 
     pub mod widgets {

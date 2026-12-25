@@ -1204,6 +1204,39 @@ impl PointerButtonHandler {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn show_context_menu(
+        ctx: &mut Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
+        position: PhysicalPosition<f64>,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+        cache_key: MenuCacheKey,
+        items: Vec<MenuItem>,
+    ) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = (logical_mouse_x, logical_mouse_y, cache_key);
+            let mut dirty = engine.escape(ctx);
+            if let Some(action) = crate::gui::native_menu::show_context_menu(ctx, position, &items)
+            {
+                dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+            }
+            dirty
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (event_loop, conf_path, position);
+            let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+            menu.set_items(cache_key, items)
+                .show(ctx, logical_mouse_x, logical_mouse_y);
+            engine.menu_render(ctx);
+            true
+        }
+    }
+
     fn on_right_click(
         ctx: &mut Context,
         engine: &mut Engine,
@@ -1225,11 +1258,17 @@ impl PointerButtonHandler {
                 .floating_pane;
             let hit = fp.hit_test(logical_mouse_x, logical_mouse_y, ctx.screen.scale_factor);
             if hit == HitObject::FloatingPaneBody {
-                let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
-                menu.set_items(MenuCacheKey::FloatingPane, MenuItem::floating_pane_items())
-                    .show(ctx, logical_mouse_x, logical_mouse_y);
-                engine.menu_render(ctx);
-                return true;
+                return Self::show_context_menu(
+                    ctx,
+                    engine,
+                    event_loop,
+                    conf_path,
+                    position,
+                    logical_mouse_x,
+                    logical_mouse_y,
+                    MenuCacheKey::FloatingPane,
+                    MenuItem::floating_pane_items(),
+                );
             }
             if !matches!(hit, HitObject::None) {
                 engine.escape(ctx);
@@ -1249,20 +1288,28 @@ impl PointerButtonHandler {
             _ => (),
         };
 
-        let bindings = &mut engine.renderer.chrome.pipeline.bindings;
+        let tab_hit = {
+            let bindings = &mut engine.renderer.chrome.pipeline.bindings;
+            bindings.hit_test(logical_mouse_x, logical_mouse_y)
+        };
 
-        if let HitObject::Tab(id, pinned) = bindings.hit_test(logical_mouse_x, logical_mouse_y) {
-            menu.set_items(
-                if pinned {
-                    MenuCacheKey::PinnedTabMenu
-                } else {
-                    MenuCacheKey::TabMenu
-                },
+        if let HitObject::Tab(id, pinned) = tab_hit {
+            let cache_key = if pinned {
+                MenuCacheKey::PinnedTabMenu
+            } else {
+                MenuCacheKey::TabMenu
+            };
+            return Self::show_context_menu(
+                ctx,
+                engine,
+                event_loop,
+                conf_path,
+                position,
+                logical_mouse_x,
+                logical_mouse_y,
+                cache_key,
                 MenuItem::tab_items(id, pinned),
-            )
-            .show(ctx, logical_mouse_x, logical_mouse_y);
-            engine.menu_render(ctx);
-            return true;
+            );
         };
 
         let decorations = ctx.config.window.decorations_state();
@@ -1273,13 +1320,17 @@ impl PointerButtonHandler {
             return engine.escape(ctx);
         }
 
-        menu.set_items(
+        Self::show_context_menu(
+            ctx,
+            engine,
+            event_loop,
+            conf_path,
+            position,
+            logical_mouse_x,
+            logical_mouse_y,
             MenuCacheKey::ContextMenu,
             MenuItem::context_items(logical_mouse_x, logical_mouse_y),
         )
-        .show(ctx, logical_mouse_x, logical_mouse_y);
-        engine.menu_render(ctx);
-        true
     }
 }
 
