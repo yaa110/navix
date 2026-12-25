@@ -1,10 +1,12 @@
-<p align="left">
-  <img src="assets/icon-256.png" alt="Navix icon" width="96" height="96" />
+<h1>
+  <p align="center">
+    <img src="assets/icon-256.png" alt="Navix Icon" width="128">
+    <br>Navix
+  </p>
+</h1>
+<p align="center">
+  A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.
 </p>
-
-# Navix
-
-A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.
 
 ![Navix screenshot](navix.png)
 
