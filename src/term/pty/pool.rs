@@ -163,6 +163,7 @@ impl ThreadPool {
                     pool: Arc::clone(self),
                     selection: Cell::new(Selection::new()),
                     is_selecting: Cell::new(false),
+                    search: std::cell::RefCell::new(crate::term::pty::PaneSearchState::default()),
                     scroll_accum: Cell::new(0.0),
                     scroll_target: Cell::new(None),
                     closed: AtomicBool::new(false),

@@ -41,6 +41,8 @@ spec:
   terminal:
     # Scrollback buffer budget in bytes
     scrollback_size: 16777216
+    # Scroll speed multiplier (0.1 - 10.0)
+    scroll_speed: 1.0
     font_size: 14.0
     # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
     # font_family:

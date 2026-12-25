@@ -15,6 +15,17 @@ fn test_every_leaf_has_description_and_category() {
     let cats = Config::categories();
     assert_eq!(cats.len(), 8);
     assert!(cats.iter().any(|(t, _)| *t == "Theme Dark"));
+    assert!(
+        Config::fields()
+            .into_iter()
+            .any(|f| f.path == "terminal.scroll_speed"),
+        "terminal.scroll_speed must be exposed to the settings TUI"
+    );
+    assert!(
+        cats.iter()
+            .any(|(t, paths)| *t == "Terminal" && paths.contains(&"terminal.scroll_speed")),
+        "terminal.scroll_speed must appear in the Terminal settings category"
+    );
 }
 
 #[test]

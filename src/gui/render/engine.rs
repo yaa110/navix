@@ -21,15 +21,6 @@ use crate::{
     term::pty::PtyHandle,
 };
 
-/// Minimal search UI state (query + matches + viewport jump/highlight).
-#[derive(Debug, Clone, Default)]
-pub struct SearchState {
-    pub active: bool,
-    pub query: String,
-    pub matches: Vec<(usize, usize, usize)>, // (logical_row, start_col, end_col)
-    pub current: usize,
-}
-
 /// Keyboard shortcuts browser state.
 #[derive(Debug, Clone, Default)]
 pub struct ShortcutsState {
@@ -69,7 +60,6 @@ pub struct Engine {
     /// Active terminal scrollbar drag: `(tab_id, node_id)`.
     pub term_scrollbar_drag: Option<(u64, u64)>,
     pub shortcuts: ShortcutsState,
-    pub search: SearchState,
     /// Active in-place tab title rename session (started by double-clicking a tab).
     pub tab_rename: Option<TabRenameState>,
     /// Active auto-hiding bottom-bar notification (`None` when no toast shown).
@@ -351,7 +341,6 @@ impl Engine {
             last_cursor_icon: winit::cursor::CursorIcon::Default,
             term_scrollbar_drag: None,
             shortcuts: ShortcutsState::default(),
-            search: SearchState::default(),
             tab_rename: None,
             toast: None,
             tab_double_click: (None, crate::click::DoubleClick::new()),
@@ -566,13 +555,6 @@ impl Engine {
     /// Dispatches an escape command to the renderer components.
     pub fn escape(&mut self, ctx: &Context) -> bool {
         let mut dirty = false;
-        if self.search.active {
-            self.search.active = false;
-            self.search.query.clear();
-            self.search.matches.clear();
-            self.search.current = 0;
-            dirty = true;
-        }
         if self.toast.take().is_some() {
             // Toasts render through the menu overlay, hidden below.
             dirty = true;

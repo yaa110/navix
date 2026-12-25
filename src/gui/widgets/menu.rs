@@ -29,6 +29,8 @@ pub enum MenuCacheKey {
     PinnedTabMenu,
     TabMenu,
     Shortcuts,
+    /// Floating per-pane search input bar.
+    Search,
     /// Single-line auto-hiding toast bar (screenshots, ...).
     Toast,
     None,

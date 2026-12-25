@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     os::fd::RawFd,
     sync::{Arc, RwLock},
 };
@@ -86,6 +86,20 @@ impl Selection {
     }
 }
 
+/// Per-pane isolated search state (GUI thread only).
+#[derive(Debug, Clone, Default)]
+pub struct PaneSearchState {
+    /// Last search query for this pane, preserved across clear so
+    /// SearchNext / SearchPrevious continue working on the last search.
+    pub query: String,
+    /// Matches `(logical_row, start_col, end_col)` in scrollback order.
+    pub matches: Vec<(usize, usize, usize)>,
+    /// Currently focused match index, if any.
+    pub current: Option<usize>,
+    /// True while the pane's active selection highlights a search match.
+    pub highlight_active: bool,
+}
+
 impl Default for Selection {
     fn default() -> Self {
         Self::new()
@@ -146,6 +160,9 @@ pub struct PtyHandle {
     pub(super) pool: Arc<ThreadPool>,
     pub selection: Cell<Selection>,
     pub is_selecting: Cell<bool>,
+    /// Per-pane isolated search state (query, matches, current index).
+    /// GUI thread only.
+    pub search: RefCell<PaneSearchState>,
     /// Fractional scroll accumulator (in rows, `[0.0, 1.0)`) for sub-pixel smooth scrolling.
     /// GUI thread only.
     pub scroll_accum: Cell<f32>,

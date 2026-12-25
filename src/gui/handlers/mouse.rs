@@ -104,18 +104,28 @@ fn selection_geometry<'a>(
 }
 
 /// Computes `(lines_per_step, step_interval)` for selection drag auto-scroll
-/// based on how far (in logical pixels) the pointer is beyond the pane edge.
+/// based on how far (in logical pixels) the pointer is beyond the pane edge,
+/// scaled by the configured `scroll_speed` multiplier.
 #[inline]
-fn autoscroll_pace(distance: f32, cell_h: f32) -> (i64, std::time::Duration) {
+fn autoscroll_pace(distance: f32, cell_h: f32, scroll_speed: f32) -> (i64, std::time::Duration) {
     let cells_past = distance / cell_h.max(1.0);
-    if cells_past < 0.5 {
-        (1, std::time::Duration::from_millis(45))
+    let (base_lines, base_ms): (f32, f32) = if cells_past < 0.5 {
+        (1.0, 45.0)
     } else if cells_past < 2.0 {
-        (1, std::time::Duration::from_millis(28))
+        (1.0, 28.0)
     } else if cells_past < 5.0 {
-        (2, std::time::Duration::from_millis(30))
+        (2.0, 30.0)
     } else {
-        (4, std::time::Duration::from_millis(25))
+        (4.0, 25.0)
+    };
+    let speed = scroll_speed.clamp(0.1, 10.0);
+    let lines_per_sec = (base_lines / (base_ms / 1000.0)) * speed;
+    if lines_per_sec <= 62.5 {
+        let ms = (1000.0 / lines_per_sec).round().clamp(16.0, 1000.0) as u64;
+        (1, std::time::Duration::from_millis(ms))
+    } else {
+        let lines = (lines_per_sec * 0.025).round().max(1.0) as i64;
+        (lines, std::time::Duration::from_millis(25))
     }
 }
 
@@ -169,7 +179,8 @@ fn extend_selection_drag(
     if let Some((dir, distance)) = edge_scroll {
         keep_ticking = true;
         if allow_scroll {
-            let (lines, interval) = autoscroll_pace(distance, cell_h);
+            let (lines, interval) =
+                autoscroll_pace(distance, cell_h, ctx.config.terminal.scroll_speed);
             let now = std::time::Instant::now();
             let ready = engine
                 .selection_autoscroll_last
@@ -1355,6 +1366,7 @@ fn scroll_pty_wheel(
     mods: u8,
 ) {
     let scale_factor = ctx.screen.scale_factor;
+    let scroll_speed = ctx.config.terminal.scroll_speed.clamp(0.1, 10.0);
     let raw_dy = match delta {
         MouseScrollDelta::LineDelta(_, dy) => dy,
         MouseScrollDelta::PixelDelta(p) => {
@@ -1374,16 +1386,18 @@ fn scroll_pty_wheel(
         // event). Never clamp sub-row trackpad deltas up to 1 event per tick or
         // multiply discrete wheel notches by 3x.
         let steps = match delta {
-            MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 8.0) as usize,
+            MouseScrollDelta::LineDelta(_, dy) => {
+                (dy * scroll_speed).abs().round().clamp(1.0, 24.0) as usize
+            },
             MouseScrollDelta::PixelDelta(_) => {
                 // Standard ~2.5 wheel events per cell height of pixel travel
                 // (accumulated smoothly across 120Hz trackpad ticks), matching
                 // Ghostty/Alacritty responsiveness in Helix/Neovim/tmux while
                 // letting the app apply its own `scroll-lines` setting.
-                let accum = pty.scroll_accum.get() + raw_dy * 2.5;
+                let accum = pty.scroll_accum.get() + raw_dy * 2.5 * scroll_speed;
                 let whole = accum.trunc() as i32;
                 pty.scroll_accum.set(accum - whole as f32);
-                whole.unsigned_abs().min(8) as usize
+                whole.unsigned_abs().min(24) as usize
             },
             _ => 0,
         };
@@ -1405,12 +1419,14 @@ fn scroll_pty_wheel(
     {
         // Alt screen, no mouse tracking: send navigation keys.
         let steps = match delta {
-            MouseScrollDelta::LineDelta(_, dy) => dy.abs().round().clamp(1.0, 8.0) as usize,
+            MouseScrollDelta::LineDelta(_, dy) => {
+                (dy * scroll_speed).abs().round().clamp(1.0, 24.0) as usize
+            },
             MouseScrollDelta::PixelDelta(_) => {
-                let accum = pty.scroll_accum.get() + raw_dy;
+                let accum = pty.scroll_accum.get() + raw_dy * scroll_speed;
                 let whole = accum.trunc() as i32;
                 pty.scroll_accum.set(accum - whole as f32);
-                whole.unsigned_abs().min(8) as usize
+                whole.unsigned_abs().min(24) as usize
             },
             _ => 0,
         };
@@ -1434,9 +1450,9 @@ fn scroll_pty_wheel(
     // Normal screen, no mouse tracking: sub-pixel smooth scrolling.
     match delta {
         MouseScrollDelta::PixelDelta(_) => {
-            // Trackpad: immediate 1:1 sub-pixel tracking with zero lag.
+            // Trackpad: immediate sub-pixel tracking scaled by scroll_speed.
             pty.scroll_target.set(None);
-            let next = pty.current_scroll_pos() + raw_dy;
+            let next = pty.current_scroll_pos() + raw_dy * scroll_speed;
             if pty.set_scroll_pos(next) {
                 ctx.window.request_redraw();
             }
@@ -1448,7 +1464,7 @@ fn scroll_pty_wheel(
                 .scroll_target
                 .get()
                 .unwrap_or_else(|| pty.current_scroll_pos());
-            let target = (base + dy * 3.0).clamp(0.0, max_reader);
+            let target = (base + dy * 3.0 * scroll_speed).clamp(0.0, max_reader);
             pty.scroll_target.set(Some(target));
             pty.tick_smooth_scroll();
             ctx.window.request_redraw();

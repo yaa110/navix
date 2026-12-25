@@ -59,6 +59,7 @@ fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.appearance, Appearance::System);
     assert!(config.window.toolbar);
+    assert!((config.terminal.scroll_speed - 1.0).abs() < f32::EPSILON);
     assert_eq!(
         config.window.decorations,
         if cfg!(target_os = "linux") {

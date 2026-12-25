@@ -203,79 +203,98 @@ impl KeyboardInputHandler {
             }
         }
 
-        // Search UI input capture (functional search: type, Enter/Shift+Enter next/prev, Esc
-        // close).
-        if is_pressed && engine.search.active && !Self::is_modifier(key) {
-            use winit::keyboard::{KeyCode, ModifiersState};
-            match key {
-                KeyCode::Escape => {
-                    engine.search.active = false;
-                    engine.search.query.clear();
-                    engine.search.matches.clear();
-                    engine.search.current = 0;
-                    // Clear highlight
-                    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-                    for pty in tab_bar.active_ptys() {
-                        let mut sel = pty.selection.get();
-                        sel.active = false;
-                        pty.selection.set(sel);
+        // Floating per-pane search bar input capture:
+        // - Type to filter matches in the focused shell pane
+        // - Enter closes the search bar and keeps the current match selected
+        // - Esc closes the search bar and clears the match highlight
+        // - SearchNext / SearchPrevious / SearchClear shortcuts still work
+        if is_pressed && !Self::is_modifier(key) {
+            let search_open = {
+                let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                menu.is_visible && menu.cache_key == MenuCacheKey::Search
+            };
+            if search_open {
+                use winit::keyboard::ModifiersState;
+                // Allow search navigation/clear shortcuts while the search bar is open.
+                let binding = crate::manifest::KeyBinding {
+                    key,
+                    modifiers: ctx.key_modifiers,
+                };
+                if (ctx.config.keymap.in_prefix_mode()
+                    || ctx.key_modifiers.intersects(
+                        ModifiersState::CONTROL | ModifiersState::META | ModifiersState::ALT,
+                    ))
+                    && let Some(action) = ctx.config.keymap.action(binding)
+                    && matches!(
+                        action,
+                        crate::gui::handlers::Action::Search
+                            | crate::gui::handlers::Action::SearchNext
+                            | crate::gui::handlers::Action::SearchPrevious
+                            | crate::gui::handlers::Action::SearchClear
+                            | crate::gui::handlers::Action::PrefixMode
+                            | crate::gui::handlers::Action::PrefixInvalidCombination
+                    )
+                {
+                    if ActionHandler::handle(ctx, engine, event_loop, conf_path, action) {
+                        ctx.window.request_redraw();
                     }
-                    if let Some(ref pty) = engine.floating_pane_pty {
-                        let mut sel = pty.selection.get();
-                        sel.active = false;
-                        pty.selection.set(sel);
-                    }
-                    ctx.window.request_redraw();
                     return;
-                },
-                KeyCode::Backspace => {
-                    if ctx.key_modifiers.contains(ModifiersState::META) {
-                        engine.search.query.clear();
-                    } else {
-                        engine.search.query.pop();
-                    }
-                    ActionHandler::update_search_matches(engine);
-                    ActionHandler::apply_search_match(ctx, engine);
-                    ctx.window.request_redraw();
-                    return;
-                },
-                KeyCode::Enter | KeyCode::NumpadEnter => {
-                    if ctx.key_modifiers.contains(ModifiersState::SHIFT) {
-                        ActionHandler::search_prev(engine, ctx);
-                    } else if !engine.search.matches.is_empty() {
-                        engine.search.current =
-                            (engine.search.current + 1) % engine.search.matches.len();
-                        ActionHandler::apply_search_match(ctx, engine);
-                    }
-                    ctx.window.request_redraw();
-                    return;
-                },
-                _ => {
-                    if let Some(text) = event.text.as_deref() {
-                        // Ignore control chars except normal text input
-                        let filtered: String = text.chars().filter(|c| !c.is_control()).collect();
-                        if !filtered.is_empty()
-                            && !ctx.key_modifiers.intersects(
-                                ModifiersState::CONTROL
-                                    | ModifiersState::META
-                                    | ModifiersState::ALT,
-                            )
-                        {
-                            engine.search.query.push_str(&filtered);
-                            ActionHandler::update_search_matches(engine);
-                            ActionHandler::apply_search_match(ctx, engine);
-                            ctx.window.request_redraw();
-                            return;
+                }
+
+                match key {
+                    KeyCode::Escape => {
+                        ActionHandler::search_clear(ctx, engine, true);
+                        return;
+                    },
+                    KeyCode::Enter | KeyCode::NumpadEnter => {
+                        // Close the search bar while keeping the current match selected.
+                        engine.escape(ctx);
+                        ctx.window.request_redraw();
+                        return;
+                    },
+                    KeyCode::Backspace => {
+                        if let Some((pty, _)) = ActionHandler::focused_pane_pty_and_bounds(engine) {
+                            let mut st = pty.search.borrow_mut();
+                            if ctx.key_modifiers.meta_key() || ctx.key_modifiers.control_key() {
+                                st.query.clear();
+                            } else {
+                                st.query.pop();
+                            }
                         }
-                    }
-                },
-            }
-            // Consume non-shortcut keys while search is active so they don't leak to the PTY.
-            if !ctx
-                .key_modifiers
-                .intersects(ModifiersState::CONTROL | ModifiersState::META | ModifiersState::ALT)
-            {
-                return;
+                        ActionHandler::search_update_query(ctx, engine);
+                        return;
+                    },
+                    KeyCode::KeyU if ctx.key_modifiers.control_key() => {
+                        if let Some((pty, _)) = ActionHandler::focused_pane_pty_and_bounds(engine) {
+                            pty.search.borrow_mut().query.clear();
+                        }
+                        ActionHandler::search_update_query(ctx, engine);
+                        return;
+                    },
+                    _ => {
+                        if let Some(text) = event.text.as_deref() {
+                            let filtered: String =
+                                text.chars().filter(|c| !c.is_control()).collect();
+                            if !filtered.is_empty()
+                                && !ctx.key_modifiers.intersects(
+                                    ModifiersState::CONTROL
+                                        | ModifiersState::META
+                                        | ModifiersState::ALT,
+                                )
+                            {
+                                if let Some((pty, _)) =
+                                    ActionHandler::focused_pane_pty_and_bounds(engine)
+                                {
+                                    pty.search.borrow_mut().query.push_str(&filtered);
+                                }
+                                ActionHandler::search_update_query(ctx, engine);
+                                return;
+                            }
+                        }
+                        // Consume other keys while the search bar is open.
+                        return;
+                    },
+                }
             }
         }
 
@@ -304,6 +323,17 @@ impl KeyboardInputHandler {
         }
 
         if is_pressed {
+            // Pressing Enter in a shell clears any active search highlight/selection
+            // while preserving the pane's last query for SearchNext / SearchPrevious.
+            if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
+                && ctx.key_modifiers.is_empty()
+                && let Some((pty, _)) = ActionHandler::focused_pane_pty_and_bounds(engine)
+                && ActionHandler::is_shell_screen(pty)
+                && pty.search.borrow().highlight_active
+            {
+                ActionHandler::search_clear(ctx, engine, false);
+            }
+
             // Reset blink epoch so cursor is always visible right after a keystroke.
             engine.renderer.term.reset_blink_epoch();
 

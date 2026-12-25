@@ -17,6 +17,9 @@ use crate::{
     term::pty::{Selection, SelectionMode},
 };
 
+/// Logical rectangle `(x, y, width, height)` for a pane.
+pub type PaneBounds = (f32, f32, f32, f32);
+
 /// Dispatches high-level application actions.
 pub struct ActionHandler;
 
@@ -96,6 +99,9 @@ pub enum Action {
     Reset,
     Save,
     Search,
+    SearchClear,
+    SearchNext,
+    SearchPrevious,
 
     SelectAll,
     SelectDown,
@@ -181,6 +187,9 @@ impl Action {
             | Self::Copy
             | Self::Paste
             | Self::Search
+            | Self::SearchClear
+            | Self::SearchNext
+            | Self::SearchPrevious
             | Self::Save
             | Self::Reset
             | Self::CaptureScreenshot
@@ -326,31 +335,77 @@ impl ActionHandler {
         ctx.window.request_redraw();
     }
 
-    pub(crate) fn update_search_matches(engine: &mut Engine) {
-        use std::sync::atomic::Ordering;
-        engine.search.matches.clear();
-        engine.search.current = 0;
-        let query = engine.search.query.trim().to_string();
-        if query.is_empty() {
-            return;
+    /// Returns the focused pane's PTY and logical bounds `(x, y, w, h)`.
+    /// Prioritizes the floating pane when visible; ignores broadcast mode so
+    /// search always targets the single focused pane.
+    pub(crate) fn focused_pane_pty_and_bounds(
+        engine: &Engine,
+    ) -> Option<(&crate::term::pty::PtyHandle, PaneBounds)> {
+        let fp = &engine
+            .renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane;
+        if fp.is_visible
+            && let Some(ref pty) = engine.floating_pane_pty
+        {
+            use crate::gui::widgets::FLOATING_PANE_TOP_BAR_HEIGHT;
+            return Some((
+                pty,
+                (
+                    fp.x,
+                    fp.y + FLOATING_PANE_TOP_BAR_HEIGHT,
+                    fp.width.max(0.0),
+                    (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT).max(0.0),
+                ),
+            ));
         }
-        let needle: Vec<char> = query.to_lowercase().chars().collect();
-        if needle.is_empty() {
-            return;
-        }
+
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-        let Some(pty) = tab_bar.active_ptys().into_iter().next() else {
-            return;
-        };
+        let pane_state = tab_bar.panes.get(&tab_bar.state.selected)?;
+        let stack = pane_state.stacks.get(&pane_state.focused)?;
+        let pane = stack.panes.get(stack.active)?;
+        let pty = pane.pty.as_ref()?;
+        Some((
+            pty,
+            (
+                stack.bounds.x,
+                stack.bounds.y,
+                stack.bounds.w,
+                stack.bounds.h,
+            ),
+        ))
+    }
+
+    /// Returns true when the given PTY is on the normal shell screen (not a
+    /// full-screen alternate-screen application like Vim/Neovim/Helix/less).
+    pub(crate) fn is_shell_screen(pty: &crate::term::pty::PtyHandle) -> bool {
+        !pty.scrollback
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_alt
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Scans `pty`'s scrollback buffer for case-insensitive occurrences of `query`.
+    pub(crate) fn scan_scrollback_matches(
+        pty: &crate::term::pty::PtyHandle,
+        query: &str,
+    ) -> Vec<(usize, usize, usize)> {
+        let needle: Vec<char> = query.trim().to_lowercase().chars().collect();
+        if needle.is_empty() {
+            return Vec::new();
+        }
         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let total = sb.len();
         let cols = sb.cols();
         let mut buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+        let mut matches = Vec::new();
         for row in 0..total {
             if sb.read_row(row, &mut buf).is_none() {
                 continue;
             }
-            // Build (char, col) mapping skipping WIDE_CONT/null.
             let mut chars: Vec<(char, usize)> = Vec::with_capacity(cols);
             for (col, c) in buf.iter().enumerate() {
                 if c.ch == crate::term::scrollback::WIDE_CONT || c.ch == '\0' {
@@ -373,68 +428,205 @@ impl ActionHandler {
                 {
                     let start_col = chars[i].1;
                     let end_col = chars[i + needle.len() - 1].1.min(cols.saturating_sub(1));
-                    engine.search.matches.push((row, start_col, end_col));
+                    matches.push((row, start_col, end_col));
                     i += needle.len().max(1);
                 } else {
                     i += 1;
                 }
             }
         }
-        let _ = Ordering::Relaxed;
+        matches
     }
 
-    pub(crate) fn apply_search_match(ctx: &Context, engine: &Engine) {
+    /// Centers the viewport on `match_span` and selects it on `pty`.
+    fn apply_pane_search_match(
+        pty: &crate::term::pty::PtyHandle,
+        match_span: Option<(usize, usize, usize)>,
+    ) {
         use std::sync::atomic::Ordering;
-        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-        let Some(pty) = tab_bar.active_ptys().into_iter().next() else {
-            return;
-        };
-        if engine.search.matches.is_empty() {
-            // Clear highlight
+        let Some((row, start_col, end_col)) = match_span else {
             let mut sel = pty.selection.get();
             sel.active = false;
             pty.selection.set(sel);
             return;
-        }
-        let idx = engine
-            .search
-            .current
-            .min(engine.search.matches.len().saturating_sub(1));
-        let (row, start_col, end_col) = engine.search.matches[idx];
-        let (total, visible) = {
-            let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-            (sb.len(), sb.alt_rows.load(Ordering::Acquire))
         };
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let total = sb.len();
+        let visible = sb.alt_rows.load(Ordering::Acquire);
         let max_reader = total.saturating_sub(visible) as i64;
         let target = total.saturating_sub(row).saturating_sub(visible / 2);
         let reader = (target as i64).clamp(0, max_reader);
-        pty.scrollback
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .reader
-            .store(reader, Ordering::Release);
-        pty.selection.set(crate::term::pty::Selection {
+        sb.reader.store(reader, Ordering::Release);
+        drop(sb);
+        pty.scroll_target.set(None);
+        pty.scroll_accum.set(0.0);
+        pty.selection.set(Selection {
             active: true,
             anchor_row: row,
             anchor_col: start_col,
             extent_row: row,
             extent_col: end_col,
-            mode: crate::term::pty::SelectionMode::Char,
+            mode: SelectionMode::Char,
         });
-        ctx.window.request_redraw();
-        tracing::info!(idx = idx + 1, total = engine.search.matches.len(), row, query = %engine.search.query, "search match");
     }
 
-    pub(crate) fn search_prev(engine: &mut Engine, ctx: &Context) {
-        if engine.search.matches.is_empty() {
+    /// Shows or refreshes the floating search input bar at the top-right of
+    /// the focused pane.
+    pub(crate) fn refresh_search_bar(ctx: &Context, engine: &mut Engine) {
+        let Some((bounds, query, badge)) =
+            Self::focused_pane_pty_and_bounds(engine).map(|(pty, bounds)| {
+                let st = pty.search.borrow();
+                let badge = if st.query.trim().is_empty() {
+                    String::new()
+                } else if st.matches.is_empty() {
+                    "No matches".to_string()
+                } else {
+                    let idx = st.current.unwrap_or(0).min(st.matches.len() - 1);
+                    format!("{} of {}", idx + 1, st.matches.len())
+                };
+                (bounds, st.query.clone(), badge)
+            })
+        else {
+            return;
+        };
+
+        let (pane_x, pane_y, pane_w, _pane_h) = bounds;
+        let width = 320.0_f32.min((pane_w - 24.0).max(200.0));
+        let x = (pane_x + pane_w - width - 12.0).max(pane_x + 8.0);
+        let y = pane_y + 10.0;
+
+        let items = vec![MenuItem::SearchInput {
+            query,
+            placeholder: "Find in pane…".to_string(),
+            badge,
+        }];
+        let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+        menu.set_items(MenuCacheKey::Search, items).set_width(width);
+        menu.show(ctx, x, y);
+        engine.menu_render(ctx);
+        ctx.window.request_redraw();
+    }
+
+    /// Re-runs search for the focused pane's current query, selects the latest
+    /// match (if any), and updates the floating search bar.
+    pub(crate) fn search_update_query(ctx: &Context, engine: &mut Engine) {
+        let Some((pty, _)) = Self::focused_pane_pty_and_bounds(engine) else {
+            return;
+        };
+        if !Self::is_shell_screen(pty) {
+            engine.escape(ctx);
             return;
         }
-        if engine.search.current == 0 {
-            engine.search.current = engine.search.matches.len() - 1;
+        let query = pty.search.borrow().query.clone();
+        let matches = Self::scan_scrollback_matches(pty, &query);
+        let selected = if matches.is_empty() {
+            let mut st = pty.search.borrow_mut();
+            st.matches = matches;
+            st.current = None;
+            st.highlight_active = false;
+            None
         } else {
-            engine.search.current -= 1;
+            let idx = matches.len() - 1;
+            let span = matches[idx];
+            let mut st = pty.search.borrow_mut();
+            st.matches = matches;
+            st.current = Some(idx);
+            st.highlight_active = true;
+            Some(span)
+        };
+        Self::apply_pane_search_match(pty, selected);
+        Self::refresh_search_bar(ctx, engine);
+    }
+
+    /// Moves to the next (`forward = true`) or previous (`forward = false`)
+    /// match in the focused pane's isolated search state. Works even after
+    /// `SearchClear` or shell `<Enter>` using the pane's last search query.
+    pub(crate) fn search_step(ctx: &Context, engine: &mut Engine, forward: bool) -> bool {
+        let Some((pty, _)) = Self::focused_pane_pty_and_bounds(engine) else {
+            return false;
+        };
+        if !Self::is_shell_screen(pty) {
+            return false;
         }
-        Self::apply_search_match(ctx, engine);
+        let query = pty.search.borrow().query.clone();
+        if query.trim().is_empty() {
+            return false;
+        }
+        let matches = Self::scan_scrollback_matches(pty, &query);
+        let selected = if matches.is_empty() {
+            let mut st = pty.search.borrow_mut();
+            st.matches = matches;
+            st.current = None;
+            st.highlight_active = false;
+            None
+        } else {
+            let len = matches.len();
+            let mut st = pty.search.borrow_mut();
+            let next_idx = match st.current {
+                Some(cur) if cur < len => {
+                    if forward {
+                        (cur + 1) % len
+                    } else if cur == 0 {
+                        len - 1
+                    } else {
+                        cur - 1
+                    }
+                },
+                _ => len - 1,
+            };
+            let span = matches[next_idx];
+            st.matches = matches;
+            st.current = Some(next_idx);
+            st.highlight_active = true;
+            Some(span)
+        };
+        Self::apply_pane_search_match(pty, selected);
+        let search_bar_open = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.is_visible && menu.cache_key == MenuCacheKey::Search
+        };
+        if search_bar_open {
+            Self::refresh_search_bar(ctx, engine);
+        } else {
+            ctx.window.request_redraw();
+        }
+        true
+    }
+
+    /// Clears the search highlight/selection on the focused pane while
+    /// preserving the pane's last query and match index so `SearchNext` and
+    /// `SearchPrevious` continue to work.
+    pub(crate) fn search_clear(ctx: &Context, engine: &mut Engine, close_bar: bool) -> bool {
+        let mut dirty = false;
+        if let Some((pty, _)) = Self::focused_pane_pty_and_bounds(engine)
+            && Self::is_shell_screen(pty)
+        {
+            let mut st = pty.search.borrow_mut();
+            if st.highlight_active {
+                st.highlight_active = false;
+                dirty = true;
+            }
+            drop(st);
+            let mut sel = pty.selection.get();
+            if sel.active {
+                sel.active = false;
+                pty.selection.set(sel);
+                dirty = true;
+            }
+        }
+        if close_bar {
+            let search_bar_open = {
+                let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                menu.is_visible && menu.cache_key == MenuCacheKey::Search
+            };
+            if search_bar_open {
+                dirty |= engine.escape(ctx);
+            }
+        }
+        if dirty {
+            ctx.window.request_redraw();
+        }
+        dirty
     }
 
     /// Extends selection extent by (dc, dr). If `up` is true, moves in negative direction.
@@ -939,12 +1131,15 @@ impl ActionHandler {
                 true
             },
             Action::ScrollDown => {
+                let step = (3.0 * ctx.config.terminal.scroll_speed.clamp(0.1, 10.0))
+                    .round()
+                    .max(1.0) as i64;
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
                     sb.reader
-                        .store((reader - 3).max(0), std::sync::atomic::Ordering::Release);
+                        .store((reader - step).max(0), std::sync::atomic::Ordering::Release);
                 }
                 ctx.window.request_redraw();
                 true
@@ -994,6 +1189,9 @@ impl ActionHandler {
                 true
             },
             Action::ScrollUp => {
+                let step = (3.0 * ctx.config.terminal.scroll_speed.clamp(0.1, 10.0))
+                    .round()
+                    .max(1.0) as i64;
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
@@ -1002,7 +1200,7 @@ impl ActionHandler {
                     let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
                     let max_reader = (total - visible).max(0);
                     sb.reader.store(
-                        (reader + 3).min(max_reader),
+                        (reader + step).min(max_reader),
                         std::sync::atomic::Ordering::Release,
                     );
                 }
@@ -1010,32 +1208,26 @@ impl ActionHandler {
                 true
             },
             Action::Search => {
-                // Toggle/focus search UI. While active, keyboard input edits query;
-                // Enter finds next, Escape closes (handled in keyboard handler).
-                if engine.search.active {
-                    // Find next match
-                    if !engine.search.matches.is_empty() {
-                        engine.search.current =
-                            (engine.search.current + 1) % engine.search.matches.len();
-                        Self::apply_search_match(ctx, engine);
-                        return true;
-                    }
+                let Some((pty, _)) = Self::focused_pane_pty_and_bounds(engine) else {
+                    return false;
+                };
+                // Search is only available for normal shells (not alt-screen apps like Vim).
+                if !Self::is_shell_screen(pty) {
                     return false;
                 }
-                engine.search.active = true;
-                if engine.search.query.is_empty() {
-                    // Pre-fill from clipboard if helpful
-                    let clip = arboard::Clipboard::new()
-                        .ok()
-                        .and_then(|mut c| c.get_text().ok())
-                        .unwrap_or_default();
-                    engine.search.query = clip.trim().chars().take(200).collect();
+                let already_open = {
+                    let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                    menu.is_visible && menu.cache_key == MenuCacheKey::Search
+                };
+                if already_open {
+                    return Self::search_step(ctx, engine, true);
                 }
-                Self::update_search_matches(engine);
-                Self::apply_search_match(ctx, engine);
-                ctx.window.request_redraw();
+                Self::search_update_query(ctx, engine);
                 true
             },
+            Action::SearchNext => Self::search_step(ctx, engine, true),
+            Action::SearchPrevious => Self::search_step(ctx, engine, false),
+            Action::SearchClear => Self::search_clear(ctx, engine, true),
             Action::SelectAll => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 let ptys = tab_bar.active_ptys();

@@ -49,6 +49,11 @@ pub struct KeyBinding {
 }
 
 impl Keymap {
+    /// Returns true when the keymap is currently waiting for a key after the prefix key.
+    pub fn in_prefix_mode(&self) -> bool {
+        self.in_prefix_mode
+    }
+
     /// Resolves a key binding into an action, accounting for prefix modes.
     pub fn action(&mut self, binding: KeyBinding) -> Option<Action> {
         match self.spec.mapping {
@@ -402,6 +407,9 @@ impl Action {
             Self::ScrollTop => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::empty()},
             Self::ScrollUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::empty()},
             Self::Search => KeyBinding{key: KeyCode::Slash, modifiers: ModifiersState::empty()},
+            Self::SearchClear => KeyBinding{key: KeyCode::Slash, modifiers: ModifiersState::CONTROL},
+            Self::SearchNext => KeyBinding{key: KeyCode::KeyN, modifiers: ModifiersState::CONTROL},
+            Self::SearchPrevious => KeyBinding{key: KeyCode::KeyN, modifiers: ModifiersState::SHIFT},
             Self::SelectAll => KeyBinding{key: KeyCode::KeyA, modifiers: ModifiersState::empty()},
             Self::SelectDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::SHIFT},
             Self::SelectLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::SHIFT},
@@ -497,6 +505,9 @@ impl Action {
             Self::ScrollTop => KeyBinding{key: KeyCode::Home, modifiers: ModifiersState::SHIFT},
             Self::ScrollUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT},
             Self::Search => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::SearchClear => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::SearchNext => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::SearchPrevious => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
             Self::SelectAll => KeyBinding{key: KeyCode::KeyA, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::SelectDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
@@ -581,6 +592,9 @@ impl Action {
             Self::ScrollTop => KeyBinding{key: KeyCode::Home, modifiers: ModifiersState::META},
             Self::ScrollUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT},
             Self::Search => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::META},
+            Self::SearchClear => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::META | ModifiersState::ALT},
+            Self::SearchNext => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::META},
+            Self::SearchPrevious => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::SelectAll => KeyBinding{key: KeyCode::KeyA, modifiers: ModifiersState::META},
             Self::SelectDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},

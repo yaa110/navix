@@ -202,6 +202,14 @@ pub struct Terminal {
         min = "65536"
     )]
     pub scrollback_size: u64,
+    /// Scroll speed multiplier for wheel, trackpad, keyboard, and selection auto-scroll.
+    #[config(
+        display_name = "Scroll speed",
+        description = "Scroll speed multiplier (wheel, trackpad, keyboard, and selection auto-scroll)",
+        min = "0.1",
+        max = "10.0"
+    )]
+    pub scroll_speed: f32,
     /// Monospace fonts for the terminal.
     #[config(
         display_name = "Font family",
@@ -399,6 +407,7 @@ impl Default for Terminal {
         Self {
             shell: None,
             scrollback_size: 2 * 1024 * 1024,
+            scroll_speed: 1.0,
             font_family: FontFamily::default(),
             font_size: 14.0,
             cursor: Cursor::default(),
@@ -479,6 +488,7 @@ impl Default for Config {
             terminal: Terminal {
                 shell: None,
                 scrollback_size: 2 * 1024 * 1024,
+                scroll_speed: 1.0,
                 font_family: FontFamily::default(),
                 font_size: 14.0,
                 cursor: Cursor::default(),
@@ -536,6 +546,7 @@ impl Config {
                     "terminal.shell.integration",
                     "terminal.shell.login",
                     "terminal.scrollback_size",
+                    "terminal.scroll_speed",
                     "terminal.font_family.perso_arabic",
                     "terminal.font_family.latin",
                     "terminal.font_family.cjk",
