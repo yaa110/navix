@@ -1,7 +1,7 @@
 use crate::term::vte::{
     csi::{self, params::CsiParams},
     handler::TermHandler,
-    types::{MODE_DECSACE_EXTENT, MODE_LR_MARGIN, MODE_PROTECT, SavedMode},
+    types::{MODE_DECSACE_EXTENT, MODE_PROTECT, SavedMode},
 };
 
 fn param_or(params: &[u16], i: usize, default: u16) -> u16 {
@@ -40,7 +40,7 @@ pub fn dispatch(
         'X' => csi::erase::erase_chars(handler, &p),
         'W' => dispatch_w(handler, &p),
         'S' => handler.grid.scroll_up(param_or(params, 0, 1) as usize),
-        'T' => dispatch_t(handler, params),
+        'T' => dispatch_t(handler, params, intermediates),
         'b' => dispatch_b(handler, params),
         'd' => csi::cursor::cursor_vertical_absolute(handler, &p),
         'e' => csi::cursor::cursor_down(handler, &p),
@@ -109,18 +109,29 @@ fn dispatch_w(handler: &mut TermHandler, p: &CsiParams) {
     }
 }
 
-fn dispatch_t(handler: &mut TermHandler, params: &[u16]) {
-    if params.is_empty() || params[0] == 0 {
-        handler.grid.scroll_down(1);
-    } else {
-        handler.grid.scroll_down(params[0] as usize);
+fn dispatch_t(handler: &mut TermHandler, params: &[u16], intermediates: &[u8]) {
+    // SD (Scroll Down) is `CSI Ps T` with no intermediates and at most 1 param.
+    // Multi-param `CSI Ps;Ps;Ps;Ps;Ps T` (XTerm mouse highlight) and `CSI > ... T`
+    // (title mode reset) must not scroll the screen.
+    if !intermediates.is_empty() || params.len() > 1 {
+        return;
     }
+    let n = param_or(params, 0, 1) as usize;
+    handler.grid.scroll_down(n);
 }
 
 fn dispatch_b(handler: &mut TermHandler, params: &[u16]) {
     use crate::term::vte::print;
-    let n = param_or(params, 0, 1).max(1) as usize;
     let ch = handler.last_char;
+    if ch == '\0' {
+        return;
+    }
+    let max_cells = handler
+        .grid
+        .cols()
+        .saturating_mul(handler.grid.active_rows())
+        .max(1);
+    let n = (param_or(params, 0, 1) as usize).min(max_cells);
     for _ in 0..n {
         print::dispatch_print(handler, ch);
     }
@@ -244,14 +255,7 @@ fn dispatch_rect_copy(handler: &mut TermHandler, params: &[u16], _p: &CsiParams)
 
 fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p: &CsiParams) {
     if p.has_intermediate(b'$') {
-        let top = param_or(params, 0, 1).saturating_sub(1) as usize;
-        let left = param_or(params, 1, 1).saturating_sub(1) as usize;
-        let bottom =
-            param_or(params, 2, handler.grid.active_rows() as u16).saturating_sub(1) as usize;
-        let right = param_or(params, 3, handler.grid.cols() as u16).saturating_sub(1) as usize;
-        handler.modes |= MODE_LR_MARGIN;
-        handler.grid.set_margins(left, right);
-        handler.grid.set_scroll_region(top, bottom);
+        // DECCARA (CSI ... $ r) — rectangular attribute change; do not touch scroll margins.
     } else if !intermediates.is_empty() {
         for &mode in params {
             if let Some(idx) = handler.saved_modes.iter().rposition(|m| m.mode == mode) {
@@ -260,13 +264,27 @@ fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p
             }
         }
     } else {
-        let top = param_or(params, 0, 1).saturating_sub(1);
-        let bottom = param_or(params, 1, handler.grid.active_rows() as u16).saturating_sub(1);
-        handler
-            .grid
-            .set_scroll_region(top as usize, bottom as usize);
-        handler.grid.move_cursor_col(0);
-        handler.grid.move_cursor_row(0);
+        let rows = handler.grid.active_rows();
+        if rows == 0 {
+            return;
+        }
+        let top = (param_or(params, 0, 1).saturating_sub(1) as usize).min(rows - 1);
+        let bottom = (param_or(params, 1, rows as u16).saturating_sub(1) as usize).min(rows - 1);
+        // Per VT100/XTerm/Ghostty, DECSTBM requires `top < bottom`; invalid
+        // regions are ignored without altering margins or cursor position.
+        if top >= bottom {
+            return;
+        }
+        handler.grid.set_scroll_region(top, bottom);
+        let origin = handler.modes & crate::term::vte::types::MODE_ORIGIN != 0;
+        let home_row = if origin { top } else { 0 };
+        let home_col = if origin && handler.grid.use_margins {
+            handler.grid.margin_left
+        } else {
+            0
+        };
+        handler.grid.move_cursor_row(home_row);
+        handler.grid.move_cursor_col(home_col);
     }
 }
 

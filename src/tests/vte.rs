@@ -330,6 +330,59 @@ fn test_bce_erase_line_fills_current_sgr_background() {
 }
 
 #[test]
+fn test_decstbm_validation_and_origin_mode_home() {
+    let grid = TerminalGrid::new(20, 10, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // Enter alt screen, set valid scroll region 3..=8 (0-based 2..=7), enable DECOM.
+    state = navix_vte::parse(&state, b"\x1b[?1049h\x1b[?6h\x1b[3;8r", &mut handler);
+    assert_eq!(handler.grid.alt.state.scroll_region_top, 2);
+    assert_eq!(handler.grid.alt.state.scroll_region_bottom, 7);
+    assert_eq!(
+        handler.grid.cursor.row, 2,
+        "DECSTBM under DECOM must home cursor to scroll_region_top"
+    );
+
+    // Invalid DECSTBM (top >= bottom) must be ignored without altering region or cursor.
+    state = navix_vte::parse(&state, b"\x1b[5;5H\x1b[8;3r", &mut handler);
+    let _ = state;
+    assert_eq!(handler.grid.alt.state.scroll_region_top, 2);
+    assert_eq!(handler.grid.alt.state.scroll_region_bottom, 7);
+}
+
+#[test]
+fn test_mouse_mode_reset_only_clears_matching_mode() {
+    let grid = TerminalGrid::new(20, 5, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // Enable button-event tracking (?1002h), then reset normal tracking (?1000l).
+    state = navix_vte::parse(&state, b"\x1b[?1002h\x1b[?1000l", &mut handler);
+    assert_eq!(
+        handler.mouse.tracking_mode, 3,
+        "resetting ?1000l must not disable active ?1002h tracking"
+    );
+    // Resetting ?1002l clears tracking.
+    let _ = navix_vte::parse(&state, b"\x1b[?1002l", &mut handler);
+    assert_eq!(handler.mouse.tracking_mode, 0);
+}
+
+#[test]
+fn test_rep_preserves_pending_wrap() {
+    let grid = TerminalGrid::new(4, 3, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // Fill 4 columns ("abcd" puts cursor at pending_wrap), then REP 2 ("dd" wraps to row 1).
+    state = navix_vte::parse(&state, b"abcd\x1b[2b", &mut handler);
+    let _ = state;
+    assert_eq!(handler.grid.get_cell(3, 0).ch, 'd');
+    assert_eq!(handler.grid.get_cell(0, 1).ch, 'd');
+    assert_eq!(handler.grid.get_cell(1, 1).ch, 'd');
+}
+
+#[test]
 fn test_newline_preserves_scrollback_and_column() {
     let grid = TerminalGrid::new(10, 2, 10.0, 20.0, 100);
     let mut handler = TermHandler::new(grid);

@@ -1,5 +1,5 @@
 <p align="left">
-  <img src="assets/icon-256.png" alt="Navix icon" width="72" height="72" />
+  <img src="assets/icon-256.png" alt="Navix icon" width="96" height="96" />
 </p>
 
 # Navix
@@ -7,14 +7,6 @@
 A feature-rich, GPU-accelerated terminal emulator written in Rust with first-class support for tabs, split panes, and a persistent floating pane.
 
 ![Navix screenshot](navix.png)
-
-## Why another terminal?
-
-I started Navix because I wanted to learn how terminal emulators and GPU rendering actually work under the hood — PTYs, VT escape sequence parsing, text shaping, glyph atlases, and GPU render pipelines.
-
-Once I had learned those pieces and built the core foundation of the terminal, I ran out of time and lost the momentum to push everything across the finish line on my own. To finish the project, I brought in multiple AI agents to help with code completion while keeping the chrome design and architectural decisions in my own hands.
-
-Even with that help, Navix is not a toy project — it is my daily-driver terminal. Issues reported by users will genuinely be looked at and fixed, though please keep in mind that I only work on Navix outside of working hours in my free time.
 
 ## Features
 

@@ -50,8 +50,9 @@ impl Handler for TermHandler {
         ignore: bool,
         final_byte: char,
     ) {
-        // SGR (m) must not clear pending_wrap so styled text at the right margin wraps properly.
-        if final_byte != 'm' {
+        // SGR (m) and REP (b) must not clear pending_wrap so styled or repeated
+        // text at the right margin wraps properly.
+        if final_byte != 'm' && final_byte != 'b' {
             self.grid.clear_pending_wrap();
         }
         csi::dispatch(self, params, subparams, intermediates, ignore, final_byte);

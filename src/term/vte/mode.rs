@@ -54,7 +54,11 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         2 => {},
         3 => {},
         9 => {
-            handler.mouse.tracking_mode = if state { 1 } else { 0 };
+            if state {
+                handler.mouse.tracking_mode = 1;
+            } else if handler.mouse.tracking_mode == 1 {
+                handler.mouse.tracking_mode = 0;
+            }
         },
         40 => {},
         47 | 1047 => {
@@ -80,21 +84,51 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
                 handler.grid.restore_cursor();
             }
         },
-        1000 => handler.mouse.tracking_mode = if state { 2 } else { 0 },
-        1002 => handler.mouse.tracking_mode = if state { 3 } else { 0 },
+        1000 => {
+            if state {
+                handler.mouse.tracking_mode = 2;
+            } else if handler.mouse.tracking_mode == 2 {
+                handler.mouse.tracking_mode = 0;
+            }
+        },
+        1002 => {
+            if state {
+                handler.mouse.tracking_mode = 3;
+            } else if handler.mouse.tracking_mode == 3 {
+                handler.mouse.tracking_mode = 0;
+            }
+        },
         1003 => {
-            handler.mouse.tracking_mode = if state { 4 } else { 0 };
-            if !state {
+            if state {
+                handler.mouse.tracking_mode = 4;
+            } else if handler.mouse.tracking_mode == 4 {
+                handler.mouse.tracking_mode = 0;
                 set_bit(handler, MODE_SGR_PIXELS, false);
             }
         },
-        1005 => handler.mouse.encoding = if state { 1 } else { 0 },
+        1005 => {
+            if state {
+                handler.mouse.encoding = 1;
+            } else if handler.mouse.encoding == 1 {
+                handler.mouse.encoding = 0;
+            }
+        },
         1006 => {
-            handler.mouse.encoding = if state { 2 } else { 0 };
-            set_bit(handler, MODE_SGR_PIXELS, false);
+            if state {
+                handler.mouse.encoding = 2;
+                set_bit(handler, MODE_SGR_PIXELS, false);
+            } else if handler.mouse.encoding == 2 {
+                handler.mouse.encoding = 0;
+            }
         },
         1007 => {},
-        1015 => handler.mouse.encoding = if state { 3 } else { 0 },
+        1015 => {
+            if state {
+                handler.mouse.encoding = 3;
+            } else if handler.mouse.encoding == 3 {
+                handler.mouse.encoding = 0;
+            }
+        },
         1035 => {},
         _ => {},
     }

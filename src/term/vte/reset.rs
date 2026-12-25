@@ -73,6 +73,10 @@ pub fn soft(h: &mut TermHandler) {
     h.grid.margin_left = 0;
     h.grid.margin_right = h.grid.cols().saturating_sub(1);
     if h.grid.is_alt {
+        h.grid.alt.state.cursor_col = 0;
+        h.grid.alt.state.cursor_row = 0;
+        h.grid.alt.state.scroll_region_top = 0;
+        h.grid.alt.state.scroll_region_bottom = h.grid.alt.rows.saturating_sub(1);
         h.grid.alt.state.margin_left = 0;
         h.grid.alt.state.margin_right = h.grid.alt.cols.saturating_sub(1);
         h.grid.alt.state.use_margins = false;
