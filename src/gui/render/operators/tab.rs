@@ -500,7 +500,6 @@ impl TabOperator for Engine {
     }
 
     fn tab_refresh_select(&mut self, ctx: &Context) {
-        self.term_scrollbar_drag = None;
         self.selection_drag_pos = None;
         self.renderer
             .chrome

@@ -32,6 +32,7 @@ fn test_every_leaf_has_description_and_category() {
 fn test_enum_variants_cover_all_select_types() {
     for name in [
         "Appearance",
+        "ContextMenuStyle",
         "Decorations",
         "TabPosition",
         "PaneBorderStyle",

@@ -18,10 +18,7 @@ use crate::{
             },
         },
         text::Atlas,
-        widgets::{
-            FLOATING_PANE_TOP_BAR_HEIGHT, PaneState, TERM_SCROLLBAR_MARGIN,
-            TERM_SCROLLBAR_MIN_THUMB, TERM_SCROLLBAR_WIDTH,
-        },
+        widgets::{FLOATING_PANE_TOP_BAR_HEIGHT, PaneState},
     },
     term::{
         pty::CursorRenderState,
@@ -1343,133 +1340,6 @@ impl TermRenderer {
                 bytemuck::cast_slice(&self.vertices.cursor),
             );
         }
-    }
-
-    /// Append scrollback scrollbar quads to the cursor overlay buffer. They
-    /// are drawn after the terminal composite so they can change on every
-    /// frame without rebuilding the accumulated text.
-    #[allow(clippy::too_many_arguments)]
-    #[allow(dead_code)]
-    fn append_scrollbars(
-        &mut self,
-        ctx: &Context,
-        pane_state: &PaneState,
-        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
-        scale_factor: f32,
-        padding: f32,
-        fp_padding: f32,
-        glyph_wh: (f32, f32),
-    ) {
-        let theme = ctx.config.theme(ctx.is_dark);
-        let fg: [f32; 4] = (&theme.surface.primary.foreground).into();
-        let color = [fg[0] * 0.30, fg[1] * 0.30, fg[2] * 0.30, 0.30];
-        let width = TERM_SCROLLBAR_WIDTH * scale_factor;
-        let margin = TERM_SCROLLBAR_MARGIN * scale_factor;
-        let min_thumb = TERM_SCROLLBAR_MIN_THUMB * scale_factor;
-
-        for stack in pane_state.stacks.values() {
-            let Some(pane) = stack.panes.get(stack.active) else {
-                continue;
-            };
-            let Some(pty) = pane.pty.as_ref() else {
-                continue;
-            };
-            let (cols, visible, total, reader, is_alt) = {
-                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                (
-                    sb.cols(),
-                    sb.alt_rows.load(std::sync::atomic::Ordering::Acquire),
-                    sb.len(),
-                    sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize,
-                    sb.is_alt.load(std::sync::atomic::Ordering::Acquire),
-                )
-            };
-            if is_alt || total <= visible {
-                continue;
-            }
-            let inner_x = (stack.bounds.x * scale_factor + padding).round();
-            let inner_y = (stack.bounds.y * scale_factor + padding).round();
-            let track_x = inner_x + cols as f32 * glyph_wh.0 - width - margin;
-            let inner_h = (stack.bounds.h * scale_factor - 2.0 * padding).max(0.0);
-            let track_h = (visible as f32 * glyph_wh.1).min(inner_h);
-            Self::push_term_scrollbar(
-                &mut self.vertices.cursor,
-                track_x,
-                inner_y,
-                width,
-                track_h,
-                total,
-                visible,
-                reader,
-                min_thumb,
-                color,
-            );
-        }
-
-        if let Some((fp_pty, fp_body_x, fp_body_y, _fp_body_w, fp_body_h)) = floating_pty {
-            let (cols, visible, total, reader, is_alt) = {
-                let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                (
-                    sb.cols(),
-                    sb.alt_rows.load(std::sync::atomic::Ordering::Acquire),
-                    sb.len(),
-                    sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize,
-                    sb.is_alt.load(std::sync::atomic::Ordering::Acquire),
-                )
-            };
-            if !is_alt && total > visible {
-                let inner_x = fp_body_x * scale_factor + fp_padding;
-                let inner_y = fp_body_y * scale_factor + fp_padding;
-                let track_x = inner_x + cols as f32 * glyph_wh.0 - width - margin;
-                let inner_h = (fp_body_h * scale_factor - 2.0 * fp_padding).max(0.0);
-                let track_h = (visible as f32 * glyph_wh.1).min(inner_h);
-                Self::push_term_scrollbar(
-                    &mut self.vertices.cursor,
-                    track_x,
-                    inner_y,
-                    width,
-                    track_h,
-                    total,
-                    visible,
-                    reader,
-                    min_thumb,
-                    color,
-                );
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_term_scrollbar(
-        out: &mut Vec<BgVertex>,
-        track_x: f32,
-        track_y: f32,
-        width: f32,
-        track_h: f32,
-        total: usize,
-        visible: usize,
-        reader: usize,
-        min_thumb: f32,
-        color: [f32; 4],
-    ) {
-        if track_h <= 0.0 || width <= 0.0 || total <= visible {
-            return;
-        }
-        let max_reader = total.saturating_sub(visible);
-        let progress = if max_reader == 0 {
-            0.0
-        } else {
-            max_reader.saturating_sub(reader.min(max_reader)) as f32 / max_reader as f32
-        };
-        let thumb_h = (track_h * visible as f32 / total as f32)
-            .max(min_thumb)
-            .min(track_h);
-        let thumb_y = track_y + progress * (track_h - thumb_h);
-        out.push(BgVertex {
-            origin: [track_x, thumb_y],
-            size: [width, thumb_h],
-            color,
-        });
     }
 
     /// Recompute only the cursor overlay for a frame where the terminal text

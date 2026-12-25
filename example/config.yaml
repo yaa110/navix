@@ -22,6 +22,8 @@ spec:
     decorations: custom
     toolbar: true
     maximized: true
+    # native | custom (macOS supports both; Linux always uses custom)
+    context_menu: native
 
   tab:
     # last | next | previous | first

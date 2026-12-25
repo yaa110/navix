@@ -88,6 +88,29 @@ pub struct Window {
     pub toolbar: bool,
     #[config(display_name = "Maximized", description = "Start maximized")]
     pub maximized: bool,
+    #[config(
+        display_name = "Context menu",
+        description = "Right-click context menu style (native uses macOS NSMenu; Linux always uses custom)"
+    )]
+    pub context_menu: ContextMenuStyle,
+}
+
+/// Right-click context menu style (macOS supports native or custom; Linux always uses custom).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, ConfigMeta)]
+#[serde(rename_all = "lowercase")]
+pub enum ContextMenuStyle {
+    Native,
+    Custom,
+}
+
+impl Default for ContextMenuStyle {
+    fn default() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Native
+        } else {
+            Self::Custom
+        }
+    }
 }
 
 /// Window decoration style.
@@ -365,6 +388,7 @@ impl Default for Window {
             },
             toolbar: true,
             maximized: true,
+            context_menu: ContextMenuStyle::default(),
         }
     }
 }
@@ -474,6 +498,7 @@ impl Default for Config {
                 },
                 toolbar: true,
                 maximized: true,
+                context_menu: ContextMenuStyle::default(),
             },
             tab: Tab {
                 new_position: TabPosition::default(),
@@ -505,6 +530,7 @@ pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
     use zepix_schema::EnumMeta as _;
     Some(match type_name {
         "Appearance" => Appearance::VARIANTS,
+        "ContextMenuStyle" => ContextMenuStyle::VARIANTS,
         "Decorations" => Decorations::VARIANTS,
         "TabPosition" => TabPosition::VARIANTS,
         "PaneBorderStyle" => PaneBorderStyle::VARIANTS,
@@ -524,7 +550,12 @@ impl Config {
             ("Appearance", vec!["appearance", "scale_factor"]),
             (
                 "Window",
-                vec!["window.decorations", "window.toolbar", "window.maximized"],
+                vec![
+                    "window.decorations",
+                    "window.toolbar",
+                    "window.maximized",
+                    "window.context_menu",
+                ],
             ),
             ("Tabs", vec!["tab.new_position"]),
             (

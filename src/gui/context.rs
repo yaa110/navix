@@ -49,7 +49,6 @@ impl Context {
     pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
         Self::apply_app_icon();
 
-        #[allow(unused_mut)]
         let mut attrs = WindowAttributes::default()
             .with_title(env!("CARGO_PKG_NAME"))
             .with_transparent(true)

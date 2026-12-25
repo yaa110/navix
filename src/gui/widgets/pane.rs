@@ -22,12 +22,6 @@ pub const PANE_TITLE_FONT_SIZE: f32 = 12.0;
 pub const PANE_TITLE_GAP_PADDING: f32 = 6.0;
 pub const BROADCAST_ICON_SIZE: f32 = 14.0;
 pub const BROADCAST_ICON_PADDING: f32 = 4.0;
-/// Terminal scrollback scrollbar width (logical pixels).
-pub const TERM_SCROLLBAR_WIDTH: f32 = 6.0;
-/// Inset from the pane's right edge (logical pixels).
-pub const TERM_SCROLLBAR_MARGIN: f32 = 3.0;
-/// Minimum thumb length (logical pixels).
-pub const TERM_SCROLLBAR_MIN_THUMB: f32 = 24.0;
 /// Minimum interval (ms) between resize updates for a single pane.
 /// Scales linearly with pane count up to [`RESIZE_THROTTLE_MAX_MS`].
 const RESIZE_THROTTLE_MIN_MS: u64 = 8; // 120 FPS live reflow!

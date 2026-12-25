@@ -57,8 +57,6 @@ pub struct Engine {
     /// Cached window cursor icon so `window.set_cursor` is only invoked on
     /// actual icon transitions rather than every 120-1000Hz pointer move.
     pub last_cursor_icon: winit::cursor::CursorIcon,
-    /// Active terminal scrollbar drag: `(tab_id, node_id)`.
-    pub term_scrollbar_drag: Option<(u64, u64)>,
     pub shortcuts: ShortcutsState,
     /// Blink phase anchor for the search dialog input caret.
     pub search_cursor_epoch: std::time::Instant,
@@ -341,7 +339,6 @@ impl Engine {
             selection_autoscroll_last: std::cell::Cell::new(None),
             next_redraw_at: None,
             last_cursor_icon: winit::cursor::CursorIcon::Default,
-            term_scrollbar_drag: None,
             shortcuts: ShortcutsState::default(),
             search_cursor_epoch: std::time::Instant::now(),
             tab_rename: None,

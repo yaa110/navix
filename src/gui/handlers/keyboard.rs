@@ -6,7 +6,7 @@ use winit::{
 
 use crate::gui::{
     Context,
-    handlers::ActionHandler,
+    handlers::{ActionHandler, SearchHandler, ShortcutsHandler},
     render::{
         Engine,
         operators::{MenuOperator, TabOperator},
@@ -106,7 +106,7 @@ impl KeyboardInputHandler {
                     KeyCode::Escape => {
                         if !engine.shortcuts.query.is_empty() {
                             engine.shortcuts.query.clear();
-                            ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                            ShortcutsHandler::refresh_menu(ctx, engine);
                         } else {
                             engine.escape(ctx);
                             ctx.window.request_redraw();
@@ -124,12 +124,12 @@ impl KeyboardInputHandler {
                         } else {
                             engine.shortcuts.query.pop();
                         }
-                        ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                        ShortcutsHandler::refresh_menu(ctx, engine);
                         return;
                     },
                     KeyCode::KeyU if ctx.key_modifiers.control_key() => {
                         engine.shortcuts.query.clear();
-                        ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                        ShortcutsHandler::refresh_menu(ctx, engine);
                         return;
                     },
                     KeyCode::Enter | KeyCode::NumpadEnter => {
@@ -154,7 +154,7 @@ impl KeyboardInputHandler {
                                 )
                             {
                                 engine.shortcuts.query.push_str(&filtered);
-                                ActionHandler::refresh_shortcuts_menu(ctx, engine);
+                                ShortcutsHandler::refresh_menu(ctx, engine);
                                 return;
                             }
                         }
@@ -243,7 +243,7 @@ impl KeyboardInputHandler {
 
                 match key {
                     KeyCode::Escape => {
-                        ActionHandler::search_clear(ctx, engine, true);
+                        SearchHandler::clear(ctx, engine, true);
                         return;
                     },
                     KeyCode::Enter | KeyCode::NumpadEnter => {
@@ -253,7 +253,7 @@ impl KeyboardInputHandler {
                         return;
                     },
                     KeyCode::Backspace => {
-                        if let Some((pty, _)) = ActionHandler::focused_pane_pty_and_bounds(engine) {
+                        if let Some((pty, _)) = SearchHandler::focused_pane_pty_and_bounds(engine) {
                             let mut st = pty.search.borrow_mut();
                             if ctx.key_modifiers.meta_key() || ctx.key_modifiers.control_key() {
                                 st.query.clear();
@@ -261,14 +261,14 @@ impl KeyboardInputHandler {
                                 st.query.pop();
                             }
                         }
-                        ActionHandler::search_update_query(ctx, engine);
+                        SearchHandler::update_query(ctx, engine);
                         return;
                     },
                     KeyCode::KeyU if ctx.key_modifiers.control_key() => {
-                        if let Some((pty, _)) = ActionHandler::focused_pane_pty_and_bounds(engine) {
+                        if let Some((pty, _)) = SearchHandler::focused_pane_pty_and_bounds(engine) {
                             pty.search.borrow_mut().query.clear();
                         }
-                        ActionHandler::search_update_query(ctx, engine);
+                        SearchHandler::update_query(ctx, engine);
                         return;
                     },
                     _ => {
@@ -283,11 +283,11 @@ impl KeyboardInputHandler {
                                 )
                             {
                                 if let Some((pty, _)) =
-                                    ActionHandler::focused_pane_pty_and_bounds(engine)
+                                    SearchHandler::focused_pane_pty_and_bounds(engine)
                                 {
                                     pty.search.borrow_mut().query.push_str(&filtered);
                                 }
-                                ActionHandler::search_update_query(ctx, engine);
+                                SearchHandler::update_query(ctx, engine);
                                 return;
                             }
                         }
@@ -327,11 +327,11 @@ impl KeyboardInputHandler {
             // while preserving the pane's last query for SearchNext / SearchPrevious.
             if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
                 && ctx.key_modifiers.is_empty()
-                && let Some((pty, _)) = ActionHandler::focused_pane_pty_and_bounds(engine)
-                && ActionHandler::is_shell_screen(pty)
+                && let Some((pty, _)) = SearchHandler::focused_pane_pty_and_bounds(engine)
+                && SearchHandler::is_shell_screen(pty)
                 && pty.search.borrow().highlight_active
             {
-                ActionHandler::search_clear(ctx, engine, false);
+                SearchHandler::clear(ctx, engine, false);
             }
 
             // Reset blink epoch so cursor is always visible right after a keystroke.

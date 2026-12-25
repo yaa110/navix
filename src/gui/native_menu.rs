@@ -6,14 +6,18 @@ use objc2::{
     runtime::{AnyObject, NSObject},
     sel,
 };
-use objc2_app_kit::{NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
 use winit::{
     dpi::PhysicalPosition,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 
-use crate::gui::{Context, handlers::Action, widgets::MenuItem};
+use crate::gui::{
+    Context,
+    handlers::Action,
+    widgets::{MENU_WIDTH, MenuItem},
+};
 
 struct MenuTargetIvars {
     selected: Cell<Option<usize>>,
@@ -62,6 +66,7 @@ pub fn show_context_menu(
     let target = ZepixMenuTarget::new(mtm);
     let target_obj: &AnyObject = &target;
     let ns_menu = NSMenu::new(mtm);
+    ns_menu.setMinimumWidth(MENU_WIDTH as f64);
     let empty_key = NSString::new();
 
     let mut actions: Vec<Action> = Vec::new();
@@ -99,23 +104,29 @@ pub fn show_context_menu(
         return None;
     }
 
-    let window_scale = ctx.window.scale_factor().max(1.0);
-    let x = position.x / window_scale;
-    let y_top = position.y / window_scale;
-    let y = if view.isFlipped() {
-        y_top
+    // Use `popUpContextMenu:withEvent:forView:` with the active right-mouse-down
+    // NSEvent so AppKit presents the context menu immediately with native
+    // animation and click-or-drag tracking. Fall back to location-based popup
+    // only if no current event is available.
+    let app = NSApplication::sharedApplication(mtm);
+    if let Some(event) = app.currentEvent() {
+        NSMenu::popUpContextMenu_withEvent_forView(&ns_menu, &event, view);
     } else {
-        view.bounds().size.height - y_top
-    };
-    let location = NSPoint::new(x, y);
-
-    if ns_menu.popUpMenuPositioningItem_atLocation_inView(None, location, Some(view)) {
-        target
-            .ivars()
-            .selected
-            .get()
-            .and_then(|idx| actions.get(idx).copied())
-    } else {
-        None
+        let window_scale = ctx.window.scale_factor().max(1.0);
+        let x = position.x / window_scale;
+        let y_top = position.y / window_scale;
+        let y = if view.isFlipped() {
+            y_top
+        } else {
+            view.bounds().size.height - y_top
+        };
+        let location = NSPoint::new(x, y);
+        let _ = ns_menu.popUpMenuPositioningItem_atLocation_inView(None, location, Some(view));
     }
+
+    target
+        .ivars()
+        .selected
+        .get()
+        .and_then(|idx| actions.get(idx).copied())
 }

@@ -46,10 +46,12 @@ pub mod gui {
         mod redraw;
         mod resize;
         mod scale_factor;
+        mod search;
+        mod shortcuts;
 
         pub use self::{
             action::*, appearance::*, close::*, focused::*, hit::*, keyboard::*, mouse::*,
-            occluded::*, redraw::*, resize::*, scale_factor::*,
+            occluded::*, redraw::*, resize::*, scale_factor::*, search::*, shortcuts::*,
         };
     }
 
