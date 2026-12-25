@@ -1,0 +1,34 @@
+data/config.yaml
+  h_20fc4d483d1064 5
+src/gui/app.rs
+  h_20fc4d483d1064 127-129
+src/gui/handlers/focused.rs
+  h_20fc4d483d1064 14-15
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 446-464
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 405-466,623-626,775-786,789-793
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 43-54,118-119,212,1411-1433,1479,1500-1518,1663-1702
+src/lib.rs
+  h_20fc4d483d1064 217
+src/term/grid.rs
+  h_20fc4d483d1064 116-117
+src/term/url.rs
+  h_20fc4d483d1064 1-194
+src/term/vte/sgr.rs
+  h_20fc4d483d1064 9,99
+src/tests/vte.rs
+  h_20fc4d483d1064 310-331
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "01243a464756c4d85b246cb99b970cc6bd8f4401",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
