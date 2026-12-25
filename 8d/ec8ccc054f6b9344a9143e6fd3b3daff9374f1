@@ -1,0 +1,33 @@
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 258-259,292
+src/gui/render/components/term/overlay.rs
+  h_20fc4d483d1064 245,253-256
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 555-557,560
+  h_20fc4d483d1064 44-47,558-559
+src/term/pty/worker.rs
+  h_20fc4d483d1064 761-762,806-855
+src/term/vte/state/mouse.rs
+  h_20fc4d483d1064 6
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 325-363,861-874
+  h_20fc4d483d1064 602-695,711,921
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 650,654,664,802,813-814,816,1782,1871
+  h_20fc4d483d1064 86-88,206,423,425,651-653,655-663,665,803-812,815,817,1748
+src/term/vte/osc.rs
+  h_20fc4d483d1064 190-206
+src/gui/render/engine.rs
+  h_20fc4d483d1064 67-70,356
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8dec8ccc054f6b9344a9143e6fd3b3daff9374f1",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
