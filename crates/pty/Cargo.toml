@@ -1,17 +1,17 @@
 [package]
-authors = ["Navid <yaa110@gmail.com>"]
+authors.workspace = true
 description = "High-performance PTY and event loop library for Navix"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
 name = "navix-pty"
 readme = "README.md"
-repository = "https://github.com/yaa110/navix"
-version = "1.0.0"
+repository.workspace = true
+version.workspace = true
 
 [dependencies]
-libc = "0.2"
+libc.workspace = true
 mio = {version = "1.2", default-features = false, features = ["os-poll", "os-ext"]}
-rustc-hash = "2.1"
+rustc-hash.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 io-uring = "0.7"

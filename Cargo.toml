@@ -1,8 +1,8 @@
 [package]
-authors = ["Navid <yaa110@gmail.com>"]
+authors.workspace = true
 categories = ["command-line-utilities", "gui"]
 description = "A high-performance, GPU-accelerated terminal emulator"
-edition = "2024"
+edition.workspace = true
 exclude = [
   ".github/",
   "Formula/",
@@ -11,11 +11,11 @@ exclude = [
   "navix.png",
 ]
 keywords = ["terminal", "emulator", "gpu", "wgpu", "tty"]
-license = "MIT"
+license.workspace = true
 name = "navix"
 readme = "README.md"
-repository = "https://github.com/yaa110/navix"
-version = "1.0.0"
+repository.workspace = true
+version.workspace = true
 
 [workspace]
 members = [
@@ -28,25 +28,48 @@ members = [
   "crates/pty",
 ]
 
-[dependencies]
+[workspace.package]
+authors = ["Navid <yaa110@gmail.com>"]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/yaa110/navix"
+version = "1.0.0"
+
+[workspace.dependencies]
 anyhow = "1.0"
+duration-str = {version = "0.21", default-features = false, features = ["serde"]}
+libc = "0.2"
+rustc-hash = "2.1"
+serde = {version = "1.0", features = ["derive"]}
+serde-saphyr = "3.1"
+serde_json = "1.0"
+tempfile = "3.27"
+navix-bsp-tree = {path = "crates/bsp-tree", version = "1.0"}
+navix-macros = {path = "crates/macros", version = "1.0"}
+navix-pty = {path = "crates/pty", version = "1.0"}
+navix-schema = {path = "crates/schema", version = "1.0"}
+navix-settings = {path = "crates/settings", version = "1.0"}
+navix-vte = {path = "crates/vte", version = "1.0"}
+
+[dependencies]
+anyhow.workspace = true
 arboard = "3.7"
 bytemuck = {version = "1.25", features = ["latest_stable_rust"]}
 clap = {version = "4.6", features = ["derive"]}
 cosmic-text = "0.19"
 cursor-icon = "1.2"
 directories = "6.0"
-duration-str = {version = "0.21", default-features = false, features = ["serde"]}
+duration-str.workspace = true
 etagere = "0.3"
-libc = "0.2"
+libc.workspace = true
 lru = {version = "0.19", default-features = false}
 num_cpus = "1.17"
 pollster = "1.0"
 rolling-file = "0.2"
-rustc-hash = "2.1"
-serde = {version = "1.0", features = ["derive"]}
-serde-saphyr = "3.1"
-serde_json = "1.0"
+rustc-hash.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
 strum = "0.28"
 strum_macros = "0.28"
 swash = "0.2"
@@ -57,12 +80,12 @@ unicode-bidi = "0.3"
 unicode-width = "0.2"
 wgpu = {version = "31.0", default-features = false, features = ["gles", "metal", "std", "vulkan", "wgsl"]}
 winit = "0.31.0-beta.5"
-navix-bsp-tree = {path = "./crates/bsp-tree", version = "1.0"}
-navix-macros = {path = "./crates/macros", version = "1.0"}
-navix-schema = {path = "./crates/schema", version = "1.0"}
-navix-settings = {path = "./crates/settings", version = "1.0"}
-navix-pty = {path = "./crates/pty", version = "1.0"}
-navix-vte = {path = "./crates/vte", version = "1.0"}
+navix-bsp-tree.workspace = true
+navix-macros.workspace = true
+navix-pty.workspace = true
+navix-schema.workspace = true
+navix-settings.workspace = true
+navix-vte.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -73,15 +96,15 @@ objc2-foundation = {version = "0.3", default-features = false, features = ["NSDa
 image = {version = "0.25", default-features = false, features = ["png"]}
 
 [build-dependencies]
-anyhow = "1.0"
+anyhow.workspace = true
 askama = "0.16"
-serde = {version = "1.0", features = ["derive"]}
-serde-saphyr = "3.1"
-navix-macros = {path = "./crates/macros", version = "1.0"}
-navix-schema = {path = "./crates/schema", version = "1.0"}
+serde.workspace = true
+serde-saphyr.workspace = true
+navix-macros.workspace = true
+navix-schema.workspace = true
 
 [dev-dependencies]
-tempfile = "3.27"
+tempfile.workspace = true
 
 [profile.release]
 codegen-units = 1

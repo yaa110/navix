@@ -49,10 +49,11 @@ pub mod gui {
         mod scale_factor;
         mod search;
         mod shortcuts;
+        mod wheel;
 
         pub use self::{
             action::*, appearance::*, close::*, focused::*, hit::*, keyboard::*, mouse::*,
-            occluded::*, redraw::*, resize::*, scale_factor::*, search::*, shortcuts::*,
+            occluded::*, redraw::*, resize::*, scale_factor::*, search::*, shortcuts::*, wheel::*,
         };
     }
 
@@ -160,14 +161,15 @@ pub mod gui {
                 mod bindings;
                 mod dirty;
                 mod drawer;
+                mod overlay;
                 mod pipeline;
                 mod renderer;
                 mod shaper;
                 mod vertex;
 
                 pub use self::{
-                    bindings::*, dirty::*, drawer::*, pipeline::*, renderer::*, shaper::*,
-                    vertex::*,
+                    bindings::*, dirty::*, drawer::*, overlay::*, pipeline::*, renderer::*,
+                    shaper::*, vertex::*,
                 };
             }
         }

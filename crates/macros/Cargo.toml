@@ -1,12 +1,12 @@
 [package]
-authors = ["Navid <yaa110@gmail.com>"]
+authors.workspace = true
 description = "Procedural macros for Navix (std140 layout checks and config metadata)"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
 name = "navix-macros"
 readme = "README.md"
-repository = "https://github.com/yaa110/navix"
-version = "1.0.0"
+repository.workspace = true
+version.workspace = true
 
 [lib]
 proc-macro = true
@@ -17,7 +17,7 @@ quote = "1.0"
 syn = "3.0"
 
 [dev-dependencies]
-serde = { version = "1.0", features = ["derive"] }
+serde.workspace = true
 navix-macros = { path = "." }
-navix-schema = { path = "../schema", version = "1.0" }
+navix-schema.workspace = true
 

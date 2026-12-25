@@ -1,8 +1,10 @@
 pub mod app;
 pub mod filter;
+pub(crate) mod format;
 pub mod host;
 pub mod keymap_editor;
 pub mod save;
+pub(crate) mod theme_picker;
 pub mod validate;
 #[cfg(test)]
 mod validate_tests;

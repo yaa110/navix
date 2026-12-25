@@ -1,22 +1,22 @@
 [package]
-authors = ["Navid <yaa110@gmail.com>"]
+authors.workspace = true
 description = "Fullscreen TUI settings editor for Navix"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
 name = "navix-settings"
 readme = "README.md"
-repository = "https://github.com/yaa110/navix"
-version = "1.0.0"
+repository.workspace = true
+version.workspace = true
 
 [dependencies]
-anyhow = "1.0"
+anyhow.workspace = true
 crossterm = "0.29"
-duration-str = {version = "0.21", default-features = false, features = ["serde"]}
+duration-str.workspace = true
 fuzzy-matcher = "0.3"
 ratatui = "0.30"
-serde-saphyr = "3.1"
-serde_json = "1.0"
-navix-schema = {path = "../schema", version = "1.0"}
+serde-saphyr.workspace = true
+serde_json.workspace = true
+navix-schema.workspace = true
 
 [dev-dependencies]
-tempfile = "3.27"
+tempfile.workspace = true

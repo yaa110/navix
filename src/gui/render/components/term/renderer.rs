@@ -13,22 +13,22 @@ use crate::{
         render::{
             EventListener,
             components::term::{
-                BgVertex, CompositeVertex, DirtyResult, DirtyTracker, GlyphVertex, TermPipeline,
-                TermShaper,
+                BLINK_HALF_PERIOD_MS, BgVertex, CompositeVertex, DirtyResult, DirtyTracker,
+                GlyphVertex, HoveredUrl, TermPipeline, TermShaper,
+                overlay::{
+                    blink_phase, cursor_screen_row, fp_occluder, push_cursor_vertices,
+                    push_hovered_url_underline, push_progress_bar_vertices,
+                },
             },
         },
         text::Atlas,
-        widgets::{FLOATING_PANE_TOP_BAR_HEIGHT, PaneState},
+        widgets::PaneState,
     },
     term::{
         pty::CursorRenderState,
         scrollback::{Cell, CellExtra, ScrollbackBuffer},
     },
 };
-
-/// Half-period of the cursor blink cycle (ms). The cursor is visible for this
-/// duration, then invisible for the same duration.
-pub const BLINK_HALF_PERIOD_MS: u128 = 600;
 
 /// GPU texture-to-texture scroll copy performed before `term.accum.pass`.
 #[derive(Clone, Copy)]
@@ -38,18 +38,6 @@ pub struct ScrollBlit {
     pub dst_y: u32,
     pub width: u32,
     pub height: u32,
-}
-
-/// Actively hovered URL (Shift+Hover over an `http://` or `https://` link in
-/// the history buffer). Rendered in the lightweight cursor overlay pass so it
-/// never mutates scrollback cells or forces an `accum_texture` rebuild.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HoveredUrl {
-    pub pty_id: u64,
-    pub logical_row: usize,
-    pub start_col: usize,
-    pub end_col_excl: usize,
-    pub url: String,
 }
 
 pub struct TermRenderer {
@@ -1597,28 +1585,6 @@ impl TermRenderer {
     }
 }
 
-fn blink_phase(epoch: Instant) -> u128 {
-    epoch.elapsed().as_millis() % (2 * BLINK_HALF_PERIOD_MS)
-}
-
-fn cursor_screen_row(
-    cursor: crate::term::pty::CursorRenderState,
-    is_alt: bool,
-    viewport_start: usize,
-    visible_rows: usize,
-) -> Option<usize> {
-    if !cursor.visible {
-        return None;
-    }
-    let row = if is_alt {
-        cursor.row
-    } else {
-        cursor.row.checked_sub(viewport_start)?
-    };
-    (row < visible_rows).then_some(row)
-}
-
-/// Build the cursor overlay quad for one pane.
 /// Clips background and glyph vertices emitted for a single pane strictly to
 /// `[left, right] × [top, bottom]` in physical pixels so a pane can never bleed
 /// or overwrite an adjacent split pane in the shared accumulation texture.
@@ -1658,236 +1624,6 @@ fn clip_pane_vertices(
         }
     }
     glyph.truncate(glyph_start + write);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_hovered_url_underline(
-    ctx: &Context,
-    hovered: &HoveredUrl,
-    viewport_start: usize,
-    visible_rows: usize,
-    inner_x: f32,
-    inner_y: f32,
-    clip_right: f32,
-    clip_bottom: f32,
-    glyph_wh: (f32, f32),
-    scale_factor: f32,
-    occluder: Option<[f32; 4]>,
-    out: &mut Vec<BgVertex>,
-) {
-    let Some(screen_row) = hovered.logical_row.checked_sub(viewport_start) else {
-        return;
-    };
-    if screen_row >= visible_rows || hovered.end_col_excl <= hovered.start_col {
-        return;
-    }
-    let thickness = (1.0 * scale_factor).max(1.0);
-    let x0 = inner_x + hovered.start_col as f32 * glyph_wh.0;
-    let x1 = (inner_x + hovered.end_col_excl as f32 * glyph_wh.0).min(clip_right);
-    let y0 = inner_y + (screen_row as f32 + 1.0) * glyph_wh.1 - thickness;
-    if x1 <= x0 || y0 + thickness > clip_bottom {
-        return;
-    }
-    if occluder.is_some_and(|r| rects_overlap([x0, y0, x1, y0 + thickness], r)) {
-        return;
-    }
-    let theme = ctx.config.theme(ctx.is_dark);
-    let color: [f32; 4] = (&theme.surface.primary.foreground).into();
-    out.push(BgVertex {
-        origin: [x0, y0],
-        size: [x1 - x0, thickness],
-        color,
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_cursor_vertices(
-    ctx: &Context,
-    cursor: crate::term::pty::CursorRenderState,
-    cursor_cells: Option<&[Cell]>,
-    screen_row: usize,
-    cols: usize,
-    inner_x: f32,
-    inner_y: f32,
-    glyph_wh: (f32, f32),
-    scale_factor: f32,
-    phase_ms: u128,
-    clip_bottom: f32,
-    is_focused: bool,
-    blinking: &mut bool,
-    out: &mut Vec<BgVertex>,
-    occluder: Option<[f32; 4]>,
-) {
-    if cols == 0 {
-        return;
-    }
-    let clamped_col = cursor.col.min(cols - 1);
-    let visual_col = cursor_cells
-        .map(|cells| crate::term::bidi::logical_to_visual(cells, clamped_col))
-        .unwrap_or(clamped_col)
-        .min(cols - 1);
-    let cursor_x = inner_x + visual_col as f32 * glyph_wh.0;
-    let cursor_y = inner_y + screen_row as f32 * glyph_wh.1;
-    if cursor_y >= clip_bottom {
-        return;
-    }
-    // A cursor hidden behind an opaque overlay (e.g. the floating pane)
-    // must not draw on top of it.
-    if occluder.is_some_and(|r| {
-        rects_overlap(
-            [
-                cursor_x,
-                cursor_y,
-                cursor_x + glyph_wh.0,
-                cursor_y + glyph_wh.1,
-            ],
-            r,
-        )
-    }) {
-        return;
-    }
-
-    let theme = ctx.config.theme(ctx.is_dark);
-    let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
-
-    // Unfocused panes never blink; render according to `cursor.unfocused`.
-    if !is_focused {
-        match ctx.config.terminal.cursor.unfocused {
-            crate::manifest::UnfocusedCursorShape::Hidden => return,
-            crate::manifest::UnfocusedCursorShape::Hollow => {
-                let t = (1.0 * scale_factor).round().max(1.0);
-                // Top, bottom, left, right outline edges.
-                out.push(BgVertex {
-                    origin: [cursor_x, cursor_y],
-                    size: [glyph_wh.0, t],
-                    color: cursor_color,
-                });
-                out.push(BgVertex {
-                    origin: [cursor_x, cursor_y + glyph_wh.1 - t],
-                    size: [glyph_wh.0, t],
-                    color: cursor_color,
-                });
-                out.push(BgVertex {
-                    origin: [cursor_x, cursor_y + t],
-                    size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
-                    color: cursor_color,
-                });
-                out.push(BgVertex {
-                    origin: [cursor_x + glyph_wh.0 - t, cursor_y + t],
-                    size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
-                    color: cursor_color,
-                });
-                return;
-            },
-            crate::manifest::UnfocusedCursorShape::Steady => {},
-        }
-    }
-
-    let (render_shape, shape_blink) = match cursor.shape {
-        0 => (
-            ctx.config.terminal.cursor.shape,
-            ctx.config.terminal.cursor.blink,
-        ),
-        1 | 2 => (crate::manifest::CursorShape::Block, cursor.shape & 1 == 1),
-        3 | 4 => (
-            crate::manifest::CursorShape::Underline,
-            cursor.shape & 1 == 1,
-        ),
-        _ => (crate::manifest::CursorShape::Beam, cursor.shape & 1 == 1),
-    };
-    // DEC blink mode (CSI ?12) overrides the shape/config default when set,
-    // but only the focused pane is allowed to blink.
-    let blink = is_focused && cursor.blink.unwrap_or(shape_blink);
-
-    let blink_visible = if blink {
-        *blinking = true;
-        phase_ms < BLINK_HALF_PERIOD_MS
-    } else {
-        true
-    };
-    if !blink_visible {
-        return;
-    }
-
-    let vertex = match render_shape {
-        crate::manifest::CursorShape::Block => BgVertex {
-            origin: [cursor_x, cursor_y],
-            size: [glyph_wh.0, glyph_wh.1],
-            color: cursor_color,
-        },
-        crate::manifest::CursorShape::Beam => {
-            let t = (ctx.config.terminal.cursor.thickness * scale_factor)
-                .round()
-                .max(1.0);
-            BgVertex {
-                origin: [cursor_x, cursor_y],
-                size: [t, glyph_wh.1],
-                color: cursor_color,
-            }
-        },
-        crate::manifest::CursorShape::Underline => {
-            let t = (ctx.config.terminal.cursor.thickness * scale_factor)
-                .round()
-                .max(1.0);
-            BgVertex {
-                origin: [cursor_x, cursor_y + glyph_wh.1 - t],
-                size: [glyph_wh.0, t],
-                color: cursor_color,
-            }
-        },
-    };
-    out.push(vertex);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_progress_bar_vertices(
-    ctx: &Context,
-    packed: u16,
-    pane_x: f32,
-    pane_y: f32,
-    pane_w: f32,
-    scale_factor: f32,
-    epoch: std::time::Instant,
-    animating: &mut bool,
-    out: &mut Vec<BgVertex>,
-) {
-    let state = (packed >> 8) as u8;
-    if state == 0 || pane_w <= 0.0 {
-        return;
-    }
-    let progress = (packed & 0x7f).min(100) as f32 / 100.0;
-    let theme = ctx.config.theme(ctx.is_dark);
-    let bar_h = (3.0 * scale_factor).round().max(2.0);
-    let color: [f32; 4] = match state {
-        2 => (&theme.palettes.normal.red).into(),
-        4 => (&theme.palettes.normal.yellow).into(),
-        _ => (&theme.palettes.normal.green).into(),
-    };
-    if state == 3 {
-        *animating = true;
-        // Smooth 1.2s pulsing/sliding bar across the pane top edge.
-        let t = (epoch.elapsed().as_millis() % 1200) as f32 / 1200.0;
-        let seg_w = (pane_w * 0.28).max(16.0).min(pane_w);
-        let travel = pane_w + seg_w;
-        let x0 = (pane_x - seg_w + t * travel).clamp(pane_x, pane_x + pane_w);
-        let x1 = (pane_x - seg_w + t * travel + seg_w).clamp(pane_x, pane_x + pane_w);
-        if x1 > x0 {
-            out.push(BgVertex {
-                origin: [x0, pane_y],
-                size: [x1 - x0, bar_h],
-                color,
-            });
-        }
-    } else {
-        let w = (pane_w * progress).round().clamp(0.0, pane_w);
-        if w > 0.0 {
-            out.push(BgVertex {
-                origin: [pane_x, pane_y],
-                size: [w, bar_h],
-                color,
-            });
-        }
-    }
 }
 
 impl EventListener for TermRenderer {
@@ -1949,81 +1685,5 @@ impl EventListener for TermRenderer {
         self.composite_count = 0;
         self.cursor_count = 0;
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
-    }
-}
-
-/// Floating-pane occluder in physical pixels for cursor culling.
-///
-/// `floating_pty` carries the pane *body* rect in logical pixels; the occluder
-/// covers the whole floating pane including its title bar, converted with the
-/// same `scale_factor` rounding the background vertices use. Pass `None` when
-/// no floating pane is visible.
-fn fp_occluder(
-    floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
-    scale_factor: f32,
-) -> Option<[f32; 4]> {
-    floating_pty.map(|(_, x, y, w, h)| fp_occluder_rect(x, y, w, h, scale_factor))
-}
-
-/// Whole floating-pane rect (body plus title bar) in physical pixels.
-fn fp_occluder_rect(x: f32, y: f32, w: f32, h: f32, scale_factor: f32) -> [f32; 4] {
-    [
-        (x * scale_factor).round(),
-        ((y - FLOATING_PANE_TOP_BAR_HEIGHT) * scale_factor).round(),
-        ((x + w) * scale_factor).round(),
-        ((y + h) * scale_factor).round(),
-    ]
-}
-
-/// True when the two `[x0, y0, x1, y1]` rectangles overlap with positive area.
-fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
-    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
-}
-
-#[cfg(test)]
-mod cursor_occlusion_tests {
-    use super::{fp_occluder_rect, rects_overlap};
-
-    #[test]
-    fn test_overlap_inside() {
-        assert!(rects_overlap(
-            [10.0, 10.0, 20.0, 20.0],
-            [0.0, 0.0, 100.0, 100.0]
-        ));
-    }
-
-    #[test]
-    fn test_overlap_partial() {
-        assert!(rects_overlap(
-            [90.0, 90.0, 110.0, 110.0],
-            [0.0, 0.0, 100.0, 100.0]
-        ));
-    }
-
-    #[test]
-    fn test_no_overlap_touching_edge() {
-        assert!(!rects_overlap(
-            [100.0, 0.0, 110.0, 10.0],
-            [0.0, 0.0, 100.0, 100.0]
-        ));
-    }
-
-    #[test]
-    fn test_no_overlap_apart() {
-        assert!(!rects_overlap(
-            [200.0, 200.0, 210.0, 210.0],
-            [0.0, 0.0, 100.0, 100.0]
-        ));
-    }
-
-    #[test]
-    fn test_occluder_scales_to_physical_pixels_and_covers_title_bar() {
-        // Body (10, 40, 100, 100) at 2x: title bar starts 30 logical px above.
-        let r = fp_occluder_rect(10.0, 40.0, 100.0, 100.0, 2.0);
-        assert_eq!(r, [20.0, 20.0, 220.0, 280.0]);
-        // A tiled cursor inside the scaled rect is occluded...
-        assert!(rects_overlap([100.0, 100.0, 110.0, 120.0], r));
-        // ...one outside is not.
-        assert!(!rects_overlap([230.0, 100.0, 240.0, 120.0], r));
     }
 }
