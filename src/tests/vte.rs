@@ -383,6 +383,43 @@ fn test_rep_preserves_pending_wrap() {
 }
 
 #[test]
+fn test_desktop_notifications_osc9_osc99_and_osc777() {
+    let grid = TerminalGrid::new(20, 5, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut state = ParserState::default();
+
+    // ConEmu OSC 9;4 progress bar must NOT emit a desktop notification.
+    state = navix_vte::parse(&state, b"\x1b]9;4;1;50\x07", &mut handler);
+    assert_eq!(handler.shell.progress, Some((1, 50)));
+    assert!(handler.shell.notifications.is_empty());
+
+    // iTerm2 OSC 9 notification.
+    state = navix_vte::parse(&state, b"\x1b]9;Build finished\x07", &mut handler);
+    assert_eq!(
+        handler.shell.notifications.pop(),
+        Some(("Navix".to_owned(), "Build finished".to_owned()))
+    );
+
+    // Kitty OSC 99 multi-chunk (title + base64 body).
+    state = navix_vte::parse(
+        &state,
+        b"\x1b]99;i=job1:d=0:p=title;Cargo\x1b\\\x1b]99;i=job1:d=1:p=body:e=1;YWxsIHBhc3NlZA==\x1b\\",
+        &mut handler,
+    );
+    assert_eq!(
+        handler.shell.notifications.pop(),
+        Some(("Cargo".to_owned(), "all passed".to_owned()))
+    );
+
+    // OSC 777;notify;Title;Body.
+    let _ = navix_vte::parse(&state, b"\x1b]777;notify;Deploy;Live!\x07", &mut handler);
+    assert_eq!(
+        handler.shell.notifications.pop(),
+        Some(("Deploy".to_owned(), "Live!".to_owned()))
+    );
+}
+
+#[test]
 fn test_newline_preserves_scrollback_and_column() {
     let grid = TerminalGrid::new(10, 2, 10.0, 20.0, 100);
     let mut handler = TermHandler::new(grid);

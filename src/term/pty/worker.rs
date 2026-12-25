@@ -643,6 +643,11 @@ impl Runner {
             None => 0,
         };
         sb.progress_state.store(progress_packed, Ordering::Release);
+        if !ctx.handler.shell.notifications.is_empty() {
+            for (title, body) in ctx.handler.shell.notifications.drain(..) {
+                crate::term::notify::send_desktop_notification(&title, &body);
+            }
+        }
         let previous = sb.cursor_state.swap(cursor_packed, Ordering::Release);
         if previous != cursor_packed {
             sb.cursor_gen.fetch_add(1, Ordering::Release);

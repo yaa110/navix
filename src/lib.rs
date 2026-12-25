@@ -216,6 +216,7 @@ pub mod term {
     }
 
     pub mod bidi;
+    pub mod notify;
     pub mod url;
 
     pub mod scrollback {

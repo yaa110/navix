@@ -135,14 +135,15 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                         },
                         _ => {},
                     }
-                } else if let Some(semicolon) = payload.find(';') {
-                    let kind = &payload[..semicolon];
-                    let body = &payload[semicolon + 1..];
-                    handler
-                        .shell
-                        .notifications
-                        .push((kind.to_string(), body.to_string()));
+                } else if !payload.trim().is_empty() {
+                    // iTerm2 desktop notification: `OSC 9 ; <body> ST`
+                    push_notification(&mut handler.shell, "Navix".to_owned(), payload.to_owned());
                 }
+            },
+            99 => {
+                // Kitty Desktop Notification protocol:
+                //   `OSC 99 ; [k=v:k=v:...] ; <payload> ST`
+                handle_kitty_notification(&mut handler.shell, payload);
             },
             10 => {
                 if payload.is_empty() || payload.contains('?') {
@@ -332,11 +333,83 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     _ => {},
                 }
             },
+            777 => {
+                // rxvt / VTE / Ghostty notification: `OSC 777 ; notify ; <title> ; <body> ST`
+                if let Some(rest) = payload.strip_prefix("notify;") {
+                    let (title, body) = rest.split_once(';').unwrap_or((rest, ""));
+                    push_notification(&mut handler.shell, title.to_owned(), body.to_owned());
+                }
+            },
             1337 => {},
             _ => {},
         }
     }
     handler.parser.osc.buf.clear();
+}
+
+const MAX_QUEUED_NOTIFICATIONS: usize = 16;
+
+fn push_notification(shell: &mut crate::term::vte::state::ShellState, title: String, body: String) {
+    if shell.notifications.len() < MAX_QUEUED_NOTIFICATIONS {
+        shell.notifications.push((title, body));
+    }
+}
+
+fn handle_kitty_notification(shell: &mut crate::term::vte::state::ShellState, payload: &str) {
+    let (meta, raw_data) = payload.split_once(';').unwrap_or(("", payload));
+
+    let mut id = "";
+    let mut part = "title";
+    let mut done = true;
+    let mut is_base64 = false;
+
+    for kv in meta.split(':').filter(|s| !s.is_empty()) {
+        if let Some((k, v)) = kv.split_once('=') {
+            match k {
+                "i" => id = v,
+                "p" => part = v,
+                "d" => done = v != "0",
+                "e" => is_base64 = v == "1",
+                _ => {},
+            }
+        }
+    }
+
+    // Only assemble text title/body parts; ignore icon/close/query metadata.
+    if part != "title" && part != "body" {
+        return;
+    }
+
+    let decoded = if is_base64 {
+        crate::term::vte::csi::base64_decode(raw_data)
+    } else {
+        raw_data.to_owned()
+    };
+
+    let (mut cur_id, mut cur_title, mut cur_body) = match shell.pending_kitty_notify.take() {
+        Some((pid, pt, pb)) if pid == id => (pid, pt, pb),
+        _ => (id.to_owned(), String::new(), String::new()),
+    };
+
+    if part == "body" {
+        cur_body.push_str(&decoded);
+    } else {
+        cur_title.push_str(&decoded);
+    }
+
+    if done {
+        if !cur_title.is_empty() || !cur_body.is_empty() {
+            let title = if cur_title.is_empty() {
+                "Navix".to_owned()
+            } else {
+                cur_title
+            };
+            push_notification(shell, title, cur_body);
+        }
+    } else {
+        cur_id.truncate(64);
+        shell.pending_kitty_notify = Some((cur_id, cur_title, cur_body));
+    }
 }
 
 fn base64_encode(input: &[u8]) -> String {
