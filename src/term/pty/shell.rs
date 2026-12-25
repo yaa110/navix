@@ -399,6 +399,13 @@ impl Shell {
     /// - User-defined environment variables.
     fn base_env(envs: &HashMap<String, String>) -> Vec<(String, String)> {
         let mut env: Vec<(String, String)> = std::env::vars().collect();
+        if let Ok(cwd) = std::env::current_dir()
+            && let Some(cwd_str) = cwd.to_str()
+            && let Some((_, pwd)) = env.iter_mut().find(|(k, _)| k == "PWD")
+            && pwd != cwd_str
+        {
+            *pwd = cwd_str.to_owned();
+        }
         let mut protected = FxHashSet::default();
 
         for (key, val) in

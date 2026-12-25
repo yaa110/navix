@@ -1,7 +1,7 @@
 cask "navix" do
   arch arm: "aarch64", intel: "x86_64"
 
-  version "1.0.1"
+  version "1.0.2"
   sha256 arm:   "REPLACE_WITH_MACOS_ARM64_SHA256",
          intel: "REPLACE_WITH_MACOS_X86_64_SHA256"
 

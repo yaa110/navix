@@ -433,7 +433,7 @@ impl Default for Terminal {
             scrollback_size: 2 * 1024 * 1024,
             scroll_speed: 1.0,
             font_family: FontFamily::default(),
-            font_size: 14.0,
+            font_size: 15.0,
             cursor: Cursor::default(),
         }
     }
@@ -515,7 +515,7 @@ impl Default for Config {
                 scrollback_size: 2 * 1024 * 1024,
                 scroll_speed: 1.0,
                 font_family: FontFamily::default(),
-                font_size: 14.0,
+                font_size: 15.0,
                 cursor: Cursor::default(),
             },
         }

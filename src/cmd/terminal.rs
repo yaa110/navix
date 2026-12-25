@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::{
@@ -11,6 +13,15 @@ pub struct Terminal;
 impl Terminal {
     /// Initializes the terminal environment and starts the application event loop.
     pub fn run(conf_path: String) -> anyhow::Result<()> {
+        // When launched from a desktop launcher (macOS Finder/Spotlight/Dock),
+        // the process inherits `/` as its working directory. Switch to `$HOME`
+        // so the initial shell tab starts in the user's home directory.
+        if std::env::current_dir().is_ok_and(|dir| dir == Path::new("/"))
+            && let Some(home) = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
+        {
+            let _ = std::env::set_current_dir(&home);
+        }
+
         let _log_guard = Log::init(if cfg!(debug_assertions) {
             LogOutput::Stderr
         } else {

@@ -65,12 +65,20 @@ cargo install navix
 
 Download pre-built release archives for macOS (`aarch64`, `x86_64`) and Linux (`x86_64`, `aarch64`) from [GitHub Releases](https://github.com/yaa110/navix/releases).
 
-### Building from Source
+### Building & Installing from Source
+
+Build and install Navix as a standalone desktop application (`Navix.app` in `/Applications` + `navix` CLI on macOS, or `~/.local/bin/navix` + `.desktop` entry & icon on Linux):
 
 ```bash
 git clone https://github.com/yaa110/navix.git
 cd navix
-cargo run --release
+make install
+```
+
+To uninstall:
+
+```bash
+make uninstall
 ```
 
 To open the standalone configuration TUI from any terminal:

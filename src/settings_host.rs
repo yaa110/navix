@@ -99,7 +99,7 @@ impl Host for NavixHost {
             "pane.equalize_mode" => "axis",
             "terminal.scrollback_size" => "2097152",
             "terminal.scroll_speed" => "1.0",
-            "terminal.font_size" => "14.0",
+            "terminal.font_size" => "15.0",
             "terminal.cursor.shape" => "block",
             "terminal.cursor.blink" => "true",
             "terminal.cursor.blink_interval" => "530ms",
