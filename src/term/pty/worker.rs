@@ -580,18 +580,6 @@ impl Runner {
     fn publish_context_state(ctx: &mut PtyContext) {
         ctx.handler.grid.sync_alt_to_scrollback();
         let grid_sb = ctx.handler.grid.scrollback();
-        if std::env::var_os("ZEPIX_DEBUG_RESIZE").is_some() {
-            let cols = grid_sb.cols();
-            let len = grid_sb.len();
-            eprintln!(
-                "--- PTY {} state len={len} cols={cols} ptr={:p} ---",
-                ctx.handler.grid.cursor.row,
-                Arc::as_ptr(&grid_sb)
-            );
-            for row in 0..len.min(12) {
-                eprintln!("ROW {row}: {:?}", grid_sb.selected_text(row, 0, row, cols));
-            }
-        }
         // `exit_alt()` can replace `grid.state.scrollback` with a freshly
         // reflowed buffer when the window was resized while in alt screen.
         // Keep `ctx.scrollback_source` synced so the GUI never stays pinned to

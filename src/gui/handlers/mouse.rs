@@ -963,10 +963,6 @@ impl PointerButtonHandler {
 
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
-        eprintln!(
-            "MOUSE PRESS physical=({:.1},{:.1}) logical=({:.1},{:.1})",
-            position.x, position.y, logical_mouse_x, logical_mouse_y
-        );
 
         // Terminal scrollbar takes precedence over text selection.
         if let Some((tab, node, pty, track_y, track_h)) =
