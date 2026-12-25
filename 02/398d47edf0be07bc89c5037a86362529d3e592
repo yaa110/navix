@@ -1,0 +1,24 @@
+src/gui/render/components/chrome/bindings.rs
+  h_20fc4d483d1064 45,123
+src/gui/shaders/chrome.wgsl
+  h_20fc4d483d1064 121
+src/gui/shaders/tab.wgsl
+  h_20fc4d483d1064 222
+src/gui/uniforms/floating_pane.rs
+  h_20fc4d483d1064 48,72
+src/gui/uniforms/tab.rs
+  h_20fc4d483d1064 58,87
+src/gui/uniforms/toolbar.rs
+  h_20fc4d483d1064 7,26,28,41-43,57-62,65-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "02398d47edf0be07bc89c5037a86362529d3e592",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
