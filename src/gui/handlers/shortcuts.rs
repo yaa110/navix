@@ -27,7 +27,7 @@ impl ShortcutsHandler {
             .map(|(action, keys)| (action.category().to_string(), action.label(), keys))
             .collect();
         engine.shortcuts.entries = entries;
-        engine.shortcuts.query.clear();
+        engine.shortcuts.input.clear();
         Self::refresh_menu(ctx, engine);
         true
     }
@@ -35,7 +35,7 @@ impl ShortcutsHandler {
     /// Rebuilds the shortcuts browser menu from `engine.shortcuts` and the
     /// current filter query using fuzzy matching and keycap badges.
     pub(crate) fn refresh_menu(ctx: &Context, engine: &mut Engine) {
-        let query = engine.shortcuts.query.trim().to_lowercase();
+        let query = engine.shortcuts.input.text().trim().to_lowercase();
         let total = engine.shortcuts.entries.len();
 
         let matched_entries: Vec<&(String, String, String)> = engine
@@ -65,9 +65,12 @@ impl ShortcutsHandler {
                 text: "KEYBOARD SHORTCUTS   ·   ↑↓ Scroll  ·  Esc Close".to_string(),
             });
             items.push(MenuItem::SearchInput {
-                query: engine.shortcuts.query.clone(),
+                query: engine.shortcuts.input.text().to_owned(),
+                cursor: engine.shortcuts.input.cursor(),
+                selection: engine.shortcuts.input.selection(),
                 placeholder: "Filter by action, category, or key…".to_string(),
                 badge,
+                case_sensitive: None,
             });
             items.push(MenuItem::Splitter);
 
@@ -97,6 +100,7 @@ impl ShortcutsHandler {
             items
         };
 
+        engine.search_cursor_epoch = std::time::Instant::now();
         let width = 540.0_f32.min(ctx.screen.logical_width() - 32.0).max(320.0);
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         let (x, y) = if menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts {
@@ -106,6 +110,7 @@ impl ShortcutsHandler {
         };
         menu.set_items(MenuCacheKey::Shortcuts, items)
             .set_width(width);
+        menu.cursor_visible = true;
         menu.show(ctx, x, y);
         engine.menu_render(ctx);
         ctx.window.request_redraw();

@@ -11,6 +11,7 @@ pub enum HitObject {
     MenuAction(Action),
     MenuOutside,
     MenuSplitter,
+    SearchToggleCase,
     Overflow,
     PaneBorder(NodeId, Split),
     Pane(NodeId),

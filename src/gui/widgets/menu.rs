@@ -67,11 +67,15 @@ pub enum MenuItem {
     },
     /// A read-only section header (used by the shortcuts table).
     Header { text: String },
-    /// A command-palette search input bar (used by the shortcuts modal).
+    /// A single-line text input bar (used by the Find bar and Shortcuts modal).
     SearchInput {
         query: String,
+        cursor: usize,
+        selection: Option<(usize, usize)>,
         placeholder: String,
         badge: String,
+        /// Optional case-sensitivity toggle button (`Some(active)` for Find bar).
+        case_sensitive: Option<bool>,
     },
     /// A read-only row in the keyboard shortcuts table.
     Shortcut { label: String, keys: String },
@@ -206,8 +210,23 @@ impl Menu {
         }
 
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
-            .map(|(item, _)| match item {
+            .map(|(item, (top, bottom))| match item {
                 MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
+                MenuItem::SearchInput {
+                    case_sensitive: Some(_),
+                    ..
+                } => {
+                    let [bx, by, bw, bh] = self.search_case_toggle_rect(top, bottom);
+                    if logical_mouse_x >= bx
+                        && logical_mouse_x <= bx + bw
+                        && logical_mouse_y >= by
+                        && logical_mouse_y <= by + bh
+                    {
+                        HitObject::SearchToggleCase
+                    } else {
+                        HitObject::MenuSplitter
+                    }
+                },
                 // Shortcut rows are informational only; treat clicks as a
                 // non-action so the menu stays open.
                 MenuItem::Shortcut { .. }
@@ -216,6 +235,16 @@ impl Menu {
                 MenuItem::Splitter => HitObject::MenuSplitter,
             })
             .unwrap_or(HitObject::MenuOutside)
+    }
+
+    /// Logical `[x, y, w, h]` rectangle for the `Aa` case-sensitivity toggle
+    /// button inside a `MenuItem::SearchInput` row.
+    pub fn search_case_toggle_rect(&self, item_top: f32, item_bottom: f32) -> [f32; 4] {
+        const BTN_W: f32 = 26.0;
+        const BTN_H: f32 = 22.0;
+        let x = self.x + self.width - MENU_PADDING - 4.0 - BTN_W;
+        let y = item_top + ((item_bottom - item_top) - BTN_H) * 0.5;
+        [x, y, BTN_W, BTN_H]
     }
 
     fn find_hit_item(&self, mouse_x: f32, mouse_y: f32) -> Option<(&MenuItem, (f32, f32))> {

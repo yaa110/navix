@@ -89,9 +89,11 @@ impl Selection {
 /// Per-pane isolated search state (GUI thread only).
 #[derive(Debug, Clone, Default)]
 pub struct PaneSearchState {
-    /// Last search query for this pane, preserved across clear so
+    /// Text input for this pane's search query, preserved across clear so
     /// SearchNext / SearchPrevious continue working on the last search.
-    pub query: String,
+    pub input: crate::gui::widgets::TextInput,
+    /// Case sensitivity toggle (false = case-insensitive by default).
+    pub case_sensitive: bool,
     /// Matches `(logical_row, start_col, end_col)` in scrollback order.
     pub matches: Vec<(usize, usize, usize)>,
     /// Currently focused match index, if any.

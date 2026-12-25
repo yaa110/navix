@@ -30,8 +30,9 @@ pub mod gui {
         mod pane;
         mod scrollbar;
         mod tab;
+        mod text_input;
 
-        pub use self::{floating_pane::*, menu::*, pane::*, scrollbar::*, tab::*};
+        pub use self::{floating_pane::*, menu::*, pane::*, scrollbar::*, tab::*, text_input::*};
     }
 
     pub mod handlers {

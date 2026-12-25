@@ -95,17 +95,18 @@ impl KeyboardInputHandler {
             return;
         }
 
-        // Searchable keyboard-shortcuts browser.
+        // Searchable keyboard-shortcuts browser (reuses `TextInput`).
         if is_pressed && !Self::is_modifier(key) {
             let shortcuts_open = {
                 let menu = &engine.renderer.menu.pipeline.bindings.menu;
                 menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts
             };
             if shortcuts_open {
+                use crate::gui::widgets::TextInputOutcome;
                 match key {
                     KeyCode::Escape => {
-                        if !engine.shortcuts.query.is_empty() {
-                            engine.shortcuts.query.clear();
+                        if !engine.shortcuts.input.is_empty() {
+                            engine.shortcuts.input.clear();
                             ShortcutsHandler::refresh_menu(ctx, engine);
                         } else {
                             engine.escape(ctx);
@@ -118,45 +119,23 @@ impl KeyboardInputHandler {
                         ctx.window.request_redraw();
                         return;
                     },
-                    KeyCode::Backspace => {
-                        if ctx.key_modifiers.meta_key() || ctx.key_modifiers.control_key() {
-                            engine.shortcuts.query.clear();
-                        } else {
-                            engine.shortcuts.query.pop();
-                        }
-                        ShortcutsHandler::refresh_menu(ctx, engine);
-                        return;
-                    },
-                    KeyCode::KeyU if ctx.key_modifiers.control_key() => {
-                        engine.shortcuts.query.clear();
-                        ShortcutsHandler::refresh_menu(ctx, engine);
-                        return;
-                    },
                     KeyCode::Enter | KeyCode::NumpadEnter => {
                         return;
                     },
-                    // Let the generic menu-scroll block below handle these.
-                    KeyCode::ArrowUp
-                    | KeyCode::ArrowDown
-                    | KeyCode::PageUp
-                    | KeyCode::PageDown
-                    | KeyCode::Home
-                    | KeyCode::End => {},
+                    // Let the generic menu-scroll block below handle vertical navigation.
+                    KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::PageUp | KeyCode::PageDown => {
+                    },
+                    KeyCode::Home | KeyCode::End if engine.shortcuts.input.is_empty() => {},
                     _ => {
-                        if let Some(text) = event.text.as_deref() {
-                            let filtered: String =
-                                text.chars().filter(|c| !c.is_control()).collect();
-                            if !filtered.is_empty()
-                                && !ctx.key_modifiers.intersects(
-                                    winit::keyboard::ModifiersState::CONTROL
-                                        | winit::keyboard::ModifiersState::META
-                                        | winit::keyboard::ModifiersState::ALT,
-                                )
-                            {
-                                engine.shortcuts.query.push_str(&filtered);
+                        match engine.shortcuts.input.handle_key(
+                            key,
+                            event.text.as_deref(),
+                            ctx.key_modifiers,
+                        ) {
+                            TextInputOutcome::TextChanged | TextInputOutcome::CursorChanged => {
                                 ShortcutsHandler::refresh_menu(ctx, engine);
-                                return;
-                            }
+                            },
+                            TextInputOutcome::Ignored => {},
                         }
                         // Consume other keys while browsing shortcuts.
                         return;
@@ -252,44 +231,34 @@ impl KeyboardInputHandler {
                         ctx.window.request_redraw();
                         return;
                     },
-                    KeyCode::Backspace => {
-                        if let Some((pty, _)) = SearchHandler::focused_pane_pty_and_bounds(engine) {
-                            let mut st = pty.search.borrow_mut();
-                            if ctx.key_modifiers.meta_key() || ctx.key_modifiers.control_key() {
-                                st.query.clear();
-                            } else {
-                                st.query.pop();
-                            }
-                        }
-                        SearchHandler::update_query(ctx, engine);
-                        return;
-                    },
-                    KeyCode::KeyU if ctx.key_modifiers.control_key() => {
-                        if let Some((pty, _)) = SearchHandler::focused_pane_pty_and_bounds(engine) {
-                            pty.search.borrow_mut().query.clear();
-                        }
-                        SearchHandler::update_query(ctx, engine);
+                    // Alt+C toggles case sensitivity inside the Find dialog.
+                    KeyCode::KeyC
+                        if ctx.key_modifiers.alt_key()
+                            && !ctx.key_modifiers.control_key()
+                            && !ctx.key_modifiers.meta_key() =>
+                    {
+                        SearchHandler::toggle_case(ctx, engine);
                         return;
                     },
                     _ => {
-                        if let Some(text) = event.text.as_deref() {
-                            let filtered: String =
-                                text.chars().filter(|c| !c.is_control()).collect();
-                            if !filtered.is_empty()
-                                && !ctx.key_modifiers.intersects(
-                                    ModifiersState::CONTROL
-                                        | ModifiersState::META
-                                        | ModifiersState::ALT,
+                        use crate::gui::widgets::TextInputOutcome;
+                        let outcome = SearchHandler::focused_pane_pty_and_bounds(engine)
+                            .map(|(pty, _)| {
+                                pty.search.borrow_mut().input.handle_key(
+                                    key,
+                                    event.text.as_deref(),
+                                    ctx.key_modifiers,
                                 )
-                            {
-                                if let Some((pty, _)) =
-                                    SearchHandler::focused_pane_pty_and_bounds(engine)
-                                {
-                                    pty.search.borrow_mut().query.push_str(&filtered);
-                                }
+                            })
+                            .unwrap_or(TextInputOutcome::Ignored);
+                        match outcome {
+                            TextInputOutcome::TextChanged => {
                                 SearchHandler::update_query(ctx, engine);
-                                return;
-                            }
+                            },
+                            TextInputOutcome::CursorChanged => {
+                                SearchHandler::refresh_bar(ctx, engine);
+                            },
+                            TextInputOutcome::Ignored => {},
                         }
                         // Consume other keys while the search bar is open.
                         return;

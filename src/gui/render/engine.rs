@@ -26,7 +26,7 @@ use crate::{
 pub struct ShortcutsState {
     /// (category, label, shortcut)
     pub entries: Vec<(String, String, String)>,
-    pub query: String,
+    pub input: crate::gui::widgets::TextInput,
 }
 
 /// Main rendering engine utilizing WGPU.

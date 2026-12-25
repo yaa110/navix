@@ -979,6 +979,9 @@ impl PointerButtonHandler {
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
             },
+            HitObject::SearchToggleCase => {
+                return crate::gui::handlers::SearchHandler::toggle_case(ctx, engine);
+            },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => return engine.escape(ctx),
             _ => (),
@@ -1124,6 +1127,9 @@ impl PointerButtonHandler {
                 let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
+            },
+            HitObject::SearchToggleCase => {
+                return crate::gui::handlers::SearchHandler::toggle_case(ctx, engine);
             },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => (),

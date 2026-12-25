@@ -66,12 +66,17 @@ impl SearchHandler {
             .load(Ordering::Acquire)
     }
 
-    /// Scans `pty`'s scrollback buffer for case-insensitive occurrences of `query`.
+    /// Scans `pty`'s scrollback buffer for occurrences of `query`.
     pub(crate) fn scan_scrollback_matches(
         pty: &PtyHandle,
         query: &str,
+        case_sensitive: bool,
     ) -> Vec<(usize, usize, usize)> {
-        let needle: Vec<char> = query.to_lowercase().chars().collect();
+        let needle: Vec<char> = if case_sensitive {
+            query.chars().collect()
+        } else {
+            query.to_lowercase().chars().collect()
+        };
         if needle.is_empty() {
             return Vec::new();
         }
@@ -90,8 +95,12 @@ impl SearchHandler {
                     continue;
                 }
                 let ch = if c.ch.is_control() { ' ' } else { c.ch };
-                for lc in ch.to_lowercase() {
-                    chars.push((lc, col));
+                if case_sensitive {
+                    chars.push((ch, col));
+                } else {
+                    for lc in ch.to_lowercase() {
+                        chars.push((lc, col));
+                    }
                 }
             }
             if chars.len() < needle.len() {
@@ -147,29 +156,39 @@ impl SearchHandler {
     /// Shows or refreshes the floating search input bar at the bottom-right
     /// corner of the focused pane.
     pub(crate) fn refresh_bar(ctx: &Context, engine: &mut Engine) {
-        let Some((bounds, query, badge)) =
+        let Some((bounds, query, cursor, selection, case_sensitive, badge)) =
             Self::focused_pane_pty_and_bounds(engine).map(|(pty, bounds)| {
                 let st = pty.search.borrow();
-                let badge = if st.query.is_empty() {
-                    "Enter · Esc".to_string()
+                let badge = if st.input.is_empty() {
+                    String::new()
                 } else if st.matches.is_empty() {
                     "0/0".to_string()
                 } else {
                     let idx = st.current.unwrap_or(0).min(st.matches.len() - 1);
                     format!("{}/{}", idx + 1, st.matches.len())
                 };
-                (bounds, st.query.clone(), badge)
+                (
+                    bounds,
+                    st.input.text().to_owned(),
+                    st.input.cursor(),
+                    st.input.selection(),
+                    st.case_sensitive,
+                    badge,
+                )
             })
         else {
             return;
         };
 
         let (pane_x, pane_y, pane_w, pane_h) = bounds;
-        let width = 320.0_f32.min((pane_w - 24.0).max(200.0));
+        let width = 340.0_f32.min((pane_w - 24.0).max(220.0));
         let items = vec![MenuItem::SearchInput {
             query,
+            cursor,
+            selection,
             placeholder: "Find…".to_string(),
             badge,
+            case_sensitive: Some(case_sensitive),
         }];
 
         engine.search_cursor_epoch = std::time::Instant::now();
@@ -182,6 +201,22 @@ impl SearchHandler {
         menu.show(ctx, x, y);
         engine.menu_render(ctx);
         ctx.window.request_redraw();
+    }
+
+    /// Toggles case sensitivity on the focused pane's search and re-runs search.
+    pub(crate) fn toggle_case(ctx: &Context, engine: &mut Engine) -> bool {
+        let Some((pty, _)) = Self::focused_pane_pty_and_bounds(engine) else {
+            return false;
+        };
+        if !Self::is_shell_screen(pty) {
+            return false;
+        }
+        {
+            let mut st = pty.search.borrow_mut();
+            st.case_sensitive = !st.case_sensitive;
+        }
+        Self::update_query(ctx, engine);
+        true
     }
 
     /// Opens the search bar for the focused shell pane, or jumps to the next
@@ -214,8 +249,11 @@ impl SearchHandler {
             engine.escape(ctx);
             return;
         }
-        let query = pty.search.borrow().query.clone();
-        let matches = Self::scan_scrollback_matches(pty, &query);
+        let (query, case_sensitive) = {
+            let st = pty.search.borrow();
+            (st.input.text().to_owned(), st.case_sensitive)
+        };
+        let matches = Self::scan_scrollback_matches(pty, &query, case_sensitive);
         let selected = if matches.is_empty() {
             let mut st = pty.search.borrow_mut();
             st.matches = matches;
@@ -245,11 +283,14 @@ impl SearchHandler {
         if !Self::is_shell_screen(pty) {
             return false;
         }
-        let query = pty.search.borrow().query.clone();
+        let (query, case_sensitive) = {
+            let st = pty.search.borrow();
+            (st.input.text().to_owned(), st.case_sensitive)
+        };
         if query.is_empty() {
             return false;
         }
-        let matches = Self::scan_scrollback_matches(pty, &query);
+        let matches = Self::scan_scrollback_matches(pty, &query, case_sensitive);
         let selected = if matches.is_empty() {
             let mut st = pty.search.borrow_mut();
             st.matches = matches;

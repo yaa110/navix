@@ -31,9 +31,11 @@ enum CachedShape {
 struct CachedSearchInput {
     icon: TextBuffer,
     text: TextBuffer,
-    text_width: f32,
+    caret_x_offset: f32,
+    selection_x: Option<(f32, f32)>,
     badge: TextBuffer,
     badge_width: f32,
+    case_toggle: Option<(TextBuffer, f32, bool)>,
     is_placeholder: bool,
     no_matches: bool,
 }
@@ -140,47 +142,17 @@ impl MenuText {
                         ));
                     },
                     (MenuItem::SearchInput { .. }, CachedShape::SearchInput(search)) => {
-                        let is_find_dialog = menu.cache_key == MenuCacheKey::Search;
                         let pad_x = MENU_PADDING * scale_factor;
                         let box_x = menu_x + pad_x;
                         let box_y = item_top + 4.0 * scale_factor;
                         let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
                         let box_h = (30.0 * scale_factor).max(1.0);
 
-                        if !is_find_dialog {
-                            // Subtle input pill background + 1px border frame for
-                            // multi-row modals (e.g. keyboard shortcuts browser).
-                            let border_t = (1.0 * scale_factor).round().max(1.0);
-                            let mut fill = menu.uniform.hover_rgba;
-                            fill[3] = (fill[3] * 0.85).clamp(0.18, 0.9);
-                            Self::push_quad(&mut vertices, box_x, box_y, box_w, box_h, fill);
-                            let bcol = menu.uniform.border_rgba;
-                            Self::push_quad(&mut vertices, box_x, box_y, box_w, border_t, bcol);
-                            Self::push_quad(
-                                &mut vertices,
-                                box_x,
-                                box_y + box_h - border_t,
-                                box_w,
-                                border_t,
-                                bcol,
-                            );
-                            Self::push_quad(&mut vertices, box_x, box_y, border_t, box_h, bcol);
-                            Self::push_quad(
-                                &mut vertices,
-                                box_x + box_w - border_t,
-                                box_y,
-                                border_t,
-                                box_h,
-                                bcol,
-                            );
-                        }
-
                         let mut muted = menu.uniform.text_rgba;
                         muted[3] *= 0.52;
 
-                        let icon_x = box_x + if is_find_dialog { 6.0 } else { 10.0 } * scale_factor;
-                        let text_x =
-                            box_x + if is_find_dialog { 26.0 } else { 30.0 } * scale_factor;
+                        let icon_x = box_x + 6.0 * scale_factor;
+                        let text_x = box_x + 26.0 * scale_factor;
                         let icon_baseline = box_y + (box_h + MENU_ICON_SIZE * scale_factor) * 0.5;
                         let text_baseline =
                             box_y + (box_h + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
@@ -193,6 +165,25 @@ impl MenuText {
                             (icon_x, icon_baseline),
                             muted,
                         ));
+
+                        // Selection highlight quad behind selected input text.
+                        if let Some((sel_start, sel_end)) = search.selection_x
+                            && sel_end > sel_start
+                        {
+                            let sel_h = ((MENU_FONT_SIZE + 5.0) * scale_factor).round().max(1.0);
+                            let sel_y = box_y + (box_h - sel_h) * 0.5;
+                            let mut sel_col = menu.uniform.hover_rgba;
+                            sel_col[3] = sel_col[3].max(0.45);
+                            Self::push_quad(
+                                &mut vertices,
+                                text_x + sel_start,
+                                sel_y,
+                                sel_end - sel_start,
+                                sel_h,
+                                sel_col,
+                            );
+                        }
+
                         let text_color = if search.is_placeholder {
                             muted
                         } else {
@@ -207,15 +198,11 @@ impl MenuText {
                             text_color,
                         ));
 
-                        // Blinking vertical caret inside the search text field.
+                        // Blinking vertical caret at the exact cursor position.
                         if menu.cursor_visible {
                             let caret_w = (1.5 * scale_factor).round().max(1.0);
                             let caret_h = ((MENU_FONT_SIZE + 4.0) * scale_factor).round().max(1.0);
-                            let caret_x = if search.is_placeholder {
-                                text_x
-                            } else {
-                                text_x + search.text_width + 1.0 * scale_factor
-                            };
+                            let caret_x = text_x + search.caret_x_offset;
                             let caret_y = box_y + (box_h - caret_h) * 0.5;
                             let mut caret_color = menu.uniform.text_rgba;
                             caret_color[3] = 0.92;
@@ -229,9 +216,63 @@ impl MenuText {
                             );
                         }
 
+                        let mut right_edge = box_x + box_w - 6.0 * scale_factor;
+
+                        // Optional `Aa` case-sensitivity toggle button.
+                        if let Some((ref label_buf, label_w, active)) = search.case_toggle {
+                            let [bx, by, bw, bh] = menu.search_case_toggle_rect(
+                                item_top / scale_factor,
+                                (item_top + item_h) / scale_factor,
+                            );
+                            let bx = bx * scale_factor;
+                            let by = by * scale_factor;
+                            let bw = bw * scale_factor;
+                            let bh = bh * scale_factor;
+                            if active {
+                                let border_t = (1.0 * scale_factor).round().max(1.0);
+                                let mut pill_bg = menu.uniform.hover_rgba;
+                                pill_bg[3] = pill_bg[3].max(0.55);
+                                Self::push_quad(&mut vertices, bx, by, bw, bh, pill_bg);
+                                let bcol = menu.uniform.border_rgba;
+                                Self::push_quad(&mut vertices, bx, by, bw, border_t, bcol);
+                                Self::push_quad(
+                                    &mut vertices,
+                                    bx,
+                                    by + bh - border_t,
+                                    bw,
+                                    border_t,
+                                    bcol,
+                                );
+                                Self::push_quad(&mut vertices, bx, by, border_t, bh, bcol);
+                                Self::push_quad(
+                                    &mut vertices,
+                                    bx + bw - border_t,
+                                    by,
+                                    border_t,
+                                    bh,
+                                    bcol,
+                                );
+                            }
+                            let lx = bx + (bw - label_w) * 0.5;
+                            let ly = by + (bh + (MENU_LABEL_CAP_HEIGHT - 1.0) * scale_factor) * 0.5;
+                            let lcolor = if active {
+                                menu.uniform.text_rgba
+                            } else {
+                                muted
+                            };
+                            vertices.extend(TextVertex::new(
+                                label_buf,
+                                atlas,
+                                queue,
+                                font_system,
+                                (lx, ly),
+                                lcolor,
+                            ));
+                            right_edge = bx - 8.0 * scale_factor;
+                        }
+
                         if search.badge_width > 0.0 {
-                            let right_pad = if is_find_dialog { 6.0 } else { 10.0 } * scale_factor;
-                            let badge_x = box_x + box_w - right_pad - search.badge_width;
+                            let badge_x = right_edge - search.badge_width;
                             let badge_color = if search.no_matches {
                                 [0.95, 0.44, 0.44, 0.92]
                             } else {
@@ -428,8 +469,11 @@ impl MenuText {
                 },
                 MenuItem::SearchInput {
                     query,
+                    cursor,
+                    selection,
                     placeholder,
                     badge,
+                    case_sensitive,
                 } => {
                     let is_placeholder = query.is_empty();
                     let icon = Self::shape(
@@ -450,57 +494,107 @@ impl MenuText {
                         .map(|run| run.line_w)
                         .unwrap_or(0.0);
 
-                    // Keep the trailing end of long queries visible so the
-                    // caret never collides with the right-aligned match badge.
+                    let case_toggle = case_sensitive.map(|active| {
+                        let buf = Self::shape(
+                            font_system,
+                            "Aa",
+                            &FONT_UI,
+                            (MENU_FONT_SIZE - 1.5).max(9.0) * scale_factor,
+                        );
+                        let w = buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
+                        (buf, w, active)
+                    });
+
+                    // Compute available horizontal space for the text field.
                     let font_size = MENU_FONT_SIZE * scale_factor;
                     let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
-                    let reserved = 46.0 * scale_factor + badge_width;
+                    let toggle_reserved = if case_toggle.is_some() {
+                        38.0 * scale_factor
+                    } else {
+                        0.0
+                    };
+                    let reserved = 40.0 * scale_factor + badge_width + toggle_reserved;
                     let max_text_w = (box_w - reserved).max(32.0 * scale_factor);
 
-                    let mut display = if is_placeholder {
-                        placeholder.clone()
-                    } else {
-                        query.clone()
-                    };
-                    let mut text = Self::shape(font_system, &display, &FONT_UI, font_size);
-                    let mut text_width = text
-                        .layout_runs()
-                        .next()
-                        .map(|run| run.line_w)
-                        .unwrap_or(0.0);
-
-                    if !is_placeholder && text_width > max_text_w {
-                        let chars: Vec<char> = query.chars().collect();
-                        let mut lo = 1usize;
-                        let mut hi = chars.len();
-                        while lo < hi {
-                            let mid = (lo + hi) / 2;
-                            let slice: String = chars[mid..].iter().collect();
-                            let cand = format!("…{slice}");
-                            let buf = Self::shape(font_system, &cand, &FONT_UI, font_size);
-                            let w = buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
-                            if w <= max_text_w {
-                                hi = mid;
-                            } else {
-                                lo = mid + 1;
-                            }
+                    let measure = |fs: &mut FontSystem, s: &str| -> f32 {
+                        if s.is_empty() {
+                            return 0.0;
                         }
-                        let tail: String = chars[lo.min(chars.len())..].iter().collect();
-                        display = format!("…{tail}");
-                        text = Self::shape(font_system, &display, &FONT_UI, font_size);
-                        text_width = text
-                            .layout_runs()
-                            .next()
-                            .map(|run| run.line_w)
-                            .unwrap_or(0.0);
-                    }
+                        let b = Self::shape(fs, s, &FONT_UI, font_size);
+                        b.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0)
+                    };
+
+                    let (text, caret_x_offset, selection_x) = if is_placeholder {
+                        let buf = Self::shape(font_system, placeholder, &FONT_UI, font_size);
+                        (buf, 0.0, None)
+                    } else {
+                        let chars: Vec<char> = query.chars().collect();
+                        let len = chars.len();
+                        let cur = (*cursor).min(len);
+
+                        // Choose a visible window `[win_start..win_end]` containing `cur`.
+                        let mut win_start = 0usize;
+                        let mut win_end = len;
+                        let full_w = measure(font_system, query);
+                        if full_w > max_text_w {
+                            // First anchor right edge at `cur` if `0..cur` exceeds max width.
+                            let prefix: String = chars[..cur].iter().collect();
+                            if measure(font_system, &prefix) > max_text_w {
+                                let mut lo = 1usize;
+                                let mut hi = cur;
+                                while lo < hi {
+                                    let mid = (lo + hi) / 2;
+                                    let cand: String = chars[mid..cur].iter().collect();
+                                    if measure(font_system, &cand) <= max_text_w {
+                                        hi = mid;
+                                    } else {
+                                        lo = mid + 1;
+                                    }
+                                }
+                                win_start = lo.min(cur);
+                            }
+                            // Then clip the right edge so `win_start..win_end` fits.
+                            let mut lo = cur;
+                            let mut hi = len;
+                            while lo < hi {
+                                let mid = (lo + hi).div_ceil(2);
+                                let cand: String = chars[win_start..mid].iter().collect();
+                                if measure(font_system, &cand) <= max_text_w {
+                                    lo = mid;
+                                } else {
+                                    hi = mid - 1;
+                                }
+                            }
+                            win_end = lo.max(cur);
+                        }
+
+                        let visible: String = chars[win_start..win_end].iter().collect();
+                        let before_caret: String = chars[win_start..cur].iter().collect();
+                        let caret_x = measure(font_system, &before_caret);
+
+                        let sel_x = selection.and_then(|(s, e)| {
+                            let vs = s.clamp(win_start, win_end);
+                            let ve = e.clamp(win_start, win_end);
+                            if vs >= ve {
+                                return None;
+                            }
+                            let pre_s: String = chars[win_start..vs].iter().collect();
+                            let pre_e: String = chars[win_start..ve].iter().collect();
+                            Some((measure(font_system, &pre_s), measure(font_system, &pre_e)))
+                        });
+
+                        let buf = Self::shape(font_system, &visible, &FONT_UI, font_size);
+                        (buf, caret_x, sel_x)
+                    };
 
                     CachedShape::SearchInput(Box::new(CachedSearchInput {
                         icon,
                         text,
-                        text_width,
+                        caret_x_offset,
+                        selection_x,
                         badge: badge_buf,
                         badge_width,
+                        case_toggle,
                         is_placeholder,
                         no_matches: badge == "0/0",
                     }))
