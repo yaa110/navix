@@ -366,19 +366,24 @@ impl PaneState {
 
     /// Moves focus to an adjacent pane.
     pub fn goto(&mut self, direction: Direction) -> bool {
-        self.zoomed = None;
+        let was_zoomed = self.zoomed.take().is_some();
         if self.stacks.len() < 2 {
             return false;
         }
 
-        self.bsp
+        let moved = self
+            .bsp
             .navigate(self.focused, direction)
             .map(|focused| {
                 let dirty = self.focused != focused;
                 self.focused = focused;
                 dirty
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if was_zoomed {
+            self.sync_rects_inner(true);
+        }
+        moved || was_zoomed
     }
 
     /// Sets focus to the specified pane.
@@ -394,29 +399,29 @@ impl PaneState {
 
     /// Resizes the focused pane.
     pub fn resize(&mut self, direction: Direction, step_size: usize) -> bool {
-        self.zoomed = None;
+        let was_zoomed = self.zoomed.take().is_some();
         if self.stacks.len() < 2 {
             return false;
         }
 
         let dirty = self.bsp.resize(self.focused, direction, step_size as _);
-        if dirty {
-            self.sync_rects();
+        if dirty || was_zoomed {
+            self.sync_rects_inner(was_zoomed);
         }
-        dirty
+        dirty || was_zoomed
     }
 
     /// Resizes a specific leaf node.
     pub fn resize_delta(&mut self, leaf_id: NodeId, direction: Direction, delta: f32) -> bool {
-        self.zoomed = None;
+        let was_zoomed = self.zoomed.take().is_some();
         if self.stacks.len() < 2 {
             return false;
         }
         let dirty = self.bsp.resize(leaf_id, direction, delta);
-        if dirty {
-            self.sync_rects();
+        if dirty || was_zoomed {
+            self.sync_rects_inner(was_zoomed);
         }
-        dirty
+        dirty || was_zoomed
     }
 
     /// Returns metadata for initiating a border drag.
@@ -445,13 +450,22 @@ impl PaneState {
 
         let policy = self.padding;
         let total_panes = self.total_panes();
-        let zoomed = self.zoomed.is_some();
+        let zoomed_id = self.zoomed;
+        let zoomed = zoomed_id.is_some();
+        let root_rect = zoomed_id.and_then(|_| self.bsp.get_rect(self.bsp.root_id()));
         let throttle = Duration::from_millis(resize_throttle_ms(
             self.stacks.values().map(|s| s.panes.len()).sum(),
         ));
         let can_resize = force_resize || self.last_pty_resize.elapsed() >= throttle;
         let mut had_size_change = false;
-        self.bsp.iter().for_each(|(id, rect)| {
+        self.bsp.iter().for_each(|(id, bsp_rect)| {
+            // A zoomed pane occupies the entire tab root area so its terminal
+            // grid reflows and the shell receives the zoomed window dimensions.
+            let rect = if zoomed_id == Some(id) {
+                root_rect.unwrap_or(bsp_rect)
+            } else {
+                bsp_rect
+            };
             if let Some(stack) = self.stacks.get_mut(&id) {
                 let (cols, rows) =
                     policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, zoomed);
@@ -537,7 +551,7 @@ impl PaneState {
 
     /// Swaps the focused pane with an adjacent neighbor.
     pub fn swap(&mut self, direction: Direction) -> bool {
-        self.zoomed = None;
+        let was_zoomed = self.zoomed.take().is_some();
         if self.stacks.len() < 2 {
             return false;
         }
@@ -556,10 +570,10 @@ impl PaneState {
                 }
             })
             .unwrap_or(false);
-        if swapped {
+        if swapped || was_zoomed {
             self.sync_rects_inner(true);
         }
-        swapped
+        swapped || was_zoomed
     }
 
     /// Splits the specified pane.
@@ -779,13 +793,16 @@ impl PaneState {
 
     /// Toggles input broadcasting.
     pub fn broadcast(&mut self) {
-        self.zoomed = None;
+        let was_zoomed = self.zoomed.take().is_some();
         if self.stacks.len() < 2 {
             self.broadcast = false;
             return;
         }
 
         self.broadcast = !self.broadcast;
+        if was_zoomed {
+            self.sync_rects_inner(true);
+        }
     }
 
     /// Adds a new terminal pane to the stack at the specified location.
@@ -829,15 +846,18 @@ impl PaneState {
 
     /// Cycles focus between panes within the active stack.
     pub fn stack_activate(&mut self, direction: Direction) -> bool {
-        self.zoomed = None;
+        let was_zoomed = self.zoomed.take().is_some();
         let Some(stack) = self.stacks.get_mut(&self.focused) else {
             return false;
         };
         if stack.panes.len() < 2 {
-            return false;
+            if was_zoomed {
+                self.sync_rects_inner(true);
+            }
+            return was_zoomed;
         }
 
-        match direction {
+        let changed = match direction {
             Direction::Down if stack.active < stack.panes.len() - 1 => {
                 stack.active += 1;
                 true
@@ -847,7 +867,11 @@ impl PaneState {
                 true
             },
             _ => false,
+        };
+        if was_zoomed {
+            self.sync_rects_inner(true);
         }
+        changed || was_zoomed
     }
 
     /// Returns the logical Y coordinate where panes start.

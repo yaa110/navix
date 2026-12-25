@@ -55,14 +55,48 @@ impl Context {
             .with_transparent(true)
             .with_resizable(true)
             .with_visible(false)
-            .with_maximized(conf.window.maximized)
             .with_enabled_buttons(WindowButtons::all())
             .with_decorations(matches!(conf.window.decorations, Decorations::Native));
 
+        #[cfg(target_os = "macos")]
+        {
+            // On macOS, winit implements `with_maximized(true)` via a deferred
+            // `NSWindow.zoom:` call that plays a visible resize animation after
+            // the window is shown. Size and position directly to the main
+            // screen's visible frame instead so it opens immediately maximized
+            // with zero animation.
+            if conf.window.maximized {
+                if let Some((x, y, w, h)) = Self::macos_visible_frame() {
+                    attrs = attrs
+                        .with_position(winit::dpi::LogicalPosition::new(x, y))
+                        .with_surface_size(winit::dpi::LogicalSize::new(w, h));
+                } else {
+                    attrs = attrs.with_maximized(true);
+                }
+            }
+        }
+
         #[cfg(target_os = "linux")]
         {
+            use winit::platform::{
+                wayland::{ActiveEventLoopExtWayland, WindowAttributesWayland},
+                x11::WindowAttributesX11,
+            };
+
+            attrs = attrs.with_maximized(conf.window.maximized);
             if let Some(icon) = Self::load_linux_window_icon() {
                 attrs = attrs.with_window_icon(Some(icon));
+            }
+            if event_loop.is_wayland() {
+                attrs = attrs.with_platform_attributes(Box::new(
+                    WindowAttributesWayland::default()
+                        .with_name(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_NAME")),
+                ));
+            } else {
+                attrs = attrs.with_platform_attributes(Box::new(
+                    WindowAttributesX11::default()
+                        .with_name(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_NAME")),
+                ));
             }
         }
 
@@ -218,6 +252,24 @@ impl Context {
             (w * sf).round().max(1.0) / sf,
             (h * sf).round().max(1.0) / sf,
         )
+    }
+
+    /// Returns `(x, y, width, height)` in top-left logical coordinates for the
+    /// main macOS screen's usable area (excluding menu bar and Dock).
+    #[cfg(target_os = "macos")]
+    fn macos_visible_frame() -> Option<(f64, f64, f64, f64)> {
+        use objc2_app_kit::NSScreen;
+        use objc2_foundation::MainThreadMarker;
+
+        let mtm = MainThreadMarker::new()?;
+        let screen = NSScreen::mainScreen(mtm)?;
+        let full = screen.frame();
+        let visible = screen.visibleFrame();
+        let x = visible.origin.x;
+        let y = full.origin.y + full.size.height - (visible.origin.y + visible.size.height);
+        let w = visible.size.width;
+        let h = visible.size.height;
+        (w > 0.0 && h > 0.0).then_some((x, y, w, h))
     }
 
     /// Sets the macOS Dock icon directly from the embedded PNG so even bare

@@ -225,7 +225,8 @@ impl ApplicationHandler for App {
                 let engine = self.engine.as_ref().expect("engine not initialized");
                 let mut escaped = String::new();
                 for uri in uris {
-                    let path = uri.strip_prefix("file://").unwrap_or(&uri);
+                    let raw = uri.strip_prefix("file://").unwrap_or(&uri);
+                    let path = percent_decode(raw);
                     if !escaped.is_empty() {
                         escaped.push(' ');
                     }
@@ -321,5 +322,34 @@ impl AsRef<Engine> for App {
 impl AsMut<Engine> for App {
     fn as_mut(&mut self) -> &mut Engine {
         self.engine.as_mut().expect("engine not initialized")
+    }
+}
+
+/// Decodes `%XX` sequences in a `file://` URI path into UTF-8.
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
