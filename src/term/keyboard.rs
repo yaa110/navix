@@ -184,7 +184,7 @@ impl KeyboardEncoder {
         // so editors like Helix/Neovim receive structured Alt+Arrow sequences.
         #[cfg(target_os = "macos")]
         {
-            if mods == ModifiersState::META {
+            if !self.kitty.flags.report_all && mods == ModifiersState::META {
                 match key {
                     KeyCode::Backspace => return "\x15".to_string(),
                     KeyCode::Delete => return "\x0b".to_string(),

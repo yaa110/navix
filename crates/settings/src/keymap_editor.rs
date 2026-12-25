@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -28,6 +28,14 @@ pub enum RecordTarget {
     PrefixKey,
 }
 
+/// One selectable row in the keymap editor pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelectableRow {
+    Mode,
+    PrefixKey,
+    Entry(usize),
+}
+
 /// Outcome returned by [`KeymapEditor::handle_key`].
 pub enum KeymapOutcome {
     /// Stay in the keymap editor.
@@ -49,6 +57,7 @@ pub struct KeymapEditor {
     pub scroll: usize,
     pub recording: Option<RecordTarget>,
     pub captured: Option<String>,
+    pub held_modifier: Option<String>,
     pub status: String,
 }
 
@@ -71,6 +80,7 @@ impl KeymapEditor {
             scroll: 0,
             recording: None,
             captured: None,
+            held_modifier: None,
             status: "Enter record binding · u unbind · r reset · m mode · / search · Esc back"
                 .to_owned(),
         }
@@ -103,6 +113,35 @@ impl KeymapEditor {
             })
             .map(|(i, _)| i)
             .collect()
+    }
+
+    fn selectable_rows(&self) -> Vec<SelectableRow> {
+        let filtered = self.filtered_indices();
+        let mut rows = Vec::with_capacity(filtered.len() + 2);
+        if self.query.trim().is_empty() {
+            rows.push(SelectableRow::Mode);
+            if self.data.mapping == "prefix" {
+                rows.push(SelectableRow::PrefixKey);
+            }
+        }
+        rows.extend(filtered.into_iter().map(SelectableRow::Entry));
+        rows
+    }
+
+    fn toggle_mode<H: Host>(
+        &mut self,
+        conf_path: &str,
+        keymap_path: Option<&str>,
+    ) -> KeymapOutcome {
+        let next = if self.data.mapping == "prefix" {
+            "direct"
+        } else {
+            "prefix"
+        };
+        let reloaded = H::load_keymap(conf_path, keymap_path, Some(next));
+        self.data = reloaded;
+        self.status = format!("Switched keymap mode to \"{next}\" — saving…");
+        KeymapOutcome::Save
     }
 
     /// Handles a key event while in the keymap editor.
@@ -143,8 +182,9 @@ impl KeymapEditor {
             return KeymapOutcome::Stay;
         }
 
-        let filtered = self.filtered_indices();
-        let count = filtered.len();
+        let rows = self.selectable_rows();
+        let count = rows.len();
+        let current_row = rows.get(self.sel).copied();
 
         match (code, mods) {
             (KeyCode::Esc, _) | (KeyCode::Char('q'), _) => {
@@ -181,6 +221,15 @@ impl KeymapEditor {
                     self.sel = (self.sel + 10).min(count - 1);
                 }
             },
+            (KeyCode::Left, _)
+            | (KeyCode::Right, _)
+            | (KeyCode::Char('h'), _)
+            | (KeyCode::Char('l'), _)
+            | (KeyCode::Char(' '), _)
+                if current_row == Some(SelectableRow::Mode) =>
+            {
+                return self.toggle_mode::<H>(conf_path, keymap_path);
+            },
             (KeyCode::Tab, _) | (KeyCode::Right, _) | (KeyCode::Char('l'), _) => {
                 if !self.categories.is_empty() {
                     self.cat_idx = (self.cat_idx + 1) % self.categories.len();
@@ -199,45 +248,56 @@ impl KeymapEditor {
                     self.scroll = 0;
                 }
             },
-            (KeyCode::Enter, _) => {
-                if let Some(&entry_idx) = filtered.get(self.sel) {
+            (KeyCode::Enter, _) => match current_row {
+                Some(SelectableRow::Mode) => {
+                    return self.toggle_mode::<H>(conf_path, keymap_path);
+                },
+                Some(SelectableRow::PrefixKey) => {
+                    self.recording = Some(RecordTarget::PrefixKey);
+                    self.captured = None;
+                    self.held_modifier = None;
+                    self.status =
+                        "Recording Prefix Key — press keys, then Enter to save".to_owned();
+                },
+                Some(SelectableRow::Entry(entry_idx)) => {
                     self.recording = Some(RecordTarget::Action(entry_idx));
                     self.captured = None;
+                    self.held_modifier = None;
                     let label = self.data.entries[entry_idx].label.clone();
                     self.status = format!("Recording \"{label}\" — press keys, then Enter to save");
-                }
+                },
+                None => {},
             },
             (KeyCode::Char('u'), _) | (KeyCode::Delete, _) | (KeyCode::Backspace, _) => {
-                if let Some(&entry_idx) = filtered.get(self.sel) {
+                if let Some(SelectableRow::Entry(entry_idx)) = current_row {
                     self.data.entries[entry_idx].binding.clear();
                     let label = self.data.entries[entry_idx].label.clone();
                     self.status = format!("Unbound \"{label}\" — saving…");
                     return KeymapOutcome::Save;
                 }
             },
-            (KeyCode::Char('r'), _) => {
-                if let Some(&entry_idx) = filtered.get(self.sel) {
+            (KeyCode::Char('r'), _) => match current_row {
+                Some(SelectableRow::PrefixKey) => {
+                    self.data.prefix_key = "Ctrl KeyB".to_owned();
+                    self.status = "Reset Prefix Key to Ctrl+B — saving…".to_owned();
+                    return KeymapOutcome::Save;
+                },
+                Some(SelectableRow::Entry(entry_idx)) => {
                     let def = self.data.entries[entry_idx].default_binding.clone();
                     self.data.entries[entry_idx].binding = def;
                     let label = self.data.entries[entry_idx].label.clone();
                     self.status = format!("Reset \"{label}\" to default — saving…");
                     return KeymapOutcome::Save;
-                }
+                },
+                _ => {},
             },
             (KeyCode::Char('m'), _) => {
-                let next = match self.data.mapping.as_str() {
-                    "direct" => "prefix",
-                    "prefix" => "none",
-                    _ => "direct",
-                };
-                let reloaded = H::load_keymap(conf_path, keymap_path, Some(next));
-                self.data = reloaded;
-                self.status = format!("Switched mapping mode to \"{next}\" — saving…");
-                return KeymapOutcome::Save;
+                return self.toggle_mode::<H>(conf_path, keymap_path);
             },
             (KeyCode::Char('p'), _) => {
                 self.recording = Some(RecordTarget::PrefixKey);
                 self.captured = None;
+                self.held_modifier = None;
                 self.status = "Recording Prefix Key — press keys, then Enter to save".to_owned();
             },
             (KeyCode::Char('s'), m) if m.contains(KeyModifiers::CONTROL) => {
@@ -258,10 +318,12 @@ impl KeymapEditor {
             (KeyCode::Esc, KeyModifiers::NONE) => {
                 self.recording = None;
                 self.captured = None;
+                self.held_modifier = None;
                 self.status = "Cancelled key recording".to_owned();
                 KeymapOutcome::Stay
             },
             (KeyCode::Enter, KeyModifiers::NONE) => {
+                self.held_modifier = None;
                 if let Some(new_binding) = self.captured.take() {
                     match target {
                         RecordTarget::Action(idx) => {
@@ -296,8 +358,27 @@ impl KeymapEditor {
                 }
                 KeymapOutcome::Stay
             },
+            (KeyCode::Modifier(m), _) => {
+                let label = match m {
+                    ModifierKeyCode::LeftSuper | ModifierKeyCode::RightSuper => {
+                        if cfg!(target_os = "macos") {
+                            "Cmd"
+                        } else {
+                            "Meta"
+                        }
+                    },
+                    ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl => "Ctrl",
+                    ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt => "Alt",
+                    ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift => "Shift",
+                    ModifierKeyCode::LeftMeta | ModifierKeyCode::RightMeta => "Meta",
+                    _ => return KeymapOutcome::Stay,
+                };
+                self.held_modifier = Some(label.to_owned());
+                KeymapOutcome::Stay
+            },
             _ => {
                 if let Some(config_str) = crossterm_key_to_config(code, mods) {
+                    self.held_modifier = None;
                     self.captured = Some(config_str);
                 }
                 KeymapOutcome::Stay
@@ -551,10 +632,15 @@ impl KeymapEditor {
         f.render_widget(List::new(items).block(block), area);
     }
 
+    #[allow(clippy::too_many_lines)]
     fn render_shortcuts_pane(&mut self, f: &mut Frame, area: Rect) {
-        let filtered = self.filtered_indices();
-        if !filtered.is_empty() {
-            self.sel = self.sel.min(filtered.len() - 1);
+        let rows = self.selectable_rows();
+        let entry_count = rows
+            .iter()
+            .filter(|r| matches!(r, SelectableRow::Entry(_)))
+            .count();
+        if !rows.is_empty() {
+            self.sel = self.sel.min(rows.len() - 1);
         } else {
             self.sel = 0;
         }
@@ -570,13 +656,13 @@ impl KeymapEditor {
             .border_style(Style::default().fg(BORDER_DIM))
             .padding(Padding::horizontal(1))
             .title(Span::styled(
-                format!(" Shortcuts · {title_cat} ({}) ", filtered.len()),
+                format!(" Shortcuts · {title_cat} ({entry_count}) "),
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(area);
         f.render_widget(block, area);
 
-        if filtered.is_empty() {
+        if rows.is_empty() {
             let msg = Paragraph::new("No matching shortcuts — press Esc to clear search.")
                 .style(Style::default().fg(TEXT_MUTED));
             f.render_widget(msg, inner);
@@ -586,94 +672,216 @@ impl KeymapEditor {
         let mut items: Vec<ListItem<'static>> = Vec::new();
         let mut selected_visual_idx = 0usize;
         let mut last_cat: Option<&str> = None;
+        let mut mode_header_shown = false;
 
-        for (pos, &entry_idx) in filtered.iter().enumerate() {
-            let entry = &self.data.entries[entry_idx];
-            if last_cat != Some(entry.category.as_str()) {
-                last_cat = Some(entry.category.as_str());
-                let icon = shortcut_category_icon(&entry.category);
-                let header = Line::from(vec![
-                    Span::styled(
-                        format!("{icon} {} ", entry.category.to_uppercase()),
-                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        "─"
-                            .repeat(inner.width.saturating_sub(entry.category.len() as u16 + 6)
-                                as usize),
-                        Style::default().fg(Color::Rgb(50, 56, 68)),
-                    ),
-                ]);
-                items.push(ListItem::new(header));
-            }
-
+        for (pos, &row) in rows.iter().enumerate() {
             let selected = pos == self.sel;
-            if selected {
-                selected_visual_idx = items.len();
-            }
-            let is_custom = entry.binding != entry.default_binding;
-            let has_conflict = !entry.binding.is_empty()
-                && self
-                    .data
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .any(|(j, other)| j != entry_idx && other.binding == entry.binding);
-
-            let mut spans = vec![
-                Span::styled(
-                    if selected { "▸ " } else { "  " },
-                    Style::default().fg(ACCENT),
-                ),
-                Span::styled(
-                    if is_custom { "● " } else { "  " },
-                    Style::default().fg(Color::Yellow),
-                ),
-                Span::styled(
-                    format!("{:<26}", entry.label),
-                    Style::default()
-                        .fg(if selected {
-                            Color::White
-                        } else {
-                            Color::Rgb(210, 215, 224)
-                        })
-                        .add_modifier(if selected {
-                            Modifier::BOLD
-                        } else {
-                            Modifier::empty()
-                        }),
-                ),
-            ];
-
-            if entry.binding.is_empty() {
-                spans.push(Span::styled(
-                    "unbound",
-                    Style::default()
-                        .fg(TEXT_MUTED)
-                        .add_modifier(Modifier::ITALIC),
-                ));
-            } else {
-                if self.data.mapping == "prefix" && !self.data.prefix_key.is_empty() {
+            match row {
+                SelectableRow::Mode => {
+                    if !mode_header_shown {
+                        mode_header_shown = true;
+                        let header = Line::from(vec![
+                            Span::styled(
+                                "⌨ KEYMAP MODE ",
+                                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(
+                                "─".repeat(inner.width.saturating_sub(16) as usize),
+                                Style::default().fg(Color::Rgb(50, 56, 68)),
+                            ),
+                        ]);
+                        items.push(ListItem::new(header));
+                    }
+                    if selected {
+                        selected_visual_idx = items.len();
+                    }
+                    let is_direct = self.data.mapping != "prefix";
+                    let active_style = Style::default()
+                        .fg(Color::Rgb(15, 20, 24))
+                        .bg(ACCENT)
+                        .add_modifier(Modifier::BOLD);
+                    let inactive_style = Style::default().fg(TEXT_MUTED).bg(Color::Rgb(40, 46, 58));
+                    let spans = vec![
+                        Span::styled(
+                            if selected { "▸ " } else { "  " },
+                            Style::default().fg(ACCENT),
+                        ),
+                        Span::raw("  "),
+                        Span::styled(
+                            format!("{:<26}", "Mapping Mode"),
+                            Style::default()
+                                .fg(if selected {
+                                    Color::White
+                                } else {
+                                    Color::Rgb(210, 215, 224)
+                                })
+                                .add_modifier(if selected {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
+                        ),
+                        Span::styled(
+                            if is_direct {
+                                " ● Direct "
+                            } else {
+                                " ○ Direct "
+                            },
+                            if is_direct {
+                                active_style
+                            } else {
+                                inactive_style
+                            },
+                        ),
+                        Span::raw("  "),
+                        Span::styled(
+                            if !is_direct {
+                                " ● Prefix "
+                            } else {
+                                " ○ Prefix "
+                            },
+                            if !is_direct {
+                                active_style
+                            } else {
+                                inactive_style
+                            },
+                        ),
+                    ];
+                    let mut item = ListItem::new(Line::from(spans));
+                    if selected {
+                        item = item.style(Style::default().bg(SEL_BG));
+                    }
+                    items.push(item);
+                },
+                SelectableRow::PrefixKey => {
+                    if selected {
+                        selected_visual_idx = items.len();
+                    }
+                    let is_custom_prefix = self.data.prefix_key != "Ctrl KeyB";
+                    let mut spans = vec![
+                        Span::styled(
+                            if selected { "▸ " } else { "  " },
+                            Style::default().fg(ACCENT),
+                        ),
+                        Span::styled(
+                            if is_custom_prefix { "● " } else { "  " },
+                            Style::default().fg(Color::Yellow),
+                        ),
+                        Span::styled(
+                            format!("{:<26}", "Prefix Bind Key"),
+                            Style::default()
+                                .fg(if selected {
+                                    Color::White
+                                } else {
+                                    Color::Rgb(210, 215, 224)
+                                })
+                                .add_modifier(if selected {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
+                        ),
+                    ];
                     spans.extend(keycap_spans(&self.data.prefix_key));
-                    spans.push(Span::styled("  ", Style::default().fg(TEXT_MUTED)));
-                }
-                spans.extend(keycap_spans(&entry.binding));
-            }
+                    spans.push(Span::styled(
+                        "  (Enter to change)",
+                        Style::default().fg(TEXT_MUTED),
+                    ));
+                    let mut item = ListItem::new(Line::from(spans));
+                    if selected {
+                        item = item.style(Style::default().bg(SEL_BG));
+                    }
+                    items.push(item);
+                },
+                SelectableRow::Entry(entry_idx) => {
+                    let entry = &self.data.entries[entry_idx];
+                    if last_cat != Some(entry.category.as_str()) {
+                        last_cat = Some(entry.category.as_str());
+                        let icon = shortcut_category_icon(&entry.category);
+                        let header = Line::from(vec![
+                            Span::styled(
+                                format!("{icon} {} ", entry.category.to_uppercase()),
+                                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(
+                                "─".repeat(
+                                    inner.width.saturating_sub(entry.category.len() as u16 + 6)
+                                        as usize,
+                                ),
+                                Style::default().fg(Color::Rgb(50, 56, 68)),
+                            ),
+                        ]);
+                        items.push(ListItem::new(header));
+                    }
 
-            if has_conflict {
-                spans.push(Span::styled(
-                    "  ⚠ conflict",
-                    Style::default().fg(Color::Rgb(250, 204, 21)),
-                ));
-            } else if is_custom {
-                spans.push(Span::styled("  custom", Style::default().fg(Color::Cyan)));
-            }
+                    if selected {
+                        selected_visual_idx = items.len();
+                    }
+                    let is_custom = entry.binding != entry.default_binding;
+                    let has_conflict = !entry.binding.is_empty()
+                        && self
+                            .data
+                            .entries
+                            .iter()
+                            .enumerate()
+                            .any(|(j, other)| j != entry_idx && other.binding == entry.binding);
 
-            let mut item = ListItem::new(Line::from(spans));
-            if selected {
-                item = item.style(Style::default().bg(SEL_BG));
+                    let mut spans = vec![
+                        Span::styled(
+                            if selected { "▸ " } else { "  " },
+                            Style::default().fg(ACCENT),
+                        ),
+                        Span::styled(
+                            if is_custom { "● " } else { "  " },
+                            Style::default().fg(Color::Yellow),
+                        ),
+                        Span::styled(
+                            format!("{:<26}", entry.label),
+                            Style::default()
+                                .fg(if selected {
+                                    Color::White
+                                } else {
+                                    Color::Rgb(210, 215, 224)
+                                })
+                                .add_modifier(if selected {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
+                        ),
+                    ];
+
+                    if entry.binding.is_empty() {
+                        spans.push(Span::styled(
+                            "unbound",
+                            Style::default()
+                                .fg(TEXT_MUTED)
+                                .add_modifier(Modifier::ITALIC),
+                        ));
+                    } else {
+                        if self.data.mapping == "prefix" && !self.data.prefix_key.is_empty() {
+                            spans.extend(keycap_spans(&self.data.prefix_key));
+                            spans.push(Span::styled("  ", Style::default().fg(TEXT_MUTED)));
+                        }
+                        spans.extend(keycap_spans(&entry.binding));
+                    }
+
+                    if has_conflict {
+                        spans.push(Span::styled(
+                            "  ⚠ conflict",
+                            Style::default().fg(Color::Rgb(250, 204, 21)),
+                        ));
+                    } else if is_custom {
+                        spans.push(Span::styled("  custom", Style::default().fg(Color::Cyan)));
+                    }
+
+                    let mut item = ListItem::new(Line::from(spans));
+                    if selected {
+                        item = item.style(Style::default().bg(SEL_BG));
+                    }
+                    items.push(item);
+                },
             }
-            items.push(item);
         }
 
         let total = items.len();
@@ -786,6 +994,24 @@ impl KeymapEditor {
                     Style::default().fg(ACCENT),
                 )));
             }
+        } else if let Some(held) = &self.held_modifier {
+            let mut spans = vec![Span::styled(
+                "Held:    ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )];
+            spans.extend(keycap_spans(held));
+            spans.push(Span::styled(
+                "  +  press a key…",
+                Style::default().fg(TEXT_MUTED),
+            ));
+            lines.push(Line::from(spans));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "Press Backspace to unbind · Esc to cancel",
+                Style::default().fg(TEXT_MUTED),
+            )));
         } else {
             lines.push(Line::from(Span::styled(
                 "  ● Listening… press any key combination",

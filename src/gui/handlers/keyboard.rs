@@ -272,8 +272,38 @@ impl KeyboardInputHandler {
             modifiers: ctx.key_modifiers,
         };
 
+        // When the focused PTY explicitly requested Kitty `REPORT_ALL_KEYS_AS_ESCAPE_CODES`
+        // (e.g. while recording a keybinding in `navix config`), bypass the terminal's own
+        // keymap so shortcuts like Cmd+T, Cmd+W, Cmd+Q, Cmd+C, etc. reach the TUI directly.
+        let pty_captures_all_keys = {
+            let fp_visible = engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane
+                .is_visible;
+            if fp_visible {
+                engine
+                    .floating_pane_pty
+                    .as_ref()
+                    .is_some_and(|pty| pty.keyboard_encoder().kitty.flags.report_all)
+            } else {
+                engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .active_ptys()
+                    .first()
+                    .is_some_and(|pty| pty.keyboard_encoder().kitty.flags.report_all)
+            }
+        };
+
         if is_pressed
             && !Self::is_modifier(key)
+            && !pty_captures_all_keys
             && let Some(action) = ctx.config.keymap.action(binding)
         {
             if !event.repeat || Self::allow_repeat(action) {

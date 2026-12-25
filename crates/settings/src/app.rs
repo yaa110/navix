@@ -50,6 +50,9 @@ pub fn run<H: Host>(
     let backend = CrosstermBackend::new(out);
     let mut term = Terminal::new(backend)?;
     let res = app.event_loop(&mut term);
+    if app.recording_kitty_pushed {
+        let _ = execute!(term.backend_mut(), PopKeyboardEnhancementFlags);
+    }
     let _ = execute!(term.backend_mut(), PopKeyboardEnhancementFlags);
     disable_raw_mode()?;
     execute!(term.backend_mut(), LeaveAlternateScreen)?;
@@ -121,6 +124,8 @@ struct App<H: Host> {
     theme_scroll: usize,
     /// Active Keymap Editor sub-page state.
     keymap_editor: Option<KeymapEditor>,
+    /// Whether `REPORT_ALL_KEYS_AS_ESCAPE_CODES` is currently pushed for key recording.
+    recording_kitty_pushed: bool,
     status: String,
     saved: bool,
     /// Host lookups are associated functions, so only the type is carried.
@@ -171,6 +176,7 @@ impl<H: Host> App<H> {
             theme_sel: 0,
             theme_scroll: 0,
             keymap_editor: None,
+            recording_kitty_pushed: false,
             status: String::new(),
             saved: false,
             _host: PhantomData,
@@ -507,6 +513,24 @@ impl<H: Host> App<H> {
     #[allow(clippy::too_many_lines)]
     fn event_loop(&mut self, term: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
         loop {
+            let want_record_kitty = self
+                .keymap_editor
+                .as_ref()
+                .is_some_and(|e| e.recording.is_some());
+            if want_record_kitty != self.recording_kitty_pushed {
+                if want_record_kitty {
+                    let _ = execute!(
+                        term.backend_mut(),
+                        PushKeyboardEnhancementFlags(
+                            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                                | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+                        )
+                    );
+                } else {
+                    let _ = execute!(term.backend_mut(), PopKeyboardEnhancementFlags);
+                }
+                self.recording_kitty_pushed = want_record_kitty;
+            }
             term.draw(|f| self.render(f))?;
             let Event::Key(k) = event::read()? else {
                 continue;
