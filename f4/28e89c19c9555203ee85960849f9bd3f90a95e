@@ -1,0 +1,22 @@
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 325-363,766-779
+src/term/pty/worker.rs
+  h_20fc4d483d1064 761-762,806-855
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 258-259,292
+src/term/vte/osc.rs
+  h_20fc4d483d1064 190-206
+src/term/vte/state/mouse.rs
+  h_20fc4d483d1064 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f428e89c19c9555203ee85960849f9bd3f90a95e",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
