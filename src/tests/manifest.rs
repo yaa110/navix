@@ -165,6 +165,7 @@ fn test_keymap_prefix_mode() {
 #[test]
 fn test_keymap_defaults_have_no_collisions_and_cover_all_actions() {
     use std::collections::HashMap;
+
     use strum::IntoEnumIterator;
 
     type BindingFn = fn(Action) -> KeyBinding;
@@ -208,6 +209,7 @@ fn test_keymap_defaults_have_no_collisions_and_cover_all_actions() {
 #[test]
 fn test_keymap_direct_modes_do_not_hijack_shell_editing_keys() {
     use std::collections::HashSet;
+
     use strum::IntoEnumIterator;
 
     let macos: HashSet<KeyBinding> = Action::iter()
