@@ -502,57 +502,56 @@ impl PointerMovedHandler {
             ctx.window.request_redraw();
         }
 
-        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-        if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
-            let borders =
-                pane_state.find_borders(x / scale_factor, y / scale_factor, PANE_BORDER_HIT_AREA);
-            if !borders.is_empty() {
-                let cursor = if engine.renderer.menu.pipeline.bindings.menu.is_visible {
-                    CursorIcon::Default
-                } else if borders.len() >= 2 {
-                    CursorIcon::Move
-                } else if let Some((_, split)) = borders.first() {
-                    use navix_bsp_tree::Split;
-                    match split {
-                        Split::Vertical => CursorIcon::EwResize,
-                        Split::Horizontal => CursorIcon::NsResize,
-                    }
-                } else {
-                    CursorIcon::Default
-                };
-                engine.set_cursor_icon(ctx, cursor);
-            } else {
-                let fp = &engine
-                    .renderer
-                    .floating_pane
-                    .pipeline
-                    .bindings
-                    .floating_pane;
-                if fp.is_visible
-                    && matches!(
-                        fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
-                        HitObject::FloatingPaneResize
-                    )
-                {
-                    engine.set_cursor_icon(ctx, CursorIcon::NwseResize);
-                } else {
-                    engine.set_cursor_icon(ctx, CursorIcon::Default);
-                }
-            }
-        } else {
+        let fp_visible = engine
+            .renderer
+            .floating_pane
+            .pipeline
+            .bindings
+            .floating_pane
+            .is_visible;
+        if fp_visible {
             let fp = &engine
                 .renderer
                 .floating_pane
                 .pipeline
                 .bindings
                 .floating_pane;
-            if fp.is_visible
+            if !engine.renderer.menu.pipeline.bindings.menu.is_visible
                 && matches!(
                     fp.hit_test(x / scale_factor, y / scale_factor, ctx.screen.scale_factor),
                     HitObject::FloatingPaneResize
                 )
             {
                 engine.set_cursor_icon(ctx, CursorIcon::NwseResize);
+            } else {
+                engine.set_cursor_icon(ctx, CursorIcon::Default);
+            }
+        } else {
+            let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+            if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+                let borders = pane_state.find_borders(
+                    x / scale_factor,
+                    y / scale_factor,
+                    PANE_BORDER_HIT_AREA,
+                );
+                if !borders.is_empty() {
+                    let cursor = if engine.renderer.menu.pipeline.bindings.menu.is_visible {
+                        CursorIcon::Default
+                    } else if borders.len() >= 2 {
+                        CursorIcon::Move
+                    } else if let Some((_, split)) = borders.first() {
+                        use navix_bsp_tree::Split;
+                        match split {
+                            Split::Vertical => CursorIcon::EwResize,
+                            Split::Horizontal => CursorIcon::NsResize,
+                        }
+                    } else {
+                        CursorIcon::Default
+                    };
+                    engine.set_cursor_icon(ctx, cursor);
+                } else {
+                    engine.set_cursor_icon(ctx, CursorIcon::Default);
+                }
             } else {
                 engine.set_cursor_icon(ctx, CursorIcon::Default);
             }
