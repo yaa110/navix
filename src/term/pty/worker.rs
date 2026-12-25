@@ -758,6 +758,8 @@ impl Runner {
             ctx.handler.output.bell_pending = false;
             sb.bell_gen.fetch_add(1, Ordering::Release);
         }
+        let pointer_code = encode_pointer_shape(ctx.handler.mouse.shape.as_deref());
+        sb.pointer_shape.store(pointer_code, Ordering::Release);
         let previous = sb.cursor_state.swap(cursor_packed, Ordering::Release);
         if previous != cursor_packed {
             sb.cursor_gen.fetch_add(1, Ordering::Release);
@@ -799,6 +801,56 @@ impl PtyHandler for Runner {
             self.needs_redraw = true;
         }
     }
+}
+
+/// Encodes a CSS/X11 OSC 22 mouse cursor name into a compact `u8` code
+/// (`0` = default/unset).
+fn encode_pointer_shape(shape: Option<&str>) -> u8 {
+    let Some(name) = shape else {
+        return 0;
+    };
+    // Multiple comma-separated fallbacks may be given (e.g. "pointer,hand2").
+    for part in name.split(',') {
+        let code = match part.trim().to_ascii_lowercase().as_str() {
+            "" | "default" | "left_ptr" | "arrow" => 0,
+            "text" | "xterm" | "ibeam" => 1,
+            "pointer" | "hand" | "hand1" | "hand2" => 2,
+            "wait" | "watch" => 3,
+            "progress" | "left_ptr_watch" => 4,
+            "crosshair" | "cross" | "tcross" => 5,
+            "move" | "fleur" => 6,
+            "grab" | "openhand" => 7,
+            "grabbing" | "closedhand" => 8,
+            "not-allowed" | "crossed_circle" => 9,
+            "no-drop" => 10,
+            "help" | "question_arrow" => 11,
+            "all-scroll" => 12,
+            "col-resize" | "sb_h_double_arrow" => 13,
+            "row-resize" | "sb_v_double_arrow" => 14,
+            "ew-resize" | "h_double_arrow" => 15,
+            "ns-resize" | "v_double_arrow" => 16,
+            "nesw-resize" => 17,
+            "nwse-resize" => 18,
+            "n-resize" | "top_side" => 19,
+            "s-resize" | "bottom_side" => 20,
+            "e-resize" | "right_side" => 21,
+            "w-resize" | "left_side" => 22,
+            "ne-resize" | "top_right_corner" => 23,
+            "nw-resize" | "top_left_corner" => 24,
+            "se-resize" | "bottom_right_corner" => 25,
+            "sw-resize" | "bottom_left_corner" => 26,
+            "zoom-in" => 27,
+            "zoom-out" => 28,
+            "cell" | "plus" => 29,
+            "copy" => 30,
+            "alias" => 31,
+            "context-menu" => 32,
+            "vertical-text" => 33,
+            _ => continue,
+        };
+        return code;
+    }
+    0
 }
 
 /// Parses an OSC 7 payload (e.g. `file://hostname/Users/foo/my%20dir` or a

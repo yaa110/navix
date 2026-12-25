@@ -255,6 +255,8 @@ pub struct ScrollbackBuffer {
     pub prompt_rows: RwLock<Vec<usize>>,
     /// Incremented whenever the PTY emits BEL (`\x07`) for inactive-tab indicators.
     pub bell_gen: AtomicU64,
+    /// OSC 22 requested mouse pointer shape (`0` = default, `1..` = encoded `CursorIcon`).
+    pub pointer_shape: std::sync::atomic::AtomicU8,
     pub cursor_gen: AtomicU64,
 }
 
@@ -287,6 +289,7 @@ impl ScrollbackBuffer {
             hyperlinks: RwLock::new(rustc_hash::FxHashMap::default()),
             prompt_rows: RwLock::new(Vec::new()),
             bell_gen: AtomicU64::new(0),
+            pointer_shape: std::sync::atomic::AtomicU8::new(0),
             cursor_gen: AtomicU64::new(0),
         }
     }

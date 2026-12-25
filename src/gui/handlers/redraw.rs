@@ -41,6 +41,10 @@ impl RedrawRequestedHandler {
                 .render_pane_chrome(ctx, &engine.device, &engine.queue);
         }
 
+        // Apply any OSC 22 mouse cursor shape changes immediately without
+        // waiting for the next pointer-move event.
+        crate::gui::handlers::sync_pane_pointer_cursor(ctx, engine);
+
         // Sync floating pane OSC 0/2 shell title into the floating pane top bar.
         if let Some(ref fp_pty) = engine.floating_pane_pty {
             let (title_gen, title) = {
@@ -548,9 +552,12 @@ impl RedrawRequestedHandler {
             engine.surface.configure(&engine.device, &engine.config);
         }
 
-        // Schedule phase-locked cursor blink wakeups via ControlFlow::WaitUntil
-        // (zero OS thread spawns, zero drift).
-        if engine.renderer.term.has_blinking_cursor {
+        // Pace indeterminate OSC 9;4;3 progress bars directly to display VSync,
+        // otherwise schedule phase-locked cursor blink wakeups via
+        // ControlFlow::WaitUntil (zero OS thread spawns, zero drift).
+        if engine.renderer.term.has_progress_animation {
+            ctx.window.request_redraw();
+        } else if engine.renderer.term.has_blinking_cursor {
             engine.schedule_redraw_at(
                 std::time::Instant::now() + engine.renderer.term.next_blink_delay(),
             );

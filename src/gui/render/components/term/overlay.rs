@@ -242,7 +242,7 @@ pub(super) fn push_progress_bar_vertices(
     }
     let progress = (packed & 0x7f).min(100) as f32 / 100.0;
     let theme = ctx.config.theme(ctx.is_dark);
-    let bar_h = (3.0 * scale_factor).round().max(2.0);
+    let bar_h = (1.5 * scale_factor).round().max(1.0);
     let color: [f32; 4] = match state {
         2 => (&theme.palettes.normal.red).into(),
         4 => (&theme.palettes.normal.yellow).into(),
@@ -250,9 +250,10 @@ pub(super) fn push_progress_bar_vertices(
     };
     if state == 3 {
         *animating = true;
-        // Smooth 1.2s pulsing/sliding bar across the pane top edge.
-        let t = (epoch.elapsed().as_millis() % 1200) as f32 / 1200.0;
-        let seg_w = (pane_w * 0.28).max(16.0).min(pane_w);
+        // Smooth 1.4s ease-in-out sliding bar across the pane top edge.
+        let raw = (epoch.elapsed().as_secs_f32() / 1.4).fract();
+        let t = raw * raw * (3.0 - 2.0 * raw);
+        let seg_w = (pane_w * 0.25).max(24.0 * scale_factor).min(pane_w);
         let travel = pane_w + seg_w;
         let x0 = (pane_x - seg_w + t * travel).clamp(pane_x, pane_x + pane_w);
         let x1 = (pane_x - seg_w + t * travel + seg_w).clamp(pane_x, pane_x + pane_w);

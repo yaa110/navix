@@ -83,6 +83,9 @@ pub struct TermRenderer {
     /// When true the redraw handler must schedule another redraw after the
     /// blink half-period even if no terminal content changed.
     pub has_blinking_cursor: bool,
+    /// Tracks whether at least one visible pane has an active indeterminate
+    /// OSC 9;4;3 progress bar animation that needs VSync-paced redraws.
+    pub has_progress_animation: bool,
     /// Reference point for the blink phase. The cursor is visible when
     /// `blink_epoch.elapsed().as_millis() % (2 * HALF) < HALF`.
     blink_epoch: Instant,
@@ -200,6 +203,7 @@ impl TermRenderer {
             row_pool: Vec::new(),
             is_dirty: true,
             has_blinking_cursor: false,
+            has_progress_animation: false,
             blink_epoch: Instant::now(),
             prev_had_floating: false,
             prev_floating_rect: (0.0, 0.0, 0.0, 0.0),
@@ -416,8 +420,9 @@ impl TermRenderer {
         self.prev_had_floating = fp_present;
         self.prev_floating_rect = fp_rect;
 
-        // Reset blink tracker — will be re-set if a blinking cursor is visible.
+        // Reset blink & progress animation trackers — re-set if active.
         self.has_blinking_cursor = false;
+        self.has_progress_animation = false;
 
         // Clean path: keep the accumulated terminal text untouched and only
         // refresh the cursor overlay. This is what makes cursor movement and
@@ -642,8 +647,22 @@ impl TermRenderer {
                 pane_bottom,
             );
 
-            // Cursor is rendered as an overlay (in the final compositing pass),
-            // so it can be refreshed without rebuilding the accumulated text.
+            // Progress bar and cursor are rendered in the overlay pass.
+            let mut progress_animating = false;
+            push_progress_bar_vertices(
+                ctx,
+                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
+                pane_left,
+                pane_top,
+                pane_right - pane_left,
+                scale_factor,
+                self.blink_epoch,
+                &mut progress_animating,
+                &mut self.vertices.cursor,
+            );
+            if progress_animating {
+                self.has_progress_animation = true;
+            }
             let is_focused = floating_pty.is_none() && *node_id == pane_state.focused;
             let cursor = CursorRenderState::from_scrollback(sb);
             if let Some(screen_row) =
@@ -780,7 +799,22 @@ impl TermRenderer {
                 fp_top + fp_h.max(0.0),
             );
 
-            // Cursor for the floating pane (overlay pass, like regular panes).
+            // Progress bar and cursor for the floating pane (overlay pass).
+            let mut progress_animating = false;
+            push_progress_bar_vertices(
+                ctx,
+                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
+                fp_left,
+                fp_top,
+                fp_w.max(0.0),
+                scale_factor,
+                self.blink_epoch,
+                &mut progress_animating,
+                &mut self.vertices.cursor,
+            );
+            if progress_animating {
+                self.has_progress_animation = true;
+            }
             let cursor = CursorRenderState::from_scrollback(sb);
             if let Some(screen_row) =
                 cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
@@ -1711,6 +1745,7 @@ impl TermRenderer {
         let phase = blink_phase(self.blink_epoch);
         self.vertices.cursor.clear();
         self.has_blinking_cursor = false;
+        self.has_progress_animation = false;
 
         for (node_id, stack) in &pane_state.stacks {
             if let Some(zoomed) = pane_state.zoomed
@@ -1744,7 +1779,7 @@ impl TermRenderer {
                 &mut self.vertices.cursor,
             );
             if progress_animating {
-                self.has_blinking_cursor = true;
+                self.has_progress_animation = true;
             }
             if let Some(hovered) = self.hovered_url.as_ref()
                 && !snap.is_alt
@@ -1833,7 +1868,7 @@ impl TermRenderer {
                 &mut self.vertices.cursor,
             );
             if progress_animating {
-                self.has_blinking_cursor = true;
+                self.has_progress_animation = true;
             }
             if let Some(hovered) = self.hovered_url.as_ref()
                 && !snap.is_alt

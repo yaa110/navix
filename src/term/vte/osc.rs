@@ -187,7 +187,23 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             },
             21 => {},
             22 => {
-                handler.mouse.shape = Some(payload.to_string());
+                // OSC 22 — Kitty / Ghostty Mouse Pointer Shape protocol:
+                //   >shape : push current shape and set `shape`
+                //   <      : pop previous shape from stack
+                //   =shape : replace current shape (or bare `shape`)
+                //   ""     : reset to default
+                if let Some(rest) = payload.strip_prefix('>') {
+                    if handler.mouse.shape_stack.len() < 64 {
+                        handler.mouse.shape_stack.push(handler.mouse.shape.clone());
+                    }
+                    let name = rest.trim();
+                    handler.mouse.shape = (!name.is_empty()).then(|| name.to_owned());
+                } else if payload == "<" {
+                    handler.mouse.shape = handler.mouse.shape_stack.pop().flatten();
+                } else {
+                    let name = payload.strip_prefix('=').unwrap_or(payload).trim();
+                    handler.mouse.shape = (!name.is_empty()).then(|| name.to_owned());
+                }
             },
             52 => {
                 if let Some((prefix, data)) = payload.split_once(';') {

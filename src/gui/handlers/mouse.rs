@@ -322,6 +322,45 @@ fn word_bounds_at(row: &[crate::term::scrollback::Cell], col: usize) -> (usize, 
     (start, end)
 }
 
+fn decode_pointer_shape(code: u8) -> Option<CursorIcon> {
+    Some(match code {
+        1 => CursorIcon::Text,
+        2 => CursorIcon::Pointer,
+        3 => CursorIcon::Wait,
+        4 => CursorIcon::Progress,
+        5 => CursorIcon::Crosshair,
+        6 => CursorIcon::Move,
+        7 => CursorIcon::Grab,
+        8 => CursorIcon::Grabbing,
+        9 => CursorIcon::NotAllowed,
+        10 => CursorIcon::NoDrop,
+        11 => CursorIcon::Help,
+        12 => CursorIcon::AllScroll,
+        13 => CursorIcon::ColResize,
+        14 => CursorIcon::RowResize,
+        15 => CursorIcon::EwResize,
+        16 => CursorIcon::NsResize,
+        17 => CursorIcon::NeswResize,
+        18 => CursorIcon::NwseResize,
+        19 => CursorIcon::NResize,
+        20 => CursorIcon::SResize,
+        21 => CursorIcon::EResize,
+        22 => CursorIcon::WResize,
+        23 => CursorIcon::NeResize,
+        24 => CursorIcon::NwResize,
+        25 => CursorIcon::SeResize,
+        26 => CursorIcon::SwResize,
+        27 => CursorIcon::ZoomIn,
+        28 => CursorIcon::ZoomOut,
+        29 => CursorIcon::Cell,
+        30 => CursorIcon::Copy,
+        31 => CursorIcon::Alias,
+        32 => CursorIcon::ContextMenu,
+        33 => CursorIcon::VerticalText,
+        _ => return None,
+    })
+}
+
 fn extract_pty_selection(pty: &PtyHandle) -> Option<String> {
     let sel = pty.selection.get();
     if !sel.active {
@@ -560,6 +599,100 @@ pub fn update_hovered_url(
     }
 }
 
+/// Re-applies the active OSC 22 pointer cursor shape for the pane under the
+/// last known mouse position (or the focused pane if the pointer has not moved
+/// yet). Called during redraws so cursor-shape changes take effect immediately
+/// without waiting for a pointer-move event.
+pub fn sync_pane_pointer_cursor(ctx: &Context, engine: &mut Engine) {
+    if engine.floating_pane_is_dragging()
+        || engine.floating_pane_is_resizing()
+        || engine.tab_is_dragging()
+        || engine.pane_is_border_dragging()
+        || engine.tab_is_scrollbar_dragging()
+        || engine.renderer.menu.pipeline.bindings.menu.is_visible
+        || engine.renderer.term.hovered_url.is_some()
+    {
+        return;
+    }
+
+    let fp_visible = engine
+        .renderer
+        .floating_pane
+        .pipeline
+        .bindings
+        .floating_pane
+        .is_visible;
+
+    let code = if let Some((lx, ly)) = engine.last_mouse_logical {
+        if fp_visible {
+            let fp = &engine
+                .renderer
+                .floating_pane
+                .pipeline
+                .bindings
+                .floating_pane;
+            if !matches!(
+                fp.hit_test(lx, ly, ctx.screen.scale_factor),
+                HitObject::FloatingPaneBody
+            ) {
+                return;
+            }
+        } else {
+            let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+            if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
+                if !pane_state
+                    .find_borders(lx, ly, PANE_BORDER_HIT_AREA)
+                    .is_empty()
+                {
+                    return;
+                }
+                if let Some(leaf_id) = pane_state.find(lx, ly)
+                    && let Some(content) = pane_state.stack_content_rect(leaf_id)
+                    && ly < content.y
+                {
+                    return;
+                }
+            }
+        }
+        let Some((pty, _, _)) = pty_under_cursor(ctx, engine, lx, ly) else {
+            return;
+        };
+        pty.scrollback
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .pointer_shape
+            .load(std::sync::atomic::Ordering::Acquire)
+    } else if fp_visible {
+        let Some(ref pty) = engine.floating_pane_pty else {
+            return;
+        };
+        pty.scrollback
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .pointer_shape
+            .load(std::sync::atomic::Ordering::Acquire)
+    } else {
+        let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+        let Some(pty) = tab_bar
+            .panes
+            .get(&tab_bar.state.selected)
+            .and_then(|ps| ps.stacks.get(&ps.focused))
+            .and_then(|s| s.panes.get(s.active))
+            .and_then(|p| p.pty.as_ref())
+        else {
+            return;
+        };
+        pty.scrollback
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .pointer_shape
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+
+    let icon = decode_pointer_shape(code).unwrap_or(CursorIcon::Default);
+    engine.set_cursor_icon(ctx, icon);
+}
+
 /// Responds to mouse movement.
 pub struct PointerMovedHandler;
 
@@ -575,6 +708,7 @@ impl PointerMovedHandler {
 
         let logical_mouse_x = x / scale_factor;
         let logical_mouse_y = y / scale_factor;
+        engine.last_mouse_logical = Some((logical_mouse_x, logical_mouse_y));
 
         let mods = mouse_mods(ctx);
         let held = HELD_MOUSE_BUTTON.load(std::sync::atomic::Ordering::Relaxed);
@@ -724,6 +858,20 @@ impl PointerMovedHandler {
         dirty |= update_hovered_url(ctx, engine, logical_mouse_x, logical_mouse_y);
         if engine.renderer.term.hovered_url.is_some() {
             engine.set_cursor_icon(ctx, CursorIcon::Pointer);
+        } else if !engine.renderer.menu.pipeline.bindings.menu.is_visible
+            && engine.last_cursor_icon == CursorIcon::Default
+            && let Some((pty, _, _)) =
+                pty_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)
+        {
+            let code = pty
+                .scrollback
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .pointer_shape
+                .load(std::sync::atomic::Ordering::Acquire);
+            if let Some(icon) = decode_pointer_shape(code) {
+                engine.set_cursor_icon(ctx, icon);
+            }
         }
 
         if engine.tab_is_scrollbar_dragging() {
@@ -770,6 +918,7 @@ impl PointerButtonHandler {
         let y = position.y as f32;
         let logical_mouse_x = x / scale_factor;
         let logical_mouse_y = y / scale_factor;
+        engine.last_mouse_logical = Some((logical_mouse_x, logical_mouse_y));
 
         {
             let mods = mouse_mods(ctx);
