@@ -1,0 +1,73 @@
+src/gui/render/components/chrome/pipeline.rs
+  h_20fc4d483d1064 16,172-197,200
+src/term/vte/osc.rs
+  h_20fc4d483d1064 210-248
+src/gui/render/engine.rs
+  h_20fc4d483d1064 91-92,367
+src/gui/render/components/chrome/drawer.rs
+  h_20fc4d483d1064 8,18-27
+src/gui/uniforms/scrollbar.rs
+  h_20fc4d483d1064 50,52,59,61
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 1049-1050,1182-1185,1196-1199
+src/gui/handlers/wheel.rs
+  h_20fc4d483d1064 74-85
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 52-53,101-103,143,377,391-392,394-405,407-440,442-443,491,493,502,504,512-513,586,684
+  h_20fc4d483d1064 406,686,865-878,889
+src/gui/render/components/tab/text.rs
+  h_20fc4d483d1064 96-98,113-114,119,121-122,139,141,146,149,152,156,256-257,323-324,326,328,332-342,344-349,355-356,359-362
+  h_20fc4d483d1064 116-118,128-138,140,143-145,148,151,153-154,325,327,329-331,343,350-354,357-358,363,365-379
+src/gui/widgets/scrollbar.rs
+  h_20fc4d483d1064 7,9-12,42-43,49-53,109-117,119-120,141-142
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 415-422,424-429
+src/gui/render/operators/floating_pane.rs
+  s_2f6abfeaa8e6ff::t_8204143becb93f 12-19,23,28-33,36-40,48,59-61,63-64
+  s_2f6abfeaa8e6ff::t_56b527f98e1987 65
+  h_20fc4d483d1064 101-102,158,164-167,171
+  s_2f6abfeaa8e6ff::t_83f3c03dd7c941 415,419,423,429-441
+src/gui/handlers/redraw.rs
+  s_f4785744b8843d::t_74bc61279b976d 35
+  s_f4785744b8843d::t_f34b7e4c9cd431 36
+  h_20fc4d483d1064 39-41,48-63,400-403
+src/gui/render/components/chrome/bindings.rs
+  h_20fc4d483d1064 93,97
+src/gui/shaders/chrome.wgsl
+  h_20fc4d483d1064 216-217,223-229,285-289
+src/gui/render/components/tab/renderer.rs
+  h_20fc4d483d1064 105-107,136-137,171,180
+src/tests/settings_tab.rs
+  h_20fc4d483d1064 17,30
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 40-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e08e2ea098a4357c232c9a09591d8fc1030d68c1",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_2f6abfeaa8e6ff": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da29996e1ffeM5A4regYSLvjqG",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    },
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "minimax-m4"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
