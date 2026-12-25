@@ -1,0 +1,36 @@
+.github/workflows/release.yml
+  h_20fc4d483d1064 32,84,96,98,103,111-113,115-203,209-210,214,217-226,230-233,244,251,253,260-261,263,266-267,278
+Cargo.lock
+  h_20fc4d483d1064 1753
+Cargo.toml
+  h_20fc4d483d1064 8,19
+Casks/navix.rb
+  h_20fc4d483d1064 1-87
+Formula/navix.rb
+  h_20fc4d483d1064 4-5,9,12-21,25-28
+README.md
+  h_20fc4d483d1064 30-41
+src/gui/app.rs
+  h_20fc4d483d1064 172-184
+src/gui/context.rs
+  h_20fc4d483d1064 184-189
+src/gui/handlers/scale_factor.rs
+  h_20fc4d483d1064 20-22,32
+src/gui/render/engine.rs
+  h_20fc4d483d1064 73-75
+src/manifest/config.rs
+  h_20fc4d483d1064 423,510
+src/settings_host.rs
+  h_20fc4d483d1064 98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e8bdb56af650be730f7b97b913f2726bba067b50",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
