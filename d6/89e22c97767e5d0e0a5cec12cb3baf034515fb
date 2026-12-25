@@ -1,0 +1,44 @@
+Cargo.toml
+  h_20fc4d483d1064 2,5,14,17-18,31-38,40-55,62,64,69-72,83-88,99,101-104,107
+crates/bsp-tree/Cargo.toml
+  h_20fc4d483d1064 2,4-5,8-9,12
+crates/macros/Cargo.toml
+  h_20fc4d483d1064 2,4-5,8-9,20,22
+crates/pty/Cargo.toml
+  h_20fc4d483d1064 2,4-5,8-9,12,14
+crates/schema/Cargo.toml
+  h_20fc4d483d1064 2,4-5,8-9
+crates/settings/Cargo.toml
+  h_20fc4d483d1064 2,4-5,8-9,12,14,17-19,22
+crates/settings/src/app.rs
+  h_20fc4d483d1064 31-34,37,1657-1663
+crates/settings/src/format.rs
+  h_20fc4d483d1064 1-262
+crates/settings/src/lib.rs
+  h_20fc4d483d1064 3,7
+crates/settings/src/theme_picker.rs
+  h_20fc4d483d1064 1-386
+crates/vte/Cargo.toml
+  h_20fc4d483d1064 2,4-5,8-9
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 4,18-19,312,341,390
+src/gui/handlers/wheel.rs
+  h_20fc4d483d1064 1-203
+src/gui/render/components/term/overlay.rs
+  h_20fc4d483d1064 1-347
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 16-21,25
+src/lib.rs
+  h_20fc4d483d1064 52,56,164,171-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d689e22c97767e5d0e0a5cec12cb3baf034515fb",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
