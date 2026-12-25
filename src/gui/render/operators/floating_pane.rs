@@ -124,6 +124,17 @@ impl FloatingPaneOperator for Engine {
         {
             let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
             fp.toggle(&ctx.screen, content_top);
+            eprintln!(
+                "FLOATING OPEN visible={} x={} y={} w={} h={} screen={}x{} scale={}",
+                fp.is_visible,
+                fp.x,
+                fp.y,
+                fp.width,
+                fp.height,
+                ctx.screen.logical_width(),
+                ctx.screen.logical_height(),
+                ctx.screen.scale_factor
+            );
         }
 
         // Create the floating pane PTY on first open; reuse across all subsequent opens.
@@ -230,6 +241,10 @@ impl FloatingPaneOperator for Engine {
             PaneState::top(decorations.toolbar, decorations.custom_buttons),
         );
         fp.sync_uniform();
+        eprintln!(
+            "FLOATING RESIZE x={} y={} w={} h={}",
+            fp.x, fp.y, fp.width, fp.height
+        );
 
         // Notify the floating pane PTY of the new terminal size.
         let (fp_w, fp_h) = {
