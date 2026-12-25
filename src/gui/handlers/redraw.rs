@@ -453,8 +453,9 @@ impl RedrawRequestedHandler {
                     let _ = tx.send(res);
                 });
                 let _ = engine.device.poll(wgpu::PollType::wait_indefinitely());
-                if rx.recv().ok().and_then(|r| r.ok()).is_some() {
-                    let data = slice.get_mapped_range();
+                if rx.recv().ok().and_then(|r| r.ok()).is_some()
+                    && let Ok(data) = slice.get_mapped_range()
+                {
                     let mut rgb = Vec::with_capacity((width * height * 3) as usize);
                     let is_bgra = matches!(
                         format,
@@ -509,11 +510,11 @@ impl RedrawRequestedHandler {
                 engine.show_toast(ctx, toast_error_message(), None);
             }
             ctx.window.pre_present_notify();
-            frame.present();
+            engine.queue.present(frame);
         } else {
             engine.queue.submit(Some(encoder.finish()));
             ctx.window.pre_present_notify();
-            frame.present();
+            engine.queue.present(frame);
         }
 
         if suboptimal && engine.config.width > 0 && engine.config.height > 0 {

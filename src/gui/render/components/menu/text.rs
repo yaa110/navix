@@ -500,26 +500,27 @@ impl MenuText {
     }
 }
 
-/// Splits a formatted shortcut string (e.g. `"⌘ + ⇧ + D"` or `"Ctrl+B, %"`)
+/// Splits a formatted shortcut string (e.g. `"Cmd+Shift+D"` or `"Ctrl+B ,"`)
 /// into individual display tokens for modern keycap badge rendering.
 fn split_keycap_tokens(keys: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for chord in keys.split(',') {
-        let chord = chord.trim();
-        if chord.is_empty() {
-            continue;
-        }
-        let mut cur = String::new();
-        for part in chord.split('+') {
-            let p = part.trim();
-            if p.is_empty() {
-                // Literal `+` key (e.g. `⌘++`).
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
+    for chord in keys.split_whitespace() {
+        let mut rest = chord;
+        while !rest.is_empty() {
+            if let Some(pos) = rest.find('+') {
+                let head = &rest[..pos];
+                if !head.is_empty() {
+                    out.push(head.to_owned());
+                } else {
+                    out.push("+".to_owned());
                 }
-                out.push("+".to_owned());
+                rest = &rest[pos + 1..];
+                if rest.is_empty() {
+                    out.push("+".to_owned());
+                }
             } else {
-                out.push(p.to_owned());
+                out.push(rest.to_owned());
+                break;
             }
         }
     }

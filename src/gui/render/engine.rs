@@ -245,6 +245,7 @@ impl Engine {
                 power_preference: PowerPreference::HighPerformance,
                 force_fallback_adapter: false,
                 compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
             })
             .await?;
 
@@ -254,19 +255,19 @@ impl Engine {
             caps.formats
                 .iter()
                 .copied()
-                .find(|f| f.is_srgb())
+                .find(|f| f.has_srgb_suffix())
                 .unwrap_or(caps.formats[0])
         } else {
             caps.formats
                 .iter()
                 .copied()
-                .find(|f| !f.is_srgb())
+                .find(|f| !f.has_srgb_suffix())
                 .unwrap_or(caps.formats[0])
         };
 
         // Configure color conversion based on whether the surface actually uses sRGB.
         SRGB_SUPPORTED.store(
-            surface_format.is_srgb(),
+            surface_format.has_srgb_suffix(),
             std::sync::atomic::Ordering::Release,
         );
 
@@ -317,6 +318,7 @@ impl Engine {
                     alpha_mode,
                     view_formats: vec![],
                     desired_maximum_frame_latency: 2,
+                    color_space: wgpu::SurfaceColorSpace::Auto,
                 }
             });
 
@@ -328,6 +330,7 @@ impl Engine {
                 experimental_features: ExperimentalFeatures::disabled(),
                 memory_hints: MemoryHints::Performance,
                 trace: Trace::Off,
+                default_queue: wgpu::QueueDescriptor::default(),
             })
             .await?;
 

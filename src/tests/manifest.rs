@@ -96,7 +96,181 @@ fn test_keymap_direct_action() {
 
 #[test]
 fn test_keymap_prefix_mode() {
-    let _keymap = Keymap::default();
+    use crate::manifest::KeyMapping;
+
+    let mut keymap = Keymap::with_mapping(KeyMapping::Prefix);
+    let prefix = KeyBinding {
+        key: KeyCode::KeyB,
+        modifiers: ModifiersState::CONTROL,
+    };
+
+    // Unprefixed keys are passed through to the terminal.
+    assert_eq!(
+        keymap.action(KeyBinding {
+            key: KeyCode::KeyV,
+            modifiers: ModifiersState::empty(),
+        }),
+        None
+    );
+
+    // Prefix + v -> PaneSplitVertical
+    assert_eq!(keymap.action(prefix.clone()), Some(Action::PrefixMode));
+    assert_eq!(
+        keymap.action(KeyBinding {
+            key: KeyCode::KeyV,
+            modifiers: ModifiersState::empty(),
+        }),
+        Some(Action::PaneSplitVertical(None))
+    );
+
+    // Prefix + n / p -> TabGotoNext / TabGotoPrevious
+    assert_eq!(keymap.action(prefix.clone()), Some(Action::PrefixMode));
+    assert_eq!(
+        keymap.action(KeyBinding {
+            key: KeyCode::KeyN,
+            modifiers: ModifiersState::empty(),
+        }),
+        Some(Action::TabGotoNext)
+    );
+    assert_eq!(keymap.action(prefix.clone()), Some(Action::PrefixMode));
+    assert_eq!(
+        keymap.action(KeyBinding {
+            key: KeyCode::KeyP,
+            modifiers: ModifiersState::empty(),
+        }),
+        Some(Action::TabGotoPrevious)
+    );
+
+    // Prefix + ? -> KeyboardShortcuts
+    assert_eq!(keymap.action(prefix), Some(Action::PrefixMode));
+    assert_eq!(
+        keymap.action(KeyBinding {
+            key: KeyCode::Slash,
+            modifiers: ModifiersState::SHIFT,
+        }),
+        Some(Action::KeyboardShortcuts)
+    );
+
+    // Shortcuts UI strings include the prefix key in prefix mode.
+    let shortcuts = keymap.shortcuts();
+    assert!(
+        shortcuts
+            .iter()
+            .all(|(_, display)| display.starts_with("Ctrl+B ")),
+        "all prefix mode shortcuts should include the prefix key"
+    );
+}
+
+#[test]
+fn test_keymap_defaults_have_no_collisions_and_cover_all_actions() {
+    use std::collections::HashMap;
+    use strum::IntoEnumIterator;
+
+    type BindingFn = fn(Action) -> KeyBinding;
+
+    let modes: [(&str, BindingFn); 3] = [
+        ("prefix", Action::default_prefix_binding),
+        ("direct-macos", Action::default_direct_binding_macos),
+        ("direct-linux", Action::default_direct_binding_linux),
+    ];
+
+    for (name, binding_fn) in modes {
+        let mut seen: HashMap<KeyBinding, Action> = HashMap::new();
+        for action in Action::iter() {
+            let binding = binding_fn(action);
+            if matches!(
+                action,
+                Action::PrefixMode | Action::PrefixInvalidCombination
+            ) {
+                assert_eq!(
+                    binding.key,
+                    KeyCode::Unidentified,
+                    "{name}: internal action {action:?} should be unbound"
+                );
+                continue;
+            }
+            assert_ne!(
+                binding.key,
+                KeyCode::Unidentified,
+                "{name}: action {action:?} must have a default binding"
+            );
+            if let Some(prev) = seen.insert(binding.clone(), action) {
+                panic!(
+                    "{name}: duplicate binding {} for both {prev:?} and {action:?}",
+                    binding.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_keymap_direct_modes_do_not_hijack_shell_editing_keys() {
+    use std::collections::HashSet;
+    use strum::IntoEnumIterator;
+
+    let macos: HashSet<KeyBinding> = Action::iter()
+        .map(Action::default_direct_binding_macos)
+        .collect();
+    let linux: HashSet<KeyBinding> = Action::iter()
+        .map(Action::default_direct_binding_linux)
+        .collect();
+
+    let forbidden = [
+        KeyBinding {
+            key: KeyCode::ArrowLeft,
+            modifiers: ModifiersState::ALT,
+        },
+        KeyBinding {
+            key: KeyCode::ArrowRight,
+            modifiers: ModifiersState::ALT,
+        },
+        KeyBinding {
+            key: KeyCode::ArrowUp,
+            modifiers: ModifiersState::ALT,
+        },
+        KeyBinding {
+            key: KeyCode::ArrowDown,
+            modifiers: ModifiersState::ALT,
+        },
+        KeyBinding {
+            key: KeyCode::ArrowLeft,
+            modifiers: ModifiersState::SHIFT,
+        },
+        KeyBinding {
+            key: KeyCode::ArrowRight,
+            modifiers: ModifiersState::SHIFT,
+        },
+        KeyBinding {
+            key: KeyCode::Enter,
+            modifiers: ModifiersState::ALT,
+        },
+        KeyBinding {
+            key: KeyCode::Home,
+            modifiers: ModifiersState::CONTROL,
+        },
+        KeyBinding {
+            key: KeyCode::End,
+            modifiers: ModifiersState::CONTROL,
+        },
+        KeyBinding {
+            key: KeyCode::Backspace,
+            modifiers: ModifiersState::META,
+        },
+    ];
+
+    for binding in forbidden {
+        assert!(
+            !macos.contains(&binding),
+            "macOS direct keymap must not hijack {}",
+            binding.display()
+        );
+        assert!(
+            !linux.contains(&binding),
+            "Linux direct keymap must not hijack {}",
+            binding.display()
+        );
+    }
 }
 
 #[test]

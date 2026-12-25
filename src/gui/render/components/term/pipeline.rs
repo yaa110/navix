@@ -129,7 +129,7 @@ impl TermPipeline {
             vertex: VertexState {
                 module: &bg_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[BgVertex::layout()],
+                buffers: &[Some(BgVertex::layout())],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
@@ -160,7 +160,7 @@ impl TermPipeline {
             vertex: VertexState {
                 module: &glyph_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[GlyphVertex::layout()],
+                buffers: &[Some(GlyphVertex::layout())],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
@@ -212,7 +212,7 @@ impl TermPipeline {
             vertex: VertexState {
                 module: &composite_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[CompositeVertex::layout()],
+                buffers: &[Some(CompositeVertex::layout())],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {

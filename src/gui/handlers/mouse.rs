@@ -109,13 +109,13 @@ fn selection_geometry<'a>(
 fn autoscroll_pace(distance: f32, cell_h: f32) -> (i64, std::time::Duration) {
     let cells_past = distance / cell_h.max(1.0);
     if cells_past < 0.5 {
-        (1, std::time::Duration::from_millis(90))
+        (1, std::time::Duration::from_millis(45))
     } else if cells_past < 2.0 {
-        (1, std::time::Duration::from_millis(55))
+        (1, std::time::Duration::from_millis(28))
     } else if cells_past < 5.0 {
-        (1, std::time::Duration::from_millis(30))
+        (2, std::time::Duration::from_millis(30))
     } else {
-        (2, std::time::Duration::from_millis(25))
+        (4, std::time::Duration::from_millis(25))
     }
 }
 
@@ -1296,6 +1296,7 @@ impl MouseWheelHandler {
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, dy) => dy * MENU_ITEM_HEIGHT,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / scale_factor,
+                    _ => 0.0,
                 };
                 if menu.scroll_by(-dy) {
                     engine.menu_render(ctx);
@@ -1332,6 +1333,7 @@ impl MouseWheelHandler {
         let dx = match delta {
             MouseScrollDelta::LineDelta(dx, _) => dx * SCROLLBAR_WHEEL_STEP,
             MouseScrollDelta::PixelDelta(p) => p.x as f32 / scale_factor.max(1.0),
+            _ => 0.0,
         };
         if dx.abs() <= f32::EPSILON {
             return;
@@ -1359,6 +1361,7 @@ fn scroll_pty_wheel(
             let scale = (ctx.glyph_size.1 * scale_factor).max(1.0);
             p.y as f32 / scale
         },
+        _ => 0.0,
     };
     if raw_dy.abs() <= f32::EPSILON {
         return;
@@ -1382,6 +1385,7 @@ fn scroll_pty_wheel(
                 pty.scroll_accum.set(accum - whole as f32);
                 whole.unsigned_abs().min(8) as usize
             },
+            _ => 0,
         };
         if steps > 0 {
             let btn = if raw_dy > 0.0 { 4u8 } else { 5u8 };
@@ -1408,6 +1412,7 @@ fn scroll_pty_wheel(
                 pty.scroll_accum.set(accum - whole as f32);
                 whole.unsigned_abs().min(8) as usize
             },
+            _ => 0,
         };
         for _ in 0..steps {
             if raw_dy > 0.0 {
@@ -1448,6 +1453,7 @@ fn scroll_pty_wheel(
             pty.tick_smooth_scroll();
             ctx.window.request_redraw();
         },
+        _ => {},
     }
 }
 

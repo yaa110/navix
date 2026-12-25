@@ -87,7 +87,7 @@ impl TabPipeline {
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[TabVertex::layout()],
+                buffers: &[Some(TabVertex::layout())],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
@@ -117,7 +117,7 @@ impl TabPipeline {
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("vs_fade"),
-                buffers: &[TabVertex::layout()],
+                buffers: &[Some(TabVertex::layout())],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {

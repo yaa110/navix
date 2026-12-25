@@ -314,6 +314,8 @@ impl KeyBinding {
 impl Keymap {
     /// Returns `(action, shortcut)` pairs for the shortcuts UI.
     pub fn shortcuts(&self) -> Vec<(Action, String)> {
+        let prefix =
+            matches!(self.spec.mapping, KeyMapping::Prefix).then(|| self.spec.prefix_key.display());
         self.bindings
             .iter()
             .filter_map(|(binding, action)| {
@@ -324,15 +326,34 @@ impl Keymap {
                 {
                     return None;
                 }
-                Some((*action, binding.display()))
+                let display = match &prefix {
+                    Some(p) => format!("{p} {}", binding.display()),
+                    None => binding.display(),
+                };
+                Some((*action, display))
             })
             .collect()
+    }
+
+    /// Creates a keymap with default bindings for the specified mapping mode.
+    #[cfg(test)]
+    pub(crate) fn with_mapping(mapping: KeyMapping) -> Self {
+        let mut keymap = Self {
+            spec: KeymapSpec {
+                mapping,
+                ..KeymapSpec::default()
+            },
+            bindings: FxHashMap::with_capacity_and_hasher(64, Default::default()),
+            in_prefix_mode: false,
+        };
+        keymap.generate_bindings();
+        keymap
     }
 }
 
 impl Action {
     #[rustfmt::skip]
-    fn default_prefix_binding(self) -> KeyBinding {
+    pub(crate) fn default_prefix_binding(self) -> KeyBinding {
         match self {
             Self::About => KeyBinding{key: KeyCode::KeyI, modifiers: ModifiersState::empty()},
             Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::ALT},
@@ -341,9 +362,9 @@ impl Action {
             Self::Copy => KeyBinding{key: KeyCode::KeyC, modifiers: ModifiersState::empty()},
             Self::Escape => KeyBinding{key: KeyCode::Escape, modifiers: ModifiersState::empty()},
             Self::FontSizeDecrease => KeyBinding{key: KeyCode::Minus, modifiers: ModifiersState::empty()},
-            Self::FontSizeIncrease => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::empty()},
+            Self::FontSizeIncrease => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::SHIFT},
             Self::FontSizeReset => KeyBinding{key: KeyCode::Digit0, modifiers: ModifiersState::empty()},
-            Self::KeyboardShortcuts => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::empty()},
+            Self::KeyboardShortcuts => KeyBinding{key: KeyCode::Slash, modifiers: ModifiersState::SHIFT},
             Self::PaneBroadcast => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::SHIFT},
             Self::PaneClose(_) => KeyBinding{key: KeyCode::KeyX, modifiers: ModifiersState::empty()},
             Self::PaneCloseOthers(_) => KeyBinding{key: KeyCode::KeyO, modifiers: ModifiersState::empty()},
@@ -357,9 +378,9 @@ impl Action {
             Self::PaneOpenFloating => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::empty()},
             Self::PaneSplitHorizontal(_) => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::empty()},
             Self::PaneStackAdd(_) => KeyBinding{key: KeyCode::KeyA, modifiers: ModifiersState::SHIFT},
-            Self::PaneSplitVertical(_) => KeyBinding{key: KeyCode::KeyV, modifiers: ModifiersState::SHIFT},
+            Self::PaneSplitVertical(_) => KeyBinding{key: KeyCode::KeyV, modifiers: ModifiersState::empty()},
             Self::PaneResizeDown => KeyBinding{key: KeyCode::KeyJ, modifiers: ModifiersState::SHIFT},
-            Self::PaneResizeEqualize => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::SHIFT},
+            Self::PaneResizeEqualize => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::empty()},
             Self::PaneResizeLeft => KeyBinding{key: KeyCode::KeyH, modifiers: ModifiersState::SHIFT},
             Self::PaneResizeRight => KeyBinding{key: KeyCode::KeyL, modifiers: ModifiersState::SHIFT},
             Self::PaneResizeUp => KeyBinding{key: KeyCode::KeyK, modifiers: ModifiersState::SHIFT},
@@ -368,26 +389,26 @@ impl Action {
             Self::PaneSwapRight => KeyBinding{key: KeyCode::KeyL, modifiers: ModifiersState::CONTROL},
             Self::PaneSwapUp => KeyBinding{key: KeyCode::KeyK, modifiers: ModifiersState::CONTROL},
             Self::PaneZoom(_) => KeyBinding{key: KeyCode::KeyZ, modifiers: ModifiersState::empty()},
-            Self::Paste => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::empty()},
+            Self::Paste => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::SHIFT},
             Self::PrefixInvalidCombination => KeyBinding::disabled(),
             Self::PrefixMode => KeyBinding::disabled(),
             Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::ALT},
             Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::empty()},
             Self::Save => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::empty()},
             Self::ScrollBottom => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::SHIFT},
-            Self::ScrollDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::empty()},
-            Self::ScrollPageDown => KeyBinding{key: KeyCode::KeyD, modifiers: ModifiersState::CONTROL},
-            Self::ScrollPageUp => KeyBinding{key: KeyCode::KeyU, modifiers: ModifiersState::CONTROL},
+            Self::ScrollDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::empty()},
+            Self::ScrollPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::empty()},
+            Self::ScrollPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::empty()},
             Self::ScrollTop => KeyBinding{key: KeyCode::KeyG, modifiers: ModifiersState::empty()},
-            Self::ScrollUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::empty()},
+            Self::ScrollUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::empty()},
             Self::Search => KeyBinding{key: KeyCode::Slash, modifiers: ModifiersState::empty()},
             Self::SelectAll => KeyBinding{key: KeyCode::KeyA, modifiers: ModifiersState::empty()},
             Self::SelectDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::SHIFT},
             Self::SelectLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::SHIFT},
             Self::SelectLineEnd => KeyBinding{key: KeyCode::Digit4, modifiers: ModifiersState::SHIFT},
-            Self::SelectLineStart => KeyBinding{key: KeyCode::Digit0, modifiers: ModifiersState::SHIFT},
-            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::SelectLineStart => KeyBinding{key: KeyCode::Digit6, modifiers: ModifiersState::SHIFT},
+            Self::SelectPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::SHIFT},
+            Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::SHIFT},
             Self::SelectRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::SHIFT},
             Self::SelectUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::SHIFT},
             Self::SettingsOpen => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::empty()},
@@ -405,65 +426,75 @@ impl Action {
             Self::TabGotoFirst => KeyBinding{key: KeyCode::BracketLeft, modifiers: ModifiersState::empty()},
             Self::TabGotoLast => KeyBinding{key: KeyCode::BracketRight, modifiers: ModifiersState::empty()},
             Self::TabGotoNext => KeyBinding{key: KeyCode::KeyN, modifiers: ModifiersState::empty()},
-            Self::TabGotoPrevious => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::SHIFT},
+            Self::TabGotoPrevious => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::empty()},
             Self::TabNew(_) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::empty()},
             Self::TabPin(_) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL},
             Self::WindowFullscreen => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::SHIFT},
-            Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::empty()},
-            Self::WindowMinimize => KeyBinding{key: KeyCode::Period, modifiers: ModifiersState::empty()},
+            Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::SHIFT},
+            Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::empty()},
         }
     }
 
-
-    #[cfg(target_os = "linux")]
-    #[rustfmt::skip]
     fn default_direct_binding(self) -> KeyBinding {
+        #[cfg(target_os = "macos")]
+        {
+            self.default_direct_binding_macos()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.default_direct_binding_linux()
+        }
+    }
+
+    #[allow(dead_code)]
+    #[rustfmt::skip]
+    pub(crate) fn default_direct_binding_linux(self) -> KeyBinding {
         match self {
             Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
-            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::Clear => KeyBinding{key: KeyCode::KeyL, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::ConfigReload => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::Clear => KeyBinding{key: KeyCode::KeyK, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::ConfigReload => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::Copy => KeyBinding{key: KeyCode::KeyC, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::Escape => KeyBinding{key: KeyCode::Escape, modifiers: ModifiersState::empty()},
             Self::FontSizeDecrease => KeyBinding{key: KeyCode::Minus, modifiers: ModifiersState::CONTROL},
             Self::FontSizeIncrease => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::CONTROL},
             Self::FontSizeReset => KeyBinding{key: KeyCode::Digit0, modifiers: ModifiersState::CONTROL},
             Self::KeyboardShortcuts => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::empty()},
-            Self::PaneBroadcast => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneClose(_) => KeyBinding{key: KeyCode::KeyX, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::PaneCloseOthers(_) => KeyBinding{key: KeyCode::KeyX, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::PaneBroadcast => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneClose(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneCloseOthers(_) => KeyBinding{key: KeyCode::KeyX, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::PaneCloseStack(_) => KeyBinding{key: KeyCode::KeyX, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneStackGotoNext => KeyBinding{key: KeyCode::BracketRight, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneStackGotoPrevious => KeyBinding{key: KeyCode::BracketLeft, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneGotoDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneGotoLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneGotoRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneGotoUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneOpenFloating => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneSplitHorizontal(_) => KeyBinding{key: KeyCode::Backslash, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::PaneStackAdd(_) => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneSplitVertical(_) => KeyBinding{key: KeyCode::Backslash, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneResizeDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneResizeEqualize => KeyBinding{key: KeyCode::KeyE, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneResizeLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneResizeRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneResizeUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneSwapDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::PaneSwapLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::PaneSwapRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::PaneSwapUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::PaneZoom(_) => KeyBinding{key: KeyCode::Enter, modifiers: ModifiersState::ALT},
+            Self::PaneStackGotoNext => KeyBinding{key: KeyCode::BracketRight, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneStackGotoPrevious => KeyBinding{key: KeyCode::BracketLeft, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneGotoDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneGotoLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneGotoRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneGotoUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneOpenFloating => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneSplitHorizontal(_) => KeyBinding{key: KeyCode::KeyD, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneStackAdd(_) => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneSplitVertical(_) => KeyBinding{key: KeyCode::KeyD, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneResizeDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneResizeEqualize => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::PaneResizeLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneResizeRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneResizeUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneSwapDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::PaneSwapLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::PaneSwapRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::PaneSwapUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::PaneZoom(_) => KeyBinding{key: KeyCode::Enter, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::Paste => KeyBinding{key: KeyCode::KeyV, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::PrefixInvalidCombination => KeyBinding::disabled(),
             Self::PrefixMode => KeyBinding::disabled(),
             Self::Quit => KeyBinding{key: KeyCode::KeyQ, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::Reset => KeyBinding{key: KeyCode::KeyR, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
             Self::Save => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::ScrollBottom => KeyBinding{key: KeyCode::End, modifiers: ModifiersState::CONTROL},
+            Self::ScrollBottom => KeyBinding{key: KeyCode::End, modifiers: ModifiersState::SHIFT},
             Self::ScrollDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::ALT},
             Self::ScrollPageDown => KeyBinding{key: KeyCode::PageDown, modifiers: ModifiersState::SHIFT},
             Self::ScrollPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::SHIFT},
-            Self::ScrollTop => KeyBinding{key: KeyCode::Home, modifiers: ModifiersState::CONTROL},
+            Self::ScrollTop => KeyBinding{key: KeyCode::Home, modifiers: ModifiersState::SHIFT},
             Self::ScrollUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT},
             Self::Search => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::SelectAll => KeyBinding{key: KeyCode::KeyA, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
@@ -475,18 +506,18 @@ impl Action {
             Self::SelectPageUp => KeyBinding{key: KeyCode::PageUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::SettingsOpen => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::TabClose(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
-            Self::TabCloseOthers(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::TabGoto1 => KeyBinding{key: KeyCode::Digit1, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto2 => KeyBinding{key: KeyCode::Digit2, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto3 => KeyBinding{key: KeyCode::Digit3, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto4 => KeyBinding{key: KeyCode::Digit4, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto5 => KeyBinding{key: KeyCode::Digit5, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto6 => KeyBinding{key: KeyCode::Digit6, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto7 => KeyBinding{key: KeyCode::Digit7, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto8 => KeyBinding{key: KeyCode::Digit8, modifiers: ModifiersState::CONTROL},
-            Self::TabGoto9 => KeyBinding{key: KeyCode::Digit9, modifiers: ModifiersState::CONTROL},
+            Self::SettingsOpen => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::CONTROL},
+            Self::TabClose(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::TabCloseOthers(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::TabGoto1 => KeyBinding{key: KeyCode::Digit1, modifiers: ModifiersState::ALT},
+            Self::TabGoto2 => KeyBinding{key: KeyCode::Digit2, modifiers: ModifiersState::ALT},
+            Self::TabGoto3 => KeyBinding{key: KeyCode::Digit3, modifiers: ModifiersState::ALT},
+            Self::TabGoto4 => KeyBinding{key: KeyCode::Digit4, modifiers: ModifiersState::ALT},
+            Self::TabGoto5 => KeyBinding{key: KeyCode::Digit5, modifiers: ModifiersState::ALT},
+            Self::TabGoto6 => KeyBinding{key: KeyCode::Digit6, modifiers: ModifiersState::ALT},
+            Self::TabGoto7 => KeyBinding{key: KeyCode::Digit7, modifiers: ModifiersState::ALT},
+            Self::TabGoto8 => KeyBinding{key: KeyCode::Digit8, modifiers: ModifiersState::ALT},
+            Self::TabGoto9 => KeyBinding{key: KeyCode::Digit9, modifiers: ModifiersState::ALT},
             Self::TabGotoFirst => KeyBinding{key: KeyCode::Home, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabGotoLast => KeyBinding{key: KeyCode::End, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabGotoNext => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL},
@@ -499,9 +530,9 @@ impl Action {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[allow(dead_code)]
     #[rustfmt::skip]
-    fn default_direct_binding(self) -> KeyBinding {
+    pub(crate) fn default_direct_binding_macos(self) -> KeyBinding {
         match self {
             Self::About => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::ALT},
             Self::CaptureScreenshot => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::META | ModifiersState::SHIFT},
@@ -513,30 +544,30 @@ impl Action {
             Self::FontSizeIncrease => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::META},
             Self::FontSizeReset => KeyBinding{key: KeyCode::Digit0, modifiers: ModifiersState::META},
             Self::KeyboardShortcuts => KeyBinding{key: KeyCode::F1, modifiers: ModifiersState::empty()},
-            Self::PaneBroadcast => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneClose(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META | ModifiersState::SHIFT},
-            Self::PaneCloseOthers(_) => KeyBinding{key: KeyCode::KeyX, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
+            Self::PaneBroadcast => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::META | ModifiersState::SHIFT},
+            Self::PaneClose(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META},
+            Self::PaneCloseOthers(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META | ModifiersState::ALT | ModifiersState::SHIFT},
             Self::PaneCloseStack(_) => KeyBinding{key: KeyCode::KeyX, modifiers: ModifiersState::META | ModifiersState::ALT},
             Self::PaneStackGotoNext => KeyBinding{key: KeyCode::BracketRight, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::PaneStackGotoPrevious => KeyBinding{key: KeyCode::BracketLeft, modifiers: ModifiersState::META | ModifiersState::SHIFT},
-            Self::PaneZoom(_) => KeyBinding{key: KeyCode::Enter, modifiers: ModifiersState::META},
+            Self::PaneZoom(_) => KeyBinding{key: KeyCode::Enter, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::PaneGotoDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::META | ModifiersState::ALT},
             Self::PaneGotoLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::META | ModifiersState::ALT},
             Self::PaneGotoRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::META | ModifiersState::ALT},
             Self::PaneGotoUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::META | ModifiersState::ALT},
-            Self::PaneOpenFloating => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneSplitHorizontal(_) => KeyBinding{key: KeyCode::Backslash, modifiers: ModifiersState::META | ModifiersState::SHIFT},
-            Self::PaneStackAdd(_) => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
-            Self::PaneSplitVertical(_) => KeyBinding{key: KeyCode::Backslash, modifiers: ModifiersState::META | ModifiersState::CONTROL},
-            Self::PaneResizeDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneResizeEqualize => KeyBinding{key: KeyCode::KeyE, modifiers: ModifiersState::META},
-            Self::PaneResizeLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneResizeRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneResizeUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
-            Self::PaneSwapDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::META | ModifiersState::CONTROL},
-            Self::PaneSwapLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::META | ModifiersState::CONTROL},
-            Self::PaneSwapRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::META | ModifiersState::CONTROL},
-            Self::PaneSwapUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::META | ModifiersState::CONTROL},
+            Self::PaneOpenFloating => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::META | ModifiersState::ALT},
+            Self::PaneSplitHorizontal(_) => KeyBinding{key: KeyCode::KeyD, modifiers: ModifiersState::META | ModifiersState::SHIFT},
+            Self::PaneStackAdd(_) => KeyBinding{key: KeyCode::KeyS, modifiers: ModifiersState::META | ModifiersState::ALT},
+            Self::PaneSplitVertical(_) => KeyBinding{key: KeyCode::KeyD, modifiers: ModifiersState::META},
+            Self::PaneResizeDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::META | ModifiersState::CONTROL},
+            Self::PaneResizeEqualize => KeyBinding{key: KeyCode::Equal, modifiers: ModifiersState::META | ModifiersState::CONTROL},
+            Self::PaneResizeLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::META | ModifiersState::CONTROL},
+            Self::PaneResizeRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::META | ModifiersState::CONTROL},
+            Self::PaneResizeUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::META | ModifiersState::CONTROL},
+            Self::PaneSwapDown => KeyBinding{key: KeyCode::ArrowDown, modifiers: ModifiersState::META | ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneSwapLeft => KeyBinding{key: KeyCode::ArrowLeft, modifiers: ModifiersState::META | ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneSwapRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::META | ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::PaneSwapUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::META | ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::Paste => KeyBinding{key: KeyCode::KeyV, modifiers: ModifiersState::META},
             Self::PrefixInvalidCombination => KeyBinding::disabled(),
             Self::PrefixMode => KeyBinding::disabled(),
@@ -560,7 +591,7 @@ impl Action {
             Self::SelectRight => KeyBinding{key: KeyCode::ArrowRight, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SelectUp => KeyBinding{key: KeyCode::ArrowUp, modifiers: ModifiersState::ALT | ModifiersState::SHIFT},
             Self::SettingsOpen => KeyBinding{key: KeyCode::Comma, modifiers: ModifiersState::META},
-            Self::TabClose(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META},
+            Self::TabClose(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::TabCloseOthers(_) => KeyBinding{key: KeyCode::KeyW, modifiers: ModifiersState::META | ModifiersState::ALT},
             Self::TabGoto1 => KeyBinding{key: KeyCode::Digit1, modifiers: ModifiersState::META},
             Self::TabGoto2 => KeyBinding{key: KeyCode::Digit2, modifiers: ModifiersState::META},

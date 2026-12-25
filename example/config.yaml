@@ -42,11 +42,11 @@ spec:
     # Scrollback buffer budget in bytes
     scrollback_size: 16777216
     font_size: 14.0
-    font_family:
-      # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
-      # latin: Source Code Pro
-      # perso_arabic: Vazir Code FD-WOL
-      # cjk: Hiragino Sans
+    # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
+    # font_family:
+    #   latin: Source Code Pro
+    #   perso_arabic: Vazir Code FD-WOL
+    #   cjk: Hiragino Sans
     cursor:
       # block | beam | underline
       shape: beam

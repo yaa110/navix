@@ -135,7 +135,7 @@ impl PanePipeline {
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[PaneVertex::layout()],
+                buffers: &[Some(PaneVertex::layout())],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {

@@ -20,7 +20,7 @@ impl Terminal {
         let res = (|| -> anyhow::Result<()> {
             let event_loop = EventLoop::new()?;
             event_loop.set_control_flow(ControlFlow::Wait);
-            Ok(event_loop.run_app(App::new(conf_path))?)
+            Ok(event_loop.run_app(Box::new(App::new(conf_path)))?)
         })();
         if let Err(ref err) = res {
             tracing::error!(error = %err, "failed to run the terminal");

@@ -214,16 +214,23 @@ impl ApplicationHandler for App {
                 let engine = self.engine.as_mut().expect("engine not initialized");
                 FocusedHandler::handle(ctx, engine, focused)
             },
-            WindowEvent::DragDropped { paths, .. } => {
+            WindowEvent::DragDropped { id, .. } => {
+                let _ =
+                    event_loop.fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList);
+            },
+            WindowEvent::DataTransferReceived { value, .. } => {
+                let Ok(uris) = value.try_as_uris() else {
+                    return;
+                };
                 let engine = self.engine.as_ref().expect("engine not initialized");
                 let mut escaped = String::new();
-                for path in paths {
+                for uri in uris {
+                    let path = uri.strip_prefix("file://").unwrap_or(&uri);
                     if !escaped.is_empty() {
                         escaped.push(' ');
                     }
-                    let s = path.to_string_lossy();
                     escaped.push('\'');
-                    escaped.push_str(&s.replace('\'', "'\\''"));
+                    escaped.push_str(&path.replace('\'', "'\\''"));
                     escaped.push('\'');
                 }
                 if !escaped.is_empty() {

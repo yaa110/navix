@@ -8,4 +8,4 @@ repository = "https://github.com/zepixterm/zepix"
 version = "1.0.0"
 
 [dependencies]
-rustc-hash = "2"
+rustc-hash = "2.1"

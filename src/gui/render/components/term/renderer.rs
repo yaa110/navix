@@ -162,6 +162,7 @@ impl TermRenderer {
                 | TextureUsages::COPY_SRC
                 | TextureUsages::COPY_DST,
             view_formats: &[format],
+            texture_binding_view_dimension: None,
         });
         let accum_view = accum_texture.create_view(&TextureViewDescriptor::default());
 
@@ -231,6 +232,7 @@ impl TermRenderer {
             format,
             usage: TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
             view_formats: &[format],
+            texture_binding_view_dimension: None,
         }));
     }
 
@@ -1946,6 +1948,7 @@ impl EventListener for TermRenderer {
                 | TextureUsages::COPY_SRC
                 | TextureUsages::COPY_DST,
             view_formats: &[format],
+            texture_binding_view_dimension: None,
         });
         self.scroll_scratch = None;
         self.scroll_blits.clear();
