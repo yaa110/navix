@@ -10,6 +10,8 @@ fn test_find_settings_returns_singleton_id() {
         custom_title: false,
         last_shell_title_key: (0, 0),
         last_panes_title_gen_sum: 0,
+        last_bell_gen_sum: 0,
+        has_bell: false,
         is_settings: true,
         history_loading: None,
     });
@@ -20,6 +22,8 @@ fn test_find_settings_returns_singleton_id() {
         custom_title: false,
         last_shell_title_key: (0, 0),
         last_panes_title_gen_sum: 0,
+        last_bell_gen_sum: 0,
+        has_bell: false,
         is_settings: false,
         history_loading: None,
     });

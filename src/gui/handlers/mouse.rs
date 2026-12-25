@@ -215,12 +215,40 @@ fn extend_selection_drag(
         (((mouse_x - inner_x) / cell_w).floor().max(0.0) as usize).min(cols.saturating_sub(1));
     let logical_row = viewport_start + screen_row;
     let logical_col = visual_to_logical_col(&sb, logical_row, visual_col);
-    drop(sb);
 
     let mut sel = pty.selection.get();
-    let changed = sel.extent_row != logical_row || sel.extent_col != logical_col;
-    sel.extent_row = logical_row;
-    sel.extent_col = logical_col;
+    let (target_col, target_row) = match sel.mode {
+        crate::term::pty::SelectionMode::Line => {
+            if logical_row < sel.anchor_row {
+                sel.anchor_col = cols.saturating_sub(1);
+                (0, logical_row)
+            } else {
+                sel.anchor_col = 0;
+                (cols.saturating_sub(1), logical_row)
+            }
+        },
+        crate::term::pty::SelectionMode::Word => {
+            let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+            if sb.read_row(logical_row, &mut row_buf).is_some() {
+                let (ws, we) = word_bounds_at(&row_buf, logical_col);
+                if logical_row < sel.anchor_row
+                    || (logical_row == sel.anchor_row && logical_col < sel.anchor_col)
+                {
+                    (ws, logical_row)
+                } else {
+                    (we, logical_row)
+                }
+            } else {
+                (logical_col, logical_row)
+            }
+        },
+        crate::term::pty::SelectionMode::Char => (logical_col, logical_row),
+    };
+    drop(sb);
+
+    let changed = sel.extent_row != target_row || sel.extent_col != target_col;
+    sel.extent_row = target_row;
+    sel.extent_col = target_col;
     if !sel.active && (sel.extent_row != sel.anchor_row || sel.extent_col != sel.anchor_col) {
         sel.active = true;
     }
@@ -253,6 +281,61 @@ pub fn selection_autoscroll_tick(ctx: &Context, engine: &Engine) -> bool {
         return false;
     };
     extend_selection_drag(ctx, engine, x, y, true)
+}
+
+/// Classifies characters for double-click word selection (0 = whitespace,
+/// 1 = word/identifier/path token, 2 = punctuation).
+#[inline]
+fn word_char_class(ch: char) -> u8 {
+    if ch.is_whitespace() || ch == '\0' {
+        0
+    } else if ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '~') {
+        1
+    } else {
+        2
+    }
+}
+
+/// Returns inclusive `(start_col, end_col)` of the word/token covering `col`.
+fn word_bounds_at(row: &[crate::term::scrollback::Cell], col: usize) -> (usize, usize) {
+    if row.is_empty() {
+        return (0, 0);
+    }
+    let col = col.min(row.len() - 1);
+    let cls = word_char_class(row[col].ch);
+    let mut start = col;
+    while start > 0 {
+        let ch = row[start - 1].ch;
+        if ch != crate::term::scrollback::WIDE_CONT && word_char_class(ch) != cls {
+            break;
+        }
+        start -= 1;
+    }
+    let mut end = col;
+    while end + 1 < row.len() {
+        let ch = row[end + 1].ch;
+        if ch != crate::term::scrollback::WIDE_CONT && word_char_class(ch) != cls {
+            break;
+        }
+        end += 1;
+    }
+    (start, end)
+}
+
+fn extract_pty_selection(pty: &PtyHandle) -> Option<String> {
+    let sel = pty.selection.get();
+    if !sel.active {
+        return None;
+    }
+    let (sr, sc, er, ec) = sel.normalized();
+    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+    let extras = pty
+        .extra_table
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let text = sb.selected_text_with_extras(sr, sc, er, ec, &extras);
+    (!text.is_empty()).then_some(text)
 }
 
 /// Visual-to-logical column mapping for selection/hit-testing.
@@ -746,8 +829,22 @@ impl PointerButtonHandler {
                 ButtonSource::Mouse(MouseButton::Right) if !use_native_menu => {
                     dirty |= Self::on_right_click(ctx, engine, event_loop, conf_path, position);
                 },
-                ButtonSource::Mouse(MouseButton::Middle) => {
-                    // No UI-side action for middle-click — PTY release was sent above.
+                ButtonSource::Mouse(MouseButton::Middle)
+                    if ctx.config.terminal.middle_click_paste =>
+                {
+                    let logical_x = position.x as f32 / ctx.screen.scale_factor;
+                    let logical_y = position.y as f32 / ctx.screen.scale_factor;
+                    let tracking = pty_under_cursor(ctx, engine, logical_x, logical_y)
+                        .is_some_and(|(pty, _, _)| pty.keyboard_encoder().mouse_tracking_mode > 0);
+                    if !tracking {
+                        dirty |= ActionHandler::handle(
+                            ctx,
+                            engine,
+                            event_loop,
+                            conf_path,
+                            Action::Paste,
+                        );
+                    }
                 },
                 _ => (),
             };
@@ -811,6 +908,10 @@ impl PointerButtonHandler {
         } else {
             None
         };
+        let clicked_id = pty.pty_id;
+        let sb_cols = sb.cols();
+        let mut click_row_buf = vec![crate::term::scrollback::Cell::BLANK; sb_cols];
+        let has_click_row = sb.read_row(logical_row, &mut click_row_buf).is_some();
         drop(sb);
 
         if let Some(url) = clicked_url {
@@ -847,24 +948,70 @@ impl PointerButtonHandler {
             return;
         }
 
-        // Record the anchor point but mark selection inactive. A bare click
-        // should NOT highlight a single cell — that only happens when the
-        // mouse moves to a different cell (drag). The move handler activates
-        // the selection once `extent != anchor`.
+        // Track multi-click count (1 = char, 2 = word, 3 = line) within 400ms.
+        let now = std::time::Instant::now();
+        let click_count = match engine.pane_multi_click.get() {
+            Some((prev_id, prev_row, prev_col, prev_count, prev_time))
+                if prev_id == clicked_id.0
+                    && prev_row == logical_row
+                    && prev_col.abs_diff(logical_col) <= 1
+                    && now.duration_since(prev_time) <= std::time::Duration::from_millis(400) =>
+            {
+                (prev_count % 3) + 1
+            },
+            _ => 1,
+        };
+        engine.pane_multi_click.set(Some((
+            clicked_id.0,
+            logical_row,
+            logical_col,
+            click_count,
+            now,
+        )));
+
         let mut cleared_any = pty.selection.get().active;
-        pty.selection.set(crate::term::pty::Selection {
-            active: false,
-            anchor_row: logical_row,
-            anchor_col: logical_col,
-            extent_row: logical_row,
-            extent_col: logical_col,
-            mode: crate::term::pty::SelectionMode::Char,
-        });
-        pty.is_selecting.set(true);
+        if click_count == 2 && has_click_row {
+            let (ws, we) = word_bounds_at(&click_row_buf, logical_col);
+            pty.selection.set(crate::term::pty::Selection {
+                active: true,
+                anchor_row: logical_row,
+                anchor_col: ws,
+                extent_row: logical_row,
+                extent_col: we,
+                mode: crate::term::pty::SelectionMode::Word,
+            });
+            pty.is_selecting.set(true);
+            cleared_any = true;
+        } else if click_count == 3 {
+            let end_col = sb_cols.saturating_sub(1);
+            pty.selection.set(crate::term::pty::Selection {
+                active: true,
+                anchor_row: logical_row,
+                anchor_col: 0,
+                extent_row: logical_row,
+                extent_col: end_col,
+                mode: crate::term::pty::SelectionMode::Line,
+            });
+            pty.is_selecting.set(true);
+            cleared_any = true;
+        } else {
+            // Record the anchor point but mark selection inactive. A bare click
+            // should NOT highlight a single cell — that only happens when the
+            // mouse moves to a different cell (drag). The move handler activates
+            // the selection once `extent != anchor`.
+            pty.selection.set(crate::term::pty::Selection {
+                active: false,
+                anchor_row: logical_row,
+                anchor_col: logical_col,
+                extent_row: logical_row,
+                extent_col: logical_col,
+                mode: crate::term::pty::SelectionMode::Char,
+            });
+            pty.is_selecting.set(true);
+        }
 
         // Also clear any active selection in other panes (or floating pane) so
         // clicking anywhere immediately deselects previous highlights.
-        let clicked_id = pty.pty_id;
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
             for stack in pane_state.stacks.values() {
@@ -1065,7 +1212,10 @@ impl PointerButtonHandler {
             return true;
         }
 
-        // Clear mouse selection drag state on release (regular panes + floating pane)
+        // Clear mouse selection drag state on release (regular panes + floating pane),
+        // optionally copying active selections when `terminal.copy_on_select` is enabled.
+        let copy_on_select = ctx.config.terminal.copy_on_select;
+        let mut copy_text: Option<String> = None;
         engine.selection_drag_pos = None;
         engine.selection_autoscroll_last.set(None);
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
@@ -1073,13 +1223,25 @@ impl PointerButtonHandler {
             for stack in pane_state.stacks.values() {
                 for pane in &stack.panes {
                     if let Some(pty) = &pane.pty {
+                        if copy_on_select && pty.is_selecting.get() && pty.selection.get().active {
+                            copy_text = extract_pty_selection(pty);
+                        }
                         pty.is_selecting.set(false);
                     }
                 }
             }
         }
         if let Some(fp_pty) = engine.floating_pane_pty() {
+            if copy_on_select && fp_pty.is_selecting.get() && fp_pty.selection.get().active {
+                copy_text = extract_pty_selection(fp_pty);
+            }
             fp_pty.is_selecting.set(false);
+        }
+        if let Some(text) = copy_text
+            && !text.is_empty()
+            && let Ok(mut clip) = arboard::Clipboard::new()
+        {
+            let _ = clip.set_text(text);
         }
 
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;

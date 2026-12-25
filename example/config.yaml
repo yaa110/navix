@@ -48,6 +48,10 @@ spec:
     font_size: 15.0
     # Enable programming font ligatures (e.g. ->, =>, !=) when supported by the font
     ligatures: true
+    # Automatically copy selected text to clipboard on mouse release
+    copy_on_select: false
+    # Paste clipboard contents on middle mouse button click
+    middle_click_paste: false
     # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
     # font_family:
     #   latin: Source Code Pro

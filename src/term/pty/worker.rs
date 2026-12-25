@@ -754,6 +754,10 @@ impl Runner {
                 crate::term::notify::send_desktop_notification(&title, &body);
             }
         }
+        if ctx.handler.output.bell_pending {
+            ctx.handler.output.bell_pending = false;
+            sb.bell_gen.fetch_add(1, Ordering::Release);
+        }
         let previous = sb.cursor_state.swap(cursor_packed, Ordering::Release);
         if previous != cursor_packed {
             sb.cursor_gen.fetch_add(1, Ordering::Release);

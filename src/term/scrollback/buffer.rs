@@ -253,6 +253,8 @@ pub struct ScrollbackBuffer {
     pub hyperlinks: RwLock<rustc_hash::FxHashMap<u32, String>>,
     /// Sorted logical row indices of OSC 133;A prompt starts for prompt jumping.
     pub prompt_rows: RwLock<Vec<usize>>,
+    /// Incremented whenever the PTY emits BEL (`\x07`) for inactive-tab indicators.
+    pub bell_gen: AtomicU64,
     pub cursor_gen: AtomicU64,
 }
 
@@ -284,6 +286,7 @@ impl ScrollbackBuffer {
             kitty_gen: AtomicU64::new(0),
             hyperlinks: RwLock::new(rustc_hash::FxHashMap::default()),
             prompt_rows: RwLock::new(Vec::new()),
+            bell_gen: AtomicU64::new(0),
             cursor_gen: AtomicU64::new(0),
         }
     }

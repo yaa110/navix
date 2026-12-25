@@ -254,6 +254,18 @@ pub struct Terminal {
         description = "Enable programming font ligatures (e.g. ->, =>, !=)"
     )]
     pub ligatures: bool,
+    /// Automatically copy mouse selections to the clipboard on release.
+    #[config(
+        display_name = "Copy on select",
+        description = "Automatically copy selected text to clipboard on mouse release"
+    )]
+    pub copy_on_select: bool,
+    /// Paste clipboard contents on middle-click when mouse tracking is inactive.
+    #[config(
+        display_name = "Middle-click paste",
+        description = "Paste clipboard contents on middle mouse button click"
+    )]
+    pub middle_click_paste: bool,
     /// Determines cursor shape and settings.
     #[config(
         display_name = "Cursor",
@@ -441,6 +453,8 @@ impl Default for Terminal {
             font_family: FontFamily::default(),
             font_size: 15.0,
             ligatures: true,
+            copy_on_select: false,
+            middle_click_paste: false,
             cursor: Cursor::default(),
         }
     }
@@ -524,6 +538,8 @@ impl Default for Config {
                 font_family: FontFamily::default(),
                 font_size: 15.0,
                 ligatures: true,
+                copy_on_select: false,
+                middle_click_paste: false,
                 cursor: Cursor::default(),
             },
         }
@@ -591,6 +607,8 @@ impl Config {
                     "terminal.font_family.cjk",
                     "terminal.font_size",
                     "terminal.ligatures",
+                    "terminal.copy_on_select",
+                    "terminal.middle_click_paste",
                     "terminal.cursor.shape",
                     "terminal.cursor.blink",
                     "terminal.cursor.blink_interval",

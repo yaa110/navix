@@ -101,6 +101,8 @@ impl Host for NavixHost {
             "terminal.scroll_speed" => "1.0",
             "terminal.font_size" => "15.0",
             "terminal.ligatures" => "true",
+            "terminal.copy_on_select" => "false",
+            "terminal.middle_click_paste" => "false",
             "terminal.cursor.shape" => "block",
             "terminal.cursor.blink" => "true",
             "terminal.cursor.blink_interval" => "530ms",

@@ -108,7 +108,24 @@ impl TabText {
                         uniform.pinned_index_rgba,
                     ),
                 );
+                if tab.has_bell && tab.id != tab_bar.state.selected {
+                    Self::push_bell_dot(
+                        &mut vertices,
+                        tab_x + tab_w - 10.0 * scale_factor,
+                        y + 9.0 * scale_factor,
+                        scale_factor,
+                    );
+                }
                 continue;
+            }
+
+            if tab.has_bell && tab.id != tab_bar.state.selected {
+                Self::push_bell_dot(
+                    &mut vertices,
+                    tab_x + 11.0 * scale_factor,
+                    y + (TAB_HEIGHT * 0.5) * scale_factor,
+                    scale_factor,
+                );
             }
 
             let left_pad = TAB_PADDING_LEFT * scale_factor;
@@ -285,6 +302,34 @@ impl TabText {
         self.count = vertices.len() as u32;
         if self.count > 0 {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));
+        }
+    }
+
+    /// Draws a subtle circular amber bell indicator dot centered at `(cx, cy)`.
+    fn push_bell_dot(out: &mut Vec<TextVertex>, cx: f32, cy: f32, sf: f32) {
+        let r = 3.0 * sf;
+        let color = [0.96, 0.65, 0.22, 0.95];
+        let solid = [-1.0, -1.0];
+        let center = TextVertex {
+            position: [cx, cy],
+            uv: solid,
+            color,
+        };
+        const SEGS: usize = 12;
+        for i in 0..SEGS {
+            let a0 = (i as f32 / SEGS as f32) * std::f32::consts::TAU;
+            let a1 = ((i + 1) as f32 / SEGS as f32) * std::f32::consts::TAU;
+            out.push(center);
+            out.push(TextVertex {
+                position: [cx + r * a0.cos(), cy + r * a0.sin()],
+                uv: solid,
+                color,
+            });
+            out.push(TextVertex {
+                position: [cx + r * a1.cos(), cy + r * a1.sin()],
+                uv: solid,
+                color,
+            });
         }
     }
 

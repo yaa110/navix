@@ -88,6 +88,10 @@ pub struct Tab {
     /// Sum of `title_gen` across all panes in this tab (detects title changes
     /// in unfocused split/stacked panes so pane chrome re-renders).
     pub last_panes_title_gen_sum: u64,
+    /// Sum of `bell_gen` across all panes in this tab.
+    pub last_bell_gen_sum: u64,
+    /// True when an inactive tab emitted BEL (`\x07`); cleared when selected.
+    pub has_bell: bool,
     /// True for the singleton `Settings` tab running `navix config`.
     pub is_settings: bool,
     /// Active background history-restore indicator: `(original_title, done_flag)`.
@@ -517,6 +521,8 @@ impl TabBar {
                 custom_title: false,
                 last_shell_title_key: (0, 0),
                 last_panes_title_gen_sum: 0,
+                last_bell_gen_sum: 0,
+                has_bell: false,
                 is_settings,
                 history_loading: None,
             },
@@ -594,15 +600,17 @@ impl TabBar {
                 continue;
             };
 
-            // Detect OSC 0/2 title changes in ANY pane of this tab so pane
-            // titles/borders update immediately.
+            // Detect OSC 0/2 title changes and BEL (`\x07`) in ANY pane of this tab.
             let mut gen_sum = 0u64;
+            let mut bell_sum = 0u64;
             for stack in pane_state.stacks.values() {
                 for pane in &stack.panes {
                     if let Some(pty) = pane.pty.as_ref() {
                         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                         gen_sum = gen_sum
                             .wrapping_add(sb.title_gen.load(std::sync::atomic::Ordering::Acquire));
+                        bell_sum = bell_sum
+                            .wrapping_add(sb.bell_gen.load(std::sync::atomic::Ordering::Acquire));
                     }
                 }
             }
@@ -611,6 +619,17 @@ impl TabBar {
                 if tab.id == selected_id {
                     active_pane_titles_changed = true;
                 }
+            }
+            if bell_sum != tab.last_bell_gen_sum {
+                tab.last_bell_gen_sum = bell_sum;
+                if tab.id != selected_id && !tab.has_bell {
+                    tab.has_bell = true;
+                    tabs_changed = true;
+                }
+            }
+            if tab.id == selected_id && tab.has_bell {
+                tab.has_bell = false;
+                tabs_changed = true;
             }
 
             if tab.custom_title

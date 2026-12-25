@@ -21,6 +21,9 @@ use crate::{
     term::pty::PtyHandle,
 };
 
+/// Last terminal multi-click record: `(pty_id, row, col, click_count, timestamp)`.
+pub type PaneMultiClick = (u64, usize, usize, u8, std::time::Instant);
+
 /// Keyboard shortcuts / command palette modal state.
 #[derive(Debug, Clone, Default)]
 pub struct ShortcutsState {
@@ -73,6 +76,8 @@ pub struct Engine {
         Option<crate::gui::widgets::TabId>,
         crate::click::DoubleClick,
     ),
+    /// Multi-click detector for terminal text selection.
+    pub pane_multi_click: std::cell::Cell<Option<PaneMultiClick>>,
     /// Last observed config file mtime while the settings tab is open.
     /// `None` means "not yet sampled"; `Some(None)` means sampled when the
     /// file did not yet exist on disk.
@@ -349,6 +354,7 @@ impl Engine {
             tab_rename: None,
             toast: None,
             tab_double_click: (None, crate::click::DoubleClick::new()),
+            pane_multi_click: std::cell::Cell::new(None),
             settings_config_mtime: None,
             last_floating_title_gen: u64::MAX,
             floating_resize_throttle: Default::default(),
