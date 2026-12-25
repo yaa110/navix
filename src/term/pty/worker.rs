@@ -393,6 +393,12 @@ impl Runner {
                         .iter()
                         .map(|(k, v)| (k.as_ref(), v.as_ref()))
                         .collect();
+                    let xpixel = ((payload.cols as f32) * payload.cell_width)
+                        .round()
+                        .clamp(0.0, u16::MAX as f32) as u16;
+                    let ypixel = ((payload.rows as f32) * payload.cell_height)
+                        .round()
+                        .clamp(0.0, u16::MAX as f32) as u16;
                     match event_loop.create_pty_in_dir(
                         &payload.command,
                         &args_slice,
@@ -400,6 +406,8 @@ impl Runner {
                         payload.login,
                         payload.cols,
                         payload.rows,
+                        xpixel,
+                        ypixel,
                         payload.cwd.as_deref(),
                     ) {
                         Ok(pty_id) => {
@@ -428,6 +436,7 @@ impl Runner {
                                     published_extra_len: 0,
                                     published_title: String::new(),
                                     published_working_dir: None,
+                                    published_kitty_gen: 0,
                                     pending_write: Vec::new(),
                                 },
                             );
@@ -477,6 +486,9 @@ impl Runner {
                         ctx.handler.grid.erase_display(2);
                         ctx.handler.grid.erase_display(3);
                         ctx.handler
+                            .graphics
+                            .clear_screen_placements(ctx.handler.grid.is_alt);
+                        ctx.handler
                             .grid
                             .scrollback()
                             .reader
@@ -522,6 +534,15 @@ impl Runner {
                             .is_closed
                             .load(Ordering::Acquire);
                         ctx.handler.grid.prepend_history(&payload.lines);
+                        if let Some(kitty) = payload.kitty_images {
+                            for img in kitty.images {
+                                ctx.handler.graphics.alloc_id(img.id);
+                                ctx.handler.graphics.insert_image(img);
+                            }
+                            for placement in kitty.placements {
+                                ctx.handler.graphics.add_placement(placement);
+                            }
+                        }
                         let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
                         if was_closed {
                             new_sb.is_closed.store(true, Ordering::Release);
@@ -541,6 +562,8 @@ impl Runner {
 
         for (pty_id, payload) in pending_resizes {
             let mut resized = false;
+            let mut xpixel = 0u16;
+            let mut ypixel = 0u16;
             if let Some(ctx) = self.contexts.get_mut(&pty_id) {
                 let target_cols = (payload.cols as usize).max(1);
                 let target_rows = (payload.rows as usize).max(1);
@@ -554,7 +577,28 @@ impl Runner {
                     .scrollback()
                     .is_closed
                     .load(Ordering::Acquire);
+                let old_cursor_row = ctx.handler.grid.cursor.row;
+                let had_main_images = !ctx.handler.grid.is_alt
+                    && ctx.handler.graphics.placements.iter().any(|p| !p.is_alt);
                 ctx.handler.grid.resize(target_cols, target_rows);
+                if had_main_images {
+                    let delta = ctx.handler.grid.cursor.row as isize - old_cursor_row as isize;
+                    if delta != 0 {
+                        for p in &mut ctx.handler.graphics.placements {
+                            if !p.is_alt {
+                                p.anchor_row = (p.anchor_row as isize + delta).max(0) as usize;
+                            }
+                        }
+                        ctx.handler.graphics.generation =
+                            ctx.handler.graphics.generation.wrapping_add(1);
+                    }
+                }
+                xpixel = ((payload.cols as f32) * ctx.handler.grid.cell_width)
+                    .round()
+                    .clamp(0.0, u16::MAX as f32) as u16;
+                ypixel = ((payload.rows as f32) * ctx.handler.grid.cell_height)
+                    .round()
+                    .clamp(0.0, u16::MAX as f32) as u16;
                 let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
                 if was_closed {
                     new_sb.is_closed.store(true, Ordering::Release);
@@ -562,6 +606,7 @@ impl Runner {
                 *ctx.scrollback_source
                     .write()
                     .unwrap_or_else(|e| e.into_inner()) = new_sb;
+                ctx.published_working_dir = None;
                 Self::publish_context_state(ctx);
                 self.needs_redraw = true;
                 resized = true;
@@ -571,7 +616,15 @@ impl Runner {
             // so the shell never redraws for a stale column width into an
             // already-shrunk grid (which causes extra wraps and duplicated
             // prompt lines during pane drags).
-            if resized && let Err(err) = event_loop.resize(pty_id, payload.cols, payload.rows) {
+            if resized
+                && let Err(err) = event_loop.resize_with_pixels(
+                    pty_id,
+                    payload.cols,
+                    payload.rows,
+                    xpixel,
+                    ypixel,
+                )
+            {
                 tracing::error!(id = pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
             }
         }
@@ -649,6 +702,16 @@ impl Runner {
                 .and_then(parse_osc7_working_dir);
             *sb.working_dir.lock().unwrap_or_else(|e| e.into_inner()) = parsed;
             ctx.published_working_dir = ctx.handler.shell.working_dir.clone();
+        }
+        let graphics_gen = ctx.handler.graphics.generation;
+        if needs_swap
+            || graphics_gen != ctx.published_kitty_gen
+            || sb.kitty_gen.load(Ordering::Acquire) != graphics_gen
+        {
+            *sb.kitty_images.write().unwrap_or_else(|e| e.into_inner()) =
+                Arc::new(ctx.handler.graphics.snapshot());
+            sb.kitty_gen.store(graphics_gen, Ordering::Release);
+            ctx.published_kitty_gen = graphics_gen;
         }
         let progress_packed: u16 = match ctx.handler.shell.progress {
             Some((state, pct)) => ((state as u16) << 8) | ((pct.min(100) as u16) & 0x7f),

@@ -112,6 +112,7 @@ fn persist_session_job(
             && fs::write(hdir.join(filename), lines.join("\n")).is_ok()
         {
             written.insert(filename.as_str());
+            save_pane_kitty_images(&hdir, filename, sb, start);
         }
     }
 
@@ -651,12 +652,19 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                             continue;
                         };
                         let lines: Vec<String> = raw.lines().map(str::to_owned).collect();
-                        if lines.is_empty() {
+                        let kitty_images = load_pane_kitty_images(&file_path);
+                        if lines.is_empty() && kitty_images.is_none() {
                             continue;
                         }
                         let pane_done = Arc::new(AtomicBool::new(false));
                         if pool
-                            .preload_history(thread_idx, pty_id, lines, Arc::clone(&pane_done))
+                            .preload_history(
+                                thread_idx,
+                                pty_id,
+                                lines,
+                                kitty_images,
+                                Arc::clone(&pane_done),
+                            )
                             .is_ok()
                         {
                             pane_flags.push(pane_done);
@@ -695,6 +703,185 @@ fn apply_layout(
     build_bsp_nodes(pane_state, root, layout, &mut leaves, leaf_history);
     pane_state.bsp.end_batch();
     pane_state.sync_restored_layout(&leaves, focused_leaf);
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedKittyImageMeta {
+    id: u32,
+    number: u32,
+    width: u32,
+    height: u32,
+    file: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedKittyPlacement {
+    image_id: u32,
+    placement_id: u32,
+    rel_row: usize,
+    anchor_col: usize,
+    src_x: u32,
+    src_y: u32,
+    src_w: u32,
+    src_h: u32,
+    cell_x_offset: u32,
+    cell_y_offset: u32,
+    cols: u32,
+    rows: u32,
+    explicit_cols: u32,
+    explicit_rows: u32,
+    z_index: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedKittyManifest {
+    images: Vec<SavedKittyImageMeta>,
+    placements: Vec<SavedKittyPlacement>,
+}
+
+fn kitty_manifest_path(history_file: &Path) -> PathBuf {
+    history_file.with_extension("images.json")
+}
+
+/// Persists main-screen Kitty graphics images & placements for a pinned pane
+/// onto the background saver thread (no-op when the pane has no images).
+fn save_pane_kitty_images(
+    hdir: &Path,
+    history_filename: &str,
+    sb: &crate::term::scrollback::ScrollbackBuffer,
+    start_row: usize,
+) {
+    if sb.kitty_gen.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let data = Arc::clone(&sb.kitty_images.read().unwrap_or_else(|e| e.into_inner()));
+    let placements: Vec<SavedKittyPlacement> = data
+        .placements
+        .iter()
+        .filter(|p| !p.is_alt && p.anchor_row >= start_row)
+        .map(|p| SavedKittyPlacement {
+            image_id: p.image_id,
+            placement_id: p.placement_id,
+            rel_row: p.anchor_row - start_row,
+            anchor_col: p.anchor_col,
+            src_x: p.src_x,
+            src_y: p.src_y,
+            src_w: p.src_w,
+            src_h: p.src_h,
+            cell_x_offset: p.cell_x_offset,
+            cell_y_offset: p.cell_y_offset,
+            cols: p.cols,
+            rows: p.rows,
+            explicit_cols: p.explicit_cols,
+            explicit_rows: p.explicit_rows,
+            z_index: p.z_index,
+        })
+        .collect();
+    if placements.is_empty() {
+        return;
+    }
+
+    let used_ids: rustc_hash::FxHashSet<u32> = placements.iter().map(|p| p.image_id).collect();
+    let stem = history_filename
+        .strip_suffix(".txt")
+        .unwrap_or(history_filename);
+    let mut saved_images = Vec::new();
+    for img in &data.images {
+        if !used_ids.contains(&img.id) || img.width == 0 || img.height == 0 {
+            continue;
+        }
+        let png_name = format!("{stem}_img{}.png", img.id);
+        let png_path = hdir.join(&png_name);
+        if image::save_buffer_with_format(
+            &png_path,
+            &img.rgba,
+            img.width,
+            img.height,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .is_ok()
+        {
+            saved_images.push(SavedKittyImageMeta {
+                id: img.id,
+                number: img.number,
+                width: img.width,
+                height: img.height,
+                file: png_name,
+            });
+        }
+    }
+    if saved_images.is_empty() {
+        return;
+    }
+
+    let manifest = SavedKittyManifest {
+        images: saved_images,
+        placements,
+    };
+    if let Ok(json) = serde_json::to_string(&manifest) {
+        let _ = fs::write(kitty_manifest_path(&hdir.join(history_filename)), json);
+    }
+}
+
+/// Loads saved Kitty graphics images & placements for a pinned pane on the
+/// background restore thread.
+fn load_pane_kitty_images(history_file: &Path) -> Option<crate::term::vte::state::KittyFrameData> {
+    let manifest_path = kitty_manifest_path(history_file);
+    let raw = fs::read_to_string(&manifest_path).ok()?;
+    let manifest: SavedKittyManifest = serde_json::from_str(&raw).ok()?;
+    let hdir = history_file.parent()?;
+
+    let mut images = Vec::with_capacity(manifest.images.len());
+    let mut loaded_ids = rustc_hash::FxHashSet::default();
+    for meta in manifest.images {
+        let Ok(bytes) = fs::read(hdir.join(&meta.file)) else {
+            continue;
+        };
+        let Ok(img) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png) else {
+            continue;
+        };
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        loaded_ids.insert(meta.id);
+        images.push(crate::term::vte::state::KittyImage {
+            id: meta.id,
+            number: meta.number,
+            width: w,
+            height: h,
+            rgba: Arc::new(rgba.into_raw()),
+            last_used: 0,
+        });
+    }
+    if images.is_empty() {
+        return None;
+    }
+
+    let placements = manifest
+        .placements
+        .into_iter()
+        .filter(|p| loaded_ids.contains(&p.image_id))
+        .map(|p| crate::term::vte::state::KittyPlacement {
+            image_id: p.image_id,
+            placement_id: p.placement_id,
+            anchor_row: p.rel_row,
+            anchor_col: p.anchor_col,
+            is_alt: false,
+            src_x: p.src_x,
+            src_y: p.src_y,
+            src_w: p.src_w,
+            src_h: p.src_h,
+            cell_x_offset: p.cell_x_offset,
+            cell_y_offset: p.cell_y_offset,
+            cols: p.cols,
+            rows: p.rows,
+            explicit_cols: p.explicit_cols,
+            explicit_rows: p.explicit_rows,
+            z_index: p.z_index,
+        })
+        .collect();
+
+    Some(crate::term::vte::state::KittyFrameData { images, placements })
 }
 
 fn first_leaf_cwd(layout: &SavedLayout) -> Option<&str> {

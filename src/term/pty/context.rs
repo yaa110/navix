@@ -27,6 +27,8 @@ pub struct PtyContext {
     pub published_title: String,
     /// Last published OSC 7 working directory URI so updates only lock on delta.
     pub published_working_dir: Option<String>,
+    /// Last published Kitty graphics generation counter.
+    pub published_kitty_gen: u64,
     /// Unsent input bytes buffered when the PTY write queue returns WouldBlock.
     pub pending_write: Vec<u8>,
 }

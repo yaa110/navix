@@ -246,6 +246,9 @@ pub struct ScrollbackBuffer {
     pub title_gen: AtomicU64,
     /// Latest OSC 7 shell working directory (decoded local path).
     pub working_dir: Mutex<Option<String>>,
+    /// Published Kitty Graphics images and placements snapshot + generation counter.
+    pub kitty_images: RwLock<Arc<crate::term::vte::state::KittyFrameData>>,
+    pub kitty_gen: AtomicU64,
     pub cursor_gen: AtomicU64,
 }
 
@@ -273,6 +276,8 @@ impl ScrollbackBuffer {
             title: Mutex::new(String::new()),
             title_gen: AtomicU64::new(0),
             working_dir: Mutex::new(None),
+            kitty_images: RwLock::new(Arc::new(crate::term::vte::state::KittyFrameData::default())),
+            kitty_gen: AtomicU64::new(0),
             cursor_gen: AtomicU64::new(0),
         }
     }

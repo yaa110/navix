@@ -57,6 +57,7 @@ pub struct PaneState {
     scrollback_size: u64,
     glyph_w: f32,
     glyph_h: f32,
+    scale_factor: f32,
     last_pty_resize: Instant,
     pending_resize: bool,
     /// Configured padding plus the border style that decides whether panes
@@ -97,6 +98,7 @@ impl PaneState {
             ctx.config.window.decorations_state(),
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
+            ctx.screen.scale_factor,
             cwd,
         )
     }
@@ -114,6 +116,7 @@ impl PaneState {
             ctx.config.window.decorations_state(),
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
+            ctx.screen.scale_factor,
             None,
         )
     }
@@ -130,6 +133,7 @@ impl PaneState {
         decorations: crate::manifest::DecorationsState,
         logical_width: f32,
         logical_height: f32,
+        scale_factor: f32,
         cwd: Option<&str>,
     ) -> Self {
         let top = Self::top(decorations.toolbar, decorations.custom_buttons);
@@ -145,8 +149,8 @@ impl PaneState {
                 &pool,
                 shell.as_ref(),
                 scrollback_size,
-                glyph_w,
-                glyph_h,
+                (glyph_w * scale_factor).round().max(1.0),
+                (glyph_h * scale_factor).round().max(1.0),
                 (cols, rows),
                 cwd,
             )
@@ -170,6 +174,7 @@ impl PaneState {
             scrollback_size,
             glyph_w,
             glyph_h,
+            scale_factor,
             last_pty_resize: Instant::now(),
             pending_resize: false,
             padding: policy,
@@ -234,8 +239,8 @@ impl PaneState {
                         &self.pool,
                         self.shell.as_ref(),
                         self.scrollback_size,
-                        self.glyph_w,
-                        self.glyph_h,
+                        (self.glyph_w * self.scale_factor).round().max(1.0),
+                        (self.glyph_h * self.scale_factor).round().max(1.0),
                         (cols, rows),
                         cwd,
                     )
@@ -664,8 +669,8 @@ impl PaneState {
             &self.pool,
             self.shell.as_ref(),
             self.scrollback_size,
-            self.glyph_w,
-            self.glyph_h,
+            (self.glyph_w * self.scale_factor).round().max(1.0),
+            (self.glyph_h * self.scale_factor).round().max(1.0),
             (cols, rows),
             cwd.as_deref(),
         )
@@ -807,6 +812,7 @@ impl PaneState {
 
     /// Updates the layout based on new screen dimensions.
     pub fn update(&mut self, screen: &Screen, show_toolbar: bool, custom_buttons: bool) {
+        self.scale_factor = screen.scale_factor;
         let top = Self::top(show_toolbar, custom_buttons);
         self.bsp.relayout(
             0.0,
@@ -865,8 +871,8 @@ impl PaneState {
                 &self.pool,
                 self.shell.as_ref(),
                 self.scrollback_size,
-                self.glyph_w,
-                self.glyph_h,
+                (self.glyph_w * self.scale_factor).round().max(1.0),
+                (self.glyph_h * self.scale_factor).round().max(1.0),
                 (cols, rows),
                 cwd.as_deref(),
             )

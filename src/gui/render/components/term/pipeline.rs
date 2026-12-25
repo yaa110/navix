@@ -19,6 +19,7 @@ pub struct TermPipeline {
     pub bg_pipeline: RenderPipeline,
     pub glyph_pipeline: RenderPipeline,
     pub composite_pipeline: RenderPipeline,
+    pub image_pipeline: RenderPipeline,
     pub screen_bind_group: BindGroup,
     pub atlas_bind_group: BindGroup,
     pub composite_bind_group: BindGroup,
@@ -33,6 +34,7 @@ pub struct Buffers {
     pub glyph: Buffer,
     pub composite: Buffer,
     pub cursor: Buffer,
+    pub image: Buffer,
 }
 
 impl TermPipeline {
@@ -232,16 +234,90 @@ impl TermPipeline {
             cache: None,
         });
 
+        let image_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("term.image.pipeline"),
+            layout: Some(&composite_layout),
+            vertex: VertexState {
+                module: &composite_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Some(CompositeVertex::layout())],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &composite_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         Self {
             bg_pipeline,
             glyph_pipeline,
             composite_pipeline,
+            image_pipeline,
             screen_bind_group,
             atlas_bind_group,
             bindings,
             buffers,
             composite_bind_group: Self::composite_bind_group(device, accum_view),
         }
+    }
+
+    /// Creates a linear-filtered bind group for a Kitty graphics RGBA texture.
+    pub fn image_bind_group(device: &Device, image_view: &TextureView) -> BindGroup {
+        let image_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("term.image.sampler"),
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let image_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("term.image.tex.layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("term.image.bind_group"),
+            layout: &image_layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(image_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&image_sampler),
+                },
+            ],
+        })
     }
 
     pub fn composite_bind_group(device: &Device, accum_view: &TextureView) -> BindGroup {
@@ -325,6 +401,28 @@ impl Buffers {
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            image: device.create_buffer(&BufferDescriptor {
+                label: Some("term.image.buffer"),
+                size: CompositeVertex::SIZE * 8,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+        }
+    }
+
+    pub fn ensure_image_capacity(&mut self, device: &Device, count: usize) {
+        let required = CompositeVertex::SIZE * count as u64;
+        if required > self.image.size() {
+            let size = required
+                .max(self.image.size().saturating_mul(2))
+                .max(CompositeVertex::SIZE * 8)
+                .next_power_of_two();
+            self.image = device.create_buffer(&BufferDescriptor {
+                label: Some("term.image.buffer"),
+                size,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
         }
     }
 

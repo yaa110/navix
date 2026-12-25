@@ -351,6 +351,9 @@ impl RedrawRequestedHandler {
             if tiled_comp_end > 0 {
                 pass.draw_term_composite(&term.pipeline, 0..tiled_comp_end);
             }
+            if !term.kitty_draws.is_empty() {
+                pass.draw_term_images(&term.pipeline, &term.kitty_draws, false);
+            }
 
             pass.draw_pane(&engine.renderer.pane.pipeline, 0..pane_instances);
 
@@ -374,6 +377,9 @@ impl RedrawRequestedHandler {
             // cursors, and tiled pane borders, then draw its chrome/top bar.
             if tiled_comp_end < total_comp {
                 pass.draw_term_composite(&term.pipeline, tiled_comp_end..total_comp);
+            }
+            if !term.kitty_draws.is_empty() {
+                pass.draw_term_images(&term.pipeline, &term.kitty_draws, true);
             }
 
             pass.draw_floating_pane(&engine.renderer.floating_pane.pipeline);

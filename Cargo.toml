@@ -63,6 +63,8 @@ cursor-icon = "1.2"
 directories = "6.0"
 duration-str.workspace = true
 etagere = "0.3"
+flate2 = "1.1"
+image = {version = "0.25", default-features = false, features = ["png"]}
 libc.workspace = true
 lru = {version = "0.19", default-features = false}
 num_cpus = "1.17"
@@ -93,9 +95,6 @@ navix-vte.workspace = true
 objc2 = "0.6"
 objc2-app-kit = {version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSScreen", "NSView"]}
 objc2-foundation = {version = "0.3", default-features = false, features = ["NSData", "NSGeometry", "NSString"]}
-
-[target.'cfg(target_os = "linux")'.dependencies]
-image = {version = "0.25", default-features = false, features = ["png"]}
 
 [build-dependencies]
 anyhow.workspace = true

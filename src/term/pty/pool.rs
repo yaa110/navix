@@ -277,12 +277,14 @@ impl ThreadPool {
         Ok(())
     }
 
-    /// Schedules asynchronous history preloading for a PTY on its worker thread.
+    /// Schedules asynchronous history (and optional Kitty graphics) preloading
+    /// for a PTY on its worker thread.
     pub fn preload_history(
         &self,
         thread_index: usize,
         pty_id: PtyId,
         lines: Vec<String>,
+        kitty_images: Option<crate::term::vte::state::KittyFrameData>,
         done: Arc<std::sync::atomic::AtomicBool>,
     ) -> anyhow::Result<()> {
         if thread_index >= self.workers.len() {
@@ -294,6 +296,7 @@ impl ThreadPool {
             crate::term::pty::PreloadHistoryPayload {
                 pty_id,
                 lines,
+                kitty_images,
                 done: Arc::clone(&done),
             },
         )) {

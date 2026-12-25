@@ -1762,6 +1762,7 @@ dependencies = [
  "directories",
  "duration-str",
  "etagere",
+ "flate2",
  "image",
  "libc",
  "lru 0.19.2",

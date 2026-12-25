@@ -50,6 +50,7 @@ impl From<libc::pid_t> for PtyState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn forkpty(
     command: &str,
     args: &[&str],
@@ -57,6 +58,8 @@ pub(crate) fn forkpty(
     login: bool,
     cols: u16,
     rows: u16,
+    xpixel: u16,
+    ypixel: u16,
     cwd: Option<&str>,
 ) -> Result<PtyState> {
     fn nul_err(field: &str) -> Error {
@@ -171,8 +174,8 @@ pub(crate) fn forkpty(
             let winsize = libc::winsize {
                 ws_row: rows,
                 ws_col: cols,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
+                ws_xpixel: xpixel,
+                ws_ypixel: ypixel,
             };
             libc::ioctl(secondary, libc::TIOCSWINSZ, &winsize);
 
@@ -236,12 +239,12 @@ pub(crate) fn forkpty(
     }
 }
 
-pub(crate) fn set_winsize(fd: RawFd, cols: u16, rows: u16) -> Result<()> {
+pub(crate) fn set_winsize(fd: RawFd, cols: u16, rows: u16, xpixel: u16, ypixel: u16) -> Result<()> {
     let winsize = libc::winsize {
         ws_row: rows,
         ws_col: cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: xpixel,
+        ws_ypixel: ypixel,
     };
     if unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &winsize) } != libc::EXIT_SUCCESS {
         Err(Error::os_error())

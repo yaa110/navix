@@ -32,6 +32,7 @@ pub enum PtyRequest {
 pub struct PreloadHistoryPayload {
     pub pty_id: PtyId,
     pub lines: Vec<String>,
+    pub kitty_images: Option<crate::term::vte::state::KittyFrameData>,
     pub done: Arc<AtomicBool>,
 }
 

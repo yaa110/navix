@@ -1955,3 +1955,83 @@ fn test_colored_wrap_does_not_bleed_bg_to_right_margin_and_resize_preserves_titl
     assert_eq!(sb.title.lock().unwrap().as_str(), "my-shell");
     assert_ne!(sb.title_gen.load(std::sync::atomic::Ordering::Acquire), 0);
 }
+
+#[test]
+fn test_kitty_graphics_query_responds_ok_without_storing() {
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+
+    // 1x1 RGB pixel (3 bytes = "AAAA" in base64).
+    let _ = navix_vte::parse(
+        &parser,
+        b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+        &mut handler,
+    );
+    assert!(handler.graphics.images.is_empty());
+    assert!(handler.graphics.placements.is_empty());
+    let responses = handler.flush_responses();
+    assert_eq!(responses, vec![b"\x1b_Gi=31;OK\x1b\\".to_vec()]);
+}
+
+#[test]
+fn test_kitty_graphics_transmit_display_chunked_and_delete() {
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // 2x1 RGBA (8 bytes) split across two base64 chunks:
+    // [255, 0, 0, 255] = "/wAA/w==" -> chunk 1: "/wAA/w==", chunk 2: "AP8A/w==" ([0, 255, 0, 255]).
+    parser = navix_vte::parse(
+        &parser,
+        b"\x1b_Ga=T,f=32,s=2,v=1,i=7,c=4,r=2,m=1;/wAA/w==\x1b\\",
+        &mut handler,
+    );
+    assert!(handler.graphics.images.is_empty());
+    assert!(handler.graphics.chunk.is_some());
+
+    parser = navix_vte::parse(&parser, b"\x1b_Gm=0;AP8A/w==\x1b\\", &mut handler);
+    assert!(handler.graphics.chunk.is_none());
+    let img = handler.graphics.images.get(&7).expect("image 7 stored");
+    assert_eq!((img.width, img.height), (2, 1));
+    assert_eq!(img.rgba.as_slice(), &[255, 0, 0, 255, 0, 255, 0, 255]);
+    assert_eq!(handler.graphics.placements.len(), 1);
+    let p = &handler.graphics.placements[0];
+    assert_eq!((p.image_id, p.cols, p.rows), (7, 4, 2));
+    assert_eq!(
+        handler.flush_responses(),
+        vec![b"\x1b_Gi=7;OK\x1b\\".to_vec()]
+    );
+
+    // Delete with uppercase `I` frees both placement and image data.
+    let _ = navix_vte::parse(&parser, b"\x1b_Ga=d,d=I,i=7\x1b\\", &mut handler);
+    assert!(handler.graphics.placements.is_empty());
+    assert!(handler.graphics.images.is_empty());
+}
+
+#[test]
+fn test_kitty_graphics_erase_display_clears_active_screen_only() {
+    let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Place image 1 on main screen (quiet=2).
+    parser = navix_vte::parse(
+        &parser,
+        b"\x1b_Ga=T,f=32,s=1,v=1,i=1,q=2,C=1;/wAA/w==\x1b\\",
+        &mut handler,
+    );
+    // Enter alt screen and place image 2.
+    parser = navix_vte::parse(
+        &parser,
+        b"\x1b[?1049h\x1b_Ga=T,f=32,s=1,v=1,i=2,q=2,C=1;AP8A/w==\x1b\\",
+        &mut handler,
+    );
+    assert_eq!(handler.graphics.placements.len(), 2);
+
+    // CSI 2 J on alt screen clears alt placement only, keeping main placement.
+    let _ = navix_vte::parse(&parser, b"\x1b[2J", &mut handler);
+    assert_eq!(handler.graphics.placements.len(), 1);
+    assert_eq!(handler.graphics.placements[0].image_id, 1);
+    assert!(!handler.graphics.placements[0].is_alt);
+}

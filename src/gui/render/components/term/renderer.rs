@@ -3,18 +3,20 @@ use std::{sync::Arc, time::Instant};
 use navix_bsp_tree::NodeId;
 use rustc_hash::FxHashMap;
 use wgpu::{
-    Color, Device, Extent3d, LoadOp, Queue, Texture, TextureDimension, TextureFormat,
-    TextureUsages, TextureView, TextureViewDescriptor, wgt::TextureDescriptor,
+    BindGroup, Color, Device, Extent3d, LoadOp, Origin3d, Queue, TexelCopyBufferLayout,
+    TexelCopyTextureInfo, Texture, TextureAspect, TextureDimension, TextureFormat, TextureUsages,
+    TextureView, TextureViewDescriptor, wgt::TextureDescriptor,
 };
 
 use crate::{
+    color::SRGB_SUPPORTED,
     gui::{
         Context,
         render::{
             EventListener,
             components::term::{
                 BLINK_HALF_PERIOD_MS, BgVertex, CompositeVertex, DirtyResult, DirtyTracker,
-                GlyphVertex, HoveredUrl, TermPipeline, TermShaper,
+                GlyphVertex, HoveredUrl, KittyImageDraw, TermPipeline, TermShaper,
                 overlay::{
                     blink_phase, cursor_screen_row, fp_occluder, push_cursor_vertices,
                     push_hovered_url_underline, push_progress_bar_vertices,
@@ -29,6 +31,12 @@ use crate::{
         scrollback::{Cell, CellExtra, ScrollbackBuffer},
     },
 };
+
+struct CachedKittyTexture {
+    data_ptr: usize,
+    _texture: Texture,
+    bind_group: Arc<BindGroup>,
+}
 
 /// GPU texture-to-texture scroll copy performed before `term.accum.pass`.
 #[derive(Clone, Copy)]
@@ -105,6 +113,10 @@ pub struct TermRenderer {
     prewarmed: bool,
     /// Currently hovered URL (when Shift is held over a link in history buffer).
     pub hovered_url: Option<HoveredUrl>,
+    /// Ready-to-draw Kitty Graphics image quads for the current frame.
+    pub kitty_draws: Vec<KittyImageDraw>,
+    /// Cached GPU textures & bind groups keyed by `(pty_id, image_id)`.
+    kitty_textures: FxHashMap<(u64, u32), CachedKittyTexture>,
 }
 
 struct PaneFrameSnapshot {
@@ -199,6 +211,8 @@ impl TermRenderer {
             force_rebuild: true,
             prewarmed: false,
             hovered_url: None,
+            kitty_draws: Vec::new(),
+            kitty_textures: FxHashMap::default(),
         }
     }
 
@@ -434,6 +448,17 @@ impl TermRenderer {
                     bytemuck::cast_slice(&self.vertices.cursor),
                 );
             }
+            self.rebuild_kitty_images(
+                device,
+                queue,
+                pane_state,
+                floating_pty,
+                &pane_snaps,
+                scale_factor,
+                padding,
+                fp_padding,
+                glyph_wh,
+            );
             return;
         }
 
@@ -462,6 +487,17 @@ impl TermRenderer {
                 glyph_wh,
                 &pane_snaps,
                 bg_rgba,
+            );
+            self.rebuild_kitty_images(
+                device,
+                queue,
+                pane_state,
+                floating_pty,
+                &pane_snaps,
+                scale_factor,
+                padding,
+                fp_padding,
+                glyph_wh,
             );
             return;
         }
@@ -840,6 +876,307 @@ impl TermRenderer {
                 &self.pipeline.buffers.cursor,
                 0,
                 bytemuck::cast_slice(&self.vertices.cursor),
+            );
+        }
+        self.rebuild_kitty_images(
+            device,
+            queue,
+            pane_state,
+            floating_pty,
+            &pane_snaps,
+            scale_factor,
+            padding,
+            fp_padding,
+            glyph_wh,
+        );
+    }
+
+    /// Rebuilds the list of visible Kitty Graphics image quads for the current
+    /// frame, uploading any new RGBA textures lazily and pruning unused ones.
+    #[allow(clippy::too_many_arguments)]
+    fn rebuild_kitty_images(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        pane_state: &PaneState,
+        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        pane_snaps: &FxHashMap<u64, PaneFrameSnapshot>,
+        scale_factor: f32,
+        padding: f32,
+        fp_padding: f32,
+        glyph_wh: (f32, f32),
+    ) {
+        self.kitty_draws.clear();
+
+        // Fast path: when no visible pane has ever published Kitty graphics,
+        // avoid allocating or locking anything.
+        let any_kitty = pane_snaps
+            .values()
+            .any(|snap| snap.sb.kitty_gen.load(std::sync::atomic::Ordering::Acquire) != 0);
+        if !any_kitty {
+            if !self.kitty_textures.is_empty() {
+                self.kitty_textures.clear();
+            }
+            return;
+        }
+
+        let mut vertices: Vec<CompositeVertex> = Vec::new();
+        let mut live_keys: rustc_hash::FxHashSet<(u64, u32)> = rustc_hash::FxHashSet::default();
+        let tex_format = if SRGB_SUPPORTED.load(std::sync::atomic::Ordering::Acquire) {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba8Unorm
+        };
+
+        let mut push_pane_images = |pty_id: u64,
+                                    snap: &PaneFrameSnapshot,
+                                    inner_x: f32,
+                                    inner_y: f32,
+                                    clip_rect: [f32; 4],
+                                    is_floating: bool| {
+            if snap.sb.kitty_gen.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                return;
+            }
+            let frame_data = Arc::clone(
+                &snap
+                    .sb
+                    .kitty_images
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
+            if frame_data.placements.is_empty() {
+                return;
+            }
+
+            let mut img_map: FxHashMap<u32, &crate::term::vte::state::KittyImage> =
+                FxHashMap::default();
+            for img in &frame_data.images {
+                img_map.insert(img.id, img);
+                live_keys.insert((pty_id, img.id));
+            }
+
+            // Sort placements by z-index ascending so higher z draws on top.
+            let mut ordered: Vec<&crate::term::vte::state::KittyPlacement> = frame_data
+                .placements
+                .iter()
+                .filter(|p| p.is_alt == snap.is_alt)
+                .collect();
+            ordered.sort_by_key(|p| p.z_index);
+
+            let [clip_l, clip_t, clip_r, clip_b] = clip_rect;
+            for p in ordered {
+                let Some(img) = img_map.get(&p.image_id) else {
+                    continue;
+                };
+                if img.width == 0 || img.height == 0 {
+                    continue;
+                }
+
+                // Compute destination rect in exact physical pixels:
+                // - When `c=`/`r=` are omitted, render 1:1 at the image's native pixel size
+                //   (razor-sharp on Retina, matching Kitty & Ghostty).
+                // - When only one of `c=`/`r=` is given, preserve aspect ratio.
+                let full_w = img.width as f32;
+                let full_h = img.height as f32;
+                let eff_w = if p.src_w > 0 { p.src_w as f32 } else { full_w };
+                let eff_h = if p.src_h > 0 { p.src_h as f32 } else { full_h };
+                let (dst_w, dst_h) = match (p.explicit_cols, p.explicit_rows) {
+                    (c, r) if c > 0 && r > 0 => (c as f32 * glyph_wh.0, r as f32 * glyph_wh.1),
+                    (c, 0) if c > 0 => {
+                        let w = c as f32 * glyph_wh.0;
+                        let h = if eff_w > 0.0 {
+                            w * (eff_h / eff_w)
+                        } else {
+                            eff_h
+                        };
+                        (w, h)
+                    },
+                    (0, r) if r > 0 => {
+                        let h = r as f32 * glyph_wh.1;
+                        let w = if eff_h > 0.0 {
+                            h * (eff_w / eff_h)
+                        } else {
+                            eff_w
+                        };
+                        (w, h)
+                    },
+                    _ => (eff_w, eff_h),
+                };
+                let rel_row = p.anchor_row as isize - snap.viewport_start as isize;
+                let dst_x0 =
+                    (inner_x + p.anchor_col as f32 * glyph_wh.0 + p.cell_x_offset as f32).round();
+                let dst_y0 = (inner_y
+                    + rel_row as f32 * glyph_wh.1
+                    + snap.subpixel_y
+                    + p.cell_y_offset as f32)
+                    .round();
+                // If the pane narrowed (e.g. after splitting or resizing) so an
+                // auto-sized image would overflow horizontally, scale it down
+                // proportionally to fit the available pane width.
+                let avail_w = (clip_r - padding - dst_x0).max(1.0);
+                let (dst_w, dst_h) = if p.explicit_cols == 0
+                    && p.explicit_rows == 0
+                    && dst_w > avail_w
+                    && dst_w > 0.0
+                {
+                    let scale = avail_w / dst_w;
+                    (
+                        (dst_w * scale).round().max(1.0),
+                        (dst_h * scale).round().max(1.0),
+                    )
+                } else {
+                    (dst_w, dst_h)
+                };
+                let dst_x1 = dst_x0 + dst_w;
+                let dst_y1 = dst_y0 + dst_h;
+
+                // Source UV rect from optional crop.
+                let sx0 = (p.src_x as f32 / full_w).clamp(0.0, 1.0);
+                let sy0 = (p.src_y as f32 / full_h).clamp(0.0, 1.0);
+                let sw = if p.src_w > 0 {
+                    (p.src_w as f32 / full_w).clamp(0.0, 1.0 - sx0)
+                } else {
+                    1.0 - sx0
+                };
+                let sh = if p.src_h > 0 {
+                    (p.src_h as f32 / full_h).clamp(0.0, 1.0 - sy0)
+                } else {
+                    1.0 - sy0
+                };
+
+                // Clip destination rect and adjust UVs proportionally.
+                let cx0 = dst_x0.max(clip_l);
+                let cy0 = dst_y0.max(clip_t);
+                let cx1 = dst_x1.min(clip_r);
+                let cy1 = dst_y1.min(clip_b);
+                if cx1 <= cx0 || cy1 <= cy0 || dst_w <= 0.0 || dst_h <= 0.0 {
+                    continue;
+                }
+                let u0 = sx0 + ((cx0 - dst_x0) / dst_w) * sw;
+                let v0 = sy0 + ((cy0 - dst_y0) / dst_h) * sh;
+                let u1 = sx0 + ((cx1 - dst_x0) / dst_w) * sw;
+                let v1 = sy0 + ((cy1 - dst_y0) / dst_h) * sh;
+
+                let key = (pty_id, img.id);
+                let data_ptr = Arc::as_ptr(&img.rgba) as usize;
+                let needs_upload = self
+                    .kitty_textures
+                    .get(&key)
+                    .is_none_or(|c| c.data_ptr != data_ptr);
+                if needs_upload {
+                    let texture = device.create_texture(&TextureDescriptor {
+                        label: Some("term.kitty.image"),
+                        size: Extent3d {
+                            width: img.width,
+                            height: img.height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: tex_format,
+                        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    });
+                    queue.write_texture(
+                        TexelCopyTextureInfo {
+                            texture: &texture,
+                            mip_level: 0,
+                            origin: Origin3d::ZERO,
+                            aspect: TextureAspect::All,
+                        },
+                        &img.rgba,
+                        TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(img.width * 4),
+                            rows_per_image: Some(img.height),
+                        },
+                        Extent3d {
+                            width: img.width,
+                            height: img.height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    let view = texture.create_view(&TextureViewDescriptor::default());
+                    let bind_group = Arc::new(TermPipeline::image_bind_group(device, &view));
+                    self.kitty_textures.insert(
+                        key,
+                        CachedKittyTexture {
+                            data_ptr,
+                            _texture: texture,
+                            bind_group,
+                        },
+                    );
+                }
+
+                if let Some(cached) = self.kitty_textures.get(&key) {
+                    let vertex_index = vertices.len() as u32;
+                    vertices.push(CompositeVertex {
+                        dst_origin: [cx0, cy0],
+                        dst_size: [cx1 - cx0, cy1 - cy0],
+                        src_uv_origin: [u0, v0],
+                        src_uv_size: [u1 - u0, v1 - v0],
+                    });
+                    self.kitty_draws.push(KittyImageDraw {
+                        bind_group: Arc::clone(&cached.bind_group),
+                        vertex_index,
+                        is_floating,
+                    });
+                }
+            }
+        };
+
+        for (node_id, stack) in &pane_state.stacks {
+            if let Some(zoomed) = pane_state.zoomed
+                && *node_id != zoomed
+            {
+                continue;
+            }
+            let Some(snap) = pane_snaps.get(node_id) else {
+                continue;
+            };
+            let Some(pty) = stack.panes.get(stack.active).and_then(|p| p.pty.as_ref()) else {
+                continue;
+            };
+            let content = pane_state
+                .stack_content_rect(*node_id)
+                .unwrap_or(stack.bounds);
+            let inner_x = (content.x * scale_factor + padding).round();
+            let inner_y = (content.y * scale_factor + padding).round();
+            let clip_rect = [
+                content.x * scale_factor,
+                content.y * scale_factor,
+                (content.x + content.w) * scale_factor,
+                (content.y + content.h) * scale_factor,
+            ];
+            push_pane_images(pty.pty_id.0, snap, inner_x, inner_y, clip_rect, false);
+        }
+
+        if let Some((fp_pty, fx, fy, fw, fh)) = floating_pty
+            && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
+        {
+            let inner_x = (fx * scale_factor + fp_padding).round();
+            let inner_y = (fy * scale_factor + fp_padding).round();
+            let clip_rect = [
+                fx * scale_factor,
+                fy * scale_factor,
+                (fx + fw) * scale_factor,
+                (fy + fh) * scale_factor,
+            ];
+            push_pane_images(fp_pty.pty_id.0, snap, inner_x, inner_y, clip_rect, true);
+        }
+
+        self.kitty_textures.retain(|k, _| live_keys.contains(k));
+
+        if !vertices.is_empty() {
+            self.pipeline
+                .buffers
+                .ensure_image_capacity(device, vertices.len());
+            queue.write_buffer(
+                &self.pipeline.buffers.image,
+                0,
+                bytemuck::cast_slice(&vertices),
             );
         }
     }

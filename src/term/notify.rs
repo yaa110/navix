@@ -36,8 +36,12 @@ fn escape_applescript(s: &str) -> String {
     out
 }
 
-/// Sends a non-blocking OS desktop notification (macOS Notification Center via
-/// `osascript`, Linux via `notify-send`).
+/// Sends a non-blocking OS desktop notification with the Navix app icon.
+///
+/// - **macOS**: uses native `NSUserNotificationCenter` when running inside the `Navix.app` bundle
+///   (which automatically displays `Navix.icns`), falling back to `osascript` for bare CLI/dev
+///   binaries.
+/// - **Linux**: passes a cached PNG of the embedded Navix icon to `notify-send`.
 pub fn send_desktop_notification(title: &str, body: &str) {
     let clean_title = sanitize(title, MAX_TITLE_CHARS);
     let clean_body = sanitize(body, MAX_BODY_CHARS);
@@ -52,6 +56,9 @@ pub fn send_desktop_notification(title: &str, body: &str) {
 
     #[cfg(target_os = "macos")]
     {
+        if send_macos_bundled_notification(effective_title, &clean_body) {
+            return;
+        }
         let script = format!(
             "display notification \"{}\" with title \"{}\"",
             escape_applescript(&clean_body),
@@ -67,13 +74,86 @@ pub fn send_desktop_notification(title: &str, body: &str) {
 
     #[cfg(target_os = "linux")]
     {
-        let _ = Command::new("notify-send")
-            .args(["--app-name=Navix", "--", effective_title, &clean_body])
+        let mut cmd = Command::new("notify-send");
+        cmd.arg("--app-name=Navix");
+        if let Some(icon_path) = linux_icon_path() {
+            cmd.arg(format!("--icon={}", icon_path.display()));
+        } else {
+            cmd.arg("--icon=navix");
+        }
+        let _ = cmd
+            .args(["--", effective_title, &clean_body])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
     }
+}
+
+/// Delivers a native macOS Notification Center banner when running inside a
+/// `.app` bundle (`NSBundle.mainBundle.bundleIdentifier != nil`), which
+/// automatically shows the bundle's `Navix.icns` icon.
+#[cfg(target_os = "macos")]
+fn send_macos_bundled_notification(title: &str, body: &str) -> bool {
+    use objc2::{
+        msg_send,
+        runtime::{AnyClass, AnyObject},
+    };
+    use objc2_foundation::NSString;
+
+    unsafe {
+        let Some(bundle_cls) = AnyClass::get(c"NSBundle") else {
+            return false;
+        };
+        let main_bundle: *mut AnyObject = msg_send![bundle_cls, mainBundle];
+        if main_bundle.is_null() {
+            return false;
+        }
+        let bundle_id: *mut AnyObject = msg_send![main_bundle, bundleIdentifier];
+        if bundle_id.is_null() {
+            return false;
+        }
+
+        let Some(notif_cls) = AnyClass::get(c"NSUserNotification") else {
+            return false;
+        };
+        let Some(center_cls) = AnyClass::get(c"NSUserNotificationCenter") else {
+            return false;
+        };
+        let center: *mut AnyObject = msg_send![center_cls, defaultUserNotificationCenter];
+        if center.is_null() {
+            return false;
+        }
+
+        let notif: *mut AnyObject = msg_send![notif_cls, new];
+        if notif.is_null() {
+            return false;
+        }
+        let ns_title = NSString::from_str(title);
+        let ns_body = NSString::from_str(body);
+        let _: () = msg_send![notif, setTitle: &*ns_title];
+        let _: () = msg_send![notif, setInformativeText: &*ns_body];
+        let _: () = msg_send![center, deliverNotification: notif];
+        let _: () = msg_send![notif, release];
+        true
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_icon_path() -> Option<&'static std::path::PathBuf> {
+    use std::sync::OnceLock;
+    static ICON_PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    ICON_PATH
+        .get_or_init(|| {
+            const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
+            let path = std::env::temp_dir().join("navix-notification-icon.png");
+            if path.is_file() || std::fs::write(&path, ICON_PNG).is_ok() {
+                Some(path)
+            } else {
+                None
+            }
+        })
+        .as_ref()
 }
 
 #[cfg(test)]

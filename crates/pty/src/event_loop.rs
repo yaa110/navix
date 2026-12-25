@@ -97,11 +97,11 @@ impl EventLoop {
         cols: u16,
         rows: u16,
     ) -> Result<PtyId> {
-        self.create_pty_in_dir(command, args, env, login, cols, rows, None)
+        self.create_pty_in_dir(command, args, env, login, cols, rows, 0, 0, None)
     }
 
-    /// Spawns a new PTY process in the optional working directory `cwd` and
-    /// registers it with the event loop.
+    /// Spawns a new PTY process in the optional working directory `cwd` with
+    /// pixel dimensions `(xpixel, ypixel)` and registers it with the event loop.
     #[allow(clippy::too_many_arguments)]
     pub fn create_pty_in_dir(
         &mut self,
@@ -111,9 +111,11 @@ impl EventLoop {
         login: bool,
         cols: u16,
         rows: u16,
+        xpixel: u16,
+        ypixel: u16,
         cwd: Option<&str>,
     ) -> Result<PtyId> {
-        let state = device::forkpty(command, args, env, login, cols, rows, cwd)?;
+        let state = device::forkpty(command, args, env, login, cols, rows, xpixel, ypixel, cwd)?;
         let fd = state.primary_fd;
         let id = PtyId(self.next_id.fetch_add(1, Ordering::Relaxed));
 
@@ -320,6 +322,18 @@ impl EventLoop {
 
     /// Resizes the specified PTY.
     pub fn resize(&mut self, id: PtyId, cols: u16, rows: u16) -> Result<()> {
+        self.resize_with_pixels(id, cols, rows, 0, 0)
+    }
+
+    /// Resizes the specified PTY, reporting pixel dimensions via `TIOCSWINSZ`.
+    pub fn resize_with_pixels(
+        &mut self,
+        id: PtyId,
+        cols: u16,
+        rows: u16,
+        xpixel: u16,
+        ypixel: u16,
+    ) -> Result<()> {
         let fd = self
             .pty_ids
             .lookup(&id)
@@ -331,18 +345,26 @@ impl EventLoop {
         // device path only if the primary ioctl fails.
         #[cfg(target_os = "macos")]
         {
-            self.resize_via_secondary(fd, id, cols, rows)
+            self.resize_via_secondary(fd, id, cols, rows, xpixel, ypixel)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            device::set_winsize(fd, cols, rows)
+            device::set_winsize(fd, cols, rows, xpixel, ypixel)
         }
     }
 
     /// macOS-only fallback: retry TIOCSWINSZ on the secondary device path.
     #[cfg(target_os = "macos")]
-    fn resize_via_secondary(&self, fd: RawFd, id: PtyId, cols: u16, rows: u16) -> Result<()> {
-        if let Err(primary_err) = device::set_winsize(fd, cols, rows) {
+    fn resize_via_secondary(
+        &self,
+        fd: RawFd,
+        id: PtyId,
+        cols: u16,
+        rows: u16,
+        xpixel: u16,
+        ypixel: u16,
+    ) -> Result<()> {
+        if let Err(primary_err) = device::set_winsize(fd, cols, rows, xpixel, ypixel) {
             let state = self.devices.get(&fd).ok_or(Error::PtyNotFound(id))?;
             let mut secondary_fd;
             loop {
@@ -359,7 +381,7 @@ impl EventLoop {
                     return Err(primary_err);
                 }
             }
-            let result = device::set_winsize(secondary_fd, cols, rows);
+            let result = device::set_winsize(secondary_fd, cols, rows, xpixel, ypixel);
             unsafe { libc::close(secondary_fd) };
             result?;
         }

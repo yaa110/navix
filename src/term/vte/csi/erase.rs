@@ -4,7 +4,13 @@ pub fn erase_display(handler: &mut TermHandler, params: &CsiParams) {
     if params.has_intermediate(b'?') {
         handler.modes |= MODE_PROTECT;
     }
-    handler.grid.erase_display(params.get(0, 0));
+    let mode = params.get(0, 0);
+    handler.grid.erase_display(mode);
+    if mode == 2 || mode == 3 {
+        handler
+            .graphics
+            .clear_screen_placements(handler.grid.is_alt);
+    }
     if handler.modes & MODE_PROTECT != 0 {
         handler.modes &= !MODE_PROTECT;
     }
