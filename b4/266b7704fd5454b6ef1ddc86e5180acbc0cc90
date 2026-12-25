@@ -1,0 +1,48 @@
+assets/icon.svg
+  s_f4785744b8843d::t_fd2079d334f1ba 43
+  h_20fc4d483d1064 10-12,16-17
+src/settings_host.rs
+  h_20fc4d483d1064 102
+example/config.yaml
+  h_20fc4d483d1064 39,48
+Cargo.lock
+  h_20fc4d483d1064 1753
+README.md
+  h_20fc4d483d1064 68-70,75-81
+src/term/pty/shell.rs
+  h_20fc4d483d1064 402-408
+src/cmd/terminal.rs
+  h_20fc4d483d1064 1-2,16-24
+src/manifest/config.rs
+  h_20fc4d483d1064 436
+  h_20fc4d483d1064 518
+Makefile
+  h_20fc4d483d1064 9-16
+Casks/navix.rb
+  h_20fc4d483d1064 4
+Cargo.toml
+  h_20fc4d483d1064 20
+scripts/install.sh
+  h_20fc4d483d1064 1-115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b4266b7704fd5454b6ef1ddc86e5180acbc0cc90",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "minimax-m4"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
