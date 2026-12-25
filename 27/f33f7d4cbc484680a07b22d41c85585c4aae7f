@@ -1,0 +1,24 @@
+README.md
+  h_20fc4d483d1064 2
+src/term/vte/csi/dispatch.rs
+  h_20fc4d483d1064 4,43,112-117,119-120,126-134,258,267-287
+src/term/vte/handler.rs
+  h_20fc4d483d1064 53-55
+src/term/vte/mode.rs
+  h_20fc4d483d1064 57-61,87-100,102-105,109-115,117-122,125-131
+src/term/vte/reset.rs
+  h_20fc4d483d1064 76-79
+src/tests/vte.rs
+  h_20fc4d483d1064 332-384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "27f33f7d4cbc484680a07b22d41c85585c4aae7f",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
