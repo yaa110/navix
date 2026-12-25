@@ -5,7 +5,10 @@ use std::{
 };
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyModifiers},
+    event::{
+        self, Event, KeyCode, KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
+    },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -25,6 +28,7 @@ use ratatui::{
 use crate::{
     Host,
     filter::rank_fields,
+    keymap_editor::{KeymapEditor, KeymapOutcome},
     save::save_config,
     validate::{validate_pending_edit, validate_scalar},
 };
@@ -39,9 +43,14 @@ pub fn run<H: Host>(
     enable_raw_mode()?;
     let mut out = stdout();
     execute!(out, EnterAlternateScreen)?;
+    let _ = execute!(
+        out,
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    );
     let backend = CrosstermBackend::new(out);
     let mut term = Terminal::new(backend)?;
     let res = app.event_loop(&mut term);
+    let _ = execute!(term.backend_mut(), PopKeyboardEnhancementFlags);
     disable_raw_mode()?;
     execute!(term.backend_mut(), LeaveAlternateScreen)?;
     term.show_cursor()?;
@@ -69,6 +78,7 @@ enum Mode {
     ListEdit,
     MapEdit,
     ThemePicker,
+    KeymapEditor,
 }
 
 struct Category {
@@ -109,6 +119,8 @@ struct App<H: Host> {
     theme_query: String,
     theme_sel: usize,
     theme_scroll: usize,
+    /// Active Keymap Editor sub-page state.
+    keymap_editor: Option<KeymapEditor>,
     status: String,
     saved: bool,
     /// Host lookups are associated functions, so only the type is carried.
@@ -158,6 +170,7 @@ impl<H: Host> App<H> {
             theme_query: String::new(),
             theme_sel: 0,
             theme_scroll: 0,
+            keymap_editor: None,
             status: String::new(),
             saved: false,
             _host: PhantomData,
@@ -207,15 +220,51 @@ impl<H: Host> App<H> {
         self.visible.get(self.sel).and_then(|i| self.fields.get(*i))
     }
 
-    /// Display value: pending edit, else file value, else dim placeholder.
+    /// Display value: pending edit, else file value (ignoring legacy `data/...`
+    /// default paths), else host built-in default, else dim placeholder.
     fn shown(&self, path: &str) -> (String, bool) {
         if let Some(v) = self.edited.get(path) {
             return (v.clone(), true);
         }
-        if let Some(v) = self.file_values.get(path) {
+        if let Some(v) = self.file_values.get(path)
+            && !v.trim().is_empty()
+            && !is_legacy_default_path(path, v)
+        {
             return (v.clone(), false);
         }
+        if let Some(def) = H::default_value(path) {
+            return (def, false);
+        }
         ("(unset)".to_owned(), false)
+    }
+
+    /// Returns true when `path` is currently using its built-in default value.
+    fn is_using_default(&self, path: &str) -> bool {
+        if self.edited.contains_key(path) {
+            return false;
+        }
+        let has_explicit = self
+            .file_values
+            .get(path)
+            .is_some_and(|v| !v.trim().is_empty() && !is_legacy_default_path(path, v));
+        !has_explicit && H::default_value(path).is_some()
+    }
+
+    /// Returns the explicit custom keymap path (if any), excluding built-in defaults.
+    fn explicit_keymap_path(&self) -> Option<String> {
+        let raw = self
+            .edited
+            .get("keymap")
+            .or_else(|| self.file_values.get("keymap"))?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("default")
+            || is_legacy_default_path("keymap", trimmed)
+        {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
     }
 
     fn is_dirty(&self, path: &str) -> bool {
@@ -329,6 +378,12 @@ impl<H: Host> App<H> {
                     .position(|&name| name.eq_ignore_ascii_case(&cur))
                     .unwrap_or(0);
                 self.mode = Mode::ThemePicker;
+            },
+            _ if meta.path == "keymap" => {
+                let explicit = self.explicit_keymap_path();
+                let data = H::load_keymap(&self.conf_path, explicit.as_deref(), None);
+                self.keymap_editor = Some(KeymapEditor::new(data));
+                self.mode = Mode::KeymapEditor;
             },
             _ => {
                 self.buffer = cur;
@@ -522,6 +577,9 @@ impl<H: Host> App<H> {
                 },
                 Mode::ThemePicker => {
                     self.theme_picker_key(k.code, k.modifiers);
+                },
+                Mode::KeymapEditor => {
+                    self.keymap_editor_key(k.code, k.modifiers);
                 },
                 Mode::Browse => match (k.code, k.modifiers) {
                     (KeyCode::Char('q'), _) | (KeyCode::Esc, _) => {
@@ -794,10 +852,60 @@ impl<H: Host> App<H> {
         }
     }
 
+    fn keymap_editor_key(&mut self, code: KeyCode, mods: KeyModifiers) {
+        let explicit = self.explicit_keymap_path();
+        let outcome = match self.keymap_editor.as_mut() {
+            Some(editor) => {
+                editor.handle_key::<H>(code, mods, &self.conf_path, explicit.as_deref())
+            },
+            None => KeymapOutcome::Close,
+        };
+        match outcome {
+            KeymapOutcome::Stay => {},
+            KeymapOutcome::Save => {
+                if let Some(editor) = self.keymap_editor.as_mut() {
+                    match H::save_keymap(&self.conf_path, explicit.as_deref(), &editor.data) {
+                        Ok(saved_path) => {
+                            editor.data.file_path = saved_path.clone();
+                            // Ensure `spec.keymap` in `config.yaml` points to the saved keymap file
+                            // and trigger live reload in the hosting GUI window.
+                            let mut cfg_edit = BTreeMap::new();
+                            cfg_edit.insert("keymap".to_owned(), saved_path.clone());
+                            if let Err(err) = save_config(&self.conf_path, &cfg_edit) {
+                                editor.status =
+                                    format!("Saved keymap, but config update failed: {err:#}");
+                            } else {
+                                self.saved = true;
+                                self.file_values = load_values(&self.conf_path);
+                                self.edited.remove("keymap");
+                                if !editor.status.starts_with("Saved ") {
+                                    editor.status = format!("✓ Saved to {saved_path}");
+                                }
+                            }
+                        },
+                        Err(err) => {
+                            editor.status = format!("Save failed: {err:#}");
+                        },
+                    }
+                }
+            },
+            KeymapOutcome::Close => {
+                self.keymap_editor = None;
+                self.mode = Mode::Browse;
+            },
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, f: &mut ratatui::Frame) {
         if self.mode == Mode::ThemePicker {
             self.render_theme_picker(f);
+            return;
+        }
+        if self.mode == Mode::KeymapEditor {
+            if let Some(editor) = self.keymap_editor.as_mut() {
+                editor.render(f);
+            }
             return;
         }
 
@@ -1158,8 +1266,35 @@ impl<H: Host> App<H> {
                             .fg(Color::Cyan)
                             .add_modifier(Modifier::BOLD),
                     ));
+                } else if field.path == "keymap" {
+                    let is_def = self.is_using_default("keymap");
+                    let badge = if is_def {
+                        " [ ⌨ default · edit shortcuts ▸ ] "
+                    } else {
+                        " [ ⌨ custom · edit shortcuts ▸ ] "
+                    };
+                    spans.push(Span::styled(
+                        badge,
+                        Style::default()
+                            .fg(if is_def { ACCENT } else { Color::Cyan })
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                } else if field.path == "theme.dark" || field.path == "theme.light" {
+                    let is_def = self.is_using_default(field.path);
+                    spans.push(Span::styled(" [ ◈ ", Style::default().fg(ACCENT)));
+                    spans.push(Span::styled(
+                        val.clone(),
+                        Style::default().fg(if is_edit { Color::Yellow } else { Color::White }),
+                    ));
+                    spans.push(Span::styled(" ▸ ]", Style::default().fg(TEXT_MUTED)));
+                    if is_def {
+                        spans.push(Span::styled("  default", Style::default().fg(TEXT_MUTED)));
+                    }
                 } else {
                     spans.extend(format_modern_control(&field.kind, &val, is_edit));
+                    if self.is_using_default(field.path) {
+                        spans.push(Span::styled("  default", Style::default().fg(TEXT_MUTED)));
+                    }
                 }
 
                 if let Some(e) = err {
@@ -1205,22 +1340,28 @@ impl<H: Host> App<H> {
         const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
 
         let lines = if let Some(field) = self.field_at_sel() {
-            let constraint = match &field.kind {
-                FieldKind::Int {
-                    min: Some(lo),
-                    max: Some(hi),
-                } => format!("int  {lo}..={hi}"),
-                FieldKind::Float {
-                    min: Some(lo),
-                    max: Some(hi),
-                } => format!("float  {lo}..={hi}"),
-                FieldKind::Bool => "bool  (Space / ◄► to toggle)".to_owned(),
-                FieldKind::Enum { .. } => "enum  (Enter to choose)".to_owned(),
-                FieldKind::Color => "color  (named tint or #RRGGBB)".to_owned(),
-                FieldKind::Duration => "duration  (e.g. 530ms, 1s)".to_owned(),
-                FieldKind::StringList => "list  (Enter to edit items)".to_owned(),
-                FieldKind::StringMap => "map  (Enter to edit key=value pairs)".to_owned(),
-                _ => "text  (Enter to edit)".to_owned(),
+            let constraint = if field.path == "keymap" {
+                "keymap  (Enter to open interactive shortcut editor)".to_owned()
+            } else if field.path == "theme.dark" || field.path == "theme.light" {
+                "theme  (Enter to open theme picker with live preview)".to_owned()
+            } else {
+                match &field.kind {
+                    FieldKind::Int {
+                        min: Some(lo),
+                        max: Some(hi),
+                    } => format!("int  {lo}..={hi}"),
+                    FieldKind::Float {
+                        min: Some(lo),
+                        max: Some(hi),
+                    } => format!("float  {lo}..={hi}"),
+                    FieldKind::Bool => "bool  (Space / ◄► to toggle)".to_owned(),
+                    FieldKind::Enum { .. } => "enum  (Enter to choose)".to_owned(),
+                    FieldKind::Color => "color  (named tint or #RRGGBB)".to_owned(),
+                    FieldKind::Duration => "duration  (e.g. 530ms, 1s)".to_owned(),
+                    FieldKind::StringList => "list  (Enter to edit items)".to_owned(),
+                    FieldKind::StringMap => "map  (Enter to edit key=value pairs)".to_owned(),
+                    _ => "text  (Enter to edit)".to_owned(),
+                }
             };
             let mut out = vec![
                 Line::from(vec![
@@ -2007,6 +2148,16 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
         y,
         width: w.min(area.width),
         height: h.min(area.height),
+    }
+}
+
+fn is_legacy_default_path(path: &str, val: &str) -> bool {
+    let v = val.trim();
+    match path {
+        "theme.dark" => v == "data/theme-dark.yaml",
+        "theme.light" => v == "data/theme-light.yaml",
+        "keymap" => v == "data/keymap.yaml",
+        _ => false,
     }
 }
 

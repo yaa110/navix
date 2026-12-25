@@ -251,12 +251,57 @@ impl<'de> Deserialize<'de> for Keymap {
     }
 }
 
+impl KeyMapping {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Prefix => "prefix",
+            Self::None => "none",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "prefix" => Self::Prefix,
+            "none" => Self::None,
+            _ => Self::Direct,
+        }
+    }
+}
+
 impl KeyBinding {
-    fn disabled() -> Self {
+    pub fn disabled() -> Self {
         Self {
             key: KeyCode::Unidentified,
             modifiers: ModifiersState::empty(),
         }
+    }
+
+    /// Serializes this binding into `keymap.yaml` syntax (e.g. `"Cmd KeyT"` or `"None"`).
+    pub fn to_config_string(&self) -> String {
+        if matches!(self.key, KeyCode::Unidentified) {
+            return String::new();
+        }
+        let mut parts = Vec::with_capacity(5);
+        if self.modifiers.control_key() {
+            parts.push("Ctrl");
+        }
+        if self.modifiers.alt_key() {
+            parts.push("Alt");
+        }
+        if self.modifiers.shift_key() {
+            parts.push("Shift");
+        }
+        if self.modifiers.meta_key() {
+            parts.push(if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Meta"
+            });
+        }
+        let key_str = format!("{:?}", self.key);
+        parts.push(key_str.as_str());
+        parts.join(" ")
     }
 
     /// Human-readable representation, e.g. `Ctrl+Shift+ArrowLeft`.
@@ -357,6 +402,15 @@ impl Keymap {
 }
 
 impl Action {
+    /// Returns the built-in default binding for this action under `mapping`.
+    pub fn default_binding_for_mapping(self, mapping: &KeyMapping) -> KeyBinding {
+        match mapping {
+            KeyMapping::Direct => self.default_direct_binding(),
+            KeyMapping::Prefix => self.default_prefix_binding(),
+            KeyMapping::None => KeyBinding::disabled(),
+        }
+    }
+
     #[rustfmt::skip]
     pub(crate) fn default_prefix_binding(self) -> KeyBinding {
         match self {

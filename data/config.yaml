@@ -1,7 +1,6 @@
 kind: Config
 spec:
   appearance: system
-  keymap: data/keymap.yaml
   pane:
     border: frame
     equalize_mode: axis
@@ -19,9 +18,6 @@ spec:
       thickness: 2.0
       unfocused: hollow
     font_size: 15.0
-  theme:
-    dark: data/theme-dark.yaml
-    light: data/theme-light.yaml
   toolbar_position: top
   window:
     decorations: custom

@@ -2,14 +2,23 @@
 //!
 //! The settings editor is generic over the schema (`ConfigMeta`) and reads
 //! every manifest-owned lookup — the enum option registry, the sidebar
-//! categories, and the theme list/preview — through [`navix_settings::Host`],
-//! so the crate never depends on `navix` itself.
+//! categories, the theme list/preview, and the keymap load/save hooks —
+//! through [`navix_settings::Host`], so the crate never depends on `navix`
+//! itself.
 
-use navix_settings::{Host, ThemePreview};
+use std::{
+    collections::BTreeMap,
+    io::Write as _,
+    path::{Path, PathBuf},
+};
+
+use navix_settings::{Host, KeymapData, KeymapEntry, ThemePreview};
+use strum::IntoEnumIterator as _;
 
 use crate::{
     color::Color,
-    manifest::{Config, Theme, enum_variants},
+    gui::handlers::Action,
+    manifest::{Config, KeyMapping, KeymapSpec, Spec as _, Theme, enum_variants},
 };
 
 /// Manifest-backed lookups for the `navix config` editor.
@@ -61,6 +70,184 @@ impl Host for NavixHost {
             ],
         }
     }
+
+    fn default_value(path: &str) -> Option<String> {
+        let val = match path {
+            "appearance" => "system",
+            "scale_factor" => "1.0",
+            "window.decorations" => {
+                if cfg!(target_os = "linux") {
+                    "native"
+                } else {
+                    "custom"
+                }
+            },
+            "window.toolbar" => "true",
+            "window.maximized" => "true",
+            "window.context_menu" => {
+                if cfg!(target_os = "macos") {
+                    "native"
+                } else {
+                    "custom"
+                }
+            },
+            "tab.new_position" => "next",
+            "pane.border" => "compact",
+            "pane.focused_color" => "foreground",
+            "pane.resize_step" => "16",
+            "pane.padding" => "4.0",
+            "pane.equalize_mode" => "axis",
+            "terminal.scrollback_size" => "2097152",
+            "terminal.scroll_speed" => "1.0",
+            "terminal.font_size" => "14.0",
+            "terminal.cursor.shape" => "block",
+            "terminal.cursor.blink" => "true",
+            "terminal.cursor.blink_interval" => "530ms",
+            "terminal.cursor.thickness" => "2.0",
+            "terminal.cursor.unfocused" => "hollow",
+            "theme.dark" => Theme::default_dark_name(),
+            "theme.light" => Theme::default_light_name(),
+            "keymap" => "default",
+            _ => return None,
+        };
+        Some(val.to_owned())
+    }
+
+    fn load_keymap(
+        _conf_path: &str,
+        keymap_path: Option<&str>,
+        mapping_override: Option<&str>,
+    ) -> KeymapData {
+        let explicit_path = keymap_path
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && !is_default_keymap_sentinel(p));
+
+        let (mut spec, file_path) = match explicit_path {
+            Some(p) => match KeymapSpec::new(p) {
+                Ok(s) => (s, p.to_owned()),
+                Err(_) => (KeymapSpec::default(), p.to_owned()),
+            },
+            None => (KeymapSpec::default(), String::new()),
+        };
+
+        if let Some(m) = mapping_override {
+            spec.mapping = KeyMapping::from_str_lossy(m);
+        }
+
+        let mut entries = Vec::new();
+        for action in Action::iter() {
+            if matches!(
+                action,
+                Action::PrefixMode | Action::PrefixInvalidCombination
+            ) {
+                continue;
+            }
+            let default_binding = action
+                .default_binding_for_mapping(&spec.mapping)
+                .to_config_string();
+            let binding = if let Some(custom) = spec.bindings.get(&action) {
+                custom.to_config_string()
+            } else if spec.inherit {
+                default_binding.clone()
+            } else {
+                String::new()
+            };
+            entries.push(KeymapEntry {
+                action_id: action.kebab_name(),
+                label: action.label(),
+                category: action.category().to_owned(),
+                category_rank: action.category_rank(),
+                binding,
+                default_binding,
+            });
+        }
+
+        entries.sort_by(|a, b| {
+            a.category_rank
+                .cmp(&b.category_rank)
+                .then_with(|| a.label.cmp(&b.label))
+        });
+
+        KeymapData {
+            mapping: spec.mapping.as_str().to_owned(),
+            inherit: spec.inherit,
+            prefix_key: spec.prefix_key.to_config_string(),
+            file_path,
+            entries,
+        }
+    }
+
+    fn save_keymap(
+        conf_path: &str,
+        keymap_path: Option<&str>,
+        data: &KeymapData,
+    ) -> anyhow::Result<String> {
+        let target: PathBuf = match keymap_path
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && !is_default_keymap_sentinel(p))
+        {
+            Some(p) => PathBuf::from(p),
+            None => {
+                let conf = Path::new(conf_path);
+                match conf.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    Some(dir) => dir.join("keymap.yaml"),
+                    None => PathBuf::from("keymap.yaml"),
+                }
+            },
+        };
+
+        let mut bindings = BTreeMap::new();
+        for entry in &data.entries {
+            if data.inherit {
+                if entry.binding != entry.default_binding {
+                    let val = if entry.binding.trim().is_empty() {
+                        "None".to_owned()
+                    } else {
+                        entry.binding.clone()
+                    };
+                    bindings.insert(entry.action_id.clone(), val);
+                }
+            } else if !entry.binding.trim().is_empty() {
+                bindings.insert(entry.action_id.clone(), entry.binding.clone());
+            }
+        }
+
+        let prefix_key = if data.prefix_key.trim().is_empty() {
+            "Ctrl KeyB".to_owned()
+        } else {
+            data.prefix_key.clone()
+        };
+
+        let doc = serde_json::json!({
+            "version": "1.0",
+            "kind": "Keymap",
+            "spec": {
+                "inherit": data.inherit,
+                "mapping": data.mapping,
+                "prefix_key": prefix_key,
+                "bindings": bindings,
+            }
+        });
+
+        let out = serde_saphyr::to_string(&doc)?;
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = target.with_extension(format!("tmp.{}", std::process::id()));
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(out.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &target)?;
+
+        Ok(target.to_string_lossy().into_owned())
+    }
+}
+
+fn is_default_keymap_sentinel(p: &str) -> bool {
+    p.eq_ignore_ascii_case("default") || p == "data/keymap.yaml"
 }
 
 /// Converts a manifest color to 0–255 RGB components.

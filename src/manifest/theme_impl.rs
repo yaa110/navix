@@ -57,9 +57,19 @@ impl Theme {
         Theme::Builtin(&THEME_GITHUB_LIGHT_DEFAULT)
     }
 
+    /// Built-in name of the default light theme.
+    pub fn default_light_name() -> &'static str {
+        "GitHub Light Default"
+    }
+
     /// Returns the default dark theme.
     pub fn default_dark() -> Self {
         Theme::Builtin(&THEME_MONOKAI_CE_SPECTRUM)
+    }
+
+    /// Built-in name of the default dark theme.
+    pub fn default_dark_name() -> &'static str {
+        "Monokai CE Spectrum"
     }
 }
 

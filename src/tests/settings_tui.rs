@@ -164,3 +164,54 @@ fn to_rgb(c: &crate::color::Color) -> [u8; 3] {
         (c.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
     ]
 }
+
+#[test]
+fn test_host_defaults_and_keymap_round_trip() {
+    assert_eq!(
+        NavixHost::default_value("theme.dark").as_deref(),
+        Some(Theme::default_dark_name())
+    );
+    assert_eq!(
+        NavixHost::default_value("theme.light").as_deref(),
+        Some(Theme::default_light_name())
+    );
+    assert_eq!(
+        NavixHost::default_value("keymap").as_deref(),
+        Some("default")
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let conf_path = dir.path().join("config.yaml");
+    let conf_str = conf_path.to_str().unwrap();
+
+    let mut data = NavixHost::load_keymap(conf_str, None, None);
+    assert_eq!(data.mapping, "direct");
+    assert!(!data.entries.is_empty());
+
+    // Edit a tuple-variant action (`tab-new`) and save.
+    let tab_new = data
+        .entries
+        .iter_mut()
+        .find(|e| e.action_id == "tab-new")
+        .expect("tab-new entry present");
+    tab_new.binding = "Ctrl Alt KeyN".to_owned();
+
+    let saved_path = NavixHost::save_keymap(conf_str, None, &data).unwrap();
+    assert!(std::path::Path::new(&saved_path).exists());
+
+    // Reload through NavixHost and verify persistence.
+    let reloaded = NavixHost::load_keymap(conf_str, Some(&saved_path), None);
+    let reloaded_tab_new = reloaded
+        .entries
+        .iter()
+        .find(|e| e.action_id == "tab-new")
+        .unwrap();
+    assert_eq!(reloaded_tab_new.binding, "Ctrl Alt KeyN");
+
+    // Also verify `KeymapSpec::new` parses the saved YAML directly.
+    let spec = crate::manifest::KeymapSpec::new(&saved_path).unwrap();
+    assert!(
+        spec.bindings
+            .contains_key(&crate::gui::handlers::Action::TabNew(None))
+    );
+}

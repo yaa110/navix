@@ -1,12 +1,13 @@
 pub mod app;
 pub mod filter;
 pub mod host;
+pub mod keymap_editor;
 pub mod save;
 pub mod validate;
 #[cfg(test)]
 mod validate_tests;
 
-pub use host::{Host, ThemePreview};
+pub use host::{Host, KeymapData, KeymapEntry, ThemePreview};
 use navix_schema::ConfigMeta;
 pub use save::save_config;
 

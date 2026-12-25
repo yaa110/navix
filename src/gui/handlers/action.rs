@@ -1,5 +1,6 @@
 use navix_bsp_tree::{Direction, Split};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error as _};
+use strum::IntoEnumIterator as _;
 use strum_macros::EnumIter;
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 
@@ -24,8 +25,7 @@ pub struct ActionHandler;
 pub type LogicalMousePosition = Option<(usize, usize)>;
 
 /// Enumerates all possible actions that can be triggered by shortcuts or UI elements.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter)]
 pub enum Action {
     TabClose(Option<TabId>),
     TabCloseOthers(Option<TabId>),
@@ -209,6 +209,25 @@ impl Action {
         }
     }
 
+    /// Kebab-case identifier used in `keymap.yaml` (e.g. `"tab-new"`, `"pane-split-vertical"`).
+    pub fn kebab_name(self) -> String {
+        let debug = format!("{self:?}");
+        let base = debug.split('(').next().unwrap_or(debug.as_str());
+        let mut out = String::with_capacity(base.len() + 6);
+        for (i, ch) in base.chars().enumerate() {
+            if ch.is_ascii_uppercase() && i > 0 {
+                out.push('-');
+            }
+            out.push(ch.to_ascii_lowercase());
+        }
+        out
+    }
+
+    /// Parses a kebab-case action name (e.g. `"tab-new"`).
+    pub fn from_kebab_name(name: &str) -> Option<Self> {
+        Self::iter().find(|a| a.kebab_name() == name)
+    }
+
     /// Human-readable action name (arguments stripped).
     pub fn label(self) -> String {
         let debug = format!("{self:?}");
@@ -227,6 +246,17 @@ impl Action {
             prev_digit = ch.is_ascii_digit();
         }
         out
+    }
+}
+
+impl<'de> Deserialize<'de> for Action {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let name = String::deserialize(deserializer)?;
+        Self::from_kebab_name(&name)
+            .ok_or_else(|| D::Error::custom(format!("unknown action `{name}`")))
     }
 }
 
@@ -349,7 +379,7 @@ impl ActionHandler {
 
         match action {
             Action::About => {
-                const URL: &str = "https://github.com/navixterm/navix";
+                const URL: &str = "https://github.com/yaa110/navix";
                 #[cfg(target_os = "macos")]
                 let _ = std::process::Command::new("open").arg(URL).spawn();
                 #[cfg(target_os = "linux")]

@@ -36,14 +36,14 @@ Even with that help, Navix is not a toy project — it is my daily-driver termin
 ### Homebrew (macOS & Linux)
 
 ```bash
-brew tap navixterm/navix https://github.com/navixterm/navix
-brew install navixterm/navix/navix
+brew tap yaa110/navix https://github.com/yaa110/navix
+brew install yaa110/navix/navix
 ```
 
 To build the latest `main` branch from source via Homebrew:
 
 ```bash
-brew install --HEAD navixterm/navix/navix
+brew install --HEAD yaa110/navix/navix
 ```
 
 ### Cargo (crates.io)
@@ -64,12 +64,12 @@ cargo install navix
 
 ### Pre-built Binaries
 
-Download pre-built release archives for macOS (`aarch64`, `x86_64`) and Linux (`x86_64`, `aarch64`) from [GitHub Releases](https://github.com/navixterm/navix/releases).
+Download pre-built release archives for macOS (`aarch64`, `x86_64`) and Linux (`x86_64`, `aarch64`) from [GitHub Releases](https://github.com/yaa110/navix/releases).
 
 ### Building from Source
 
 ```bash
-git clone https://github.com/navixterm/navix.git
+git clone https://github.com/yaa110/navix.git
 cd navix
 cargo run --release
 ```

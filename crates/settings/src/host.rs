@@ -21,6 +21,38 @@ pub struct ThemePreview {
     pub bright: [[u8; 3]; 8],
 }
 
+/// One shortcut binding entry for the interactive keymap editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeymapEntry {
+    /// Kebab-case action identifier written to `keymap.yaml` (e.g. `"tab-new"`).
+    pub action_id: String,
+    /// Human-readable action name (e.g. `"Tab New"`).
+    pub label: String,
+    /// Category name (e.g. `"Tabs"`, `"Panes"`, `"Terminal"`).
+    pub category: String,
+    /// Sort rank of the category.
+    pub category_rank: u8,
+    /// Active key binding in config syntax (e.g. `"Cmd KeyT"`), or `""` when unbound.
+    pub binding: String,
+    /// Built-in default binding for the current mapping mode.
+    pub default_binding: String,
+}
+
+/// Loaded keymap state for the interactive keymap editor.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeymapData {
+    /// `"direct"`, `"prefix"`, or `"none"`.
+    pub mapping: String,
+    /// Whether unspecified actions inherit built-in defaults.
+    pub inherit: bool,
+    /// Prefix key in config syntax (e.g. `"Ctrl KeyB"`).
+    pub prefix_key: String,
+    /// Resolved keymap YAML path (empty if using built-in defaults).
+    pub file_path: String,
+    /// All editable actions sorted by `(category_rank, label)`.
+    pub entries: Vec<KeymapEntry>,
+}
+
 /// Application data the settings editor reads but does not own.
 pub trait Host {
     /// Option list for a named enum type (`None` when the type is unknown).
@@ -35,4 +67,31 @@ pub trait Host {
     /// Preview colors for `name`; hosts fall back to their default theme
     /// when the name is unknown.
     fn theme_preview(name: &str) -> ThemePreview;
+
+    /// Built-in default value for a dotted config path, shown when the field is
+    /// unset (or points to a legacy bundled default path).
+    fn default_value(_path: &str) -> Option<String> {
+        None
+    }
+
+    /// Loads the active keymap (or built-in defaults) for the keymap editor.
+    /// When `mapping_override` is `Some`, recomputes default bindings for that
+    /// mode (`"direct"`, `"prefix"`, or `"none"`).
+    fn load_keymap(
+        _conf_path: &str,
+        _keymap_path: Option<&str>,
+        _mapping_override: Option<&str>,
+    ) -> KeymapData {
+        KeymapData::default()
+    }
+
+    /// Persists keymap edits to disk and returns the keymap file path to store
+    /// in `config.yaml` (under `spec.keymap`).
+    fn save_keymap(
+        _conf_path: &str,
+        _keymap_path: Option<&str>,
+        _data: &KeymapData,
+    ) -> anyhow::Result<String> {
+        anyhow::bail!("keymap editing is not supported by this host")
+    }
 }
