@@ -1,0 +1,20 @@
+.github/workflows/release.yml
+  h_20fc4d483d1064 72-76,107,111-112,115-143,151-168
+Casks/navix.rb
+  h_20fc4d483d1064 2,4-8
+README.md
+  h_20fc4d483d1064 32,39
+scripts/build-macos-app.sh
+  h_20fc4d483d1064 4-6,8-12,18,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f2cc61b5d1c960381b3596831505fad356c20b31",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
