@@ -117,13 +117,54 @@ jobs:
           LIN_ARM64="$(sha_for aarch64-unknown-linux-gnu)"
           LIN_X64="$(sha_for x86_64-unknown-linux-gnu)"
 
-          sed \
-            -e "s/version \".*\"/version \"${VERSION}\"/" \
-            -e "s/REPLACE_WITH_MACOS_ARM64_SHA256/${MAC_ARM64}/" \
-            -e "s/REPLACE_WITH_MACOS_X86_64_SHA256/${MAC_X64}/" \
-            -e "s/REPLACE_WITH_LINUX_ARM64_SHA256/${LIN_ARM64}/" \
-            -e "s/REPLACE_WITH_LINUX_X86_64_SHA256/${LIN_X64}/" \
-            Formula/zepix.rb > artifacts/zepix.rb
+          cat > artifacts/zepix.rb <<EOF
+          class Zepix < Formula
+            desc "High-performance, GPU-accelerated terminal emulator written in Rust"
+            homepage "https://github.com/zepixterm/zepix"
+            version "${VERSION}"
+            license "MIT"
+
+            head "https://github.com/zepixterm/zepix.git", branch: "main"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-aarch64-apple-darwin.tar.gz"
+                sha256 "${MAC_ARM64}"
+              else
+                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-x86_64-apple-darwin.tar.gz"
+                sha256 "${MAC_X64}"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.arm?
+                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-aarch64-unknown-linux-gnu.tar.gz"
+                sha256 "${LIN_ARM64}"
+              else
+                url "https://github.com/zepixterm/zepix/releases/download/${TAG}/zepix-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "${LIN_X64}"
+              end
+            end
+
+            depends_on "rust" => :build if build.head?
+
+            def install
+              if build.head?
+                system "cargo", "install", *std_cargo_args
+              else
+                bin.install "zepix"
+                if OS.linux?
+                  (share/"applications").install "zepix.desktop" if File.exist?("zepix.desktop")
+                  (share/"icons/hicolor/256x256/apps").install "icon-256.png" => "zepix.png" if File.exist?("icon-256.png")
+                end
+              end
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/zepix --version")
+            end
+          end
+          EOF
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -133,6 +174,22 @@ jobs:
             artifacts/*.tar.gz
             artifacts/SHA256SUMS.txt
             artifacts/zepix.rb
+
+      - name: Update Formula/zepix.rb on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          git fetch origin main
+          git checkout -B main origin/main
+          cp artifacts/zepix.rb Formula/zepix.rb
+          if ! git diff --quiet Formula/zepix.rb; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Formula/zepix.rb
+            git commit -m "chore: update Homebrew formula for ${TAG}"
+            git push origin main
+          fi
 
   publish:
     name: Package & Publish to crates.io
