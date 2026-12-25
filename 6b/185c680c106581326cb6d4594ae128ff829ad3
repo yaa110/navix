@@ -1,0 +1,20 @@
+Cargo.toml
+  h_20fc4d483d1064 60
+src/gui/app.rs
+  h_20fc4d483d1064 228-229,327-355
+src/gui/context.rs
+  h_20fc4d483d1064 61-78,81-86,90-100,257-274
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 369,374-375,382-386,402,408-409,411,416,421-422,424,453-455,461-468,554,573,576,796,803-805,849,854-857,860,870-872,874
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6b185c680c106581326cb6d4594ae128ff829ad3",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
