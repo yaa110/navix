@@ -1,0 +1,30 @@
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 396,473-474,479-480,482,485,493,497,500-501,504-507,555
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 14,98-131
+src/gui/render/components/menu/text.rs
+  h_20fc4d483d1064 34,38,143,150-176,179,181-183,193,206,209-231,233-239,246,452-497,501,505
+src/gui/render/engine.rs
+  h_20fc4d483d1064 63-64,346,484
+src/gui/render/operators/pane.rs
+  h_20fc4d483d1064 78,94,110,126,142,173,202,235,251,265-276,279,300,382,388-390,524
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 96-100,139,173,261,271,285,302,445,515,553
+src/gui/session.rs
+  h_20fc4d483d1064 5,7,29-149,231-352,356,588-594,598-611,614-628,662
+src/gui/widgets/menu.rs
+  h_20fc4d483d1064 53-54,96,123-127
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 714-716,720
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8cf3162d7c5ecc5b5112d1152d70b8a4aece64ea",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
