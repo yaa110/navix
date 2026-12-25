@@ -362,6 +362,21 @@ impl KeyBinding {
 }
 
 impl Keymap {
+    /// Returns the human-readable shortcut for `target` from the active keymap,
+    /// including the prefix key when in `Prefix` mode.
+    pub fn shortcut_for(&self, target: Action) -> Option<String> {
+        let prefix =
+            matches!(self.spec.mapping, KeyMapping::Prefix).then(|| self.spec.prefix_key.display());
+        let (binding, _) = self.bindings.iter().find(|(binding, action)| {
+            std::mem::discriminant(*action) == std::mem::discriminant(&target)
+                && !matches!(binding.key, KeyCode::Unidentified)
+        })?;
+        Some(match prefix {
+            Some(p) => format!("{p} {}", binding.display()),
+            None => binding.display(),
+        })
+    }
+
     /// Returns `(action, shortcut)` pairs for the shortcuts UI.
     pub fn shortcuts(&self) -> Vec<(Action, String)> {
         let prefix =

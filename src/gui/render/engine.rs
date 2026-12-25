@@ -636,6 +636,13 @@ impl Engine {
             crate::gui::widgets::MenuCacheKey::Toast
         );
         self.toast = None;
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .state
+            .pinned_pending_close = None;
         if still_toast {
             self.renderer.menu.pipeline.bindings.menu.hide();
             self.renderer.render_menu(ctx, &self.queue);

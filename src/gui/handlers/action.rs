@@ -373,7 +373,13 @@ impl ActionHandler {
         conf_path: &str,
         action: Action,
     ) -> bool {
-        if !matches!(action, Action::TabClose(None)) {
+        if !matches!(
+            action,
+            Action::TabClose(None)
+                | Action::PaneClose(None)
+                | Action::PaneCloseStack(None)
+                | Action::PrefixMode
+        ) {
             engine.tab_reset_pending_close();
         }
 
@@ -495,7 +501,14 @@ impl ActionHandler {
             },
             Action::PaneClose(mouse_pos) => {
                 if matches!(engine.pane_close(ctx, mouse_pos), PaneCloseResult::CloseTab) {
-                    Self::handle(ctx, engine, event_loop, conf_path, Action::TabClose(None))
+                    Self::close_tab_guarded(
+                        ctx,
+                        engine,
+                        event_loop,
+                        conf_path,
+                        None,
+                        Action::PaneClose(None),
+                    )
                 } else {
                     true
                 }
@@ -506,7 +519,14 @@ impl ActionHandler {
                     engine.pane_stack_close(ctx, mouse_pos),
                     PaneCloseResult::CloseTab
                 ) {
-                    Self::handle(ctx, engine, event_loop, conf_path, Action::TabClose(None))
+                    Self::close_tab_guarded(
+                        ctx,
+                        engine,
+                        event_loop,
+                        conf_path,
+                        None,
+                        Action::PaneCloseStack(None),
+                    )
                 } else {
                     true
                 }
@@ -946,35 +966,14 @@ impl ActionHandler {
                     &envs,
                 )
             },
-            Action::TabClose(id) => {
-                let target = id.unwrap_or_else(|| engine.tab_selected_id());
-                let closed_settings = engine
-                    .renderer
-                    .chrome
-                    .pipeline
-                    .bindings
-                    .tab_bar
-                    .find_settings()
-                    .is_some_and(|sid| sid == target);
-                if engine.tab_is_pinned(target) && id.is_none() {
-                    if engine.tab_pending_close_id() == Some(target) {
-                        engine.tab_reset_pending_close();
-                        engine.tab_close(ctx, target);
-                    } else {
-                        engine.tab_set_pending_close(target);
-                        return true;
-                    }
-                } else {
-                    engine.tab_close(ctx, target);
-                }
-
-                if engine.tab_is_empty() {
-                    close_window(ctx, event_loop);
-                } else if closed_settings && let Err(err) = ctx.reload_config(engine, conf_path) {
-                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
-                }
-                true
-            },
+            Action::TabClose(id) => Self::close_tab_guarded(
+                ctx,
+                engine,
+                event_loop,
+                conf_path,
+                id,
+                Action::TabClose(None),
+            ),
             Action::TabCloseOthers(id) => {
                 let had_settings = engine
                     .renderer
@@ -1049,5 +1048,54 @@ impl ActionHandler {
                 false
             },
         }
+    }
+
+    fn close_tab_guarded(
+        ctx: &mut Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
+        id: Option<TabId>,
+        trigger: Action,
+    ) -> bool {
+        let target = id.unwrap_or_else(|| engine.tab_selected_id());
+        let closed_settings = engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .find_settings()
+            .is_some_and(|sid| sid == target);
+
+        if engine.tab_is_pinned(target) && id.is_none() {
+            if engine.tab_pending_close_id() == Some(target) {
+                engine.tab_reset_pending_close();
+                engine.hide_toast(ctx);
+                engine.tab_close(ctx, target);
+            } else {
+                engine.tab_set_pending_close(target);
+                let shortcut = ctx
+                    .config
+                    .keymap
+                    .shortcut_for(trigger)
+                    .or_else(|| ctx.config.keymap.shortcut_for(Action::TabClose(None)));
+                let message = match shortcut {
+                    Some(key) => format!("Pinned tab — press {key} again to close"),
+                    None => "Pinned tab — press close shortcut again to close".to_owned(),
+                };
+                engine.show_toast(ctx, message, None);
+                return true;
+            }
+        } else {
+            engine.tab_close(ctx, target);
+        }
+
+        if engine.tab_is_empty() {
+            close_window(ctx, event_loop);
+        } else if closed_settings && let Err(err) = ctx.reload_config(engine, conf_path) {
+            tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
+        }
+        true
     }
 }
