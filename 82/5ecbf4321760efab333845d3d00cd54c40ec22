@@ -1,0 +1,25 @@
+src/gui/handlers/mouse.rs
+  s_0776738a53b081::t_7211a95c4319ea 955-958
+src/gui/render/operators/floating_pane.rs
+  s_0776738a53b081::t_b309d2d7673d06 244-247
+  s_0776738a53b081::t_a0236b14c41fab 127-137
+src/term/pty/worker.rs
+  s_0776738a53b081::t_537c065a44211c 583-585,592-594
+  s_0776738a53b081::t_3c70334dd88bd3 586-591
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "825ecbf4321760efab333845d3d00cd54c40ec22",
+  "prompts": {},
+  "sessions": {
+    "s_0776738a53b081": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da1f3bee6ffeGH2mTrdwxkXmbm",
+        "model": "minimaxai/minimax-m3.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
