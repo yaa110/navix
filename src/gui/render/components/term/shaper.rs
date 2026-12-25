@@ -85,6 +85,51 @@ fn ascii_cache_index(ch: char, style_flags: u16) -> Option<usize> {
     Some((code as usize - ASCII_CACHE_START) * 4 + style_idx)
 }
 
+#[inline]
+fn is_ligature_punct(ch: char) -> bool {
+    matches!(
+        ch,
+        '-' | '='
+            | '!'
+            | '<'
+            | '>'
+            | ':'
+            | '/'
+            | '*'
+            | '|'
+            | '&'
+            | '+'
+            | '~'
+            | '.'
+            | '?'
+            | '#'
+            | '^'
+    )
+}
+
+/// Returns `true` when `cells` contains at least two adjacent ASCII ligature
+/// punctuation characters with matching style flags (e.g. `->`, `=>`, `!=`,
+/// `===`). Rows without adjacent operator pairs bypass HarfBuzz shaping and
+/// stay on the O(1) `ascii_cache` fast path.
+#[inline]
+fn has_ligature_candidate(cells: &[Cell]) -> bool {
+    let mut prev_punct = false;
+    let mut prev_flags = 0u16;
+    for cell in cells {
+        if is_ligature_punct(cell.ch) {
+            let sf = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
+            if prev_punct && sf == prev_flags {
+                return true;
+            }
+            prev_punct = true;
+            prev_flags = sf;
+        } else {
+            prev_punct = false;
+        }
+    }
+    false
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct CellCacheKey {
     ch: char,
@@ -180,9 +225,9 @@ impl TermShaper {
         if total_cols == 0 {
             return;
         }
-        // Simple LTR rows (no RTL shaping, no combining suffixes) can use the
-        // per-cell glyph cache instead of shaping the entire row. This makes
-        // typing O(changed cells) rather than O(row width).
+        // Simple LTR rows (no RTL shaping, no combining suffixes, no ligature
+        // operator pairs) use the O(1) per-cell glyph cache instead of shaping
+        // the entire row. This keeps typing O(changed cells).
         let has_rtl = cells
             .iter()
             .any(|c| c.ch != WIDE_CONT && crate::term::scrollback::is_rtl_char(c.ch));
@@ -192,7 +237,8 @@ impl TermShaper {
                     .get(c.extra_index as usize - 1)
                     .is_some_and(|extra| extra.suffix_len > 0)
         });
-        let fast_cells = !has_rtl && !has_suffix;
+        let has_ligature = ctx.config.terminal.ligatures && has_ligature_candidate(cells);
+        let fast_cells = !has_rtl && !has_suffix && !has_ligature;
 
         // Compute the active column range. For pure-LTR partial-cell updates,
         // expand by 1 cell on each side (and never split a wide character) so

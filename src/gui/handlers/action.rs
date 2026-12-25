@@ -84,6 +84,8 @@ pub enum Action {
     ScrollPageDown,
     ScrollUp,
     ScrollDown,
+    ScrollPromptPrevious,
+    ScrollPromptNext,
 
     About,
     CaptureScreenshot,
@@ -176,7 +178,9 @@ impl Action {
             | Self::ScrollPageUp
             | Self::ScrollPageDown
             | Self::ScrollUp
-            | Self::ScrollDown => "Scrolling",
+            | Self::ScrollDown
+            | Self::ScrollPromptPrevious
+            | Self::ScrollPromptNext => "Scrolling",
             Self::FontSizeDecrease
             | Self::FontSizeIncrease
             | Self::FontSizeReset
@@ -817,6 +821,44 @@ impl ActionHandler {
                 }
                 ctx.window.request_redraw();
                 true
+            },
+            Action::ScrollPromptPrevious | Action::ScrollPromptNext => {
+                let go_prev = matches!(action, Action::ScrollPromptPrevious);
+                let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+                if let Some(pty) = tab_bar.active_ptys().first() {
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                    if sb.is_alt.load(std::sync::atomic::Ordering::Acquire) {
+                        return false;
+                    }
+                    let total = sb.len();
+                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                    let max_reader = total.saturating_sub(visible);
+                    let reader = sb
+                        .reader
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        .clamp(0, max_reader as i64) as usize;
+                    let current_top = max_reader.saturating_sub(reader);
+                    let prompts = sb.prompt_rows.read().unwrap_or_else(|e| e.into_inner());
+                    let target_row = if go_prev {
+                        prompts.iter().rev().copied().find(|&r| r < current_top)
+                    } else {
+                        prompts
+                            .iter()
+                            .copied()
+                            .find(|&r| r > current_top)
+                            .or(Some(max_reader))
+                    };
+                    if let Some(row) = target_row {
+                        let new_reader = max_reader.saturating_sub(row).min(max_reader) as i64;
+                        pty.scroll_accum.set(0.0);
+                        pty.scroll_target.set(None);
+                        sb.reader
+                            .store(new_reader, std::sync::atomic::Ordering::Release);
+                        ctx.window.request_redraw();
+                        return true;
+                    }
+                }
+                false
             },
             Action::ScrollUp => {
                 let step = (3.0 * ctx.config.terminal.scroll_speed.clamp(0.1, 10.0))

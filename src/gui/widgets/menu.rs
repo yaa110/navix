@@ -84,8 +84,13 @@ pub enum MenuItem {
         /// Optional case-sensitivity toggle button (`Some(active)` for Find bar).
         case_sensitive: Option<bool>,
     },
-    /// A read-only row in the keyboard shortcuts table.
-    Shortcut { label: String, keys: String },
+    /// An executable row in the keyboard shortcuts / command palette modal.
+    Shortcut {
+        action: Action,
+        label: String,
+        keys: String,
+        selected: bool,
+    },
     /// Pinned footer bar for the keyboard shortcuts modal.
     ShortcutsFooter { mode: String },
     /// Visual separator.
@@ -280,7 +285,9 @@ impl Menu {
 
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
             .map(|(item, (top, bottom))| match item {
-                MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
+                MenuItem::Action { action, .. } | MenuItem::Shortcut { action, .. } => {
+                    HitObject::MenuAction(*action)
+                },
                 MenuItem::SearchInput {
                     case_sensitive: Some(_),
                     ..
@@ -296,10 +303,7 @@ impl Menu {
                         HitObject::MenuSplitter
                     }
                 },
-                // Shortcut rows are informational only; treat clicks as a
-                // non-action so the menu stays open.
-                MenuItem::Shortcut { .. }
-                | MenuItem::Header { .. }
+                MenuItem::Header { .. }
                 | MenuItem::SectionHeader { .. }
                 | MenuItem::SearchInput { .. }
                 | MenuItem::ShortcutsFooter { .. } => HitObject::MenuSplitter,

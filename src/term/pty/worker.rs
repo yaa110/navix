@@ -437,6 +437,8 @@ impl Runner {
                                     published_title: String::new(),
                                     published_working_dir: None,
                                     published_kitty_gen: 0,
+                                    published_hyperlink_len: 0,
+                                    published_prompt_len: 0,
                                     pending_write: Vec::new(),
                                 },
                             );
@@ -488,6 +490,10 @@ impl Runner {
                         ctx.handler
                             .graphics
                             .clear_screen_placements(ctx.handler.grid.is_alt);
+                        if !ctx.handler.grid.is_alt {
+                            ctx.handler.shell.semantic_zones.clear();
+                            ctx.published_prompt_len = usize::MAX;
+                        }
                         ctx.handler
                             .grid
                             .scrollback()
@@ -607,6 +613,8 @@ impl Runner {
                     .write()
                     .unwrap_or_else(|e| e.into_inner()) = new_sb;
                 ctx.published_working_dir = None;
+                ctx.published_hyperlink_len = 0;
+                ctx.published_prompt_len = usize::MAX;
                 Self::publish_context_state(ctx);
                 self.needs_redraw = true;
                 resized = true;
@@ -712,6 +720,29 @@ impl Runner {
                 Arc::new(ctx.handler.graphics.snapshot());
             sb.kitty_gen.store(graphics_gen, Ordering::Release);
             ctx.published_kitty_gen = graphics_gen;
+        }
+        let hl_len = ctx.handler.hyperlink.urls.len();
+        if (needs_swap && hl_len > 0) || hl_len != ctx.published_hyperlink_len {
+            *sb.hyperlinks.write().unwrap_or_else(|e| e.into_inner()) =
+                ctx.handler.hyperlink.urls.clone();
+            ctx.published_hyperlink_len = hl_len;
+        }
+        let zone_len = ctx.handler.shell.semantic_zones.len();
+        if (needs_swap && zone_len > 0) || zone_len != ctx.published_prompt_len {
+            let mut rows: Vec<usize> = ctx
+                .handler
+                .shell
+                .semantic_zones
+                .iter()
+                .filter_map(|&(row, kind)| {
+                    matches!(kind, crate::term::vte::state::SemanticZone::PromptStart)
+                        .then_some(row)
+                })
+                .collect();
+            rows.sort_unstable();
+            rows.dedup();
+            *sb.prompt_rows.write().unwrap_or_else(|e| e.into_inner()) = rows;
+            ctx.published_prompt_len = zone_len;
         }
         let progress_packed: u16 = match ctx.handler.shell.progress {
             Some((state, pct)) => ((state as u16) << 8) | ((pct.min(100) as u16) & 0x7f),

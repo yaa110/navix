@@ -29,6 +29,10 @@ pub struct PtyContext {
     pub published_working_dir: Option<String>,
     /// Last published Kitty graphics generation counter.
     pub published_kitty_gen: u64,
+    /// Last published OSC 8 hyperlink map length so updates only lock on delta.
+    pub published_hyperlink_len: usize,
+    /// Last published OSC 133 semantic_zones length so prompt rows only lock on delta.
+    pub published_prompt_len: usize,
     /// Unsent input bytes buffered when the PTY write queue returns WouldBlock.
     pub pending_write: Vec<u8>,
 }

@@ -6,4 +6,4 @@ license.workspace = true
 name = "navix-vte"
 readme = "README.md"
 repository.workspace = true
-version.workspace = true
+version = "1.0.1"

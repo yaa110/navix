@@ -86,6 +86,7 @@ pub fn soft(h: &mut TermHandler) {
 pub fn hard(h: &mut TermHandler) {
     soft(h);
     h.graphics.clear_all();
+    h.shell.semantic_zones.clear();
     let cols = h.grid.cols();
     let rows = h.grid.rows();
     let ec = h.grid.erase_cell();

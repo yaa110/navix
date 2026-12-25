@@ -191,7 +191,7 @@ impl MenuText {
                             color,
                         ));
                     },
-                    (MenuItem::Shortcut { .. }, CachedShape::Shortcut(shortcut)) => {
+                    (MenuItem::Shortcut { selected, .. }, CachedShape::Shortcut(shortcut)) => {
                         Self::render_shortcut_row(
                             &mut vertices,
                             atlas,
@@ -206,6 +206,7 @@ impl MenuText {
                             scale_factor,
                             is_dark,
                             has_scrollbar,
+                            *selected,
                         );
                     },
                     _ => {},
@@ -319,7 +320,7 @@ impl MenuText {
                             scale_factor,
                         );
                     },
-                    (MenuItem::Shortcut { .. }, CachedShape::Shortcut(shortcut)) => {
+                    (MenuItem::Shortcut { selected, .. }, CachedShape::Shortcut(shortcut)) => {
                         Self::render_shortcut_row(
                             &mut vertices,
                             atlas,
@@ -334,6 +335,7 @@ impl MenuText {
                             scale_factor,
                             is_dark,
                             false,
+                            *selected,
                         );
                     },
                     (MenuItem::Header { .. }, CachedShape::Header(header)) => {
@@ -575,7 +577,25 @@ impl MenuText {
         sf: f32,
         is_dark: bool,
         has_scrollbar: bool,
+        selected: bool,
     ) {
+        if selected {
+            let pad = 8.0 * sf;
+            let sel_col = if is_dark {
+                [1.0, 1.0, 1.0, 0.09]
+            } else {
+                [0.0, 0.0, 0.0, 0.07]
+            };
+            Self::push_rounded_rect(
+                vertices,
+                menu_x + pad,
+                item_top + 1.0 * sf,
+                (menu_w - pad * 2.0 - if has_scrollbar { 6.0 * sf } else { 0.0 }).max(1.0),
+                (item_h - 2.0 * sf).max(1.0),
+                6.0 * sf,
+                sel_col,
+            );
+        }
         let pad_left = 18.0 * sf;
         let pad_right = if has_scrollbar { 22.0 * sf } else { 18.0 * sf };
         let label_baseline = item_top + (item_h + MENU_LABEL_CAP_HEIGHT * sf) * 0.5;
@@ -1141,7 +1161,7 @@ impl MenuText {
                         no_matches: badge == "0/0" || badge == "0 matches",
                     }))
                 },
-                MenuItem::Shortcut { label, keys } => {
+                MenuItem::Shortcut { label, keys, .. } => {
                     let label_buf =
                         Self::shape(font_system, label, &FONT_UI, MENU_FONT_SIZE * scale_factor);
                     let key_font_size = (MENU_FONT_SIZE - 1.5).max(9.0) * scale_factor;
@@ -1186,7 +1206,7 @@ impl MenuText {
                     let (mode_buf, mode_width) = shape_pair(font_system, mode, hint_size);
                     let up_key = shape_pair(font_system, "↑", key_size);
                     let down_key = shape_pair(font_system, "↓", key_size);
-                    let scroll_label = shape_pair(font_system, "Scroll", hint_size);
+                    let scroll_label = shape_pair(font_system, "Select · ↵ Run", hint_size);
                     let esc_key = shape_pair(font_system, "Esc", key_size);
                     let close_label = shape_pair(font_system, "Close", hint_size);
                     CachedShape::ShortcutsFooter(Box::new(CachedShortcutsFooter {

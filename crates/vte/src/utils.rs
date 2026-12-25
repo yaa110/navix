@@ -1,6 +1,6 @@
 /// Returns the index of the first byte in `data[start..]` that is NOT printable
-/// ASCII (`0x20..=0x7e`), using 64-byte unrolled hardware SIMD (ARM64 NEON /
-/// x86_64 SSE2) with a portable 64-bit SWAR fallback.
+/// ASCII (`0x20..=0x7e`), using unrolled hardware SIMD (ARM64 NEON /
+/// x86_64 AVX2 with SSE2 fallback) and a portable 64-bit SWAR fallback.
 #[inline]
 pub fn find_non_printable(data: &[u8], start: usize) -> usize {
     let slice = &data[start..];
@@ -11,8 +11,13 @@ pub fn find_non_printable(data: &[u8], start: usize) -> usize {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        // SAFETY: SSE2 is mandatory on all x86_64 targets.
-        start + unsafe { find_non_printable_sse2(slice) }
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 availability verified at runtime above.
+            start + unsafe { find_non_printable_avx2(slice) }
+        } else {
+            // SAFETY: SSE2 is mandatory on all x86_64 targets.
+            start + unsafe { find_non_printable_sse2(slice) }
+        }
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
@@ -32,8 +37,13 @@ pub fn find_control_or_del(data: &[u8], start: usize) -> usize {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        // SAFETY: SSE2 is mandatory on all x86_64 targets.
-        start + unsafe { find_control_or_del_sse2(slice) }
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 availability verified at runtime above.
+            start + unsafe { find_control_or_del_avx2(slice) }
+        } else {
+            // SAFETY: SSE2 is mandatory on all x86_64 targets.
+            start + unsafe { find_control_or_del_sse2(slice) }
+        }
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
@@ -134,6 +144,142 @@ unsafe fn find_control_or_del_neon(slice: &[u8]) -> usize {
             continue;
         }
         break;
+    }
+
+    while i < len {
+        let b = unsafe { *ptr.add(i) };
+        if b < 0x20 || b == 0x7f {
+            return i;
+        }
+        i += 1;
+    }
+    len
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_non_printable_avx2(slice: &[u8]) -> usize {
+    use core::arch::x86_64::*;
+
+    let len = slice.len();
+    let ptr = slice.as_ptr();
+    let mut i = 0usize;
+
+    // Unsigned [0x20, 0x7e]: subtract 0xa0 (-96i8) -> signed [-128, -34], i.e. < -33.
+    let bias = _mm256_set1_epi8(-96i8);
+    let limit = _mm256_set1_epi8(-33i8);
+
+    // 4x unrolled 128-byte AVX2 loop.
+    while i + 128 <= len {
+        let m0 = _mm256_cmpgt_epi8(
+            limit,
+            _mm256_sub_epi8(
+                unsafe { _mm256_loadu_si256(ptr.add(i) as *const __m256i) },
+                bias,
+            ),
+        );
+        let m1 = _mm256_cmpgt_epi8(
+            limit,
+            _mm256_sub_epi8(
+                unsafe { _mm256_loadu_si256(ptr.add(i + 32) as *const __m256i) },
+                bias,
+            ),
+        );
+        let m2 = _mm256_cmpgt_epi8(
+            limit,
+            _mm256_sub_epi8(
+                unsafe { _mm256_loadu_si256(ptr.add(i + 64) as *const __m256i) },
+                bias,
+            ),
+        );
+        let m3 = _mm256_cmpgt_epi8(
+            limit,
+            _mm256_sub_epi8(
+                unsafe { _mm256_loadu_si256(ptr.add(i + 96) as *const __m256i) },
+                bias,
+            ),
+        );
+        let all = _mm256_and_si256(_mm256_and_si256(m0, m1), _mm256_and_si256(m2, m3));
+        if _mm256_movemask_epi8(all) == -1i32 {
+            i += 128;
+            continue;
+        }
+        break;
+    }
+
+    while i + 32 <= len {
+        let v = unsafe { _mm256_loadu_si256(ptr.add(i) as *const __m256i) };
+        let m = _mm256_cmpgt_epi8(limit, _mm256_sub_epi8(v, bias));
+        let mask = _mm256_movemask_epi8(m) as u32;
+        if mask == u32::MAX {
+            i += 32;
+            continue;
+        }
+        return i + (!mask).trailing_zeros() as usize;
+    }
+
+    while i < len {
+        let b = unsafe { *ptr.add(i) };
+        if b.wrapping_sub(0x20) >= 0x5f {
+            return i;
+        }
+        i += 1;
+    }
+    len
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_control_or_del_avx2(slice: &[u8]) -> usize {
+    use core::arch::x86_64::*;
+
+    let len = slice.len();
+    let ptr = slice.as_ptr();
+    let mut i = 0usize;
+
+    let v80 = _mm256_set1_epi8(-128i8);
+    let v20_biased = _mm256_set1_epi8(-96i8); // 0x20 ^ 0x80
+    let v7f = _mm256_set1_epi8(0x7fi8);
+
+    while i + 128 <= len {
+        let v0 = unsafe { _mm256_loadu_si256(ptr.add(i) as *const __m256i) };
+        let v1 = unsafe { _mm256_loadu_si256(ptr.add(i + 32) as *const __m256i) };
+        let v2 = unsafe { _mm256_loadu_si256(ptr.add(i + 64) as *const __m256i) };
+        let v3 = unsafe { _mm256_loadu_si256(ptr.add(i + 96) as *const __m256i) };
+        let b0 = _mm256_or_si256(
+            _mm256_cmpgt_epi8(v20_biased, _mm256_xor_si256(v0, v80)),
+            _mm256_cmpeq_epi8(v0, v7f),
+        );
+        let b1 = _mm256_or_si256(
+            _mm256_cmpgt_epi8(v20_biased, _mm256_xor_si256(v1, v80)),
+            _mm256_cmpeq_epi8(v1, v7f),
+        );
+        let b2 = _mm256_or_si256(
+            _mm256_cmpgt_epi8(v20_biased, _mm256_xor_si256(v2, v80)),
+            _mm256_cmpeq_epi8(v2, v7f),
+        );
+        let b3 = _mm256_or_si256(
+            _mm256_cmpgt_epi8(v20_biased, _mm256_xor_si256(v3, v80)),
+            _mm256_cmpeq_epi8(v3, v7f),
+        );
+        let any = _mm256_or_si256(_mm256_or_si256(b0, b1), _mm256_or_si256(b2, b3));
+        if _mm256_movemask_epi8(any) == 0 {
+            i += 128;
+            continue;
+        }
+        break;
+    }
+
+    while i + 32 <= len {
+        let v = unsafe { _mm256_loadu_si256(ptr.add(i) as *const __m256i) };
+        let is_ctrl = _mm256_cmpgt_epi8(v20_biased, _mm256_xor_si256(v, v80));
+        let is_del = _mm256_cmpeq_epi8(v, v7f);
+        let mask = _mm256_movemask_epi8(_mm256_or_si256(is_ctrl, is_del)) as u32;
+        if mask == 0 {
+            i += 32;
+            continue;
+        }
+        return i + mask.trailing_zeros() as usize;
     }
 
     while i < len {

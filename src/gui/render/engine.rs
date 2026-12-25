@@ -21,11 +21,15 @@ use crate::{
     term::pty::PtyHandle,
 };
 
-/// Keyboard shortcuts browser state.
+/// Keyboard shortcuts / command palette modal state.
 #[derive(Debug, Clone, Default)]
 pub struct ShortcutsState {
-    /// (category, label, shortcut)
-    pub entries: Vec<(String, String, String)>,
+    /// `(action, category, label, shortcut)`
+    pub entries: Vec<(crate::gui::handlers::Action, String, String, String)>,
+    /// Filtered actions matching the current query (in display order).
+    pub filtered_actions: Vec<crate::gui::handlers::Action>,
+    /// Currently highlighted index inside `filtered_actions`.
+    pub selected: usize,
     pub input: crate::gui::widgets::TextInput,
 }
 

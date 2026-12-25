@@ -249,6 +249,10 @@ pub struct ScrollbackBuffer {
     /// Published Kitty Graphics images and placements snapshot + generation counter.
     pub kitty_images: RwLock<Arc<crate::term::vte::state::KittyFrameData>>,
     pub kitty_gen: AtomicU64,
+    /// Published OSC 8 hyperlink lookup table (`hyperlink_id -> URL`).
+    pub hyperlinks: RwLock<rustc_hash::FxHashMap<u32, String>>,
+    /// Sorted logical row indices of OSC 133;A prompt starts for prompt jumping.
+    pub prompt_rows: RwLock<Vec<usize>>,
     pub cursor_gen: AtomicU64,
 }
 
@@ -278,6 +282,8 @@ impl ScrollbackBuffer {
             working_dir: Mutex::new(None),
             kitty_images: RwLock::new(Arc::new(crate::term::vte::state::KittyFrameData::default())),
             kitty_gen: AtomicU64::new(0),
+            hyperlinks: RwLock::new(rustc_hash::FxHashMap::default()),
+            prompt_rows: RwLock::new(Vec::new()),
             cursor_gen: AtomicU64::new(0),
         }
     }

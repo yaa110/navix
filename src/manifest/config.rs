@@ -248,6 +248,12 @@ pub struct Terminal {
         max = "72.0"
     )]
     pub font_size: f32,
+    /// Enable programming font ligatures (`calt`/`liga`, e.g. `->`, `=>`, `!=`).
+    #[config(
+        display_name = "Ligatures",
+        description = "Enable programming font ligatures (e.g. ->, =>, !=)"
+    )]
+    pub ligatures: bool,
     /// Determines cursor shape and settings.
     #[config(
         display_name = "Cursor",
@@ -434,6 +440,7 @@ impl Default for Terminal {
             scroll_speed: 1.0,
             font_family: FontFamily::default(),
             font_size: 15.0,
+            ligatures: true,
             cursor: Cursor::default(),
         }
     }
@@ -516,6 +523,7 @@ impl Default for Config {
                 scroll_speed: 1.0,
                 font_family: FontFamily::default(),
                 font_size: 15.0,
+                ligatures: true,
                 cursor: Cursor::default(),
             },
         }
@@ -582,6 +590,7 @@ impl Config {
                     "terminal.font_family.latin",
                     "terminal.font_family.cjk",
                     "terminal.font_size",
+                    "terminal.ligatures",
                     "terminal.cursor.shape",
                     "terminal.cursor.blink",
                     "terminal.cursor.blink_interval",

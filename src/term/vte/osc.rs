@@ -90,10 +90,12 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     let id_str = id.unwrap_or(url);
                     if let Some(&existing_id) = handler.hyperlink.map.get(id_str) {
                         handler.hyperlink.current_id = existing_id;
+                        handler.hyperlink.urls.insert(existing_id, url.to_string());
                     } else {
                         let new_id = handler.hyperlink.next_id;
                         handler.hyperlink.next_id = new_id.wrapping_add(1);
                         handler.hyperlink.map.insert(id_str.to_string(), new_id);
+                        handler.hyperlink.urls.insert(new_id, url.to_string());
                         handler.hyperlink.current_id = new_id;
                     }
                 }

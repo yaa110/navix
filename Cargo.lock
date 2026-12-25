@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "navix-vte"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "ndk"

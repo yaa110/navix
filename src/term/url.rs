@@ -1,4 +1,6 @@
-use crate::term::scrollback::{Cell, WIDE_CONT};
+use rustc_hash::FxHashMap;
+
+use crate::term::scrollback::{Cell, CellExtra, WIDE_CONT};
 
 /// A URL detected on a single terminal row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,9 +119,51 @@ pub fn detect_url_at_col(cells: &[Cell], target_col: usize) -> Option<DetectedUr
     })
 }
 
-/// Opens an `http://` or `https://` URL with the OS default browser.
+/// Detects either an explicit OSC 8 hyperlink or a plain `http://`/`https://`
+/// URL covering `target_col` on `cells`.
+pub fn detect_hyperlink_or_url_at_col(
+    cells: &[Cell],
+    extra_table: &[CellExtra],
+    hyperlinks: &FxHashMap<u32, String>,
+    target_col: usize,
+) -> Option<DetectedUrl> {
+    if target_col < cells.len() && !hyperlinks.is_empty() {
+        let cell_hl = |c: &Cell| {
+            Cell::extra(extra_table, c)
+                .map(|ex| ex.hyperlink_id)
+                .unwrap_or(0)
+        };
+        let hl_id = cell_hl(&cells[target_col]);
+        if hl_id != 0
+            && let Some(url) = hyperlinks.get(&hl_id)
+            && is_openable_url(url)
+        {
+            let mut start_col = target_col;
+            while start_col > 0 && cell_hl(&cells[start_col - 1]) == hl_id {
+                start_col -= 1;
+            }
+            let mut end_col_excl = target_col + 1;
+            while end_col_excl < cells.len() && cell_hl(&cells[end_col_excl]) == hl_id {
+                end_col_excl += 1;
+            }
+            return Some(DetectedUrl {
+                start_col,
+                end_col_excl,
+                url: url.clone(),
+            });
+        }
+    }
+    detect_url_at_col(cells, target_col)
+}
+
+/// Returns true when `url` uses a safe scheme (`http://`, `https://`, or `file://`).
+pub fn is_openable_url(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://")
+}
+
+/// Opens an `http://`, `https://`, or `file://` URL with the OS default handler.
 pub fn open_url(url: &str) {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+    if !is_openable_url(url) {
         return;
     }
     #[cfg(target_os = "macos")]

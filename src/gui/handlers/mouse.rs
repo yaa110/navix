@@ -450,7 +450,14 @@ pub fn update_hovered_url(
                     &row_buf,
                     visual_col.min(cols.saturating_sub(1)),
                 );
-                let detected = crate::term::url::detect_url_at_col(&row_buf, logical_col)?;
+                let extra_table = pty.extra_table.read().unwrap_or_else(|e| e.into_inner());
+                let hyperlinks = sb.hyperlinks.read().unwrap_or_else(|e| e.into_inner());
+                let detected = crate::term::url::detect_hyperlink_or_url_at_col(
+                    &row_buf,
+                    &extra_table,
+                    &hyperlinks,
+                    logical_col,
+                )?;
                 Some(crate::gui::render::components::term::HoveredUrl {
                     pty_id: pty.pty_id.0,
                     logical_row,
@@ -789,8 +796,17 @@ impl PointerButtonHandler {
         let clicked_url = if shift_held && !is_alt && encoder.mouse_tracking_mode == 0 {
             let cols = sb.cols();
             let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+            let extra_table = pty.extra_table.read().unwrap_or_else(|e| e.into_inner());
+            let hyperlinks = sb.hyperlinks.read().unwrap_or_else(|e| e.into_inner());
             sb.read_row(logical_row, &mut row_buf)
-                .and_then(|_| crate::term::url::detect_url_at_col(&row_buf, logical_col))
+                .and_then(|_| {
+                    crate::term::url::detect_hyperlink_or_url_at_col(
+                        &row_buf,
+                        &extra_table,
+                        &hyperlinks,
+                        logical_col,
+                    )
+                })
                 .map(|d| d.url)
         } else {
             None

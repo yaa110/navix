@@ -107,7 +107,8 @@ impl KeyboardInputHandler {
                     KeyCode::Escape => {
                         if !engine.shortcuts.input.is_empty() {
                             engine.shortcuts.input.clear();
-                            ShortcutsHandler::refresh_menu(ctx, engine);
+                            engine.shortcuts.selected = 0;
+                            ShortcutsHandler::refresh_menu(ctx, engine, false);
                         } else {
                             engine.escape(ctx);
                             ctx.window.request_redraw();
@@ -120,10 +121,28 @@ impl KeyboardInputHandler {
                         return;
                     },
                     KeyCode::Enter | KeyCode::NumpadEnter => {
+                        if let Some(action) = ShortcutsHandler::selected_action(engine) {
+                            engine.escape(ctx);
+                            ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                            ctx.window.request_redraw();
+                        }
                         return;
                     },
-                    // Let the generic menu-scroll block below handle vertical navigation.
-                    KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::PageUp | KeyCode::PageDown => {
+                    KeyCode::ArrowDown => {
+                        ShortcutsHandler::move_selection(ctx, engine, 1);
+                        return;
+                    },
+                    KeyCode::ArrowUp => {
+                        ShortcutsHandler::move_selection(ctx, engine, -1);
+                        return;
+                    },
+                    KeyCode::PageDown => {
+                        ShortcutsHandler::move_selection(ctx, engine, 8);
+                        return;
+                    },
+                    KeyCode::PageUp => {
+                        ShortcutsHandler::move_selection(ctx, engine, -8);
+                        return;
                     },
                     KeyCode::Home | KeyCode::End if engine.shortcuts.input.is_empty() => {},
                     _ => {
@@ -132,8 +151,12 @@ impl KeyboardInputHandler {
                             event.text.as_deref(),
                             ctx.key_modifiers,
                         ) {
-                            TextInputOutcome::TextChanged | TextInputOutcome::CursorChanged => {
-                                ShortcutsHandler::refresh_menu(ctx, engine);
+                            TextInputOutcome::TextChanged => {
+                                engine.shortcuts.selected = 0;
+                                ShortcutsHandler::refresh_menu(ctx, engine, false);
+                            },
+                            TextInputOutcome::CursorChanged => {
+                                ShortcutsHandler::refresh_menu(ctx, engine, true);
                             },
                             TextInputOutcome::Ignored => {},
                         }

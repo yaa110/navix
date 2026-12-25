@@ -46,6 +46,8 @@ spec:
     # Scroll speed multiplier (0.1 - 10.0)
     scroll_speed: 1.0
     font_size: 15.0
+    # Enable programming font ligatures (e.g. ->, =>, !=) when supported by the font
+    ligatures: true
     # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
     # font_family:
     #   latin: Source Code Pro
