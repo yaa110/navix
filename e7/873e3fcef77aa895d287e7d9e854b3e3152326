@@ -1,0 +1,32 @@
+example/config.yaml
+  h_20fc4d483d1064 51-54
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 220-251,286-340,832-847,911-914,951-971,973-1011,1215-1218,1226-1228,1235-1237,1240-1245
+src/gui/render/components/tab/text.rs
+  h_20fc4d483d1064 111-118,122-130,308-335
+src/gui/render/engine.rs
+  h_20fc4d483d1064 24-26,79-80,357
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 91-94,524-525,603,605,612-613,623-633
+src/manifest/config.rs
+  h_20fc4d483d1064 257-268,456-457,541-542,610-611
+src/settings_host.rs
+  h_20fc4d483d1064 104-105
+src/term/pty/worker.rs
+  h_20fc4d483d1064 757-760
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 256-257,289
+src/tests/settings_tab.rs
+  h_20fc4d483d1064 13-14,25-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e7873e3fcef77aa895d287e7d9e854b3e3152326",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
