@@ -1300,8 +1300,29 @@ impl TerminalGrid {
 
         let added_rows = new_sb.len();
         let old_len = old_sb.len();
+        // Trim trailing empty screen-padding rows below the live cursor so the
+        // restored history sits immediately above the live prompt at the bottom
+        // of the viewport instead of pushing the prompt to row 0 with a blank
+        // screen underneath.
+        let min_keep = if !self.is_alt {
+            (self.cursor.row + 1).min(old_len)
+        } else {
+            (self.saved_main_row + 1).min(old_len)
+        };
+        let mut copy_end = old_len;
         let mut copy_buf = vec![Cell::BLANK; cols];
-        for r in 0..old_len {
+        while copy_end > min_keep {
+            copy_buf.fill(Cell::BLANK);
+            let is_blank = old_sb
+                .read_row(copy_end - 1, &mut copy_buf)
+                .is_none_or(|_| copy_buf.iter().all(|c| c.is_blank()));
+            if is_blank {
+                copy_end -= 1;
+            } else {
+                break;
+            }
+        }
+        for r in 0..copy_end {
             copy_buf.fill(Cell::BLANK);
             if let Some((is_wrapped, line_type)) = old_sb.read_row(r, &mut copy_buf) {
                 let idx = new_sb.push_row(&copy_buf[..cols], is_wrapped);
@@ -1311,7 +1332,7 @@ impl TerminalGrid {
             }
         }
 
-        let total_pushed = added_rows + old_len;
+        let total_pushed = added_rows + copy_end;
         let final_len = new_sb.len();
         let evicted = total_pushed.saturating_sub(final_len);
 

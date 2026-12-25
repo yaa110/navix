@@ -843,4 +843,23 @@ mod tests {
         assert_eq!(grid.get_cell(0, 1).ch, 'o');
         assert_eq!(grid.get_cell(0, 2).ch, 'l');
     }
+
+    #[test]
+    fn test_prepend_history_trims_trailing_blank_padding_below_prompt() {
+        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+        // Simulate a real startup pane where scrollback has full-viewport blank padding.
+        grid.scrollback().push_blanks(4, Cell::BLANK);
+        grid.write_ascii_slice(b"live> ", 0, 0, 0);
+        assert_eq!(grid.cursor.row, 0);
+
+        let history: Vec<String> = (1..=10).map(|i| format!("hist {i}")).collect();
+        grid.prepend_history(&history);
+
+        // 10 history rows + 1 live prompt row = 11 rows (no trailing blank rows).
+        assert_eq!(grid.scrollback().len(), 11);
+        assert_eq!(grid.cursor.row, 10);
+        // Viewport (height 4) starts at row 7, so history sits right above the prompt.
+        assert_eq!(grid.state.viewport_top, 7);
+        assert_eq!(grid.get_cell(0, 10).ch, 'l');
+    }
 }
