@@ -31,9 +31,11 @@ enum CachedShape {
 struct CachedSearchInput {
     icon: TextBuffer,
     text: TextBuffer,
+    text_width: f32,
     badge: TextBuffer,
     badge_width: f32,
     is_placeholder: bool,
+    no_matches: bool,
 }
 
 struct CachedAction {
@@ -138,40 +140,47 @@ impl MenuText {
                         ));
                     },
                     (MenuItem::SearchInput { .. }, CachedShape::SearchInput(search)) => {
+                        let is_find_dialog = menu.cache_key == MenuCacheKey::Search;
                         let pad_x = MENU_PADDING * scale_factor;
                         let box_x = menu_x + pad_x;
                         let box_y = item_top + 4.0 * scale_factor;
                         let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
                         let box_h = (30.0 * scale_factor).max(1.0);
-                        let border_t = (1.0 * scale_factor).round().max(1.0);
 
-                        // Subtle input pill background + 1px border frame.
-                        let mut fill = menu.uniform.hover_rgba;
-                        fill[3] = (fill[3] * 0.85).clamp(0.18, 0.9);
-                        Self::push_quad(&mut vertices, box_x, box_y, box_w, box_h, fill);
-                        let bcol = menu.uniform.border_rgba;
-                        Self::push_quad(&mut vertices, box_x, box_y, box_w, border_t, bcol);
-                        Self::push_quad(
-                            &mut vertices,
-                            box_x,
-                            box_y + box_h - border_t,
-                            box_w,
-                            border_t,
-                            bcol,
-                        );
-                        Self::push_quad(&mut vertices, box_x, box_y, border_t, box_h, bcol);
-                        Self::push_quad(
-                            &mut vertices,
-                            box_x + box_w - border_t,
-                            box_y,
-                            border_t,
-                            box_h,
-                            bcol,
-                        );
+                        if !is_find_dialog {
+                            // Subtle input pill background + 1px border frame for
+                            // multi-row modals (e.g. keyboard shortcuts browser).
+                            let border_t = (1.0 * scale_factor).round().max(1.0);
+                            let mut fill = menu.uniform.hover_rgba;
+                            fill[3] = (fill[3] * 0.85).clamp(0.18, 0.9);
+                            Self::push_quad(&mut vertices, box_x, box_y, box_w, box_h, fill);
+                            let bcol = menu.uniform.border_rgba;
+                            Self::push_quad(&mut vertices, box_x, box_y, box_w, border_t, bcol);
+                            Self::push_quad(
+                                &mut vertices,
+                                box_x,
+                                box_y + box_h - border_t,
+                                box_w,
+                                border_t,
+                                bcol,
+                            );
+                            Self::push_quad(&mut vertices, box_x, box_y, border_t, box_h, bcol);
+                            Self::push_quad(
+                                &mut vertices,
+                                box_x + box_w - border_t,
+                                box_y,
+                                border_t,
+                                box_h,
+                                bcol,
+                            );
+                        }
 
                         let mut muted = menu.uniform.text_rgba;
-                        muted[3] *= 0.55;
+                        muted[3] *= 0.52;
 
+                        let icon_x = box_x + if is_find_dialog { 6.0 } else { 10.0 } * scale_factor;
+                        let text_x =
+                            box_x + if is_find_dialog { 26.0 } else { 30.0 } * scale_factor;
                         let icon_baseline = box_y + (box_h + MENU_ICON_SIZE * scale_factor) * 0.5;
                         let text_baseline =
                             box_y + (box_h + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
@@ -181,7 +190,7 @@ impl MenuText {
                             atlas,
                             queue,
                             font_system,
-                            (box_x + 10.0 * scale_factor, icon_baseline),
+                            (icon_x, icon_baseline),
                             muted,
                         ));
                         let text_color = if search.is_placeholder {
@@ -194,18 +203,47 @@ impl MenuText {
                             atlas,
                             queue,
                             font_system,
-                            (box_x + 30.0 * scale_factor, text_baseline),
+                            (text_x, text_baseline),
                             text_color,
                         ));
+
+                        // Blinking vertical caret inside the search text field.
+                        if menu.cursor_visible {
+                            let caret_w = (1.5 * scale_factor).round().max(1.0);
+                            let caret_h = ((MENU_FONT_SIZE + 4.0) * scale_factor).round().max(1.0);
+                            let caret_x = if search.is_placeholder {
+                                text_x
+                            } else {
+                                text_x + search.text_width + 1.0 * scale_factor
+                            };
+                            let caret_y = box_y + (box_h - caret_h) * 0.5;
+                            let mut caret_color = menu.uniform.text_rgba;
+                            caret_color[3] = 0.92;
+                            Self::push_quad(
+                                &mut vertices,
+                                caret_x,
+                                caret_y,
+                                caret_w,
+                                caret_h,
+                                caret_color,
+                            );
+                        }
+
                         if search.badge_width > 0.0 {
-                            let badge_x = box_x + box_w - 10.0 * scale_factor - search.badge_width;
+                            let right_pad = if is_find_dialog { 6.0 } else { 10.0 } * scale_factor;
+                            let badge_x = box_x + box_w - right_pad - search.badge_width;
+                            let badge_color = if search.no_matches {
+                                [0.95, 0.44, 0.44, 0.92]
+                            } else {
+                                muted
+                            };
                             vertices.extend(TextVertex::new(
                                 &search.badge,
                                 atlas,
                                 queue,
                                 font_system,
                                 (badge_x, text_baseline),
-                                muted,
+                                badge_color,
                             ));
                         }
                     },
@@ -394,22 +432,11 @@ impl MenuText {
                     badge,
                 } => {
                     let is_placeholder = query.is_empty();
-                    let display = if is_placeholder {
-                        placeholder.clone()
-                    } else {
-                        format!("{query}│")
-                    };
                     let icon = Self::shape(
                         font_system,
                         "\u{e155}",
                         &FONT_ICON,
                         (MENU_ICON_SIZE - 1.0).max(10.0) * scale_factor,
-                    );
-                    let text = Self::shape(
-                        font_system,
-                        &display,
-                        &FONT_UI,
-                        MENU_FONT_SIZE * scale_factor,
                     );
                     let badge_buf = Self::shape(
                         font_system,
@@ -422,12 +449,60 @@ impl MenuText {
                         .next()
                         .map(|run| run.line_w)
                         .unwrap_or(0.0);
+
+                    // Keep the trailing end of long queries visible so the
+                    // caret never collides with the right-aligned match badge.
+                    let font_size = MENU_FONT_SIZE * scale_factor;
+                    let box_w = (menu.width - MENU_PADDING * 2.0) * scale_factor;
+                    let reserved = 46.0 * scale_factor + badge_width;
+                    let max_text_w = (box_w - reserved).max(32.0 * scale_factor);
+
+                    let mut display = if is_placeholder {
+                        placeholder.clone()
+                    } else {
+                        query.clone()
+                    };
+                    let mut text = Self::shape(font_system, &display, &FONT_UI, font_size);
+                    let mut text_width = text
+                        .layout_runs()
+                        .next()
+                        .map(|run| run.line_w)
+                        .unwrap_or(0.0);
+
+                    if !is_placeholder && text_width > max_text_w {
+                        let chars: Vec<char> = query.chars().collect();
+                        let mut lo = 1usize;
+                        let mut hi = chars.len();
+                        while lo < hi {
+                            let mid = (lo + hi) / 2;
+                            let slice: String = chars[mid..].iter().collect();
+                            let cand = format!("…{slice}");
+                            let buf = Self::shape(font_system, &cand, &FONT_UI, font_size);
+                            let w = buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
+                            if w <= max_text_w {
+                                hi = mid;
+                            } else {
+                                lo = mid + 1;
+                            }
+                        }
+                        let tail: String = chars[lo.min(chars.len())..].iter().collect();
+                        display = format!("…{tail}");
+                        text = Self::shape(font_system, &display, &FONT_UI, font_size);
+                        text_width = text
+                            .layout_runs()
+                            .next()
+                            .map(|run| run.line_w)
+                            .unwrap_or(0.0);
+                    }
+
                     CachedShape::SearchInput(Box::new(CachedSearchInput {
                         icon,
                         text,
+                        text_width,
                         badge: badge_buf,
                         badge_width,
                         is_placeholder,
+                        no_matches: badge == "0/0",
                     }))
                 },
                 MenuItem::Shortcut { label, keys } => {

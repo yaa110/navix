@@ -711,11 +711,13 @@ impl PaneState {
     pub fn close_others(&mut self, id: Option<NodeId>) -> bool {
         self.zoomed = None;
         self.broadcast = false;
-        if self.stacks.len() < 2 {
+        let target = id.unwrap_or(self.focused);
+        let has_other_stacked = self.stacks.get(&target).is_some_and(|s| s.panes.len() > 1);
+        if self.stacks.len() < 2 && !has_other_stacked {
             return false;
         }
 
-        self.focused = id.unwrap_or(self.focused);
+        self.focused = target;
         self.bsp.begin_batch();
 
         let valid_ids_before: rustc_hash::FxHashSet<NodeId> = self.stacks.keys().copied().collect();

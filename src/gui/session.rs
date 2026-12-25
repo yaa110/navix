@@ -2,8 +2,9 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
 };
 
@@ -24,6 +25,127 @@ use crate::{
 
 /// Maximum number of logical history lines persisted per pane in a pinned tab.
 const MAX_SAVED_HISTORY_LINES: usize = 2000;
+
+/// Guard flag set while `restore_session` is reconstructing tabs and panes so
+/// intermediate `tab_create` / `pane_split` calls do not overwrite `session.yaml`
+/// with a partial layout.
+static RESTORING_SESSION: AtomicBool = AtomicBool::new(false);
+
+struct RestoreGuard;
+
+impl RestoreGuard {
+    fn new() -> Self {
+        RESTORING_SESSION.store(true, Ordering::Release);
+        Self
+    }
+}
+
+impl Drop for RestoreGuard {
+    fn drop(&mut self) {
+        RESTORING_SESSION.store(false, Ordering::Release);
+    }
+}
+
+struct SaveJob {
+    path: PathBuf,
+    state: SessionState,
+    histories: Vec<(String, Arc<crate::term::scrollback::ScrollbackBuffer>)>,
+    done: Option<mpsc::SyncSender<()>>,
+}
+
+fn session_saver() -> &'static mpsc::Sender<SaveJob> {
+    static SAVER: OnceLock<mpsc::Sender<SaveJob>> = OnceLock::new();
+    SAVER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<SaveJob>();
+        let _ = std::thread::Builder::new()
+            .name("zepix-session-saver".to_owned())
+            .spawn(move || {
+                while let Ok(mut job) = rx.recv() {
+                    // Coalesce bursty layout mutations: drain any queued jobs
+                    // and persist only the latest snapshot, notifying every
+                    // synchronous caller once it lands on disk.
+                    let mut waiters = Vec::new();
+                    if let Some(done) = job.done.take() {
+                        waiters.push(done);
+                    }
+                    while let Ok(mut newer) = rx.try_recv() {
+                        if let Some(done) = newer.done.take() {
+                            waiters.push(done);
+                        }
+                        job = newer;
+                    }
+                    persist_session_job(&job.path, &job.state, &job.histories);
+                    for done in waiters {
+                        let _ = done.send(());
+                    }
+                }
+            });
+        tx
+    })
+}
+
+fn persist_session_job(
+    path: &Path,
+    state: &SessionState,
+    histories: &[(String, Arc<crate::term::scrollback::ScrollbackBuffer>)],
+) {
+    let hdir = history_dir(path);
+    if state.tabs.is_empty() {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_dir_all(&hdir);
+        return;
+    }
+
+    let _ = fs::remove_dir_all(&hdir);
+    let mut written: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+    for (filename, sb) in histories {
+        let total = sb.len();
+        if total == 0 {
+            continue;
+        }
+        let start = total.saturating_sub(MAX_SAVED_HISTORY_LINES);
+        let lines = history_lines(sb, start);
+        if lines.is_empty() {
+            continue;
+        }
+        if fs::create_dir_all(&hdir).is_ok()
+            && fs::write(hdir.join(filename), lines.join("\n")).is_ok()
+        {
+            written.insert(filename.as_str());
+        }
+    }
+
+    // Clear history_files entries that produced no file (e.g. empty scrollback).
+    let mut final_state = state.clone();
+    for tab in &mut final_state.tabs {
+        prune_empty_history_files(&mut tab.layout, &written);
+    }
+
+    if let Err(err) = save_session_to_path(path, &final_state) {
+        tracing::warn!(error = %err, path = %path.display(), "failed to save session state");
+    }
+}
+
+fn prune_empty_history_files(layout: &mut SavedLayout, written: &rustc_hash::FxHashSet<&str>) {
+    match layout {
+        SavedLayout::Leaf { history_files, .. } => {
+            for entry in history_files.iter_mut() {
+                if let Some(name) = entry.as_deref()
+                    && !written.contains(name)
+                {
+                    *entry = None;
+                }
+            }
+            if history_files.iter().all(Option::is_none) {
+                history_files.clear();
+            }
+        },
+        SavedLayout::Split { first, second, .. } => {
+            prune_empty_history_files(first, written);
+            prune_empty_history_files(second, written);
+        },
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionState {
@@ -107,8 +229,131 @@ fn history_dir(session_file: &Path) -> PathBuf {
 }
 
 /// Captures the current tab bar, per-tab BSP pane layouts (excluding transient
+/// Settings tabs), and for pinned tabs collects `Arc<ScrollbackBuffer>` handles
+/// so history serialization and disk I/O can run on the background saver thread.
+fn capture_session_snapshot(
+    engine: &Engine,
+) -> (
+    SessionState,
+    Vec<(String, Arc<crate::term::scrollback::ScrollbackBuffer>)>,
+) {
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    let selected_id = tab_bar.state.selected;
+    let mut tabs = Vec::new();
+    let mut selected_tab = 0usize;
+    let mut histories = Vec::new();
+
+    for tab in &tab_bar.tabs {
+        if tab.is_settings {
+            continue;
+        }
+        let Some(pane_state) = tab_bar.panes.get(&tab.id) else {
+            continue;
+        };
+        let tab_idx = tabs.len();
+        if tab.id == selected_id {
+            selected_tab = tab_idx;
+        }
+        let title = if let Some(rename) = engine.tab_rename.as_ref().filter(|r| r.tab_id == tab.id)
+        {
+            rename.original_title.clone()
+        } else {
+            tab.history_loading
+                .as_ref()
+                .map(|(orig, _)| orig.clone())
+                .unwrap_or_else(|| tab.title.clone())
+        };
+        let mut leaf_order = Vec::new();
+        let layout = capture_layout_snapshot(
+            pane_state,
+            pane_state.bsp.root_id(),
+            tab_idx,
+            tab.pinned,
+            &mut leaf_order,
+            &mut histories,
+        );
+        let focused_leaf = leaf_order
+            .iter()
+            .position(|&id| id == pane_state.focused)
+            .unwrap_or(0);
+        tabs.push(SavedTab {
+            title,
+            pinned: tab.pinned,
+            custom_title: tab.custom_title,
+            layout,
+            focused_leaf,
+        });
+    }
+
+    (SessionState { selected_tab, tabs }, histories)
+}
+
+fn capture_layout_snapshot(
+    pane_state: &PaneState,
+    node_id: NodeId,
+    tab_idx: usize,
+    save_history: bool,
+    leaf_order: &mut Vec<NodeId>,
+    histories: &mut Vec<(String, Arc<crate::term::scrollback::ScrollbackBuffer>)>,
+) -> SavedLayout {
+    if let Some((split, ratio, first, second)) = pane_state.bsp.node_split_info(node_id) {
+        SavedLayout::Split {
+            orientation: split.into(),
+            ratio,
+            first: Box::new(capture_layout_snapshot(
+                pane_state,
+                first,
+                tab_idx,
+                save_history,
+                leaf_order,
+                histories,
+            )),
+            second: Box::new(capture_layout_snapshot(
+                pane_state,
+                second,
+                tab_idx,
+                save_history,
+                leaf_order,
+                histories,
+            )),
+        }
+    } else {
+        let leaf_idx = leaf_order.len();
+        leaf_order.push(node_id);
+        let mut history_files = Vec::new();
+        let (stack_count, active_stack) = if let Some(stack) = pane_state.stacks.get(&node_id) {
+            if save_history {
+                for (stack_idx, pane) in stack.panes.iter().enumerate() {
+                    if let Some(pty) = pane.pty.as_ref() {
+                        let sb =
+                            Arc::clone(&pty.scrollback.read().unwrap_or_else(|e| e.into_inner()));
+                        let filename = format!("t{tab_idx}_l{leaf_idx}_s{stack_idx}.txt");
+                        histories.push((filename.clone(), sb));
+                        history_files.push(Some(filename));
+                    } else {
+                        history_files.push(None);
+                    }
+                }
+                if history_files.iter().all(Option::is_none) {
+                    history_files.clear();
+                }
+            }
+            (stack.panes.len().max(1), stack.active)
+        } else {
+            (1, 0)
+        };
+        SavedLayout::Leaf {
+            stack_count,
+            active_stack,
+            history_files,
+        }
+    }
+}
+
+/// Captures the current tab bar, per-tab BSP pane layouts (excluding transient
 /// Settings tabs), and for pinned tabs extracts up to `MAX_SAVED_HISTORY_LINES`
 /// per pane.
+#[allow(dead_code)]
 pub fn capture_session(engine: &Engine, hist_dir: Option<&Path>) -> SessionState {
     let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
     let selected_id = tab_bar.state.selected;
@@ -340,20 +585,47 @@ fn push_color_param(params: &mut Vec<String>, code: u32, is_fg: bool) {
     }
 }
 
-/// Saves the current session (and pinned-tab histories) atomically to disk.
-pub fn save_session(engine: &Engine) {
+/// Enqueues a non-blocking session save on the dedicated background saver
+/// thread. Safe to call on every pane/tab layout mutation; ignored while
+/// `restore_session` is running.
+pub fn save_session_async(engine: &Engine) {
+    if RESTORING_SESSION.load(Ordering::Acquire) {
+        return;
+    }
     let Some(path) = session_path() else {
         return;
     };
-    let hdir = history_dir(&path);
-    let state = capture_session(engine, Some(&hdir));
-    if state.tabs.is_empty() {
-        let _ = fs::remove_file(&path);
-        let _ = fs::remove_dir_all(&hdir);
+    let (state, histories) = capture_session_snapshot(engine);
+    let _ = session_saver().send(SaveJob {
+        path,
+        state,
+        histories,
+        done: None,
+    });
+}
+
+/// Saves the current session (and pinned-tab histories) atomically to disk,
+/// waiting for the background saver thread to flush so process exit never
+/// loses or races with pending layout saves.
+pub fn save_session(engine: &Engine) {
+    if RESTORING_SESSION.load(Ordering::Acquire) {
         return;
     }
-    if let Err(err) = save_session_to_path(&path, &state) {
-        tracing::warn!(error = %err, path = %path.display(), "failed to save session state");
+    let Some(path) = session_path() else {
+        return;
+    };
+    let (state, histories) = capture_session_snapshot(engine);
+    let (tx, rx) = mpsc::sync_channel(1);
+    if session_saver()
+        .send(SaveJob {
+            path,
+            state,
+            histories,
+            done: Some(tx),
+        })
+        .is_ok()
+    {
+        let _ = rx.recv();
     }
 }
 
@@ -387,6 +659,7 @@ struct HistoryLoadJob {
 /// startup. Any pinned tabs with saved scrollback history are restored on a
 /// background thread while displaying a loading indicator on the tab.
 pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
+    let _guard = RestoreGuard::new();
     let Some(path) = session_path() else {
         return false;
     };

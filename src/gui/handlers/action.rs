@@ -393,7 +393,7 @@ impl ActionHandler {
         pty: &crate::term::pty::PtyHandle,
         query: &str,
     ) -> Vec<(usize, usize, usize)> {
-        let needle: Vec<char> = query.trim().to_lowercase().chars().collect();
+        let needle: Vec<char> = query.to_lowercase().chars().collect();
         if needle.is_empty() {
             return Vec::new();
         }
@@ -470,19 +470,19 @@ impl ActionHandler {
         });
     }
 
-    /// Shows or refreshes the floating search input bar at the top-right of
-    /// the focused pane.
+    /// Shows or refreshes the floating search input bar at the bottom-right
+    /// corner of the focused pane.
     pub(crate) fn refresh_search_bar(ctx: &Context, engine: &mut Engine) {
         let Some((bounds, query, badge)) =
             Self::focused_pane_pty_and_bounds(engine).map(|(pty, bounds)| {
                 let st = pty.search.borrow();
-                let badge = if st.query.trim().is_empty() {
-                    String::new()
+                let badge = if st.query.is_empty() {
+                    "Enter · Esc".to_string()
                 } else if st.matches.is_empty() {
-                    "No matches".to_string()
+                    "0/0".to_string()
                 } else {
                     let idx = st.current.unwrap_or(0).min(st.matches.len() - 1);
-                    format!("{} of {}", idx + 1, st.matches.len())
+                    format!("{}/{}", idx + 1, st.matches.len())
                 };
                 (bounds, st.query.clone(), badge)
             })
@@ -490,18 +490,21 @@ impl ActionHandler {
             return;
         };
 
-        let (pane_x, pane_y, pane_w, _pane_h) = bounds;
+        let (pane_x, pane_y, pane_w, pane_h) = bounds;
         let width = 320.0_f32.min((pane_w - 24.0).max(200.0));
-        let x = (pane_x + pane_w - width - 12.0).max(pane_x + 8.0);
-        let y = pane_y + 10.0;
-
         let items = vec![MenuItem::SearchInput {
             query,
-            placeholder: "Find in pane…".to_string(),
+            placeholder: "Find…".to_string(),
             badge,
         }];
+
+        engine.search_cursor_epoch = std::time::Instant::now();
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         menu.set_items(MenuCacheKey::Search, items).set_width(width);
+        menu.cursor_visible = true;
+        let menu_h = menu.height();
+        let x = (pane_x + pane_w - width - 12.0).max(pane_x + 8.0);
+        let y = (pane_y + pane_h - menu_h - 12.0).max(pane_y + 8.0);
         menu.show(ctx, x, y);
         engine.menu_render(ctx);
         ctx.window.request_redraw();
@@ -549,7 +552,7 @@ impl ActionHandler {
             return false;
         }
         let query = pty.search.borrow().query.clone();
-        if query.trim().is_empty() {
+        if query.is_empty() {
             return false;
         }
         let matches = Self::scan_scrollback_matches(pty, &query);

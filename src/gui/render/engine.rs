@@ -60,6 +60,8 @@ pub struct Engine {
     /// Active terminal scrollbar drag: `(tab_id, node_id)`.
     pub term_scrollbar_drag: Option<(u64, u64)>,
     pub shortcuts: ShortcutsState,
+    /// Blink phase anchor for the search dialog input caret.
+    pub search_cursor_epoch: std::time::Instant,
     /// Active in-place tab title rename session (started by double-clicking a tab).
     pub tab_rename: Option<TabRenameState>,
     /// Active auto-hiding bottom-bar notification (`None` when no toast shown).
@@ -341,6 +343,7 @@ impl Engine {
             last_cursor_icon: winit::cursor::CursorIcon::Default,
             term_scrollbar_drag: None,
             shortcuts: ShortcutsState::default(),
+            search_cursor_epoch: std::time::Instant::now(),
             tab_rename: None,
             toast: None,
             tab_double_click: (None, crate::click::DoubleClick::new()),
@@ -478,7 +481,7 @@ impl Engine {
             tab_bar.dirty = true;
         }
         self.renderer.render_tabs(ctx, &self.queue);
-        crate::gui::session::save_session(self);
+        crate::gui::session::save_session_async(self);
         true
     }
 

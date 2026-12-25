@@ -11,7 +11,7 @@ use crate::gui::{
             chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
             pane::PaneDrawer, tab::TabDrawer, term::TermDrawer,
         },
-        operators::TabOperator,
+        operators::{MenuOperator, TabOperator},
         toast_error_message, toast_success_message,
     },
     text::TextDrawer,
@@ -93,6 +93,40 @@ impl RedrawRequestedHandler {
         if smooth_scrolling {
             // Pace directly to display VSync/ProMotion without spawning OS threads.
             ctx.window.request_redraw();
+        }
+
+        // Blink the search dialog input caret smoothly via WaitUntil.
+        {
+            const SEARCH_BLINK_MS: u128 = 530;
+            let search_open = {
+                let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                menu.is_visible
+                    && matches!(
+                        menu.cache_key,
+                        crate::gui::widgets::MenuCacheKey::Search
+                            | crate::gui::widgets::MenuCacheKey::Shortcuts
+                    )
+            };
+            if search_open {
+                let elapsed = engine.search_cursor_epoch.elapsed().as_millis();
+                let visible = (elapsed / SEARCH_BLINK_MS).is_multiple_of(2);
+                let changed = {
+                    let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+                    if menu.cursor_visible != visible {
+                        menu.cursor_visible = visible;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    engine.menu_render(ctx);
+                }
+                let rem = (SEARCH_BLINK_MS - (elapsed % SEARCH_BLINK_MS)).max(16) as u64;
+                engine.schedule_redraw_at(
+                    std::time::Instant::now() + std::time::Duration::from_millis(rem),
+                );
+            }
         }
 
         // Continue auto-scrolling while a selection drag is held at an edge.

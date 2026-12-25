@@ -50,6 +50,8 @@ pub struct Menu {
     pub y: f32,
     /// Incremented whenever `items` is replaced; invalidates text caches.
     pub generation: u64,
+    /// Blinking caret visibility for `MenuItem::SearchInput`.
+    pub cursor_visible: bool,
     hover_bounds: Option<[f32; 4]>,
     pub uniform: MenuUniform,
 }
@@ -91,6 +93,7 @@ impl Menu {
             x: 0.0,
             y: 0.0,
             generation: 0,
+            cursor_visible: true,
             hover_bounds: None,
             uniform: MenuUniform::new(is_dark),
         }
@@ -115,6 +118,11 @@ impl Menu {
     pub fn set_width(&mut self, width: f32) -> &mut Self {
         self.width = width.max(MENU_WIDTH);
         self
+    }
+
+    /// Returns the total logical height of the menu.
+    pub fn height(&self) -> f32 {
+        self.height
     }
 
     /// Maximum scroll offset for the current menu.
