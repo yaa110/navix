@@ -1,0 +1,36 @@
+.github/workflows/release.yml
+  h_20fc4d483d1064 1-194
+Cargo.toml
+  h_20fc4d483d1064 3,6-13
+Formula/zepix.rb
+  h_20fc4d483d1064 1-46
+README.md
+  h_20fc4d483d1064 21-23,25-26,28,31-81,87
+build.rs
+  h_20fc4d483d1064 45-76
+crates/bsp-tree/Cargo.toml
+  h_20fc4d483d1064 3,5
+crates/macros/Cargo.toml
+  h_20fc4d483d1064 3,5
+crates/pty/Cargo.toml
+  h_20fc4d483d1064 3,5
+crates/schema/Cargo.toml
+  h_20fc4d483d1064 3,5
+crates/settings/Cargo.toml
+  h_20fc4d483d1064 7
+crates/vte/Cargo.toml
+  h_20fc4d483d1064 3,5
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "147140a8da068bc821fff68a813c680489a39d76",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
