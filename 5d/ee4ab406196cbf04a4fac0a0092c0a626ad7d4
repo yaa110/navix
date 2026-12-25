@@ -1,0 +1,14 @@
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 505-512,519,529-557
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5dee4ab406196cbf04a4fac0a0092c0a626ad7d4",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
