@@ -1,26 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SRC_DIR="${1:?usage: build-macos-app.sh <src_dir> <app_bundle>}"
-APP_BUNDLE="${2:?usage: build-macos-app.sh <src_dir> <app_bundle>}"
+SRC_DIR="${1:?usage: build-macos-app.sh <src_dir> <app_bundle> [binary_path]}"
+APP_BUNDLE="${2:?usage: build-macos-app.sh <src_dir> <app_bundle> [binary_path]}"
+BIN_PATH="${3:-}"
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
-
-cd "${SRC_DIR}"
-cargo build --release --locked
+if [ -z "${BIN_PATH}" ]; then
+  export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
+  (cd "${SRC_DIR}" && cargo build --release --locked)
+  BIN_PATH="${SRC_DIR}/target/release/navix"
+fi
 
 MACOS_DIR="${APP_BUNDLE}/Contents/MacOS"
 RESOURCES_DIR="${APP_BUNDLE}/Contents/Resources"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
-cp "${SRC_DIR}/target/release/navix" "${MACOS_DIR}/navix"
+cp "${BIN_PATH}" "${MACOS_DIR}/navix"
 chmod 755 "${MACOS_DIR}/navix"
 
 PKG_VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' "${SRC_DIR}/Cargo.toml")"
 PKG_VERSION="${PKG_VERSION:-1.0.0}"
 
 ICON_PNG="${SRC_DIR}/assets/icon-256.png"
-if [ -f "${ICON_PNG}" ]; then
+if [ -f "${ICON_PNG}" ] && [ -x /usr/bin/sips ] && [ -x /usr/bin/iconutil ]; then
   ICONSET="$(mktemp -d)/Navix.iconset"
   mkdir -p "${ICONSET}"
   for sz in 16 32 64 128 256; do

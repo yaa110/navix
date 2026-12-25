@@ -1,22 +1,14 @@
 cask "navix" do
-  version :latest
-  sha256 :no_check
+  arch arm: "aarch64", intel: "x86_64"
 
-  url "https://github.com/yaa110/navix/archive/refs/heads/main.tar.gz"
+  version "1.0.1"
+  sha256 arm:   "REPLACE_WITH_MACOS_ARM64_SHA256",
+         intel: "REPLACE_WITH_MACOS_X86_64_SHA256"
+
+  url "https://github.com/yaa110/navix/releases/download/v#{version}/navix-v#{version}-#{arch}-apple-darwin.tar.gz"
   name "Navix"
   desc "High-performance, GPU-accelerated terminal emulator written in Rust"
   homepage "https://github.com/yaa110/navix"
-
-  depends_on formula: "rust"
-
-  preflight_steps do
-    run "/bin/bash",
-        args: [
-          "{{staged_path}}/navix-main/scripts/build-macos-app.sh",
-          "{{staged_path}}/navix-main",
-          "{{staged_path}}/Navix.app",
-        ]
-  end
 
   app "Navix.app"
   binary "#{appdir}/Navix.app/Contents/MacOS/navix"
