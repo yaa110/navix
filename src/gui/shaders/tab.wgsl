@@ -159,17 +159,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let body_a = max(body_mask_sel, body_mask_hov) * mix(mix(tab.normal_rgba.a, tab.hover_rgba.a, hover_only), tab.selected_rgba.a, is_selected);
     var color = composite(vec4<f32>(0.0), body_rgb, body_a);
 
-    // Selected border
-    let th = tab.border_thickness * scale;
-    let inner_mask = 1.0 - smoothstep(-th - aa, -th + aa, dist);
-    let edge_mask = clamp(body_mask_sel - inner_mask, 0.0, 1.0);
-
-    let w_sel = max(0.0, half_ext.x - bottom_radius);
-    let suppress_bottom = step(abs(local_pos.x), w_sel) * step(in.size.y - th, in.local.y);
-    let border_mask = edge_mask * (1.0 - suppress_bottom * (1.0 - tab.scrollbar_is_visible));
-
-    color = composite(color, tab.border_selected_rgba.rgb, border_mask * tab.border_selected_rgba.a);
-
     // Splitter
     let splitter_half_w = max(tab.splitter_thickness * scale, 1.0) * 0.5;
     let splitter_half_h = tab.splitter_height * scale * 0.5;
@@ -230,9 +219,5 @@ fn fs_fade(in: VertexOutput) -> @location(0) vec4<f32> {
     let alpha = mix(in.local.x, 1.0 - in.local.x, in.state.x);
     let eased_alpha = smoothstep(0.0, 1.0, 1.0 - pow(1.0 - alpha, 2.0));
 
-    let is_border = step(in.size.y - tab.border_thickness * screen.scale_factor, in.local.y * in.size.y);
-    let base_rgb = mix(tab.toolbar_bg_rgba.rgb, tab.border_selected_rgba.rgb, is_border);
-    let base_a = mix(tab.toolbar_bg_rgba.a, tab.border_selected_rgba.a, is_border);
-
-    return composite(vec4<f32>(0.0), base_rgb, base_a * eased_alpha);
+    return composite(vec4<f32>(0.0), tab.toolbar_bg_rgba.rgb, tab.toolbar_bg_rgba.a * eased_alpha);
 }

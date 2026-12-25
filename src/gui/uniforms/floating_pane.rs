@@ -45,7 +45,7 @@ impl FloatingPaneUniform {
             background_rgba: Self::background_color(theme),
             border_rgba: Self::border_color(is_dark),
             shadow_rgba: Self::shadow_color(is_dark),
-            top_bar_rgba: ToolbarUniform::color(is_dark),
+            top_bar_rgba: ToolbarUniform::color(is_dark, theme),
             top_bar_border_rgba: ToolbarUniform::border_color(is_dark),
             close_rgba: ButtonUniform::color(is_dark),
             bounds: [0.0; 4],
@@ -69,7 +69,7 @@ impl FloatingPaneUniform {
         self.background_rgba = Self::background_color(theme);
         self.border_rgba = Self::border_color(is_dark);
         self.shadow_rgba = Self::shadow_color(is_dark);
-        self.top_bar_rgba = ToolbarUniform::color(is_dark);
+        self.top_bar_rgba = ToolbarUniform::color(is_dark, theme);
         self.top_bar_border_rgba = ToolbarUniform::border_color(is_dark);
         self.close_rgba = ButtonUniform::color(is_dark);
         self.resize_icon_rgba = Self::resize_icon_color(is_dark, theme);

@@ -55,7 +55,7 @@ impl TabUniform {
             close_hover_rgba: Self::close_hover_color(is_dark),
             index_rgba: Self::index_color(is_dark),
             pinned_index_rgba: Self::pinned_index_color(is_dark),
-            toolbar_bg_rgba: ToolbarUniform::color(is_dark),
+            toolbar_bg_rgba: ToolbarUniform::color(is_dark, theme),
             scrollbar_is_visible: 0.0,
             border_radius: 12.0,
             close_icon_size: TAB_CLOSE_ICON_SIZE,
@@ -84,7 +84,7 @@ impl TabUniform {
         self.close_hover_rgba = Self::close_hover_color(is_dark);
         self.index_rgba = Self::index_color(is_dark);
         self.pinned_index_rgba = Self::pinned_index_color(is_dark);
-        self.toolbar_bg_rgba = ToolbarUniform::color(is_dark);
+        self.toolbar_bg_rgba = ToolbarUniform::color(is_dark, theme);
     }
 
     fn index_color(is_dark: bool) -> [f32; 4] {

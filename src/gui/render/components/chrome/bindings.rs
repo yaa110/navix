@@ -42,7 +42,7 @@ impl ChromeBindings {
                 ctx.config.window.toolbar,
             ),
             button: ButtonUniform::new(ctx.is_dark),
-            toolbar: ToolbarUniform::new(ctx.is_dark),
+            toolbar: ToolbarUniform::new(ctx.is_dark, ctx.config.theme(ctx.is_dark)),
             overflow: OverflowUniform::new(ctx.is_dark),
             new_tab: NewTabUniform::new(ctx.is_dark),
             tab_bar: TabBar::new(),
@@ -120,7 +120,7 @@ impl ChromeBindings {
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
         self.state.set_color(&theme.surface.primary.background);
         self.button.set_color(is_dark);
-        self.toolbar.set_color(is_dark);
+        self.toolbar.set_color(is_dark, theme);
         self.overflow.set_color(is_dark);
         self.new_tab.set_color(is_dark);
         self.tabs_scrollbar.uniform.set_color(is_dark);

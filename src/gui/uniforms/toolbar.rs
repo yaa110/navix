@@ -4,6 +4,7 @@ use navix_macros::Std140;
 use crate::{
     color::Color,
     gui::uniforms::{BUTTON_MARGIN, BUTTON_RADIUS},
+    manifest::Theme,
 };
 
 pub const TOOLBAR_HEIGHT: f32 = (BUTTON_MARGIN + BUTTON_RADIUS) * 2.0;
@@ -22,9 +23,9 @@ pub struct ToolbarUniform {
 
 impl ToolbarUniform {
     /// Creates a new toolbar uniform.
-    pub fn new(is_dark: bool) -> Self {
+    pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            rgba: Self::color(is_dark),
+            rgba: Self::color(is_dark, theme),
             border_rgba: Self::border_color(is_dark),
             height: TOOLBAR_HEIGHT,
             border_thickness: TOOLBAR_BORDER_THICKNESS,
@@ -37,9 +38,9 @@ impl ToolbarUniform {
         mouse_y > 0.0 && mouse_y <= self.height * scale_factor
     }
 
-    /// Updates colors based on appearance.
-    pub fn set_color(&mut self, is_dark: bool) {
-        self.rgba = Self::color(is_dark);
+    /// Updates colors based on appearance and theme.
+    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+        self.rgba = Self::color(is_dark, theme);
         self.border_rgba = Self::border_color(is_dark);
     }
 
@@ -53,12 +54,29 @@ impl ToolbarUniform {
         .into()
     }
 
-    /// Returns the toolbar background color based on appearance.
-    pub fn color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(30, 30, 30, 1.0)
+    /// Returns the toolbar background color. Uses the default toolbar color
+    /// unless the active theme's background matches it, in which case a darker
+    /// shade is used to preserve contrast.
+    pub fn color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        let default = if is_dark {
+            Color::new(25, 25, 25, 1.0)
         } else {
             Color::new(245, 245, 245, 1.0)
+        };
+        let bg = &theme.surface.primary.background;
+        const EPS: f32 = 8.0 / 255.0;
+        let same_as_default = (bg.red - default.red).abs() <= EPS
+            && (bg.green - default.green).abs() <= EPS
+            && (bg.blue - default.blue).abs() <= EPS;
+
+        if same_as_default {
+            if is_dark {
+                Color::new(15, 15, 15, 1.0)
+            } else {
+                Color::new(232, 232, 232, 1.0)
+            }
+        } else {
+            default
         }
         .into()
     }

@@ -117,13 +117,8 @@ fn apply_window_mask(color: vec4<f32>, local_pos: vec2<f32>, half_res: vec2<f32>
 
 fn apply_toolbar(color: vec4<f32>, local_pos: vec2<f32>, scale: f32) -> vec4<f32> {
     let height = toolbar.height * scale;
-    let thickness = toolbar.border_thickness * scale;
-    let aa = AA * scale;
     let mask = (1.0 - step(height, local_pos.y)) * state.show_toolbar;
-    let border_mask = step(height - thickness, local_pos.y) * mask;
-    let src_rgb = mix(toolbar.rgba.rgb, toolbar.border_rgba.rgb, border_mask);
-    let src_a = mask * mix(toolbar.rgba.a, toolbar.border_rgba.a, border_mask);
-    return composite(color, src_rgb, src_a);
+    return composite(color, toolbar.rgba.rgb, mask * toolbar.rgba.a);
 }
 
 fn apply_overflow(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
