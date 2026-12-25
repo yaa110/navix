@@ -1,0 +1,18 @@
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 376-382,504-511,522-529,969-976,1052-1100
+src/gui/render/engine.rs
+  h_20fc4d483d1064 639-645
+src/manifest/keymap.rs
+  h_20fc4d483d1064 365-379
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "35cc1bca81b0b7fefb71e811b106f59103f1381c",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
