@@ -1,7 +1,16 @@
 [package]
 authors = ["Navid <yaa110@gmail.com>"]
+categories = ["command-line-utilities", "gui"]
 description = "A high-performance, GPU-accelerated terminal emulator"
 edition = "2024"
+exclude = [
+  ".github/",
+  "Formula/",
+  "Makefile",
+  "docs/",
+  "zepix.png",
+]
+keywords = ["terminal", "emulator", "gpu", "wgpu", "tty"]
 license = "MIT"
 name = "zepix"
 readme = "README.md"

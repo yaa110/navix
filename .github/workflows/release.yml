@@ -1,0 +1,194 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+            linux_assets: false
+          - os: macos-14
+            target: x86_64-apple-darwin
+            linux_assets: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            linux_assets: true
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            linux_assets: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          ARCHIVE="zepix-${TAG}-${{ matrix.target }}.tar.gz"
+          STAGE="dist/stage"
+          mkdir -p "${STAGE}"
+          cp "target/${{ matrix.target }}/release/zepix" "${STAGE}/zepix"
+          cp LICENSE README.md "${STAGE}/"
+          if [ "${{ matrix.linux_assets }}" = "true" ]; then
+            cp assets/zepix.desktop assets/icon-256.png "${STAGE}/"
+          fi
+          tar -C "${STAGE}" -czf "dist/${ARCHIVE}" .
+          if command -v shasum >/dev/null 2>&1; then
+            (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          else
+            (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and Homebrew formula
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          cat artifacts/*.sha256 | sort -k2 > artifacts/SHA256SUMS.txt
+
+          sha_for() {
+            awk -v f="zepix-${TAG}-$1.tar.gz" '$2 == f { print $1 }' artifacts/SHA256SUMS.txt
+          }
+
+          MAC_ARM64="$(sha_for aarch64-apple-darwin)"
+          MAC_X64="$(sha_for x86_64-apple-darwin)"
+          LIN_ARM64="$(sha_for aarch64-unknown-linux-gnu)"
+          LIN_X64="$(sha_for x86_64-unknown-linux-gnu)"
+
+          sed \
+            -e "s/version \".*\"/version \"${VERSION}\"/" \
+            -e "s/REPLACE_WITH_MACOS_ARM64_SHA256/${MAC_ARM64}/" \
+            -e "s/REPLACE_WITH_MACOS_X86_64_SHA256/${MAC_X64}/" \
+            -e "s/REPLACE_WITH_LINUX_ARM64_SHA256/${LIN_ARM64}/" \
+            -e "s/REPLACE_WITH_LINUX_X86_64_SHA256/${LIN_X64}/" \
+            Formula/zepix.rb > artifacts/zepix.rb
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS.txt
+            artifacts/zepix.rb
+
+  publish:
+    name: Package & Publish to crates.io
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Login to crates.io
+        run: cargo login "${CARGO_REGISTRY_TOKEN}"
+
+      - name: Package & publish workspace crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Tier 1: Leaf crates with no internal workspace dependencies
+          for pkg in zepix-schema zepix-bsp-tree zepix-vte zepix-pty; do
+            cargo package -p "${pkg}" --locked
+            cargo publish -p "${pkg}" --locked || true
+          done
+
+          # Wait for crates.io index propagation before publishing dependents
+          sleep 20
+
+          # Tier 2: Crates depending on Tier 1
+          for pkg in zepix-macros zepix-settings; do
+            cargo package -p "${pkg}" --locked
+            cargo publish -p "${pkg}" --locked || true
+          done
+
+          sleep 20
+
+          # Tier 3: Main zepix binary crate
+          cargo package -p zepix --locked
+          cargo publish -p zepix --locked

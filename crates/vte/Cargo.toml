@@ -1,7 +1,8 @@
 [package]
 authors = ["Navid <yaa110@gmail.com>"]
+description = "SIMD-accelerated VT/ANSI escape sequence parser and input encoder for Zepix"
 edition = "2024"
-license-file = "LICENSE"
+license = "MIT"
 name = "zepix-vte"
 readme = "README.md"
 repository = "https://github.com/zepixterm/zepix"

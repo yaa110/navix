@@ -42,35 +42,38 @@ fn generate_themes(out_dir: &str) {
     }
 
     let mut themes_metadata = Vec::new();
-    let entries = fs::read_dir(&themes_dir).expect("failed to read themes directory");
+    let mut paths: Vec<_> = fs::read_dir(&themes_dir)
+        .expect("failed to read themes directory")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|s| s.to_str()) == Some("yaml"))
+        .collect();
+    paths.sort();
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("yaml") {
-            let original_name = path.file_stem().unwrap().to_str().unwrap().to_string();
+    for path in paths {
+        let original_name = path.file_stem().unwrap().to_str().unwrap().to_string();
 
-            let safe_name = format!(
-                "THEME_{}",
-                original_name
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() {
-                        c.to_ascii_uppercase()
-                    } else {
-                        '_'
-                    })
-                    .collect::<String>()
-            );
+        let safe_name = format!(
+            "THEME_{}",
+            original_name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                })
+                .collect::<String>()
+        );
 
-            let yaml_content = fs::read_to_string(&path).expect("Read error");
-            let theme_file: ThemeFile =
-                serde_saphyr::from_str(&yaml_content).expect("YAML syntax error");
+        let yaml_content = fs::read_to_string(&path).expect("Read error");
+        let theme_file: ThemeFile =
+            serde_saphyr::from_str(&yaml_content).expect("YAML syntax error");
 
-            themes_metadata.push(ThemeData {
-                original_name,
-                safe_name,
-                struct_init: format!("{:?}", theme_file.spec),
-            });
-        }
+        themes_metadata.push(ThemeData {
+            original_name,
+            safe_name,
+            struct_init: format!("{:?}", theme_file.spec),
+        });
     }
 
     let template = ThemesTemplate {

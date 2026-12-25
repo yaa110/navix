@@ -18,22 +18,73 @@ Even with that help, Zepix is not a toy project — it is my daily-driver termin
 
 ## Features
 
-- **GPU-accelerated rendering**: Built on `wgpu` with an offscreen accumulation texture, VRAM-to-VRAM scroll blits, per-row column-range dirty tracking, and a dedicated cursor/scrollbar overlay pass.
-- **Tabs & pinned tabs**: Reorderable tabs, pinned tabs with double-close protection, overflow menu, and tab search/navigation.
-- **Split & stacked panes**: Binary Space Partitioning (BSP) horizontal/vertical splits, linked-border mouse resizing, keyboard navigation, pane zooming, pane stacking, and broadcast input across panes.
+- **GPU-accelerated rendering**: Built on `wgpu` with an offscreen accumulation texture, VRAM-to-VRAM scroll blits, per-row column-range dirty tracking, 1-frame-in-flight low-latency presentation, and a dedicated cursor overlay pass.
+- **Tabs & pinned tabs**: Reorderable tabs, pinned tabs with double-close protection, overflow menu, in-place tab renaming, and tab navigation.
+- **Split & stacked panes**: Binary Space Partitioning (BSP) horizontal/vertical splits, linked-border mouse resizing, keyboard navigation, full-reflow pane zooming, pane stacking, and broadcast input across panes.
 - **Persistent floating pane**: A toggleable, draggable, resizable scratchpad pane that persists across all tabs.
-- **Session restore**: Tabs, pinned state, and per-tab BSP pane layouts are saved on exit and restored on restart.
+- **Per-pane search (Find)**: Isolated per-pane scrollback history search with an interactive find bar, match counter, case-sensitivity toggle (`Aa` / `Alt+C`), and next/previous/clear shortcuts.
+- **Background session restore**: Tabs, pinned state, pinned-tab scrollback history, and per-tab BSP pane layouts are persisted asynchronously on layout changes and restored on startup.
 - **Built-in Settings TUI**: Open settings right inside a singleton tab (`zepix config`) with fuzzy search, live validation, inline sliders/toggles/color pickers, atomic YAML saves, and instant live reload.
+- **Native & custom menus**: Native macOS `NSMenu` right-click context menus (configurable via `window.context_menu: native | custom`) alongside custom GPU-rendered menus on Linux and macOS.
 - **Modern terminal emulation**: SIMD-accelerated `zepix-vte` parser, TrueColor (24-bit RGB), 256-color, curly/double/colored underlines, strikethrough, synchronized output (`DEC 2026`), alternate screen, and logical-line reflow on resize.
 - **Rich text & Unicode**: Full UTF-8, CJK wide characters, color emoji & ZWJ clusters (`Mode 2027`), box-drawing alignment, Unicode BiDi (RTL), and built-in `Vazir Code` shaping for Persian/Arabic alongside `Source Code Pro`.
-- **Input & shell integration**: Kitty keyboard protocol, `modifyOtherKeys`, SGR mouse tracking, smooth trackpad scrolling, bracketed paste, and automatic shell integration (`OSC 7` / `OSC 133`) for Fish, Zsh, Bash, and Nushell.
-- **Themes & keymaps**: Built-in dark and light themes with automatic system appearance switching, configurable padding/fonts/cursor, and customizable direct or prefix-mode keybindings.
+- **Input & shell integration**: Kitty keyboard protocol, `modifyOtherKeys`, SGR mouse tracking, configurable scroll speed (`terminal.scroll_speed`), bracketed paste, and automatic shell integration (`OSC 7` / `OSC 133`) for Fish, Zsh, Bash, and Nushell.
+- **Themes & keymaps**: Built-in dark and light themes with automatic system appearance switching, configurable padding/fonts/cursor, and standardized Direct and Prefix (`Ctrl+B`) keymaps.
+
+## Installation
+
+### Homebrew (macOS & Linux)
+
+```bash
+brew tap zepixterm/zepix https://github.com/zepixterm/zepix
+brew install zepixterm/zepix/zepix
+```
+
+To build the latest `main` branch from source via Homebrew:
+
+```bash
+brew install --HEAD zepixterm/zepix/zepix
+```
+
+### Cargo (crates.io)
+
+Requires Rust 1.85+ (edition 2024):
+
+```bash
+cargo install zepix
+```
+
+> [!NOTE]
+> On Linux, building from source requires system development headers for windowing and font discovery (Debian/Ubuntu):
+> ```bash
+> sudo apt-get install pkg-config libfontconfig1-dev libfreetype-dev \
+>   libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev \
+>   libxrandr-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+> ```
+
+### Pre-built Binaries
+
+Download pre-built release archives for macOS (`aarch64`, `x86_64`) and Linux (`x86_64`, `aarch64`) from [GitHub Releases](https://github.com/zepixterm/zepix/releases).
+
+### Building from Source
+
+```bash
+git clone https://github.com/zepixterm/zepix.git
+cd zepix
+cargo run --release
+```
+
+To open the standalone configuration TUI from any terminal:
+
+```bash
+zepix config
+```
 
 ## Configuration
 
 Zepix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) for configuration, custom themes, and custom keymaps. See the [`example/`](example/) directory for ready-to-use manifests:
 
-- [`example/config.yaml`](example/config.yaml) — `kind: Config` (appearance, window, tabs, panes, padding, fonts, cursor, shell)
+- [`example/config.yaml`](example/config.yaml) — `kind: Config` (appearance, window, context menu, tabs, panes, scroll speed, fonts, cursor, shell)
 - [`example/theme.yaml`](example/theme.yaml) — `kind: Theme` (16-color ANSI palette + primary, selection, and cursor surfaces)
 - [`example/keymap.yaml`](example/keymap.yaml) — `kind: Keymap` (direct or prefix-mode keybinding overrides)
 
@@ -46,18 +97,6 @@ For technical details on how Zepix handles its performance-critical hot paths, s
 - [Dirty Tracking & GPU Rendering](docs/dirty-tracking-and-rendering.md) — Column-range dirty tracking, `accum_texture`, `ScrollBlit`, and frame pacing.
 - [Text Shaping & Glyph Atlas](docs/text-shaping-and-atlas.md) — ASCII fast-path cache, Persian/Arabic sub-run shaping, and dual R8/RGBA8 glyph atlases.
 - [PTY I/O & Input](docs/pty-and-input.md) — Dedicated worker pool, redraw coalescing, lock-free input mode state, and synchronized resize.
-
-## Building & Running
-
-```bash
-cargo run --release
-```
-
-To open the standalone configuration TUI from any terminal:
-
-```bash
-cargo run -- config
-```
 
 ## License
 

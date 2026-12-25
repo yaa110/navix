@@ -4,6 +4,7 @@ description = "Fullscreen TUI settings editor for Zepix"
 edition = "2024"
 license = "MIT"
 name = "zepix-settings"
+readme = "README.md"
 repository = "https://github.com/zepixterm/zepix"
 version = "1.0.0"
 

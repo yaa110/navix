@@ -1,7 +1,8 @@
 [package]
 authors = ["Navid <yaa110@gmail.com>"]
+description = "Procedural macros for Zepix (std140 layout checks and config metadata)"
 edition = "2024"
-license-file = "LICENSE"
+license = "MIT"
 name = "zepix-macros"
 readme = "README.md"
 repository = "https://github.com/zepixterm/zepix"

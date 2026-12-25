@@ -1,7 +1,8 @@
 [package]
 authors = ["Navid <yaa110@gmail.com>"]
+description = "Binary Space Partitioning (BSP) tree for Zepix terminal pane layouts"
 edition = "2024"
-license-file = "LICENSE"
+license = "MIT"
 name = "zepix-bsp-tree"
 readme = "README.md"
 repository = "https://github.com/zepixterm/zepix"

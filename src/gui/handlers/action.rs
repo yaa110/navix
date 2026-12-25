@@ -349,7 +349,7 @@ impl ActionHandler {
 
         match action {
             Action::About => {
-                const URL: &str = "https://github.com/yaa110/zepix";
+                const URL: &str = "https://github.com/zepixterm/zepix";
                 #[cfg(target_os = "macos")]
                 let _ = std::process::Command::new("open").arg(URL).spawn();
                 #[cfg(target_os = "linux")]

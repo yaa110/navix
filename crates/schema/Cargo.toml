@@ -1,7 +1,8 @@
 [package]
 authors = ["Navid <yaa110@gmail.com>"]
+description = "Configuration schema traits and metadata types for Zepix"
 edition = "2024"
-license-file = "LICENSE"
+license = "MIT"
 name = "zepix-schema"
 readme = "README.md"
 repository = "https://github.com/zepixterm/zepix"
