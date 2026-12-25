@@ -563,15 +563,17 @@ impl PointerMovedHandler {
         if engine.tab_is_scrollbar_dragging() {
             dirty |= engine.tab_scrollbar_drag_to(ctx, x / scale_factor);
         } else if engine.renderer.menu.pipeline.bindings.menu.is_visible {
-            dirty = engine
-                .renderer
-                .menu
-                .pipeline
-                .bindings
-                .menu
-                .update_hover(x / scale_factor, y / scale_factor);
+            let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+            dirty = menu.update_hover(x / scale_factor, y / scale_factor);
+            let is_toggle = matches!(
+                menu.hit_test(x / scale_factor, y / scale_factor),
+                HitObject::SearchToggleCase
+            );
             if dirty {
                 engine.menu_update();
+            }
+            if is_toggle {
+                engine.set_cursor_icon(ctx, CursorIcon::Pointer);
             }
         }
 

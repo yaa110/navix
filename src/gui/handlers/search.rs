@@ -192,6 +192,12 @@ impl SearchHandler {
         }];
 
         engine.search_cursor_epoch = std::time::Instant::now();
+        let accent: [f32; 4] = (&ctx
+            .config
+            .pane
+            .focused_color
+            .to_color(ctx.config.theme(ctx.is_dark)))
+            .into();
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         menu.set_items(MenuCacheKey::Search, items).set_width(width);
         menu.cursor_visible = true;
@@ -199,6 +205,14 @@ impl SearchHandler {
         let x = (pane_x + pane_w - width - 12.0).max(pane_x + 8.0);
         let y = (pane_y + pane_h - menu_h - 12.0).max(pane_y + 8.0);
         menu.show(ctx, x, y);
+        let item_top = menu.y + crate::gui::widgets::MENU_PADDING;
+        let item_bottom = menu.y + menu_h - crate::gui::widgets::MENU_PADDING;
+        menu.uniform.button_bounds = menu.search_case_toggle_rect(item_top, item_bottom);
+        menu.uniform.button_rgba = if case_sensitive {
+            [accent[0], accent[1], accent[2], 0.28]
+        } else {
+            [0.0; 4]
+        };
         engine.menu_render(ctx);
         ctx.window.request_redraw();
     }

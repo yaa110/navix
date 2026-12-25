@@ -188,6 +188,18 @@ impl Menu {
                     self.width - MENU_PADDING * 2.0,
                     bottom - top,
                 ]),
+                MenuItem::SearchInput {
+                    case_sensitive: Some(_),
+                    ..
+                } => {
+                    let rect = self.search_case_toggle_rect(top, bottom);
+                    let [bx, by, bw, bh] = rect;
+                    (logical_mouse_x >= bx
+                        && logical_mouse_x <= bx + bw
+                        && logical_mouse_y >= by
+                        && logical_mouse_y <= by + bh)
+                        .then_some(rect)
+                },
                 MenuItem::Shortcut { .. }
                 | MenuItem::Header { .. }
                 | MenuItem::SearchInput { .. }
@@ -240,8 +252,8 @@ impl Menu {
     /// Logical `[x, y, w, h]` rectangle for the `Aa` case-sensitivity toggle
     /// button inside a `MenuItem::SearchInput` row.
     pub fn search_case_toggle_rect(&self, item_top: f32, item_bottom: f32) -> [f32; 4] {
-        const BTN_W: f32 = 26.0;
-        const BTN_H: f32 = 22.0;
+        const BTN_W: f32 = 28.0;
+        const BTN_H: f32 = 24.0;
         let x = self.x + self.width - MENU_PADDING - 4.0 - BTN_W;
         let y = item_top + ((item_bottom - item_top) - BTN_H) * 0.5;
         [x, y, BTN_W, BTN_H]

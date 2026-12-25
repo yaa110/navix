@@ -66,11 +66,6 @@ impl RedrawRequestedHandler {
             engine.tab_rename_tick(ctx);
         }
 
-        // Advance the in-place tab-rename cursor blink while editing.
-        if engine.tab_rename.is_some() {
-            engine.tab_rename_tick(ctx);
-        }
-
         // Advance any active smooth mouse-wheel scroll animations.
         // Collect the active PTYs once and reuse for both smooth-scroll ticks
         // and clipboard drains.
@@ -135,14 +130,6 @@ impl RedrawRequestedHandler {
                 std::time::Instant::now() + std::time::Duration::from_millis(16),
             );
         }
-
-        // Keep the floating pane title bar in sync with the floating PTY's
-        // latest OSC 0/2 title (cleared when the pane is hidden/closed).
-        engine.renderer.poll_floating_pane_title(
-            ctx,
-            &engine.queue,
-            engine.floating_pane_pty.as_ref(),
-        );
 
         // Build floating pane PTY render info if the pane is visible.
         let fp_render = {
@@ -555,12 +542,11 @@ impl RedrawRequestedHandler {
             engine.surface.configure(&engine.device, &engine.config);
         }
 
-        // If any cursor has blinking enabled, schedule the next blink wakeup
-        // via ControlFlow::WaitUntil (zero OS thread spawns).
+        // Schedule phase-locked cursor blink wakeups via ControlFlow::WaitUntil
+        // (zero OS thread spawns, zero drift).
         if engine.renderer.term.has_blinking_cursor {
-            // Match BLINK_HALF_PERIOD_MS in term/renderer.rs
             engine.schedule_redraw_at(
-                std::time::Instant::now() + std::time::Duration::from_millis(600),
+                std::time::Instant::now() + engine.renderer.term.next_blink_delay(),
             );
         }
     }

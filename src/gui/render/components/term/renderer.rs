@@ -1521,6 +1521,14 @@ impl TermRenderer {
         self.blink_epoch = Instant::now();
     }
 
+    /// Exact remaining delay until the next cursor blink phase flip, keeping
+    /// blink cadence phase-locked even when unrelated redraws occur mid-cycle.
+    pub fn next_blink_delay(&self) -> std::time::Duration {
+        let elapsed = self.blink_epoch.elapsed().as_millis();
+        let rem = (BLINK_HALF_PERIOD_MS - (elapsed % BLINK_HALF_PERIOD_MS)).max(16) as u64;
+        std::time::Duration::from_millis(rem)
+    }
+
     /// Clears caches after font/glyph metric changes.
     pub fn clear_caches(&mut self) {
         self.shaper.clear();

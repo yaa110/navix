@@ -219,42 +219,16 @@ impl MenuText {
                         let mut right_edge = box_x + box_w - 6.0 * scale_factor;
 
                         // Optional `Aa` case-sensitivity toggle button.
+                        // The rounded SDF pill & hover state are rendered in `menu.wgsl`;
+                        // here we render only the optically aligned label.
                         if let Some((ref label_buf, label_w, active)) = search.case_toggle {
-                            let [bx, by, bw, bh] = menu.search_case_toggle_rect(
+                            let [bx, _, bw, _] = menu.search_case_toggle_rect(
                                 item_top / scale_factor,
                                 (item_top + item_h) / scale_factor,
                             );
                             let bx = bx * scale_factor;
-                            let by = by * scale_factor;
                             let bw = bw * scale_factor;
-                            let bh = bh * scale_factor;
-                            if active {
-                                let border_t = (1.0 * scale_factor).round().max(1.0);
-                                let mut pill_bg = menu.uniform.hover_rgba;
-                                pill_bg[3] = pill_bg[3].max(0.55);
-                                Self::push_quad(&mut vertices, bx, by, bw, bh, pill_bg);
-                                let bcol = menu.uniform.border_rgba;
-                                Self::push_quad(&mut vertices, bx, by, bw, border_t, bcol);
-                                Self::push_quad(
-                                    &mut vertices,
-                                    bx,
-                                    by + bh - border_t,
-                                    bw,
-                                    border_t,
-                                    bcol,
-                                );
-                                Self::push_quad(&mut vertices, bx, by, border_t, bh, bcol);
-                                Self::push_quad(
-                                    &mut vertices,
-                                    bx + bw - border_t,
-                                    by,
-                                    border_t,
-                                    bh,
-                                    bcol,
-                                );
-                            }
                             let lx = bx + (bw - label_w) * 0.5;
-                            let ly = by + (bh + (MENU_LABEL_CAP_HEIGHT - 1.0) * scale_factor) * 0.5;
                             let lcolor = if active {
                                 menu.uniform.text_rgba
                             } else {
@@ -265,7 +239,7 @@ impl MenuText {
                                 atlas,
                                 queue,
                                 font_system,
-                                (lx, ly),
+                                (lx, text_baseline),
                                 lcolor,
                             ));
                             right_edge = bx - 8.0 * scale_factor;
