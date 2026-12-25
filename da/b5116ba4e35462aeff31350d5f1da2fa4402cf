@@ -1,0 +1,52 @@
+src/gui/widgets/scrollbar.rs
+  h_20fc4d483d1064 104-112,114-115
+src/gui/render/components/chrome/bindings.rs
+  h_20fc4d483d1064 93,97
+src/gui/render/components/tab/renderer.rs
+  h_20fc4d483d1064 136-137,171,180
+  h_20fc4d483d1064 105-107
+src/gui/handlers/redraw.rs
+  s_f4785744b8843d::t_f34b7e4c9cd431 36
+  s_f4785744b8843d::t_74bc61279b976d 35
+  h_20fc4d483d1064 39-41,384-387
+src/gui/handlers/wheel.rs
+  h_20fc4d483d1064 74-85
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 415-422,424-429
+src/gui/render/components/tab/text.rs
+  h_20fc4d483d1064 244-245
+  h_20fc4d483d1064 96-98
+src/gui/render/components/chrome/drawer.rs
+  h_20fc4d483d1064 8,18-27
+src/gui/render/components/chrome/pipeline.rs
+  h_20fc4d483d1064 16,172-197,200
+src/gui/shaders/chrome.wgsl
+  h_20fc4d483d1064 216-217,223-226,282-286
+src/gui/uniforms/scrollbar.rs
+  h_20fc4d483d1064 50,52,59,61
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 52-53,101-103,143,377,391-392,394-405,407-443,491,493,502,504,512-513,586
+src/tests/settings_tab.rs
+  h_20fc4d483d1064 17,30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dab5116ba4e35462aeff31350d5f1da2fa4402cf",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "minimax-m4"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
