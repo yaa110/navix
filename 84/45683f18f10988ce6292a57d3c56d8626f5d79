@@ -1,0 +1,30 @@
+Cargo.lock
+  h_20fc4d483d1064 1753
+Cargo.toml
+  h_20fc4d483d1064 20
+Casks/navix.rb
+  h_20fc4d483d1064 4
+Makefile
+  h_20fc4d483d1064 9-16
+README.md
+  h_20fc4d483d1064 68-70,75-81
+example/config.yaml
+  h_20fc4d483d1064 39
+scripts/install.sh
+  h_20fc4d483d1064 1-115
+src/cmd/terminal.rs
+  h_20fc4d483d1064 1-2,16-24
+src/term/pty/shell.rs
+  h_20fc4d483d1064 402-408
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8445683f18f10988ce6292a57d3c56d8626f5d79",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
