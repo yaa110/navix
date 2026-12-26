@@ -50,7 +50,7 @@ struct Runner {
     reaper: Arc<Reaper>,
     next_pty_id: Arc<AtomicU64>,
     wake_rx: OwnedFd,
-    window: Arc<Box<dyn winit::window::Window>>,
+    event_loop_proxy: winit::event_loop::EventLoopProxy,
     needs_redraw: bool,
     dirty_ptys: FxHashSet<PtyId>,
     dirty_since: Option<Instant>,
@@ -63,7 +63,7 @@ impl Worker {
         reaper: Arc<Reaper>,
         config: Arc<EventLoopConfig>,
         next_pty_id: Arc<AtomicU64>,
-        window: Arc<Box<dyn winit::window::Window>>,
+        event_loop_proxy: winit::event_loop::EventLoopProxy,
     ) -> anyhow::Result<Self> {
         let (wake_rx, wake_tx) = Self::create_wake_pipe()?;
         let queue = Arc::new(Queue::new(QUEUE_CAPACITY));
@@ -74,7 +74,7 @@ impl Worker {
             reaper,
             next_pty_id,
             Arc::clone(&should_exit),
-            window,
+            event_loop_proxy,
         );
         Ok(Self {
             wake_tx,
@@ -189,7 +189,7 @@ impl Runner {
         reaper: Arc<Reaper>,
         next_pty_id: Arc<AtomicU64>,
         should_exit: Arc<AtomicBool>,
-        window: Arc<Box<dyn winit::window::Window>>,
+        event_loop_proxy: winit::event_loop::EventLoopProxy,
     ) -> Self {
         Self {
             contexts: FxHashMap::default(),
@@ -198,7 +198,7 @@ impl Runner {
             queue,
             reaper,
             next_pty_id,
-            window,
+            event_loop_proxy,
             needs_redraw: false,
             dirty_ptys: FxHashSet::default(),
             dirty_since: None,
@@ -234,8 +234,12 @@ impl Runner {
             // 0.2ms later) never flash intermediate torn frames on screen.
             const REDRAW_MIN_INTERVAL: Duration = Duration::from_millis(8);
             const OUTPUT_COALESCE_WINDOW: Duration = Duration::from_millis(3);
+            // Non-blocking wakeup: `Window::request_redraw()` on macOS
+            // dispatches synchronously (`dispatch_sync_f`) onto the main
+            // thread, stalling this PTY worker whenever the main thread is busy
+            // rendering or cold-filling font/glyph caches.
             if self.needs_redraw && self.last_redraw_request.elapsed() >= REDRAW_MIN_INTERVAL {
-                self.window.request_redraw();
+                self.event_loop_proxy.wake_up();
                 self.last_redraw_request = Instant::now();
                 self.needs_redraw = false;
             }
@@ -330,8 +334,12 @@ impl Runner {
                 }
             }
 
+            // Non-blocking wakeup: `Window::request_redraw()` on macOS
+            // dispatches synchronously (`dispatch_sync_f`) onto the main
+            // thread, stalling this PTY worker whenever the main thread is busy
+            // rendering or cold-filling font/glyph caches.
             if self.needs_redraw && self.last_redraw_request.elapsed() >= REDRAW_MIN_INTERVAL {
-                self.window.request_redraw();
+                self.event_loop_proxy.wake_up();
                 self.last_redraw_request = Instant::now();
                 self.needs_redraw = false;
             }

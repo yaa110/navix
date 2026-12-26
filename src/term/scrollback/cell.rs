@@ -156,22 +156,46 @@ fn is_ext_slow(c: char) -> bool {
         | 0xe0020..=0xe007f
         | 0xfe00..=0xfe0f
         | 0xfe20..=0xfe2f
-    ) || ((c as u32) >= 0x80 && c.width() == Some(0))
+    )
 }
 
 #[inline]
 fn char_width_class_slow(c: char) -> u8 {
     if is_ext_slow(c) {
-        0
-    } else if matches!(c as u32, 0x1f1e6..=0x1f1ff) {
+        return 0;
+    }
+    if matches!(c as u32, 0x1f1e6..=0x1f1ff) {
         // Regional Indicator (flag emoji halves): width 1, but pauses
         // `write_str_fast` so Mode 2027 grapheme clustering can pair them.
-        3
-    } else if c.width() == Some(2) {
-        2
-    } else {
-        1
+        return 3;
     }
+    match c.width() {
+        Some(0) => 0,
+        Some(2) => 2,
+        _ => 1,
+    }
+}
+
+#[inline]
+fn char_width_lut() -> &'static [u8] {
+    static LUT: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut v = vec![0u8; (CHAR_CLASS_LUT_LIMIT / 4) as usize];
+        for u in 0x80..CHAR_CLASS_LUT_LIMIT {
+            if let Some(c) = char::from_u32(u) {
+                let cls = char_width_class_slow(c);
+                v[(u >> 2) as usize] |= cls << ((u & 3) * 2);
+            }
+        }
+        v.into_boxed_slice()
+    })
+}
+
+/// Eagerly builds the 48 KiB Unicode width-class lookup table so the first
+/// non-ASCII PTY stream does not pay one-time `OnceLock` initialization on a
+/// worker thread.
+pub fn prewarm_char_width_lut() {
+    let _ = char_width_lut();
 }
 
 /// Unified O(1) 2-bit-per-codepoint lookup table (48 KiB for `0..0x30000`)
@@ -189,17 +213,7 @@ pub fn char_width_class(ch: char) -> u8 {
     if cp >= CHAR_CLASS_LUT_LIMIT {
         return char_width_class_slow(ch);
     }
-    static LUT: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
-    let lut = LUT.get_or_init(|| {
-        let mut v = vec![0u8; (CHAR_CLASS_LUT_LIMIT / 4) as usize];
-        for u in 0x80..CHAR_CLASS_LUT_LIMIT {
-            if let Some(c) = char::from_u32(u) {
-                let cls = char_width_class_slow(c);
-                v[(u >> 2) as usize] |= cls << ((u & 3) * 2);
-            }
-        }
-        v.into_boxed_slice()
-    });
+    let lut = char_width_lut();
     (lut[(cp >> 2) as usize] >> ((cp & 3) * 2)) & 3
 }
 
@@ -320,5 +334,24 @@ impl Cell {
 
     pub fn is_blank(&self) -> bool {
         self.ch == ' ' && self.flags == 0 && self.fg == 0 && self.bg == 0 && self.extra_index == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn char_width_lut_matches_slow_path_across_all_codepoints() {
+        prewarm_char_width_lut();
+        for u in 0x80..CHAR_CLASS_LUT_LIMIT {
+            if let Some(c) = char::from_u32(u) {
+                assert_eq!(
+                    char_width_class(c),
+                    char_width_class_slow(c),
+                    "mismatch for U+{u:04X}"
+                );
+            }
+        }
     }
 }

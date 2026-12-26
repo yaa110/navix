@@ -47,11 +47,18 @@ impl ThreadPool {
     pub fn new(
         mut num_threads: usize,
         config: EventLoopConfig,
-        window: Arc<Box<dyn winit::window::Window>>,
+        event_loop_proxy: winit::event_loop::EventLoopProxy,
     ) -> anyhow::Result<Self> {
         let config = Arc::new(config);
         let reaper = Arc::new(Reaper::default());
         let next_pty_id = Arc::new(AtomicU64::new(0));
+
+        // Eagerly warm the 48 KiB Unicode width LUT off the hot path so the
+        // first non-ASCII stream (e.g. `vtebench unicode`) never hits lazy
+        // `OnceLock` initialization on a PTY worker thread.
+        let _ = thread::Builder::new()
+            .name("unicode-lut-warm".into())
+            .spawn(crate::term::scrollback::prewarm_char_width_lut);
 
         if num_threads == 0 {
             num_threads = thread::available_parallelism()
@@ -66,7 +73,7 @@ impl ThreadPool {
                 Arc::clone(&reaper),
                 Arc::clone(&config),
                 Arc::clone(&next_pty_id),
-                Arc::clone(&window),
+                event_loop_proxy.clone(),
             )?);
         }
 

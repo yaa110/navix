@@ -581,10 +581,10 @@ impl RedrawRequestedHandler {
             engine.surface.configure(&engine.device, &engine.config);
         }
 
-        // Pace indeterminate OSC 9;4;3 progress bars directly to display VSync,
-        // otherwise schedule phase-locked cursor blink wakeups via
-        // ControlFlow::WaitUntil (zero OS thread spawns, zero drift).
-        if engine.renderer.term.has_progress_animation {
+        // Schedule an immediate follow-up redraw if any row read contended with
+        // concurrent PTY writes or an indeterminate progress bar is animating;
+        // otherwise schedule phase-locked cursor blink wakeups via WaitUntil.
+        if engine.renderer.term.needs_retry_redraw || engine.renderer.term.has_progress_animation {
             ctx.window.request_redraw();
         } else if engine.renderer.term.has_blinking_cursor {
             engine.schedule_redraw_at(

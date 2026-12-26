@@ -3,7 +3,7 @@ use std::sync::Arc;
 use cosmic_text::FontSystem;
 use navix_pty::EventLoopConfig;
 use winit::{
-    event_loop::ActiveEventLoop,
+    event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
     window::{Theme, Window, WindowAttributes, WindowButtons},
 };
@@ -25,6 +25,7 @@ pub struct Context {
     /// strong reference to `window`. Otherwise the last `NSWindow` ref drops
     /// on a worker thread and deadlocks AppKit during shutdown.
     pub pty_pool: Arc<ThreadPool>,
+    pub event_loop_proxy: EventLoopProxy,
     pub window: Arc<Box<dyn Window>>,
     pub screen: Screen,
     pub is_dark: bool,
@@ -100,6 +101,7 @@ impl Context {
         }
 
         let window = Arc::new(event_loop.create_window(attrs)?);
+        let event_loop_proxy = event_loop.create_proxy();
 
         let screen = Screen {
             scale_factor: (window.scale_factor() * conf.scale_factor) as _,
@@ -120,11 +122,12 @@ impl Context {
             key_modifiers: ModifiersState::empty(),
             keyboard_encoder: KeyboardEncoder::default(),
             screen,
-            window: Arc::clone(&window),
+            window,
+            event_loop_proxy: event_loop_proxy.clone(),
             pty_pool: Arc::new(ThreadPool::new(
                 0,
                 EventLoopConfig::default(),
-                Arc::clone(&window),
+                event_loop_proxy,
             )?),
         })
     }

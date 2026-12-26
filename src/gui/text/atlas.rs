@@ -136,13 +136,16 @@ impl Atlas {
 
         // For color bitmap fonts (e.g. Apple Color Emoji `sbix`), request the
         // 160px master strike so we always downsample cleanly with linear
-        // Lanczos-3 rather than upscaling a tiny 20px strike.
-        let (rasterized, from_hi_bitmap) = {
+        // Lanczos-3 rather than upscaling a tiny 20px strike. Skip the 160px
+        // scaler completely for outline fonts without color bitmap strikes.
+        let (rasterized, from_hi_bitmap) = if swash_font.color_strikes().next().is_some() {
             let mut hi_scaler = self.scale_ctx.builder(swash_font).size(160.0).build();
             Render::new(&[Source::ColorBitmap(StrikeWith::BestFit)])
                 .format(Format::Alpha)
                 .render(&mut hi_scaler, key.glyph_id)
                 .map(|img| (img, true))
+        } else {
+            None
         }
         .or_else(|| {
             let mut scaler = self
@@ -298,13 +301,18 @@ impl Atlas {
 }
 
 #[inline]
-fn srgb_u8_to_linear(v: u8) -> f32 {
-    let s = v as f32 / 255.0;
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        ((s + 0.055) / 1.055).powf(2.4)
-    }
+fn srgb_u8_to_linear_lut() -> &'static [f32; 256] {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let s = i as f32 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    })
 }
 
 #[inline]
@@ -377,42 +385,59 @@ fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u
     let sh = src_h as usize;
     let dw = dst_w as usize;
     let dh = dst_h as usize;
+    let srgb_lut = srgb_u8_to_linear_lut();
 
     // Pass 1: horizontal resample src (sw × sh) -> tmp (dw × sh) in linear premultiplied f32 RGBA.
+    // Precompute normalized filter taps once per destination column instead of
+    // re-evaluating `sin()` inside the `y` loop.
     let mut tmp = vec![0.0f32; dw * sh * 4];
     let x_scale = sw as f32 / dw as f32;
     let x_support = 3.0 * x_scale.max(1.0);
     let x_inv = 1.0 / x_scale.max(1.0);
+    let mut weights: Vec<f32> = Vec::with_capacity((x_support.ceil() as usize * 2 + 4).max(8));
 
     for dx in 0..dw {
         let center = (dx as f32 + 0.5) * x_scale - 0.5;
         let left = (center - x_support).floor().max(0.0) as usize;
         let right = (center + x_support).ceil().min((sw - 1) as f32) as usize;
 
+        weights.clear();
+        let mut w_sum = 0.0f32;
+        for sx in left..=right {
+            let w = lanczos3_weight((sx as f32 - center) * x_inv);
+            weights.push(w);
+            w_sum += w;
+        }
+        if w_sum.abs() <= 1e-6 {
+            continue;
+        }
+        let inv = 1.0 / w_sum;
+        for w in &mut weights {
+            *w *= inv;
+        }
+
         for y in 0..sh {
             let mut r = 0.0f32;
             let mut g = 0.0f32;
             let mut b = 0.0f32;
             let mut a = 0.0f32;
-            let mut w_sum = 0.0f32;
-            for sx in left..=right {
-                let w = lanczos3_weight((sx as f32 - center) * x_inv);
-                let off = (y * sw + sx) * 4;
-                let sa = src[off + 3] as f32 / 255.0;
-                r += srgb_u8_to_linear(src[off]) * sa * w;
-                g += srgb_u8_to_linear(src[off + 1]) * sa * w;
-                b += srgb_u8_to_linear(src[off + 2]) * sa * w;
-                a += sa * w;
-                w_sum += w;
+            let row_base = y * sw;
+            for (tap_idx, &w) in weights.iter().enumerate() {
+                let off = (row_base + left + tap_idx) * 4;
+                let sa = src[off + 3] as f32 * (1.0 / 255.0);
+                if sa > 0.0 {
+                    let aw = sa * w;
+                    r += srgb_lut[src[off] as usize] * aw;
+                    g += srgb_lut[src[off + 1] as usize] * aw;
+                    b += srgb_lut[src[off + 2] as usize] * aw;
+                    a += aw;
+                }
             }
             let dst_off = (y * dw + dx) * 4;
-            if w_sum.abs() > 1e-6 {
-                let inv = 1.0 / w_sum;
-                tmp[dst_off] = r * inv;
-                tmp[dst_off + 1] = g * inv;
-                tmp[dst_off + 2] = b * inv;
-                tmp[dst_off + 3] = a * inv;
-            }
+            tmp[dst_off] = r;
+            tmp[dst_off + 1] = g;
+            tmp[dst_off + 2] = b;
+            tmp[dst_off + 3] = a;
         }
     }
 
@@ -427,33 +452,63 @@ fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u
         let top = (center - y_support).floor().max(0.0) as usize;
         let bottom = (center + y_support).ceil().min((sh - 1) as f32) as usize;
 
+        weights.clear();
+        let mut w_sum = 0.0f32;
+        for sy in top..=bottom {
+            let w = lanczos3_weight((sy as f32 - center) * y_inv);
+            weights.push(w);
+            w_sum += w;
+        }
+        if w_sum.abs() <= 1e-6 {
+            continue;
+        }
+        let inv = 1.0 / w_sum;
+        for w in &mut weights {
+            *w *= inv;
+        }
+
         for dx in 0..dw {
             let mut r = 0.0f32;
             let mut g = 0.0f32;
             let mut b = 0.0f32;
             let mut a = 0.0f32;
-            let mut w_sum = 0.0f32;
-            for sy in top..=bottom {
-                let w = lanczos3_weight((sy as f32 - center) * y_inv);
-                let off = (sy * dw + dx) * 4;
+            for (tap_idx, &w) in weights.iter().enumerate() {
+                let off = ((top + tap_idx) * dw + dx) * 4;
                 r += tmp[off] * w;
                 g += tmp[off + 1] * w;
                 b += tmp[off + 2] * w;
                 a += tmp[off + 3] * w;
-                w_sum += w;
             }
             let out_off = (dy * dw + dx) * 4;
-            if w_sum.abs() > 1e-6 {
-                let inv = 1.0 / w_sum;
-                let pa = (a * inv).clamp(0.0, 1.0);
-                if pa > 1e-4 {
-                    dst[out_off] = linear_to_srgb_u8((r * inv) / pa);
-                    dst[out_off + 1] = linear_to_srgb_u8((g * inv) / pa);
-                    dst[out_off + 2] = linear_to_srgb_u8((b * inv) / pa);
-                    dst[out_off + 3] = (pa * 255.0).round() as u8;
-                }
+            let pa = a.clamp(0.0, 1.0);
+            if pa > 1e-4 {
+                dst[out_off] = linear_to_srgb_u8(r / pa);
+                dst[out_off + 1] = linear_to_srgb_u8(g / pa);
+                dst[out_off + 2] = linear_to_srgb_u8(b / pa);
+                dst[out_off + 3] = (pa * 255.0).round() as u8;
             }
         }
     }
     dst
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lanczos3_downsamples_uniform_color_without_drift() {
+        let mut src = vec![0u8; 64 * 64 * 4];
+        for px in src.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&[200, 100, 50, 255]);
+        }
+        let dst = resize_rgba_lanczos3(&src, 64, 64, 16, 16);
+        assert_eq!(dst.len(), 16 * 16 * 4);
+        for px in dst.as_chunks::<4>().0 {
+            assert!((px[0] as i32 - 200).abs() <= 1, "r={}", px[0]);
+            assert!((px[1] as i32 - 100).abs() <= 1, "g={}", px[1]);
+            assert!((px[2] as i32 - 50).abs() <= 1, "b={}", px[2]);
+            assert_eq!(px[3], 255);
+        }
+    }
 }

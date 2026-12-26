@@ -416,7 +416,8 @@ impl Page {
     }
 
     pub fn read_row(&self, row: usize, out: &mut [Cell]) -> Option<(bool, u8)> {
-        const SPIN_LIMIT: usize = 100;
+        const SPIN_BEFORE_YIELD: usize = 256;
+        const MAX_YIELDS: usize = 32;
         if row >= self.row_count() {
             return None;
         }
@@ -425,6 +426,7 @@ impl Page {
             return None;
         }
         let mut spins = 0;
+        let mut yields = 0;
         loop {
             let s1 = self.state[row].load(Ordering::Acquire);
             if s1 & 1 == 0 {
@@ -445,10 +447,16 @@ impl Page {
                 }
             }
             spins += 1;
-            if spins >= SPIN_LIMIT {
-                return None;
+            if spins < SPIN_BEFORE_YIELD {
+                std::hint::spin_loop();
+            } else {
+                if yields >= MAX_YIELDS {
+                    return None;
+                }
+                spins = 0;
+                yields += 1;
+                std::thread::yield_now();
             }
-            std::hint::spin_loop();
         }
     }
 
@@ -707,3 +715,85 @@ impl Page {
 // making it safe to share across threads.
 unsafe impl Send for Page {}
 unsafe impl Sync for Page {}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use super::*;
+
+    /// Stress-test concurrent PTY row writes + scroll-region rotations against
+    /// lock-free `Page::read_row` snapshots: every `Some` read must be
+    /// tear-free (uniform generation across the entire row) and all rows must
+    /// read cleanly once the writer settles.
+    #[test]
+    fn concurrent_read_row_is_tear_free_and_converges() {
+        let cols = 80;
+        let rows = 24;
+        let page = Arc::new(Page::new(cols));
+        for _ in 0..rows {
+            page.push_blank_raw(Cell::BLANK, false, LINE_NORMAL);
+        }
+
+        let done = Arc::new(AtomicBool::new(false));
+        let writer_page = Arc::clone(&page);
+        let writer_done = Arc::clone(&done);
+        let writer = std::thread::spawn(move || {
+            for iter in 0u32..4000 {
+                let r = (iter as usize) % rows;
+                let ch = char::from_u32(0x21 + (iter % 90)).unwrap();
+                let cell = Cell {
+                    ch,
+                    fg: iter,
+                    bg: iter.wrapping_mul(3),
+                    flags: 0,
+                    extra_index: 0,
+                };
+                writer_page.with_row_mut_range(r, 0, cols, |slice| {
+                    slice.fill(cell);
+                });
+                if iter % 37 == 0 {
+                    writer_page.scroll_rows_up(0, rows - 1, 1, Cell::BLANK);
+                }
+            }
+            writer_done.store(true, Ordering::Release);
+        });
+
+        let mut buf = vec![Cell::BLANK; cols];
+        let mut successful_reads = 0usize;
+        while !done.load(Ordering::Acquire) {
+            for r in 0..rows {
+                if page.read_row(r, &mut buf).is_some() {
+                    successful_reads += 1;
+                    // Every cell in a snapshot row must come from the exact same write.
+                    let first = buf[0];
+                    for (c, &cell) in buf.iter().enumerate() {
+                        assert_eq!(
+                            cell, first,
+                            "torn read detected at row {r} col {c}: {cell:?} != {first:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        writer.join().unwrap();
+        assert!(
+            successful_reads > 0,
+            "reader should observe concurrent rows"
+        );
+
+        // Once writes stop, every single row must snapshot cleanly with zero None.
+        for r in 0..rows {
+            assert!(
+                page.read_row(r, &mut buf).is_some(),
+                "row {r} must read cleanly once writer settles"
+            );
+            let first = buf[0];
+            assert!(buf.iter().all(|&c| c == first));
+        }
+    }
+}

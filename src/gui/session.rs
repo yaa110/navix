@@ -641,7 +641,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
     // push them to each PTY worker without blocking startup.
     if !history_jobs.is_empty() {
         let pool = Arc::clone(&ctx.pty_pool);
-        let window = Arc::clone(&ctx.window);
+        let event_loop_proxy = ctx.event_loop_proxy.clone();
         let _ = std::thread::Builder::new()
             .name("navix-history-restore".into())
             .spawn(move || {
@@ -679,7 +679,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                         std::thread::sleep(std::time::Duration::from_millis(5));
                     }
                     job.tab_done.store(true, Ordering::Release);
-                    window.request_redraw();
+                    event_loop_proxy.wake_up();
                 }
             });
     }

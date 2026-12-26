@@ -238,11 +238,7 @@ impl TermShaper {
     ) {
         let (pane_x, row_y) = pos;
 
-        if self.atlas_gen != atlas.generation() {
-            self.ascii_cache.fill(None);
-            self.cell_cache.clear();
-            self.atlas_gen = atlas.generation();
-        }
+        self.sync_atlas_gen(atlas);
 
         let theme = ctx.config.theme(ctx.is_dark);
         let scaled_font_size = ctx.font_size * ctx.screen.scale_factor;
@@ -638,11 +634,11 @@ impl TermShaper {
                                 glyph: meta,
                                 baseline_y: shaped.baseline_y,
                             };
+                            self.sync_atlas_gen(atlas);
                             self.ascii_cache[idx] = Some(entry);
                             if self.primary_baseline_y.is_none() {
                                 self.primary_baseline_y = Some(shaped.baseline_y);
                             }
-                            self.atlas_gen = atlas.generation();
                             Some((meta, shaped.baseline_y))
                         } else {
                             None
@@ -670,7 +666,7 @@ impl TermShaper {
                             queue,
                             atlas,
                         );
-                        self.atlas_gen = atlas.generation();
+                        self.sync_atlas_gen(atlas);
                         // Cache BOTH hits and misses (`None`) so unsupported codepoints
                         // never re-scan all installed system fonts on future frames.
                         self.cell_cache.put(key, entry);
@@ -765,11 +761,23 @@ impl TermShaper {
                     }
                 }
             }
-            for (_, key, is_color) in glyphs.iter_mut() {
+            for (logical_col, key, is_color) in glyphs.iter_mut() {
                 if let Some(meta) = atlas.get(queue, &mut font_system, *key) {
                     *is_color = meta.is_color;
+                    if let Some(cell) = cells.get(*logical_col)
+                        && cell.flags & FLAG_DIM == 0
+                    {
+                        let style_flags = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
+                        self.record_fallback_font(
+                            style_bucket(style_flags),
+                            &mut font_system,
+                            *key,
+                            meta.is_color,
+                        );
+                    }
                 }
             }
+            self.sync_atlas_gen(atlas);
 
             self.cache.put(row_key, CachedGlyphs { glyphs, baseline_y });
             let cached = self.cache.get(&row_key).expect("just inserted");
@@ -811,6 +819,16 @@ impl TermShaper {
                 glyph_wh,
                 base_fg,
             );
+        }
+    }
+
+    #[inline]
+    fn sync_atlas_gen(&mut self, atlas: &Atlas) {
+        let current_gen = atlas.generation();
+        if self.atlas_gen != current_gen {
+            self.ascii_cache.fill(None);
+            self.cell_cache.clear();
+            self.atlas_gen = current_gen;
         }
     }
 
@@ -911,8 +929,7 @@ impl TermShaper {
                 }
             }
             if let Some(cache_key) = matched {
-                let meta = atlas.get(queue, font_system, cache_key);
-                if let Some(meta) = meta {
+                if let Some(meta) = atlas.get(queue, font_system, cache_key) {
                     self.glyph_key_cache.put(
                         key,
                         Some(CachedCell {
@@ -924,6 +941,13 @@ impl TermShaper {
                         glyph: meta,
                         baseline_y,
                     });
+                }
+                // Whitespace/control chars mapped to an empty glyph need no
+                // HarfRust fallback scan; printable chars still fall through to
+                // L4 in case another fallback font provides a visible glyph.
+                if ch.is_whitespace() || ch.is_control() {
+                    self.glyph_key_cache.put(key, None);
+                    return None;
                 }
             }
         }

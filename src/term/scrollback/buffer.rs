@@ -755,19 +755,22 @@ impl ScrollbackBuffer {
     /// using at most ONE `PageList` Mutex lock (instead of `count` locks),
     /// then reading cells lock-free via per-row seqlocks.
     ///
-    /// Returns `(snapshot, has_extra)` where `has_extra` is true if any cell
-    /// references `extra_table`.
+    /// Returns `(snapshot, has_extra, had_contended)` where `has_extra` is true
+    /// if any cell references `extra_table` and `had_contended` is true if any
+    /// existing row failed to snapshot due to concurrent seqlock writes (the
+    /// contended row is also re-marked dirty so the next frame heals it).
     pub fn read_rows_batched(
         &self,
         logical_start: usize,
         count: usize,
         pool: &mut Vec<Vec<Cell>>,
-    ) -> (Vec<Option<Vec<Cell>>>, bool) {
+    ) -> (Vec<Option<Vec<Cell>>>, bool, bool) {
         let cols = self.cols;
         let mut snapshot: Vec<Option<Vec<Cell>>> = Vec::with_capacity(count);
         let mut has_extra = false;
+        let mut had_contended = false;
         if count == 0 || cols == 0 {
-            return (snapshot, false);
+            return (snapshot, false, false);
         }
 
         if self.is_alt.load(Ordering::Acquire) {
@@ -806,7 +809,7 @@ impl ScrollbackBuffer {
                     snapshot.push(None);
                 }
             }
-            return (snapshot, has_extra);
+            return (snapshot, has_extra, false);
         }
 
         // Main screen: acquire PageList RwLock::read ONCE to clone the 1-2 Arc<Page>s
@@ -816,7 +819,7 @@ impl ScrollbackBuffer {
             let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let len = inner.len();
             if logical_start >= len {
-                return (vec![None; count], false);
+                return (vec![None; count], false, false);
             }
             let end = (logical_start + count).min(len);
             let abs_start = inner.first_row + logical_start;
@@ -863,11 +866,15 @@ impl ScrollbackBuffer {
                 }
                 snapshot.push(Some(row_buf));
             } else {
+                // Concurrent PTY write outlasted the seqlock retry budget:
+                // re-mark the row dirty and signal the renderer to retry.
+                page.mark_dirty_full(row_in_page);
+                had_contended = true;
                 pool.push(row_buf);
                 snapshot.push(None);
             }
         }
-        (snapshot, has_extra)
+        (snapshot, has_extra, had_contended)
     }
 
     pub fn with_row<F, R>(&self, logical: usize, mut f: F) -> Option<R>

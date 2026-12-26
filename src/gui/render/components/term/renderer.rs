@@ -112,6 +112,9 @@ pub struct TermRenderer {
     /// Set when a caller knows the accumulation texture is stale (pane closed,
     /// screen/font changed, ...).
     force_rebuild: bool,
+    /// Set when any row read contended with concurrent PTY writes this frame so
+    /// the redraw handler schedules an immediate follow-up frame to self-heal.
+    pub needs_retry_redraw: bool,
     /// Whether printable ASCII glyphs have been pre-rasterized.
     prewarmed: bool,
     /// Currently hovered URL (when Shift is held over a link in history buffer).
@@ -213,6 +216,7 @@ impl TermRenderer {
             last_pane_padding: f32::NEG_INFINITY,
             pending_accum_draw: true,
             force_rebuild: true,
+            needs_retry_redraw: false,
             prewarmed: false,
             hovered_url: None,
             kitty_draws: Vec::new(),
@@ -292,6 +296,7 @@ impl TermRenderer {
             || (self.last_pane_padding - padding).abs() > f32::EPSILON;
         let mut any_dirty = full_rebuild;
         self.force_rebuild = false;
+        self.needs_retry_redraw = false;
         self.last_tab = Some(tab_id);
         self.last_pane_count = pane_state.stacks.len();
         self.last_zoomed = pane_state.zoomed;
@@ -564,8 +569,12 @@ impl TermRenderer {
 
             // Snapshot all visible rows using a single PageList RwLock::read
             // (instead of visible_rows locks).
-            let (snapshot, mut needs_extra) =
+            let (snapshot, mut needs_extra, had_contended) =
                 sb.read_rows_batched(viewport_start, visible_rows, &mut self.row_pool);
+            if had_contended {
+                self.force_rebuild = true;
+                self.needs_retry_redraw = true;
+            }
             if !needs_extra
                 && let Some(ref top) = top_partial_row
                 && top.iter().any(|c| c.extra_index != 0)
@@ -754,8 +763,12 @@ impl TermRenderer {
             let visible_rows = fp_snap.visible_rows;
             let viewport_start = fp_snap.viewport_start;
 
-            let (fp_snapshot, fp_needs_extra) =
+            let (fp_snapshot, fp_needs_extra, fp_contended) =
                 sb.read_rows_batched(viewport_start, visible_rows, &mut self.row_pool);
+            if fp_contended {
+                self.force_rebuild = true;
+                self.needs_retry_redraw = true;
+            }
 
             let fp_extra_table: Vec<CellExtra> = if fp_needs_extra {
                 fp_pty
@@ -1379,6 +1392,7 @@ impl TermRenderer {
                                 // rebuild on the next frame so stale pixels cannot linger.
                                 sb.mark_row_dirty(logical_row);
                                 self.force_rebuild = true;
+                                self.needs_retry_redraw = true;
                                 self.row_pool.push(row_buf);
                             }
                         }
@@ -1450,11 +1464,15 @@ impl TermRenderer {
                         } else {
                             None
                         };
-                        let (snapshot, batch_extra) = sb.read_rows_batched(
+                        let (snapshot, batch_extra, batch_contended) = sb.read_rows_batched(
                             snap.viewport_start,
                             snap.visible_rows,
                             &mut self.row_pool,
                         );
+                        if batch_contended {
+                            self.force_rebuild = true;
+                            self.needs_retry_redraw = true;
+                        }
                         (top, snapshot, needs_extra || batch_extra)
                     };
 
@@ -1591,6 +1609,7 @@ impl TermRenderer {
                                 // rebuild on the next frame so stale pixels cannot linger.
                                 sb.mark_row_dirty(logical_row);
                                 self.force_rebuild = true;
+                                self.needs_retry_redraw = true;
                                 self.row_pool.push(row_buf);
                             }
                         }
@@ -1634,11 +1653,15 @@ impl TermRenderer {
                         size: [(fp_right - fp_left).max(0.0), (fp_bottom - fp_top).max(0.0)],
                         color: opaque_bg,
                     });
-                    let (snapshot, needs_extra) = snap.sb.read_rows_batched(
+                    let (snapshot, needs_extra, fp_contended) = snap.sb.read_rows_batched(
                         snap.viewport_start,
                         snap.visible_rows,
                         &mut self.row_pool,
                     );
+                    if fp_contended {
+                        self.force_rebuild = true;
+                        self.needs_retry_redraw = true;
+                    }
                     let extra_table: Vec<CellExtra> = if needs_extra {
                         fp_pty
                             .extra_table

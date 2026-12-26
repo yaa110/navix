@@ -76,6 +76,12 @@ impl ApplicationHandler for App {
         ctx.window.set_visible(true);
     }
 
+    fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        if let Some(ctx) = self.ctx.as_ref() {
+            ctx.window.request_redraw();
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
