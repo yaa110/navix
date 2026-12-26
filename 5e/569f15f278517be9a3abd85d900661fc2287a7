@@ -1,0 +1,26 @@
+src/gui/context.rs
+  h_20fc4d483d1064 159-161,185-191
+src/gui/handlers/hit.rs
+  h_20fc4d483d1064 23,25-26
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 884,1401-1417,1419-1421,1423,1667-1749
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 9,551-555
+src/gui/render/components/menu/text.rs
+  h_20fc4d483d1064 376,382
+src/gui/render/engine.rs
+  h_20fc4d483d1064 18,157-184,186-188,190,221,227-228,231-234,236-237,246-250,621-623,646-647,664,666,675-678,816-817,830-839
+src/gui/widgets/menu.rs
+  h_20fc4d483d1064 25,27-28,62-63,119,285-286,288-296
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5e569f15f278517be9a3abd85d900661fc2287a7",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
