@@ -64,14 +64,12 @@ impl OverflowUniform {
     pub fn hit_test(
         &self,
         scale_factor: f32,
-        right_edge_px: f32,
-        toolbar_height: f32,
+        center_x: f32,
+        center_y: f32,
         mouse_x: f32,
         mouse_y: f32,
     ) -> bool {
         let half_size = self.size * scale_factor;
-        let center_x = right_edge_px - self.margin_right * scale_factor;
-        let center_y = (toolbar_height * scale_factor) / 2.0;
 
         mouse_x >= center_x - half_size
             && mouse_x <= center_x + half_size

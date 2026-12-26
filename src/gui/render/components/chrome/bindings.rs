@@ -102,15 +102,20 @@ impl ChromeBindings {
         let logical_h = self.state.resolution[1] / self.state.scale_factor;
 
         if self.tab_bar.is_vertical() {
+            let x = match self.tab_bar.position {
+                TabBarPosition::Right => (logical_w - SIDEBAR_WIDTH).max(0.0),
+                _ => 0.0,
+            };
             let y = TOOLBAR_HEIGHT + 4.0;
             let height = (logical_h - y - 4.0).max(0.0);
             self.tab_bar.relayout(TabBarBounds {
-                x: 0.0,
+                x,
                 y,
                 width: SIDEBAR_WIDTH,
                 height,
             });
-            self.new_tab.update_position(&self.tab_bar, &self.overflow);
+            self.new_tab
+                .update_position(&self.tab_bar, &self.overflow, logical_h);
             self.update_tabs_scrollbar();
             return;
         }
@@ -127,13 +132,18 @@ impl ChromeBindings {
             + NEW_TAB_SIZE_FIXED * 2.0
             + NEW_TAB_GAP;
         let width = (logical_w - buttons_space - x).max(0.0);
+        let y = match self.tab_bar.position {
+            TabBarPosition::Bottom => (logical_h - TOOLBAR_HEIGHT).max(0.0),
+            _ => TOOLBAR_HEIGHT - TAB_HEIGHT,
+        };
         self.tab_bar.relayout(TabBarBounds {
             x,
-            y: TOOLBAR_HEIGHT - TAB_HEIGHT,
+            y,
             width,
             height: TAB_HEIGHT,
         });
-        self.new_tab.update_position(&self.tab_bar, &self.overflow);
+        self.new_tab
+            .update_position(&self.tab_bar, &self.overflow, logical_h);
         self.update_tabs_scrollbar();
     }
 
@@ -149,6 +159,7 @@ impl ChromeBindings {
         };
         self.tabs_scrollbar.update(
             self.state.resolution[0] / self.state.scale_factor,
+            self.state.resolution[1] / self.state.scale_factor,
             &self.tab_bar,
             self.show_toolbar(),
             logical_mouse_x,
@@ -202,8 +213,15 @@ impl ChromeBindings {
     /// Performs picking on chrome elements.
     pub fn hit_test(&self, logical_mouse_x: f32, logical_mouse_y: f32) -> HitObject {
         if self.custom_buttons() {
+            let (bx, by) = self.toolbar.button_origin_px(
+                self.state.scale_factor,
+                self.state.resolution[0],
+                self.state.resolution[1],
+            );
             match self.button.hit_test(
                 self.state.scale_factor,
+                bx,
+                by,
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],
             ) {
@@ -221,15 +239,16 @@ impl ChromeBindings {
                 object => return object,
             };
 
-            let right_edge_px = if self.toolbar.is_left() {
-                self.toolbar.sidebar_width * self.state.scale_factor
-            } else {
-                self.state.resolution[0]
-            };
+            let (ox, oy) = self.toolbar.overflow_center_px(
+                self.state.scale_factor,
+                self.state.resolution[0],
+                self.state.resolution[1],
+                self.overflow.margin_right,
+            );
             if self.overflow.hit_test(
                 self.state.scale_factor,
-                right_edge_px,
-                self.toolbar.height,
+                ox,
+                oy,
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],
             ) {
@@ -258,6 +277,8 @@ impl ChromeBindings {
         if self.show_toolbar()
             && self.toolbar.hit_test(
                 self.state.scale_factor,
+                self.state.resolution[0],
+                self.state.resolution[1],
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],
             )
@@ -277,26 +298,34 @@ impl ChromeBindings {
     }
 
     fn hover_class(&self) -> u8 {
-        if self.custom_buttons()
-            && self.button.in_zone(
+        if self.custom_buttons() {
+            let (bx, by) = self.toolbar.button_origin_px(
                 self.state.scale_factor,
+                self.state.resolution[0],
+                self.state.resolution[1],
+            );
+            if self.button.in_zone(
+                self.state.scale_factor,
+                bx,
+                by,
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],
-            )
-        {
-            return 1;
+            ) {
+                return 1;
+            }
         }
 
-        let right_edge_px = if self.toolbar.is_left() {
-            self.toolbar.sidebar_width * self.state.scale_factor
-        } else {
-            self.state.resolution[0]
-        };
+        let (ox, oy) = self.toolbar.overflow_center_px(
+            self.state.scale_factor,
+            self.state.resolution[0],
+            self.state.resolution[1],
+            self.overflow.margin_right,
+        );
         if self.show_toolbar()
             && self.overflow.hit_test(
                 self.state.scale_factor,
-                right_edge_px,
-                self.toolbar.height,
+                ox,
+                oy,
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],
             )

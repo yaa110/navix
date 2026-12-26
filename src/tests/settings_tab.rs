@@ -99,4 +99,14 @@ fn test_left_tab_bar_categories_and_vertical_layout() {
         bar.tab_start_local(1),
         SIDEBAR_CATEGORY_HEIGHT + SIDEBAR_TAB_HEIGHT + SIDEBAR_OTHER_CATEGORY_HEIGHT
     );
+
+    // Right sidebar uses the exact same vertical layout & categories.
+    bar.position = TabBarPosition::Right;
+    assert!(bar.is_vertical());
+    assert!(bar.has_categories());
+
+    // Bottom bar uses horizontal layout without categories.
+    bar.position = TabBarPosition::Bottom;
+    assert!(!bar.is_vertical());
+    assert!(!bar.has_categories());
 }

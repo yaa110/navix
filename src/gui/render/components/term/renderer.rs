@@ -648,6 +648,11 @@ impl TermRenderer {
             );
 
             // Progress bar and cursor are rendered in the overlay pass.
+            let progress_edge = if ctx.config.window.toolbar {
+                ctx.config.tab.position
+            } else {
+                crate::manifest::TabBarPosition::Top
+            };
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
@@ -655,6 +660,8 @@ impl TermRenderer {
                 pane_left,
                 pane_top,
                 pane_right - pane_left,
+                pane_bottom - pane_top,
+                progress_edge,
                 scale_factor,
                 self.blink_epoch,
                 &mut progress_animating,
@@ -807,6 +814,8 @@ impl TermRenderer {
                 fp_left,
                 fp_top,
                 fp_w.max(0.0),
+                fp_h.max(0.0),
+                crate::manifest::TabBarPosition::Top,
                 scale_factor,
                 self.blink_epoch,
                 &mut progress_animating,
@@ -1766,6 +1775,11 @@ impl TermRenderer {
             let inner_y = (content.y * scale_factor + padding).round();
             let pane_bottom = (content.y + content.h) * scale_factor;
             let sb = &snap.sb;
+            let progress_edge = if ctx.config.window.toolbar {
+                ctx.config.tab.position
+            } else {
+                crate::manifest::TabBarPosition::Top
+            };
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
@@ -1773,6 +1787,8 @@ impl TermRenderer {
                 pane_left,
                 pane_top,
                 pane_w,
+                pane_bottom - pane_top,
+                progress_edge,
                 scale_factor,
                 self.blink_epoch,
                 &mut progress_animating,
@@ -1862,6 +1878,8 @@ impl TermRenderer {
                 (fp_body_x * scale_factor).round(),
                 (fp_body_y * scale_factor).round(),
                 (fp_body_w * scale_factor).round(),
+                (fp_body_h * scale_factor).round(),
+                crate::manifest::TabBarPosition::Top,
                 scale_factor,
                 self.blink_epoch,
                 &mut progress_animating,

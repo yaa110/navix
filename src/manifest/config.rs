@@ -129,7 +129,7 @@ pub enum Decorations {
 pub struct Tab {
     #[config(
         display_name = "Tab bar position",
-        description = "Position of the tab bar (top or left)"
+        description = "Position of the tab bar (top, bottom, left, or right)"
     )]
     pub position: TabBarPosition,
     #[config(
@@ -145,7 +145,26 @@ pub struct Tab {
 pub enum TabBarPosition {
     #[default]
     Top,
+    Bottom,
     Left,
+    Right,
+}
+
+impl TabBarPosition {
+    #[inline]
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+
+    #[inline]
+    pub fn as_shader_f32(self) -> f32 {
+        match self {
+            Self::Top => 0.0,
+            Self::Left => 1.0,
+            Self::Bottom => 2.0,
+            Self::Right => 3.0,
+        }
+    }
 }
 
 /// Position where new tabs are created.

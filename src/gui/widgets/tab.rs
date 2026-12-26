@@ -35,7 +35,6 @@ pub const SIDEBAR_TAB_HEIGHT: f32 = 32.0;
 pub const SIDEBAR_CATEGORY_HEIGHT: f32 = 24.0;
 pub const SIDEBAR_OTHER_CATEGORY_HEIGHT: f32 = 30.0;
 pub const SIDEBAR_TAB_PADDING_LEFT: f32 = 16.0;
-pub const SIDEBAR_PIN_ICON_GLYPH: &str = "\u{e137}";
 pub const TABS_LEFT_INSET_HIDE_BUTTONS: f32 = BUTTON_MARGIN;
 pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
     BUTTON_MARGIN + 2.0 * BUTTON_RADIUS + 2.0 * BUTTON_SPACING + TABS_LEFT_INSET_HIDE_BUTTONS;
@@ -307,7 +306,7 @@ impl TabBar {
 
     #[inline]
     pub fn is_vertical(&self) -> bool {
-        matches!(self.position, TabBarPosition::Left)
+        self.position.is_vertical()
     }
 
     #[inline]
@@ -997,16 +996,14 @@ impl TabBar {
     }
 
     /// Performs hit testing on the tab bar and its contents.
-    pub fn hit_test(&self, x: f32, y: f32, show_toolbar: bool, custom_buttons: bool) -> HitObject {
+    pub fn hit_test(&self, x: f32, y: f32, show_toolbar: bool, _custom_buttons: bool) -> HitObject {
         use crate::gui::widgets::PANE_BORDER_HIT_AREA;
 
         if self.is_empty() {
             return HitObject::None;
         }
 
-        let in_pane_area = x >= PaneState::left(show_toolbar, self.position)
-            && y >= PaneState::top(show_toolbar, custom_buttons, self.position);
-        if in_pane_area {
+        if !show_toolbar || !self.in_zone(x, y) {
             return self
                 .panes
                 .get(&self.state.selected)
@@ -1016,10 +1013,6 @@ impl TabBar {
                         .or_else(|| pane.find(x, y).map(HitObject::Pane))
                 })
                 .unwrap_or(HitObject::None);
-        }
-
-        if !self.in_zone(x, y) || !show_toolbar {
-            return HitObject::None;
         }
 
         let pc = self.state.pinned_count;
@@ -1046,9 +1039,7 @@ impl TabBar {
                 return HitObject::None;
             };
             let id = self.tabs[index].id;
-            if index < pc {
-                return HitObject::Tab(id, true);
-            }
+            let pinned = index < pc;
             let scroll = self.scroll_offset_for(index);
             let tab_top_screen = self.bounds.y + self.tab_start_local(index) - scroll;
             let cx = self.bounds.x + self.bounds.width
@@ -1059,7 +1050,7 @@ impl TabBar {
             return if x >= cx - half && x <= cx + half && y >= cy - half && y <= cy + half {
                 HitObject::TabCloseButton(id)
             } else {
-                HitObject::Tab(id, false)
+                HitObject::Tab(id, pinned)
             };
         }
 

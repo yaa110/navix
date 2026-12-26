@@ -50,22 +50,34 @@ impl NewTabUniform {
     }
 
     /// Updates the button's screen position based on tab bar state.
-    pub fn update_position(&mut self, tab_bar: &TabBar, overflow: &OverflowUniform) {
+    pub fn update_position(
+        &mut self,
+        tab_bar: &TabBar,
+        overflow: &OverflowUniform,
+        logical_h: f32,
+    ) {
         if tab_bar.is_vertical() {
-            // Left sidebar header: `<controls>     <+> <overflow>`
+            // Left/Right sidebar header: `<controls>     <+> <overflow>`
             self.size = NEW_TAB_SIZE_FIXED;
             self.center_y = TOOLBAR_HEIGHT * 0.5;
-            let overflow_cx = tab_bar.bounds.width - overflow.margin_right;
+            let overflow_cx = tab_bar.bounds.x + tab_bar.bounds.width - overflow.margin_right;
             self.center_x = overflow_cx - overflow.size - NEW_TAB_GAP * 0.5 - self.size;
             return;
         }
+
+        let is_bottom = matches!(tab_bar.position, crate::manifest::TabBarPosition::Bottom);
+        let bar_center_y = if is_bottom {
+            logical_h - TOOLBAR_HEIGHT * 0.5
+        } else {
+            TOOLBAR_HEIGHT * 0.5
+        };
 
         let content_right = tab_bar.bounds.x + tab_bar.content_width();
         let at_right = tab_bar.has_overflow()
             || (tab_bar.unpinned_count() > 0 && tab_bar.tab_width < TAB_MAX_WIDTH);
         if at_right {
             self.size = NEW_TAB_SIZE_FIXED;
-            self.center_y = TOOLBAR_HEIGHT * 0.5;
+            self.center_y = bar_center_y;
             self.center_x = tab_bar.bounds.x + tab_bar.bounds.width + self.size + NEW_TAB_GAP;
         } else {
             self.size = NEW_TAB_SIZE_FOLLOW;

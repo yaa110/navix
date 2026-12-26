@@ -64,14 +64,14 @@ impl TabRenderer {
         scale_factor: f32,
         scrollbar_is_visible: f32,
     ) {
-        let is_vertical_f32: f32 = tab_bar.is_vertical().into();
+        let orientation = tab_bar.position.as_shader_f32();
         let uniform_dirty =
             (self.pipeline.bindings.tab.scrollbar_is_visible - scrollbar_is_visible).abs()
                 > f32::EPSILON
-                || (self.pipeline.bindings.tab.is_vertical - is_vertical_f32).abs() > f32::EPSILON;
+                || (self.pipeline.bindings.tab.orientation - orientation).abs() > f32::EPSILON;
         if uniform_dirty {
             self.pipeline.bindings.tab.scrollbar_is_visible = scrollbar_is_visible;
-            self.pipeline.bindings.tab.is_vertical = is_vertical_f32;
+            self.pipeline.bindings.tab.orientation = orientation;
             queue.write_buffer(
                 &self.pipeline.buffers.tab,
                 0,

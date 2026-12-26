@@ -108,8 +108,10 @@ impl PaneRenderer {
             decorations.custom_buttons,
             ctx.config.tab.position,
         );
-        let content_right = ctx.screen.logical_width();
-        let content_bottom = ctx.screen.logical_height();
+        let content_right = ctx.screen.logical_width()
+            - PaneState::right_inset(decorations.toolbar, ctx.config.tab.position);
+        let content_bottom = ctx.screen.logical_height()
+            - PaneState::bottom_inset(decorations.toolbar, ctx.config.tab.position);
         let outer_gap = PANE_OUTER_GAP;
 
         let thickness = (PANE_BORDER_THICKNESS * ctx.screen.scale_factor).max(1.0);

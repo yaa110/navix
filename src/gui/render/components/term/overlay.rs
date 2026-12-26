@@ -231,18 +231,32 @@ pub(super) fn push_progress_bar_vertices(
     pane_x: f32,
     pane_y: f32,
     pane_w: f32,
+    pane_h: f32,
+    edge: crate::manifest::TabBarPosition,
     scale_factor: f32,
     epoch: Instant,
     animating: &mut bool,
     out: &mut Vec<BgVertex>,
 ) {
+    use crate::manifest::TabBarPosition;
+
     let state = (packed >> 8) as u8;
-    if state == 0 || pane_w <= 0.0 {
+    let vertical = edge.is_vertical();
+    let extent = if vertical { pane_h } else { pane_w };
+    if state == 0 || extent <= 0.0 {
         return;
     }
     let progress = (packed & 0x7f).min(100) as f32 / 100.0;
     let theme = ctx.config.theme(ctx.is_dark);
-    let bar_h = (1.5 * scale_factor).round().max(1.0);
+    let thickness = (1.5 * scale_factor).round().max(1.0);
+    let fixed_x = match edge {
+        TabBarPosition::Right => pane_x + pane_w - thickness,
+        _ => pane_x,
+    };
+    let fixed_y = match edge {
+        TabBarPosition::Bottom => pane_y + pane_h - thickness,
+        _ => pane_y,
+    };
     let color: [f32; 4] = match state {
         2 => (&theme.palettes.normal.red).into(),
         4 => (&theme.palettes.normal.yellow).into(),
@@ -250,26 +264,37 @@ pub(super) fn push_progress_bar_vertices(
     };
     if state == 3 {
         *animating = true;
-        // Smooth 1.4s ease-in-out sliding bar across the pane top edge.
+        // Smooth 1.4s ease-in-out sliding bar along the pane edge.
         let raw = (epoch.elapsed().as_secs_f32() / 1.4).fract();
         let t = raw * raw * (3.0 - 2.0 * raw);
-        let seg_w = (pane_w * 0.25).max(24.0 * scale_factor).min(pane_w);
-        let travel = pane_w + seg_w;
-        let x0 = (pane_x - seg_w + t * travel).clamp(pane_x, pane_x + pane_w);
-        let x1 = (pane_x - seg_w + t * travel + seg_w).clamp(pane_x, pane_x + pane_w);
-        if x1 > x0 {
+        let seg = (extent * 0.25).max(24.0 * scale_factor).min(extent);
+        let travel = extent + seg;
+        let start = if vertical { pane_y } else { pane_x };
+        let p0 = (start - seg + t * travel).clamp(start, start + extent);
+        let p1 = (start - seg + t * travel + seg).clamp(start, start + extent);
+        if p1 > p0 {
+            let (origin, size) = if vertical {
+                ([fixed_x, p0], [thickness, p1 - p0])
+            } else {
+                ([p0, fixed_y], [p1 - p0, thickness])
+            };
             out.push(BgVertex {
-                origin: [x0, pane_y],
-                size: [x1 - x0, bar_h],
+                origin,
+                size,
                 color,
             });
         }
     } else {
-        let w = (pane_w * progress).round().clamp(0.0, pane_w);
-        if w > 0.0 {
+        let len = (extent * progress).round().clamp(0.0, extent);
+        if len > 0.0 {
+            let (origin, size) = if vertical {
+                ([fixed_x, pane_y], [thickness, len])
+            } else {
+                ([pane_x, fixed_y], [len, thickness])
+            };
             out.push(BgVertex {
-                origin: [pane_x, pane_y],
-                size: [w, bar_h],
+                origin,
+                size,
                 color,
             });
         }

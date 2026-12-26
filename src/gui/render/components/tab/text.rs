@@ -9,10 +9,9 @@ use crate::gui::{
     text::{Atlas, TextVertex},
     uniforms::TabUniform,
     widgets::{
-        SIDEBAR_PIN_ICON_GLYPH, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_PADDING_LEFT, TAB_CLOSE_BG_SIZE,
-        TAB_CLOSE_PADDING_RIGHT, TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT,
-        TAB_PINNED_ICON_FONT_SIZE, TAB_PINNED_NUMBER_FONT_SIZE, TAB_PINNED_OVERFLOW_GLYPH,
-        TAB_TITLE_CAP_HEIGHT, TabBar,
+        SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_PADDING_LEFT, TAB_CLOSE_BG_SIZE, TAB_CLOSE_PADDING_RIGHT,
+        TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT, TAB_PINNED_ICON_FONT_SIZE,
+        TAB_PINNED_NUMBER_FONT_SIZE, TAB_PINNED_OVERFLOW_GLYPH, TAB_TITLE_CAP_HEIGHT, TabBar,
     },
 };
 
@@ -281,24 +280,7 @@ impl TabText {
                 );
             }
 
-            if is_pinned && is_vertical {
-                let mut pin_color = uniform.pinned_index_rgba;
-                pin_color[3] *= 0.65;
-                let close_center_x =
-                    tab_w - (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE * 0.5) * scale_factor;
-                self.render_icon_centered(
-                    &mut vertices,
-                    atlas,
-                    queue,
-                    font_system,
-                    SIDEBAR_PIN_ICON_GLYPH,
-                    "pin",
-                    tab_x + close_center_x,
-                    y + (tab_h_logical * 0.5) * scale_factor,
-                    11.0 * scale_factor,
-                    pin_color,
-                );
-            } else if !is_selected && !is_hovered && index < 9 {
+            if !is_selected && !is_hovered && index < 9 {
                 let index_text = std::char::from_u32(0x2780 + index as u32)
                     .unwrap()
                     .to_string();
@@ -425,67 +407,6 @@ impl TabText {
         if self.count > 0 {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));
         }
-    }
-
-    /// Renders a Lucide icon centered horizontally & vertically at `(center_x, center_y)`.
-    #[allow(clippy::too_many_arguments)]
-    fn render_icon_centered(
-        &mut self,
-        vertices: &mut Vec<TextVertex>,
-        atlas: &mut Atlas,
-        queue: &Queue,
-        font_system: &mut FontSystem,
-        glyph_str: &str,
-        key_prefix: &str,
-        center_x: f32,
-        center_y: f32,
-        font_size: f32,
-        color: [f32; 4],
-    ) {
-        let size_px = font_size.round() as u32;
-        let cache_key = format!("{key_prefix}:{size_px}");
-        let buf = self.cache.get_or_insert_ref(&cache_key, || {
-            Self::build_cache(font_system, glyph_str, font_size, &FONT_ICON)
-        });
-
-        let mut text_width = 0.0f32;
-        let mut min_top = f32::INFINITY;
-        let mut max_bottom = f32::NEG_INFINITY;
-        for run in buf.layout_runs() {
-            text_width = text_width.max(run.line_w);
-            for layout_glyph in run.glyphs.iter() {
-                if layout_glyph.x.is_nan()
-                    || layout_glyph.y.is_nan()
-                    || layout_glyph.x.is_infinite()
-                    || layout_glyph.y.is_infinite()
-                {
-                    continue;
-                }
-                let physical_glyph = layout_glyph.physical((0.0, 0.0), 1.0);
-                let Some(glyph) = atlas.get(queue, font_system, physical_glyph.cache_key) else {
-                    continue;
-                };
-                let top = -(glyph.offset[1] as f32);
-                let bottom = top + glyph.size[1] as f32;
-                min_top = min_top.min(top);
-                max_bottom = max_bottom.max(bottom);
-            }
-        }
-
-        let baseline_y = if min_top.is_finite() && max_bottom.is_finite() {
-            center_y - (min_top + max_bottom) * 0.5
-        } else {
-            center_y
-        };
-
-        vertices.extend(TextVertex::new(
-            buf,
-            atlas,
-            queue,
-            font_system,
-            (center_x - text_width * 0.5, baseline_y),
-            color,
-        ));
     }
 
     /// Renders a Lucide bell icon (`\u{e059}`) vertically centered at `center_y`

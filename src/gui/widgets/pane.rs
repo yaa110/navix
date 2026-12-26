@@ -143,16 +143,18 @@ impl PaneState {
         cwd: Option<&str>,
     ) -> Self {
         let left = Self::left(decorations.toolbar, tab_bar_position);
+        let right = Self::right_inset(decorations.toolbar, tab_bar_position);
         let top = Self::top(
             decorations.toolbar,
             decorations.custom_buttons,
             tab_bar_position,
         );
+        let bottom = Self::bottom_inset(decorations.toolbar, tab_bar_position);
         let bsp = BspTree::new(
             left,
             top,
-            (logical_width - left).max(0.0),
-            (logical_height - top).max(0.0),
+            (logical_width - left - right).max(0.0),
+            (logical_height - top - bottom).max(0.0),
         );
 
         let policy = PanePadding::new(padding, border_style);
@@ -836,12 +838,14 @@ impl PaneState {
     ) {
         self.scale_factor = screen.scale_factor;
         let left = Self::left(show_toolbar, tab_bar_position);
+        let right = Self::right_inset(show_toolbar, tab_bar_position);
         let top = Self::top(show_toolbar, custom_buttons, tab_bar_position);
+        let bottom = Self::bottom_inset(show_toolbar, tab_bar_position);
         self.bsp.relayout(
             left,
             top,
-            (screen.logical_width() - left).max(0.0),
-            (screen.logical_height() - top).max(0.0),
+            (screen.logical_width() - left - right).max(0.0),
+            (screen.logical_height() - top - bottom).max(0.0),
         );
         self.sync_rects();
     }
@@ -1083,11 +1087,29 @@ impl PaneState {
         }
     }
 
+    /// Returns the logical right inset reserved for a right-docked tab bar.
+    pub fn right_inset(show_toolbar: bool, tab_bar_position: TabBarPosition) -> f32 {
+        if show_toolbar && matches!(tab_bar_position, TabBarPosition::Right) {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        }
+    }
+
     /// Returns the logical Y coordinate where panes start.
     pub fn top(show_toolbar: bool, custom_buttons: bool, tab_bar_position: TabBarPosition) -> f32 {
-        if show_toolbar && matches!(tab_bar_position, TabBarPosition::Left) {
+        if show_toolbar && !matches!(tab_bar_position, TabBarPosition::Top) {
             0.0
         } else if show_toolbar || custom_buttons {
+            TOOLBAR_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns the logical bottom inset reserved for a bottom-docked tab bar.
+    pub fn bottom_inset(show_toolbar: bool, tab_bar_position: TabBarPosition) -> f32 {
+        if show_toolbar && matches!(tab_bar_position, TabBarPosition::Bottom) {
             TOOLBAR_HEIGHT
         } else {
             0.0

@@ -28,7 +28,8 @@ struct TabUniform {
     splitter_thickness: f32,
     hover_inset: f32,
     hover_radius: f32,
-    is_vertical: f32,
+    // 0.0 = top, 1.0 = left, 2.0 = bottom, 3.0 = right
+    orientation: f32,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;
@@ -135,10 +136,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_selected = in.state.x;
     let is_hovered = in.state.y;
     let is_pinned = in.flags.x;
-    let not_pinned = 1.0 - is_pinned;
-    let close_hovered = in.state.z * not_pinned;
+    let is_left = tab.orientation >= 0.5 && tab.orientation < 1.5;
+    let is_bottom = tab.orientation >= 1.5 && tab.orientation < 2.5;
+    let is_right = tab.orientation >= 2.5;
+    let is_vertical = is_left || is_right;
+    let allow_close = max(1.0 - is_pinned, select(0.0, 1.0, is_vertical));
+    let close_hovered = in.state.z * allow_close;
     let splitter_right = in.state.w;
-    let close_visible = max(is_selected, is_hovered) * not_pinned;
+    let close_visible = max(is_selected, is_hovered) * allow_close;
 
     let half_ext = in.size * 0.5;
     let local_pos = in.local - half_ext;
@@ -149,29 +154,35 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var body_mask_sel: f32;
     var body_mask_hov: f32;
     let hover_only = is_hovered * (1.0 - is_selected);
-    if tab.is_vertical >= 0.5 {
-        // Left sidebar selected tab: inset 8px on left with rounded left corners,
-        // flush to right edge (connected to content area with same bg color).
-        let left_inset = 8.0 * scale;
-        let sel_center_x = left_inset + (in.size.x - left_inset) * 0.5;
-        let sel_half_w = max((in.size.x - left_inset) * 0.5, 0.0);
+    if is_vertical {
+        // Left sidebar: inset 8px on left (rounded left corners), flush right to content.
+        // Right sidebar: inset 8px on right (rounded right corners), flush left to content.
+        let side_inset = 8.0 * scale;
+        let sel_center_x = select(
+            (in.size.x - side_inset) * 0.5,
+            side_inset + (in.size.x - side_inset) * 0.5,
+            is_left,
+        );
+        let sel_half_w = max((in.size.x - side_inset) * 0.5, 0.0);
         let sel_local = vec2<f32>(in.local.x - sel_center_x, local_pos.y);
-        let r_left = min(8.0 * scale, min(sel_half_w, half_ext.y));
-        let is_left_side = step(sel_local.x, 0.0);
+        let r_side = min(8.0 * scale, min(sel_half_w, half_ext.y));
+        let is_rounded_side = select(step(0.0, sel_local.x), step(sel_local.x, 0.0), is_left);
         let q = vec2<f32>(abs(sel_local.x), abs(sel_local.y)) - vec2<f32>(sel_half_w, half_ext.y);
-        let q_r = q + vec2<f32>(r_left);
-        let d_round = min(max(q_r.x, q_r.y), 0.0) + length(max(q_r, vec2<f32>(0.0))) - r_left;
+        let q_r = q + vec2<f32>(r_side);
+        let d_round = min(max(q_r.x, q_r.y), 0.0) + length(max(q_r, vec2<f32>(0.0))) - r_side;
         let d_plain = min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
-        let dist_sel = mix(d_plain, d_round, is_left_side);
+        let dist_sel = mix(d_plain, d_round, is_rounded_side);
         body_mask_sel = coverage(dist_sel, aa) * is_selected;
 
-        // Left sidebar hovered tab: clean rounded pill inset on all sides.
+        // Hovered tab: clean rounded pill inset on all sides.
         let hov_inset = vec2<f32>(8.0 * scale, 2.0 * scale);
         let hov_half = max(half_ext - hov_inset, vec2<f32>(0.0));
         let dist_hov = sd_rounded_box(local_pos, hov_half, tab.hover_radius * scale);
         body_mask_hov = coverage(dist_hov, aa) * hover_only;
     } else {
-        let dist = sd_tab(local_pos, half_ext, top_radius, bottom_radius, 1.0);
+        // Bottom bar mirrors Top vertically so curves connect UP to content area.
+        let tab_pos = select(local_pos, vec2<f32>(local_pos.x, -local_pos.y), is_bottom);
+        let dist = sd_tab(tab_pos, half_ext, top_radius, bottom_radius, 1.0);
         body_mask_sel = coverage(dist, aa) * is_selected;
 
         let inset = tab.hover_inset * scale;
@@ -241,7 +252,8 @@ fn vs_fade(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_fade(in: VertexOutput) -> @location(0) vec4<f32> {
-    let coord = mix(in.local.x, in.local.y, tab.is_vertical);
+    let is_vertical = (tab.orientation >= 0.5 && tab.orientation < 1.5) || tab.orientation >= 2.5;
+    let coord = select(in.local.x, in.local.y, is_vertical);
     let alpha = mix(coord, 1.0 - coord, in.state.x);
     let eased_alpha = smoothstep(0.0, 1.0, 1.0 - pow(1.0 - alpha, 2.0));
 

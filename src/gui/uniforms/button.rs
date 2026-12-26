@@ -36,12 +36,20 @@ impl ButtonUniform {
     }
 
     /// Performs hit testing for the three control buttons.
-    pub fn hit_test(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> HitObject {
+    pub fn hit_test(
+        &self,
+        scale_factor: f32,
+        origin_x: f32,
+        origin_y: f32,
+        mouse_x: f32,
+        mouse_y: f32,
+    ) -> HitObject {
         let radius_squared = (self.radius * scale_factor).powi(2);
-        let center_y = (self.margin + self.radius) * scale_factor;
+        let center_y = origin_y + (self.margin + self.radius) * scale_factor;
 
         for i in 0..3 {
-            let center_x = (self.margin + self.radius + (i as f32 * self.spacing)) * scale_factor;
+            let center_x =
+                origin_x + (self.margin + self.radius + (i as f32 * self.spacing)) * scale_factor;
             let distance_squared = (mouse_x - center_x).powi(2) + (mouse_y - center_y).powi(2);
             if distance_squared <= radius_squared {
                 return match i {
@@ -57,14 +65,21 @@ impl ButtonUniform {
     }
 
     /// Returns true if the mouse is within the general button cluster area.
-    pub fn in_zone(&self, scale_factor: f32, mouse_x: f32, mouse_y: f32) -> bool {
+    pub fn in_zone(
+        &self,
+        scale_factor: f32,
+        origin_x: f32,
+        origin_y: f32,
+        mouse_x: f32,
+        mouse_y: f32,
+    ) -> bool {
         let margin = self.margin * scale_factor;
         let radius = self.radius * scale_factor;
         let spacing = self.spacing * scale_factor;
-        mouse_x >= margin
-            && mouse_x <= margin + 2.0 * radius + 2.0 * spacing
-            && mouse_y >= margin
-            && mouse_y <= margin + 2.0 * radius
+        mouse_x >= origin_x + margin
+            && mouse_x <= origin_x + margin + 2.0 * radius + 2.0 * spacing
+            && mouse_y >= origin_y + margin
+            && mouse_y <= origin_y + margin + 2.0 * radius
     }
 
     /// Returns the button background color based on appearance.

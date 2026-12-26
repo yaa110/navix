@@ -1437,17 +1437,30 @@ impl PointerButtonHandler {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMaximize)
             },
             HitObject::Overflow => {
-                let anchor_x = if bindings.toolbar.is_left() {
-                    bindings.toolbar.sidebar_width
-                } else {
-                    ctx.screen.logical_width()
-                };
-                menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items())
-                    .show(
-                        ctx,
-                        anchor_x,
+                menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items());
+                let (anchor_x, anchor_y) = match bindings.toolbar.position() {
+                    crate::manifest::TabBarPosition::Left => {
+                        let overflow_right = bindings.toolbar.sidebar_width
+                            - bindings.overflow.margin_right
+                            + bindings.overflow.size;
+                        (
+                            (overflow_right - menu.width).max(8.0),
+                            bindings.toolbar.height - bindings.overflow.line_gap,
+                        )
+                    },
+                    crate::manifest::TabBarPosition::Bottom => (
+                        ctx.screen.logical_width(),
+                        (ctx.screen.logical_height() - bindings.toolbar.height - menu.height()
+                            + bindings.overflow.line_gap)
+                            .max(8.0),
+                    ),
+                    crate::manifest::TabBarPosition::Top
+                    | crate::manifest::TabBarPosition::Right => (
+                        ctx.screen.logical_width(),
                         bindings.toolbar.height - bindings.overflow.line_gap,
-                    );
+                    ),
+                };
+                menu.show(ctx, anchor_x, anchor_y);
                 engine.menu_render(ctx);
                 true
             },

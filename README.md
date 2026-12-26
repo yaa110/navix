@@ -13,7 +13,7 @@
 ## Features
 
 - **GPU-accelerated rendering**: Built on `wgpu` with an offscreen accumulation texture, VRAM-to-VRAM scroll blits, per-row column-range dirty tracking, 1-frame-in-flight low-latency presentation, and a dedicated cursor overlay pass.
-- **Tabs, left sidebar & pinned tabs**: Configurable tab bar position (`tab.position: top | left`) supporting a classic top bar or a fixed-width vertical left sidebar with `"PINNED"` / `"OTHER TABS"` categorization, Chrome-style drag-to-reorder animations, hover scrollbars, pinned-tab double-close protection, bell indicators, overflow menu, and in-place tab renaming.
+- **Tabs, sidebars & pinned tabs**: Configurable tab bar position (`tab.position: top | bottom | left | right`) supporting top/bottom horizontal bars or fixed-width left/right vertical sidebars with `"PINNED"` / `"OTHER TABS"` categorization, Chrome-style drag-to-reorder animations, hover scrollbars, pinned-tab double-close protection, bell indicators, overflow menu, and in-place tab renaming.
 - **Split & stacked panes**: Binary Space Partitioning (BSP) horizontal/vertical splits, linked-border mouse resizing, keyboard navigation, full-reflow pane zooming, pane stacking, and broadcast input across panes.
 - **Persistent floating pane**: A toggleable, draggable, resizable scratchpad pane that persists across all tabs.
 - **Per-pane search (Find)**: Isolated per-pane scrollback history search with an interactive find bar, match counter, case-sensitivity toggle (`Aa` / `Alt+C`), and next/previous/clear shortcuts.

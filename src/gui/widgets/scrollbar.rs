@@ -1,7 +1,10 @@
-use crate::gui::{
-    handlers::HitObject,
-    uniforms::{SIDEBAR_WIDTH, ScrollbarUniform, TOOLBAR_HEIGHT},
-    widgets::TabBar,
+use crate::{
+    gui::{
+        handlers::HitObject,
+        uniforms::{SIDEBAR_WIDTH, ScrollbarUniform, TOOLBAR_HEIGHT},
+        widgets::TabBar,
+    },
+    manifest::TabBarPosition,
 };
 
 pub const SCROLLBAR_HEIGHT: f32 = 3.0;
@@ -12,11 +15,14 @@ pub const SCROLLBAR_HIT_BOTTOM_SLOP: f32 = 12.0;
 pub const SCROLLBAR_THUMB_HIT_SLOP_X: f32 = 6.0;
 pub const SCROLLBAR_WHEEL_STEP: f32 = 40.0;
 
-/// Logical state for a UI scrollbar (horizontal in top mode, vertical in left mode).
+/// Logical state for a UI scrollbar (horizontal in top/bottom mode, vertical in left/right mode).
 #[derive(Debug, Clone)]
 pub struct Scrollbar {
     pub uniform: ScrollbarUniform,
     drag_anchor: Option<f32>,
+    position: TabBarPosition,
+    window_width: f32,
+    window_height: f32,
 }
 
 impl Scrollbar {
@@ -25,6 +31,9 @@ impl Scrollbar {
         Self {
             uniform: ScrollbarUniform::new(is_dark),
             drag_anchor: None,
+            position: TabBarPosition::Top,
+            window_width: 0.0,
+            window_height: 0.0,
         }
     }
 
@@ -45,8 +54,12 @@ impl Scrollbar {
         }
 
         if self.is_vertical() {
-            let right = SIDEBAR_WIDTH + SCROLLBAR_HIT_TOP_SLOP;
-            let left = SIDEBAR_WIDTH - self.uniform.height - SCROLLBAR_HIT_BOTTOM_SLOP;
+            let right_edge = match self.position {
+                TabBarPosition::Right => self.window_width,
+                _ => SIDEBAR_WIDTH,
+            };
+            let right = right_edge + SCROLLBAR_HIT_TOP_SLOP;
+            let left = right_edge - self.uniform.height - SCROLLBAR_HIT_BOTTOM_SLOP;
             if logical_mouse_x < left || logical_mouse_x > right {
                 return HitObject::None;
             }
@@ -67,8 +80,19 @@ impl Scrollbar {
             return HitObject::None;
         }
 
-        let top = TOOLBAR_HEIGHT - SCROLLBAR_HIT_TOP_SLOP;
-        let bottom = TOOLBAR_HEIGHT + self.uniform.height + SCROLLBAR_HIT_BOTTOM_SLOP;
+        let (top, bottom) = match self.position {
+            TabBarPosition::Bottom => {
+                let bar_top = self.window_height - TOOLBAR_HEIGHT - self.uniform.height;
+                (
+                    bar_top - SCROLLBAR_HIT_BOTTOM_SLOP,
+                    bar_top + self.uniform.height + SCROLLBAR_HIT_TOP_SLOP,
+                )
+            },
+            _ => (
+                TOOLBAR_HEIGHT - SCROLLBAR_HIT_TOP_SLOP,
+                TOOLBAR_HEIGHT + self.uniform.height + SCROLLBAR_HIT_BOTTOM_SLOP,
+            ),
+        };
 
         if logical_mouse_y < top || logical_mouse_y > bottom {
             return HitObject::None;
@@ -130,11 +154,15 @@ impl Scrollbar {
     pub fn update(
         &mut self,
         window_width: f32,
+        window_height: f32,
         tab_bar: &TabBar,
         show_toolbar: bool,
         logical_mouse_x: f32,
         logical_mouse_y: f32,
     ) -> bool {
+        self.position = tab_bar.position;
+        self.window_width = window_width;
+        self.window_height = window_height;
         let is_vertical = tab_bar.is_vertical();
         self.uniform.is_vertical = is_vertical.into();
 
@@ -180,11 +208,29 @@ impl Scrollbar {
         self.uniform.thumb_width = thumb_len;
         self.uniform.thumb_x = thumb_pos;
 
-        let in_zone = if is_vertical {
-            (0.0..=SIDEBAR_WIDTH + SCROLLBAR_HIT_TOP_SLOP).contains(&logical_mouse_x)
-                && logical_mouse_y >= tab_bar.bounds.y - 4.0
-        } else {
-            logical_mouse_y <= TOOLBAR_HEIGHT + SCROLLBAR_HEIGHT + SCROLLBAR_HIT_BOTTOM_SLOP + 2.0
+        let in_zone = match tab_bar.position {
+            TabBarPosition::Top => {
+                logical_mouse_y
+                    <= TOOLBAR_HEIGHT + SCROLLBAR_HEIGHT + SCROLLBAR_HIT_BOTTOM_SLOP + 2.0
+            },
+            TabBarPosition::Bottom => {
+                logical_mouse_y
+                    >= window_height
+                        - TOOLBAR_HEIGHT
+                        - SCROLLBAR_HEIGHT
+                        - SCROLLBAR_HIT_BOTTOM_SLOP
+                        - 2.0
+                    && logical_mouse_y <= window_height
+            },
+            TabBarPosition::Left => {
+                (0.0..=SIDEBAR_WIDTH + SCROLLBAR_HIT_TOP_SLOP).contains(&logical_mouse_x)
+                    && logical_mouse_y >= tab_bar.bounds.y - 4.0
+            },
+            TabBarPosition::Right => {
+                (window_width - SIDEBAR_WIDTH - SCROLLBAR_HIT_TOP_SLOP..=window_width)
+                    .contains(&logical_mouse_x)
+                    && logical_mouse_y >= tab_bar.bounds.y - 4.0
+            },
         };
         let was_visible = self.uniform.is_visible;
         self.uniform.is_visible =

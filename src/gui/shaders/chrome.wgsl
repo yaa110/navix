@@ -116,16 +116,32 @@ fn apply_window_mask(color: vec4<f32>, local_pos: vec2<f32>, half_res: vec2<f32>
     return vec4<f32>(color.rgb, alpha);
 }
 
-fn apply_toolbar(color: vec4<f32>, local_pos: vec2<f32>, scale: f32) -> vec4<f32> {
-    let top_mask = 1.0 - step(toolbar.height * scale, local_pos.y);
-    let left_mask = 1.0 - step(toolbar.sidebar_width * scale, local_pos.x);
-    let mask = mix(top_mask, left_mask, toolbar.orientation) * state.show_toolbar;
+fn apply_toolbar(color: vec4<f32>, local_pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
+    let h = toolbar.height * scale;
+    let sw = toolbar.sidebar_width * scale;
+    var in_bar = 0.0;
+    if toolbar.orientation < 0.5 {
+        in_bar = 1.0 - step(h, local_pos.y);
+    } else if toolbar.orientation < 1.5 {
+        in_bar = 1.0 - step(sw, local_pos.x);
+    } else if toolbar.orientation < 2.5 {
+        in_bar = step(res.y - h, local_pos.y);
+    } else {
+        in_bar = step(res.x - sw, local_pos.x);
+    }
+    let mask = in_bar * state.show_toolbar;
     return composite(color, toolbar.rgba.rgb, mask * toolbar.rgba.a);
 }
 
 fn apply_overflow(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
-    let right_edge = mix(res.x, toolbar.sidebar_width * scale, toolbar.orientation);
-    let center = vec2<f32>(right_edge - overflow.margin_right * scale, (toolbar.height * scale) * 0.5);
+    let h = toolbar.height * scale;
+    let mr = overflow.margin_right * scale;
+    var center = vec2<f32>(res.x - mr, h * 0.5);
+    if toolbar.orientation >= 0.5 && toolbar.orientation < 1.5 {
+        center = vec2<f32>(toolbar.sidebar_width * scale - mr, h * 0.5);
+    } else if toolbar.orientation >= 1.5 && toolbar.orientation < 2.5 {
+        center = vec2<f32>(res.x - mr, res.y - h * 0.5);
+    }
     let local_pos = pos - center;
     let mouse_local = state.mouse_position - center;
     let half_ext = vec2<f32>(overflow.size * scale);
@@ -178,12 +194,12 @@ fn apply_new_tab(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -
     return composite(result, new_tab.icon_rgba.rgb, icon_a);
 }
 
-fn apply_button(color: vec4<f32>, pos: vec2<f32>, scale: f32, index: f32, icon_dist: f32, buttons_hover: f32) -> vec4<f32> {
+fn apply_button(color: vec4<f32>, pos: vec2<f32>, btn_origin: vec2<f32>, scale: f32, index: f32, icon_dist: f32, buttons_hover: f32) -> vec4<f32> {
     let margin = button.margin * scale;
     let radius = button.radius * scale;
     let spacing = button.spacing * scale;
     let margin_radius = margin + radius;
-    let center = vec2<f32>(margin_radius + index * spacing, margin_radius);
+    let center = btn_origin + vec2<f32>(margin_radius + index * spacing, margin_radius);
     let local_pos = pos - center;
     let mouse_local = state.mouse_position - center;
     let aa = AA * scale;
@@ -204,13 +220,17 @@ fn apply_button(color: vec4<f32>, pos: vec2<f32>, scale: f32, index: f32, icon_d
     return composite(color, btn_rgb, btn_a);
 }
 
-fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, scale: f32) -> vec4<f32> {
+fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
     let aa = AA * scale;
     let visibility = state.show_toolbar * tabs_scrollbar.is_visible;
 
     if tabs_scrollbar.is_vertical >= 0.5 {
         let thickness = tabs_scrollbar.height * scale;
-        let right = (toolbar.sidebar_width - 1.0) * scale;
+        let right = select(
+            (toolbar.sidebar_width - 1.0) * scale,
+            res.x - 1.0 * scale,
+            toolbar.orientation >= 2.5,
+        );
         let left = right - thickness;
         let track_top = tabs_scrollbar.track_x * scale;
         let track_bottom = (tabs_scrollbar.track_x + tabs_scrollbar.track_width) * scale;
@@ -239,8 +259,9 @@ fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, scale: f32) -> vec4<f32> {
         return composite(result, tabs_scrollbar.thumb_rgba.rgb, thumb_a);
     }
 
-    let top = toolbar.height * scale;
     let height = tabs_scrollbar.height * scale;
+    let is_bottom = toolbar.orientation >= 1.5 && toolbar.orientation < 2.5;
+    let top = select(toolbar.height * scale, res.y - toolbar.height * scale - height, is_bottom);
     let bottom = top + height;
     let in_zone = step(top, pos.y) * (1.0 - step(bottom, pos.y));
 
@@ -257,8 +278,10 @@ fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, scale: f32) -> vec4<f32> {
     let dist = sd_rounded_box(local_pos, half_ext, r);
     let mouse_in_x = step(thumb_x - 6.0 * scale, state.mouse_position.x)
         * (1.0 - step(thumb_x + tabs_scrollbar.thumb_width * scale + 6.0 * scale, state.mouse_position.x));
-    let mouse_in_y = step(top - 3.0 * scale, state.mouse_position.y)
-        * (1.0 - step(bottom + 12.0 * scale, state.mouse_position.y));
+    let slop_top = select(3.0, 12.0, is_bottom) * scale;
+    let slop_bot = select(12.0, 3.0, is_bottom) * scale;
+    let mouse_in_y = step(top - slop_top, state.mouse_position.y)
+        * (1.0 - step(bottom + slop_bot, state.mouse_position.y));
     let thumb_hover = mouse_in_x * mouse_in_y;
     let hover_boost = mix(1.0, 1.65, thumb_hover);
     let thumb_a = coverage(dist, aa) * visibility * min(tabs_scrollbar.thumb_rgba.a * hover_boost, 0.35);
@@ -283,35 +306,41 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let aa = AA * scale;
     var color = state.background_rgba;
 
-    color = apply_toolbar(color, local_pos, scale);
+    color = apply_toolbar(color, local_pos, res, scale);
     color = apply_new_tab(color, local_pos, res, scale);
     color = apply_overflow(color, local_pos, res, scale);
 
+    let btn_origin = vec2<f32>(
+        select(0.0, res.x - toolbar.sidebar_width * scale, toolbar.orientation >= 2.5),
+        select(0.0, res.y - toolbar.height * scale, toolbar.orientation >= 1.5 && toolbar.orientation < 2.5),
+    );
     let margin = button.margin * scale;
     let radius = button.radius * scale;
     let spacing = button.spacing * scale;
     let margin_radius = margin + radius;
-    let hover_max_x = margin + (2.0 * radius) + (2.0 * spacing);
-    let hover_max_y = margin + (2.0 * radius);
-    let buttons_hover = step(margin, state.mouse_position.x) * step(state.mouse_position.x, hover_max_x) *
-                        step(margin, state.mouse_position.y) * step(state.mouse_position.y, hover_max_y) *
+    let hover_min_x = btn_origin.x + margin;
+    let hover_max_x = hover_min_x + (2.0 * radius) + (2.0 * spacing);
+    let hover_min_y = btn_origin.y + margin;
+    let hover_max_y = hover_min_y + (2.0 * radius);
+    let buttons_hover = step(hover_min_x, state.mouse_position.x) * step(state.mouse_position.x, hover_max_x) *
+                        step(hover_min_y, state.mouse_position.y) * step(state.mouse_position.y, hover_max_y) *
                         state.custom_buttons;
 
     let sz = 2.5 * scale;
-    let close_local = local_pos - vec2<f32>(margin_radius, margin_radius);
+    let close_local = local_pos - (btn_origin + vec2<f32>(margin_radius, margin_radius));
     let close_dist = min(sd_segment(close_local, vec2(-sz), vec2(sz)), sd_segment(close_local, vec2(-sz, sz), vec2(sz, -sz)));
-    color = apply_button(color, local_pos, scale, 0.0, close_dist, buttons_hover);
+    color = apply_button(color, local_pos, btn_origin, scale, 0.0, close_dist, buttons_hover);
 
-    let min_local = local_pos - vec2<f32>(margin_radius + spacing, margin_radius);
+    let min_local = local_pos - (btn_origin + vec2<f32>(margin_radius + spacing, margin_radius));
     let minimize_dist = sd_segment(min_local, vec2(-sz, 0.0), vec2(sz, 0.0));
-    color = apply_button(color, local_pos, scale, 1.0, minimize_dist, buttons_hover);
+    color = apply_button(color, local_pos, btn_origin, scale, 1.0, minimize_dist, buttons_hover);
 
-    let max_local = local_pos - vec2<f32>(margin_radius + 2.0 * spacing, margin_radius);
+    let max_local = local_pos - (btn_origin + vec2<f32>(margin_radius + 2.0 * spacing, margin_radius));
     let diag_dist = sd_segment(max_local, vec2(-sz, sz), vec2(sz, -sz));
     let cap1_dist = min(sd_segment(max_local, vec2(-sz, sz), vec2(-sz + 2.5 * scale, sz)), sd_segment(max_local, vec2(-sz, sz), vec2(-sz, sz - 2.5 * scale)));
     let cap2_dist = min(sd_segment(max_local, vec2(sz, -sz), vec2(sz - 2.5 * scale, -sz)), sd_segment(max_local, vec2(sz, -sz), vec2(sz, -sz + 2.5 * scale)));
     let maximize_dist = min(diag_dist, min(cap1_dist, cap2_dist));
-    color = apply_button(color, local_pos, scale, 2.0, maximize_dist, buttons_hover);
+    color = apply_button(color, local_pos, btn_origin, scale, 2.0, maximize_dist, buttons_hover);
 
     let centered_pos = local_pos - res * 0.5;
     color = apply_window_mask(color, centered_pos, res * 0.5, scale);
@@ -320,5 +349,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_scrollbar(in: VertexOutput) -> @location(0) vec4<f32> {
-    return apply_scrollbar(vec4<f32>(0.0), in.position.xy, state.scale_factor);
+    return apply_scrollbar(vec4<f32>(0.0), in.position.xy, state.resolution, state.scale_factor);
 }

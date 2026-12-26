@@ -37,8 +37,8 @@ pub struct TabUniform {
     pub splitter_thickness: f32,
     pub hover_inset: f32,
     pub hover_radius: f32,
-    /// `0.0` = top horizontal tabs, `1.0` = left vertical sidebar tabs.
-    pub is_vertical: f32,
+    /// `0.0` = top, `1.0` = left, `2.0` = bottom, `3.0` = right.
+    pub orientation: f32,
 }
 
 impl TabUniform {
@@ -68,7 +68,7 @@ impl TabUniform {
             splitter_thickness: 2.0,
             hover_inset: 4.0,
             hover_radius: 6.0,
-            is_vertical: 0.0,
+            orientation: 0.0,
         }
     }
 
