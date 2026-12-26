@@ -139,7 +139,11 @@ impl PaneText {
         let font_size = PANE_TITLE_FONT_SIZE * ctx.screen.scale_factor;
         let decorations = ctx.config.window.decorations_state();
 
-        let top = PaneState::top(decorations.toolbar, decorations.custom_buttons);
+        let top = PaneState::top(
+            decorations.toolbar,
+            decorations.custom_buttons,
+            ctx.config.tab.position,
+        );
         let gap = PANE_OUTER_GAP;
 
         let estimated_vertices = pane_state

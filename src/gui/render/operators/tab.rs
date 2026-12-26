@@ -40,9 +40,15 @@ pub trait TabOperator {
         args: &[String],
         envs: &std::collections::HashMap<String, String>,
     ) -> bool;
-    fn tab_drag_begin(&mut self, ctx: &Context, id: TabId, logical_mouse_x: f32) -> bool;
+    fn tab_drag_begin(
+        &mut self,
+        ctx: &Context,
+        id: TabId,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool;
     fn tab_drag_end(&mut self, ctx: &Context) -> bool;
-    fn tab_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool;
+    fn tab_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32, logical_mouse_y: f32) -> bool;
     fn tab_is_dragging(&self) -> bool;
     fn tab_is_empty(&self) -> bool;
     fn tab_is_pinned(&self, id: TabId) -> bool;
@@ -54,8 +60,18 @@ pub trait TabOperator {
     fn tab_scroll(&mut self, ctx: &Context, dx_logical: f32) -> bool;
     fn tab_scrollbar_drag_begin(&mut self);
     fn tab_scrollbar_drag_end(&mut self);
-    fn tab_scrollbar_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool;
-    fn tab_scrollbar_jump(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool;
+    fn tab_scrollbar_drag_to(
+        &mut self,
+        ctx: &Context,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool;
+    fn tab_scrollbar_jump(
+        &mut self,
+        ctx: &Context,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool;
     fn tab_select_index(&mut self, ctx: &Context, index: usize) -> bool;
     fn tab_select_position(&mut self, ctx: &Context, position: TabPosition) -> bool;
     fn tab_select(&mut self, ctx: &Context, id: TabId) -> bool;
@@ -377,6 +393,15 @@ impl TabOperator for Engine {
 
         let base = self.tab_bounds_scissor(ctx)?;
         let scale_factor = ctx.screen.scale_factor;
+        if tabs.is_vertical() {
+            let pinned_h_px = (tabs.pinned_region_extent() * scale_factor).round() as u32;
+            let new_y = base.1.saturating_add(pinned_h_px);
+            let new_h = base.3.saturating_sub(pinned_h_px);
+            if new_h == 0 {
+                return None;
+            }
+            return Some((base.0, new_y, base.2, new_h));
+        }
         let pinned_w_px = (tabs.pinned_region_width() * scale_factor).round() as u32;
         let new_x = base.0.saturating_add(pinned_w_px);
         let new_w = base.2.saturating_sub(pinned_w_px);
@@ -390,28 +415,40 @@ impl TabOperator for Engine {
         self.renderer.chrome.pipeline.bindings.tab_bar.is_dragging()
     }
 
-    fn tab_drag_begin(&mut self, ctx: &Context, id: TabId, logical_mouse_x: f32) -> bool {
+    fn tab_drag_begin(
+        &mut self,
+        ctx: &Context,
+        id: TabId,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool {
         let selected = self.tab_select(ctx, id);
-        let started = self
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .begin_drag(id, logical_mouse_x);
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        let cursor = if tab_bar.is_vertical() {
+            logical_mouse_y
+        } else {
+            logical_mouse_x
+        };
+        let started = tab_bar.begin_drag(id, cursor);
         if started {
             self.renderer.render_tabs(ctx, &self.queue);
         }
         selected || started
     }
 
-    fn tab_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool {
+    fn tab_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32, logical_mouse_y: f32) -> bool {
         if !self.tab_is_dragging() {
             return false;
         }
 
-        let scroll_dirty = {
+        let (scroll_dirty, cursor_pos) = {
             let bindings = &mut self.renderer.chrome.pipeline.bindings;
+            let is_vertical = bindings.tab_bar.is_vertical();
+            let cursor_pos = if is_vertical {
+                logical_mouse_y
+            } else {
+                logical_mouse_x
+            };
             let drag_pinned = bindings
                 .tab_bar
                 .state
@@ -419,25 +456,36 @@ impl TabOperator for Engine {
                 .as_ref()
                 .is_some_and(|d| d.pinned);
             let pinned_scrolls = bindings.tab_bar.pinned_scrolls();
-            if bindings.tab_bar.has_overflow() && (!drag_pinned || pinned_scrolls) {
+            let scrolled = if bindings.tab_bar.has_overflow() && (!drag_pinned || pinned_scrolls) {
                 let bounds = &bindings.tab_bar.bounds;
-                let viewport_left = if pinned_scrolls {
-                    bounds.x
+                let (viewport_start, viewport_end) = if is_vertical {
+                    let start = if pinned_scrolls {
+                        bounds.y
+                    } else {
+                        bounds.y + bindings.tab_bar.pinned_region_extent()
+                    };
+                    (start, bounds.y + bounds.height)
                 } else {
-                    bounds.x + bindings.tab_bar.pinned_region_width()
+                    let start = if pinned_scrolls {
+                        bounds.x
+                    } else {
+                        bounds.x + bindings.tab_bar.pinned_region_width()
+                    };
+                    (start, bounds.x + bounds.width)
                 };
-                let left_edge = viewport_left + TAB_DRAG_EDGE_AUTOSCROLL;
-                let right_edge = bounds.x + bounds.width - TAB_DRAG_EDGE_AUTOSCROLL;
+                let start_edge = viewport_start + TAB_DRAG_EDGE_AUTOSCROLL;
+                let end_edge = viewport_end - TAB_DRAG_EDGE_AUTOSCROLL;
 
-                let into_left = (left_edge - logical_mouse_x).max(0.0);
-                let into_right = (logical_mouse_x - right_edge).max(0.0);
-                let dx = (into_right - into_left)
+                let into_start = (start_edge - cursor_pos).max(0.0);
+                let into_end = (cursor_pos - end_edge).max(0.0);
+                let delta = (into_end - into_start)
                     .clamp(-TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_AUTOSCROLL_MAX);
 
-                dx.abs() > f32::EPSILON && bindings.tab_bar.scroll_by(dx)
+                delta.abs() > f32::EPSILON && bindings.tab_bar.scroll_by(delta)
             } else {
                 false
-            }
+            };
+            (scrolled, cursor_pos)
         };
         if scroll_dirty {
             self.renderer
@@ -454,7 +502,7 @@ impl TabOperator for Engine {
             .pipeline
             .bindings
             .tab_bar
-            .drag_to(logical_mouse_x);
+            .drag_to(cursor_pos);
         if !update.cursor_moved && !update.swapped && !scroll_dirty {
             return false;
         }
@@ -496,16 +544,29 @@ impl TabOperator for Engine {
 
     fn tab_scrollbar_drag_begin(&mut self) {
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        bindings
-            .tabs_scrollbar
-            .begin_drag(bindings.state.mouse_position[0] / bindings.state.scale_factor);
+        let pos = if bindings.tabs_scrollbar.is_vertical() {
+            bindings.state.mouse_position[1] / bindings.state.scale_factor
+        } else {
+            bindings.state.mouse_position[0] / bindings.state.scale_factor
+        };
+        bindings.tabs_scrollbar.begin_drag(pos);
         bindings.update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
     }
 
-    fn tab_scrollbar_drag_to(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool {
+    fn tab_scrollbar_drag_to(
+        &mut self,
+        ctx: &Context,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool {
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        let Some(t) = bindings.tabs_scrollbar.drag_to(logical_mouse_x) else {
+        let pos = if bindings.tabs_scrollbar.is_vertical() {
+            logical_mouse_y
+        } else {
+            logical_mouse_x
+        };
+        let Some(t) = bindings.tabs_scrollbar.drag_to(pos) else {
             return false;
         };
         if !bindings
@@ -520,16 +581,26 @@ impl TabOperator for Engine {
         true
     }
 
-    fn tab_scrollbar_jump(&mut self, ctx: &Context, logical_mouse_x: f32) -> bool {
+    fn tab_scrollbar_jump(
+        &mut self,
+        ctx: &Context,
+        logical_mouse_x: f32,
+        logical_mouse_y: f32,
+    ) -> bool {
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        let Some(t) = bindings.tabs_scrollbar.jump_to(logical_mouse_x) else {
+        let pos = if bindings.tabs_scrollbar.is_vertical() {
+            logical_mouse_y
+        } else {
+            logical_mouse_x
+        };
+        let Some(t) = bindings.tabs_scrollbar.jump_to(pos) else {
             return false;
         };
         let scrolled = bindings
             .tab_bar
             .set_scroll_offset(t * bindings.tab_bar.max_scroll());
         bindings.update_tabs_scrollbar();
-        bindings.tabs_scrollbar.begin_drag(logical_mouse_x);
+        bindings.tabs_scrollbar.begin_drag(pos);
         bindings.update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         if scrolled {

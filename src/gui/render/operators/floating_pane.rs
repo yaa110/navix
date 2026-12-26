@@ -136,7 +136,11 @@ pub trait FloatingPaneOperator {
 impl FloatingPaneOperator for Engine {
     fn floating_pane_open(&mut self, ctx: &Context) {
         let decorations = ctx.config.window.decorations_state();
-        let content_top = PaneState::top(decorations.toolbar, decorations.custom_buttons);
+        let content_top = PaneState::top(
+            decorations.toolbar,
+            decorations.custom_buttons,
+            ctx.config.tab.position,
+        );
 
         {
             let fp = &mut self.renderer.floating_pane.pipeline.bindings.floating_pane;
@@ -209,7 +213,11 @@ impl FloatingPaneOperator for Engine {
         fp.clamp_to_screen(
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
-            PaneState::top(decorations.toolbar, decorations.custom_buttons),
+            PaneState::top(
+                decorations.toolbar,
+                decorations.custom_buttons,
+                ctx.config.tab.position,
+            ),
         );
         fp.sync_uniform();
 
@@ -249,7 +257,11 @@ impl FloatingPaneOperator for Engine {
         fp.clamp_to_screen(
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
-            PaneState::top(decorations.toolbar, decorations.custom_buttons),
+            PaneState::top(
+                decorations.toolbar,
+                decorations.custom_buttons,
+                ctx.config.tab.position,
+            ),
         );
         fp.sync_uniform();
 
@@ -306,7 +318,11 @@ impl FloatingPaneOperator for Engine {
             dy,
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
-            PaneState::top(decorations.toolbar, decorations.custom_buttons),
+            PaneState::top(
+                decorations.toolbar,
+                decorations.custom_buttons,
+                ctx.config.tab.position,
+            ),
         );
         self.renderer.floating_pane.update_buffer(&self.queue);
         self.renderer.render_floating_pane_text(ctx, &self.queue);
@@ -320,7 +336,11 @@ impl FloatingPaneOperator for Engine {
             dh,
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
-            PaneState::top(decorations.toolbar, decorations.custom_buttons),
+            PaneState::top(
+                decorations.toolbar,
+                decorations.custom_buttons,
+                ctx.config.tab.position,
+            ),
         );
 
         // Notify the floating pane PTY of the new terminal size.

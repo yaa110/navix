@@ -62,7 +62,11 @@ impl EventListener for FloatingPaneRenderer {
         fp.clamp_to_screen(
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
-            PaneState::top(decorations.toolbar, decorations.custom_buttons),
+            PaneState::top(
+                decorations.toolbar,
+                decorations.custom_buttons,
+                ctx.config.tab.position,
+            ),
         );
         fp.sync_uniform();
 

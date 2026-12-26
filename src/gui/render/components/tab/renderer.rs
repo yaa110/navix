@@ -7,7 +7,7 @@ use crate::{
             EventListener,
             components::tab::{TabPipeline, TabVertex},
         },
-        widgets::{TAB_FADE_WIDTH, TAB_HEIGHT, TabBar},
+        widgets::{SIDEBAR_TAB_HEIGHT, TAB_FADE_WIDTH, TAB_HEIGHT, TabBar},
     },
     manifest::Theme,
 };
@@ -64,10 +64,14 @@ impl TabRenderer {
         scale_factor: f32,
         scrollbar_is_visible: f32,
     ) {
-        if (self.pipeline.bindings.tab.scrollbar_is_visible - scrollbar_is_visible).abs()
-            > f32::EPSILON
-        {
+        let is_vertical_f32: f32 = tab_bar.is_vertical().into();
+        let uniform_dirty =
+            (self.pipeline.bindings.tab.scrollbar_is_visible - scrollbar_is_visible).abs()
+                > f32::EPSILON
+                || (self.pipeline.bindings.tab.is_vertical - is_vertical_f32).abs() > f32::EPSILON;
+        if uniform_dirty {
             self.pipeline.bindings.tab.scrollbar_is_visible = scrollbar_is_visible;
+            self.pipeline.bindings.tab.is_vertical = is_vertical_f32;
             queue.write_buffer(
                 &self.pipeline.buffers.tab,
                 0,
@@ -82,9 +86,14 @@ impl TabRenderer {
         let vertices = &mut self.pipeline.bindings.vertices;
         vertices.clear();
 
+        let is_vertical = tab_bar.is_vertical();
         let bar_x = tab_bar.bounds.x * scale_factor;
-        let y = tab_bar.bounds.y * scale_factor;
-        let h = TAB_HEIGHT * scale_factor;
+        let bar_y = tab_bar.bounds.y * scale_factor;
+        let tab_h = if is_vertical {
+            SIDEBAR_TAB_HEIGHT * scale_factor
+        } else {
+            TAB_HEIGHT * scale_factor
+        };
 
         let drag_id = tab_bar.dragging_id();
         let mut unpinned_start_seen = false;
@@ -102,13 +111,21 @@ impl TabRenderer {
 
             let w = tab_bar.tab_width_at(index) * scale_factor;
             let scroll = tab_bar.scroll_offset_for(index) * scale_factor;
-            let origin_x = bar_x
-                + (tab_bar.tab_left_local(index) + tab.visual_offset_x) * scale_factor
-                - scroll;
+            let (origin_x, origin_y) = if is_vertical {
+                let y = bar_y
+                    + (tab_bar.tab_start_local(index) + tab.visual_offset_x) * scale_factor
+                    - scroll;
+                (bar_x, y)
+            } else {
+                let x = bar_x
+                    + (tab_bar.tab_left_local(index) + tab.visual_offset_x) * scale_factor
+                    - scroll;
+                (x, bar_y)
+            };
 
             vertices.push(TabVertex {
-                origin: [origin_x, y],
-                size: [w, h],
+                origin: [origin_x, origin_y],
+                size: [w, tab_h],
                 state: [
                     tab_bar.is_selected(tab.id).into(),
                     tab_bar.is_hovered(tab.id).into(),
@@ -126,7 +143,7 @@ impl TabRenderer {
 
         self.drag_instance_start = vertices.len() as u32;
 
-        if let (Some(id), Some(left_local), Some(index)) = (
+        if let (Some(id), Some(start_local), Some(index)) = (
             drag_id,
             tab_bar.dragging_left_local(),
             drag_id.and_then(|id| tab_bar.position(id)),
@@ -134,10 +151,20 @@ impl TabRenderer {
             let is_pinned = index < tab_bar.state.pinned_count;
             let w = tab_bar.tab_width_at(index) * scale_factor;
             let scroll = tab_bar.scroll_offset_for(index);
-            let drag_x = (tab_bar.bounds.x + left_local - scroll) * scale_factor;
+            let (drag_x, drag_y) = if is_vertical {
+                (
+                    bar_x,
+                    (tab_bar.bounds.y + start_local - scroll) * scale_factor,
+                )
+            } else {
+                (
+                    (tab_bar.bounds.x + start_local - scroll) * scale_factor,
+                    bar_y,
+                )
+            };
             vertices.push(TabVertex {
-                origin: [drag_x, y],
-                size: [w, h],
+                origin: [drag_x, drag_y],
+                size: [w, tab_h],
                 state: [
                     tab_bar.is_selected(id).into(),
                     tab_bar.is_hovered(id).into(),
@@ -159,33 +186,62 @@ impl TabRenderer {
 
         let mut fade_vertices = Vec::with_capacity(2);
         let pinned_fixed = !tab_bar.pinned_scrolls();
-        // Only show fade edges based on scroll position — not during drag.
-        // Drag starts on mouse press before any movement occurs, so using
-        // is_dragging() here would flash the edges on every mouse-down.
-        let left_fade_x = if pinned_fixed {
-            tab_bar.bounds.x + tab_bar.pinned_region_width()
+        if is_vertical {
+            let fade_h = 18.0;
+            let top_fade_y = if pinned_fixed {
+                tab_bar.bounds.y + tab_bar.pinned_region_extent()
+            } else {
+                tab_bar.bounds.y
+            };
+            let w_px = tab_bar.bounds.width * scale_factor;
+            if tab_bar.state.scroll_offset > 0.5 {
+                fade_vertices.push(TabVertex {
+                    origin: [bar_x, top_fade_y * scale_factor],
+                    size: [w_px, fade_h * scale_factor],
+                    state: [1.0, 0.0, 0.0, 0.0],
+                    flags: [0.0, 0.0],
+                    _padding: [0.0, 0.0],
+                });
+            }
+            if tab_bar.state.scroll_offset + 0.5 < tab_bar.max_scroll() {
+                let bottom_y = tab_bar.bounds.y + tab_bar.bounds.height - fade_h;
+                fade_vertices.push(TabVertex {
+                    origin: [bar_x, bottom_y * scale_factor],
+                    size: [w_px, fade_h * scale_factor],
+                    state: [0.0, 0.0, 0.0, 0.0],
+                    flags: [0.0, 0.0],
+                    _padding: [0.0, 0.0],
+                });
+            }
         } else {
-            tab_bar.bounds.x
-        };
+            // Only show fade edges based on scroll position — not during drag.
+            // Drag starts on mouse press before any movement occurs, so using
+            // is_dragging() here would flash the edges on every mouse-down.
+            let left_fade_x = if pinned_fixed {
+                tab_bar.bounds.x + tab_bar.pinned_region_width()
+            } else {
+                tab_bar.bounds.x
+            };
 
-        if tab_bar.state.scroll_offset > 0.5 {
-            fade_vertices.push(TabVertex {
-                origin: [left_fade_x * scale_factor, y],
-                size: [TAB_FADE_WIDTH * scale_factor, h],
-                state: [1.0, 0.0, 0.0, 0.0],
-                flags: [0.0, 0.0],
-                _padding: [0.0, 0.0],
-            });
-        }
-        if tab_bar.state.scroll_offset + 0.5 < tab_bar.max_scroll() {
-            let right_x = tab_bar.bounds.x + tab_bar.bounds.width - TAB_FADE_WIDTH;
-            fade_vertices.push(TabVertex {
-                origin: [right_x * scale_factor, y],
-                size: [TAB_FADE_WIDTH * scale_factor, h],
-                state: [0.0, 0.0, 0.0, 0.0],
-                flags: [0.0, 0.0],
-                _padding: [0.0, 0.0],
-            });
+            if tab_bar.state.scroll_offset > 0.5 {
+                fade_vertices.push(TabVertex {
+                    origin: [left_fade_x * scale_factor, bar_y],
+                    size: [TAB_FADE_WIDTH * scale_factor, tab_h],
+                    state: [1.0, 0.0, 0.0, 0.0],
+                    flags: [0.0, 0.0],
+                    _padding: [0.0, 0.0],
+                });
+            }
+            if tab_bar.state.scroll_offset + 0.5 < tab_bar.max_scroll() {
+                let right_x = tab_bar.bounds.x + tab_bar.bounds.width - TAB_FADE_WIDTH;
+                fade_vertices.push(TabVertex {
+                    origin: [right_x * scale_factor, bar_y],
+                    size: [TAB_FADE_WIDTH * scale_factor, tab_h],
+                    state: [0.0, 0.0, 0.0, 0.0],
+                    flags: [0.0, 0.0],
+                    _padding: [0.0, 0.0],
+                });
+            }
         }
         self.fade_vertices_count = fade_vertices.len() as u32;
         if !fade_vertices.is_empty() {

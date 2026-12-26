@@ -9,7 +9,8 @@ use crate::gui::{
     text::{Atlas, TextVertex},
     uniforms::TabUniform,
     widgets::{
-        TAB_CLOSE_BG_SIZE, TAB_CLOSE_PADDING_RIGHT, TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT,
+        SIDEBAR_PIN_ICON_GLYPH, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_PADDING_LEFT, TAB_CLOSE_BG_SIZE,
+        TAB_CLOSE_PADDING_RIGHT, TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT,
         TAB_PINNED_ICON_FONT_SIZE, TAB_PINNED_NUMBER_FONT_SIZE, TAB_PINNED_OVERFLOW_GLYPH,
         TAB_TITLE_CAP_HEIGHT, TabBar,
     },
@@ -71,14 +72,40 @@ impl TabText {
         let estimated_chars = tab_bar.tabs.len() * 15;
         let mut vertices = Vec::with_capacity(estimated_chars);
 
+        let is_vertical = tab_bar.is_vertical();
         let bar_x = tab_bar.bounds.x * scale_factor;
-        let y = tab_bar.bounds.y * scale_factor;
-        let baseline_offset = ((TAB_HEIGHT + TAB_TITLE_CAP_HEIGHT) * 0.5) * scale_factor;
+        let bar_y = tab_bar.bounds.y * scale_factor;
+        let tab_h_logical = if is_vertical {
+            SIDEBAR_TAB_HEIGHT
+        } else {
+            TAB_HEIGHT
+        };
+        let baseline_offset = ((tab_h_logical + TAB_TITLE_CAP_HEIGHT) * 0.5) * scale_factor;
         let pc = tab_bar.state.pinned_count;
 
         let drag_id = tab_bar.dragging_id();
         let mut unpinned_start_seen = false;
         self.unpinned_vertex_start = 0;
+
+        // Category header "PINNED" (vertical mode, only when pinned tabs exist).
+        if tab_bar.has_categories() {
+            let pinned_scroll = tab_bar.scroll_offset_for(0) * scale_factor;
+            let header_y = bar_y - pinned_scroll + 15.0 * scale_factor;
+            let mut label_color = uniform.index_rgba;
+            label_color[3] *= 0.80;
+            let cat_key = "cat:PINNED".to_owned();
+            let buf = self.cache.get_or_insert_ref(&cat_key, || {
+                Self::build_cache(font_system, "PINNED", 10.0 * scale_factor, &FONT_UI)
+            });
+            vertices.extend(TextVertex::new(
+                buf,
+                atlas,
+                queue,
+                font_system,
+                (bar_x + SIDEBAR_TAB_PADDING_LEFT * scale_factor, header_y),
+                label_color,
+            ));
+        }
 
         for (index, tab) in tab_bar.tabs.iter().enumerate() {
             if Some(tab.id) == drag_id {
@@ -89,15 +116,58 @@ impl TabText {
             if !is_pinned && !unpinned_start_seen {
                 self.unpinned_vertex_start = vertices.len() as u32;
                 unpinned_start_seen = true;
+
+                // Subtle divider + "OTHER TABS" category header in vertical mode.
+                if let Some(other_y) = tab_bar.other_header_local_y() {
+                    let other_y_px = bar_y + (other_y - tab_bar.state.scroll_offset) * scale_factor;
+                    let pad = SIDEBAR_TAB_PADDING_LEFT * scale_factor;
+                    let div_w = (tab_bar.bounds.width * scale_factor - pad * 2.0).max(0.0);
+                    if div_w > 0.0 {
+                        let mut div_color = uniform.index_rgba;
+                        div_color[3] *= 0.22;
+                        Self::push_quad(
+                            &mut vertices,
+                            bar_x + pad,
+                            other_y_px + 5.0 * scale_factor,
+                            div_w,
+                            (1.0 * scale_factor).max(1.0),
+                            div_color,
+                        );
+                    }
+                    let mut label_color = uniform.index_rgba;
+                    label_color[3] *= 0.80;
+                    let cat_key = "cat:OTHER TABS".to_owned();
+                    let buf = self.cache.get_or_insert_ref(&cat_key, || {
+                        Self::build_cache(font_system, "OTHER TABS", 10.0 * scale_factor, &FONT_UI)
+                    });
+                    vertices.extend(TextVertex::new(
+                        buf,
+                        atlas,
+                        queue,
+                        font_system,
+                        (bar_x + pad, other_y_px + 22.0 * scale_factor),
+                        label_color,
+                    ));
+                }
             }
 
             let tab_w = tab_bar.tab_width_at(index) * scale_factor;
             let scroll = tab_bar.scroll_offset_for(index) * scale_factor;
-            let tab_x = bar_x
-                + (tab_bar.tab_left_local(index) + tab.visual_offset_x) * scale_factor
-                - scroll;
+            let (tab_x, y) = if is_vertical {
+                (
+                    bar_x,
+                    bar_y + (tab_bar.tab_start_local(index) + tab.visual_offset_x) * scale_factor
+                        - scroll,
+                )
+            } else {
+                (
+                    bar_x + (tab_bar.tab_left_local(index) + tab.visual_offset_x) * scale_factor
+                        - scroll,
+                    bar_y,
+                )
+            };
 
-            if is_pinned {
+            if is_pinned && !is_vertical {
                 self.render_pinned_glyph(
                     &mut vertices,
                     atlas,
@@ -136,6 +206,11 @@ impl TabText {
                 uniform.title_normal_rgba
             };
 
+            let base_pad = if is_vertical {
+                SIDEBAR_TAB_PADDING_LEFT
+            } else {
+                TAB_PADDING_LEFT
+            };
             let bell_advance = if tab.has_bell {
                 let bell_size = 12.0 * scale_factor;
                 self.render_bell_icon(
@@ -143,8 +218,8 @@ impl TabText {
                     atlas,
                     queue,
                     font_system,
-                    tab_x + 12.0 * scale_factor,
-                    y + (TAB_HEIGHT * 0.5) * scale_factor,
+                    tab_x + (base_pad - 4.0).max(8.0) * scale_factor,
+                    y + (tab_h_logical * 0.5) * scale_factor,
                     bell_size,
                     [0.95, 0.72, 0.22, 1.0],
                 );
@@ -153,7 +228,7 @@ impl TabText {
                 0.0
             };
 
-            let left_pad = TAB_PADDING_LEFT * scale_factor + bell_advance;
+            let left_pad = base_pad * scale_factor + bell_advance;
             let right_reserved = (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
             let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
             let max_title_px = max_title_w.floor() as u32;
@@ -180,7 +255,7 @@ impl TabText {
                     if text_w > 0.0 {
                         let pad_x = 2.0 * scale_factor;
                         let sel_h = (TAB_FONT_SIZE + 5.0) * scale_factor;
-                        let sel_y = y + (TAB_HEIGHT * scale_factor - sel_h) * 0.5;
+                        let sel_y = y + (tab_h_logical * scale_factor - sel_h) * 0.5;
                         let sel_x = (title_x - pad_x).max(tab_x);
                         let sel_w = (text_w + pad_x * 2.0).min((max_x - sel_x).max(0.0));
                         // Crisp translucent blue selection highlight behind selected text.
@@ -206,7 +281,24 @@ impl TabText {
                 );
             }
 
-            if !is_selected && !is_hovered && index < 9 {
+            if is_pinned && is_vertical {
+                let mut pin_color = uniform.pinned_index_rgba;
+                pin_color[3] *= 0.65;
+                let close_center_x =
+                    tab_w - (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE * 0.5) * scale_factor;
+                self.render_icon_centered(
+                    &mut vertices,
+                    atlas,
+                    queue,
+                    font_system,
+                    SIDEBAR_PIN_ICON_GLYPH,
+                    "pin",
+                    tab_x + close_center_x,
+                    y + (tab_h_logical * 0.5) * scale_factor,
+                    11.0 * scale_factor,
+                    pin_color,
+                );
+            } else if !is_selected && !is_hovered && index < 9 {
                 let index_text = std::char::from_u32(0x2780 + index as u32)
                     .unwrap()
                     .to_string();
@@ -245,7 +337,7 @@ impl TabText {
         }
         self.drag_vertex_start = vertices.len() as u32;
 
-        if let (Some(id), Some(left_local), Some(drag_index)) = (
+        if let (Some(id), Some(start_local), Some(drag_index)) = (
             drag_id,
             tab_bar.dragging_left_local(),
             drag_id.and_then(|id| tab_bar.position(id)),
@@ -254,9 +346,19 @@ impl TabText {
             let is_pinned = drag_index < pc;
             let tab_w = tab_bar.tab_width_at(drag_index) * scale_factor;
             let scroll = tab_bar.scroll_offset_for(drag_index);
-            let drag_x = (tab_bar.bounds.x + left_local - scroll) * scale_factor;
+            let (drag_x, drag_y) = if is_vertical {
+                (
+                    bar_x,
+                    (tab_bar.bounds.y + start_local - scroll) * scale_factor,
+                )
+            } else {
+                (
+                    (tab_bar.bounds.x + start_local - scroll) * scale_factor,
+                    bar_y,
+                )
+            };
 
-            if is_pinned {
+            if is_pinned && !is_vertical {
                 self.render_pinned_glyph(
                     &mut vertices,
                     atlas,
@@ -264,13 +366,18 @@ impl TabText {
                     font_system,
                     drag_index,
                     (
-                        [drag_x, y, tab_w, TAB_HEIGHT * scale_factor],
+                        [drag_x, drag_y, tab_w, TAB_HEIGHT * scale_factor],
                         scale_factor,
                         uniform.pinned_index_rgba,
                     ),
                 );
             } else {
-                let left_pad = TAB_PADDING_LEFT * scale_factor;
+                let base_pad = if is_vertical {
+                    SIDEBAR_TAB_PADDING_LEFT
+                } else {
+                    TAB_PADDING_LEFT
+                };
+                let left_pad = base_pad * scale_factor;
                 let right_reserved =
                     (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
                 let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
@@ -302,7 +409,7 @@ impl TabText {
                         atlas,
                         queue,
                         font_system,
-                        (title_x, y + baseline_offset),
+                        (title_x, drag_y + baseline_offset),
                         max_x,
                         color,
                     );
@@ -318,6 +425,67 @@ impl TabText {
         if self.count > 0 {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&vertices));
         }
+    }
+
+    /// Renders a Lucide icon centered horizontally & vertically at `(center_x, center_y)`.
+    #[allow(clippy::too_many_arguments)]
+    fn render_icon_centered(
+        &mut self,
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        glyph_str: &str,
+        key_prefix: &str,
+        center_x: f32,
+        center_y: f32,
+        font_size: f32,
+        color: [f32; 4],
+    ) {
+        let size_px = font_size.round() as u32;
+        let cache_key = format!("{key_prefix}:{size_px}");
+        let buf = self.cache.get_or_insert_ref(&cache_key, || {
+            Self::build_cache(font_system, glyph_str, font_size, &FONT_ICON)
+        });
+
+        let mut text_width = 0.0f32;
+        let mut min_top = f32::INFINITY;
+        let mut max_bottom = f32::NEG_INFINITY;
+        for run in buf.layout_runs() {
+            text_width = text_width.max(run.line_w);
+            for layout_glyph in run.glyphs.iter() {
+                if layout_glyph.x.is_nan()
+                    || layout_glyph.y.is_nan()
+                    || layout_glyph.x.is_infinite()
+                    || layout_glyph.y.is_infinite()
+                {
+                    continue;
+                }
+                let physical_glyph = layout_glyph.physical((0.0, 0.0), 1.0);
+                let Some(glyph) = atlas.get(queue, font_system, physical_glyph.cache_key) else {
+                    continue;
+                };
+                let top = -(glyph.offset[1] as f32);
+                let bottom = top + glyph.size[1] as f32;
+                min_top = min_top.min(top);
+                max_bottom = max_bottom.max(bottom);
+            }
+        }
+
+        let baseline_y = if min_top.is_finite() && max_bottom.is_finite() {
+            center_y - (min_top + max_bottom) * 0.5
+        } else {
+            center_y
+        };
+
+        vertices.extend(TextVertex::new(
+            buf,
+            atlas,
+            queue,
+            font_system,
+            (center_x - text_width * 0.5, baseline_y),
+            color,
+        ));
     }
 
     /// Renders a Lucide bell icon (`\u{e059}`) vertically centered at `center_y`

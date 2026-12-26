@@ -4,14 +4,14 @@ use crate::{
         handlers::HitObject,
         uniforms::{
             ButtonUniform, NEW_TAB_GAP, NEW_TAB_SIZE_FIXED, NewTabUniform, OverflowUniform,
-            StateUniform, TOOLBAR_HEIGHT, ToolbarUniform,
+            SIDEBAR_WIDTH, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform,
         },
         widgets::{
             Scrollbar, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS,
             TabBar, TabBarBounds,
         },
     },
-    manifest::{Decorations, Theme},
+    manifest::{Decorations, TabBarPosition, Theme},
     utils::click::DoubleClick,
 };
 
@@ -42,10 +42,18 @@ impl ChromeBindings {
                 ctx.config.window.toolbar,
             ),
             button: ButtonUniform::new(ctx.is_dark),
-            toolbar: ToolbarUniform::new(ctx.is_dark, ctx.config.theme(ctx.is_dark)),
+            toolbar: ToolbarUniform::new(
+                ctx.is_dark,
+                ctx.config.theme(ctx.is_dark),
+                ctx.config.tab.position,
+            ),
             overflow: OverflowUniform::new(ctx.is_dark),
             new_tab: NewTabUniform::new(ctx.is_dark),
-            tab_bar: TabBar::new(),
+            tab_bar: {
+                let mut tb = TabBar::new();
+                tb.position = ctx.config.tab.position;
+                tb
+            },
             tabs_scrollbar: Scrollbar::new(ctx.is_dark),
             prev_hover_class: 0,
             mouse_seen: false,
@@ -71,6 +79,18 @@ impl ChromeBindings {
         self.update_tabs_scrollbar();
     }
 
+    /// Updates the tab bar orientation (`top` or `left`) and relayouts.
+    pub fn set_tab_bar_position(&mut self, position: TabBarPosition, screen: &Screen) {
+        if self.tab_bar.position == position {
+            return;
+        }
+        self.tab_bar.position = position;
+        self.tab_bar.state.scroll_offset = 0.0;
+        self.toolbar.set_position(position);
+        self.update_tab_bar();
+        self.update_pane_layout(screen);
+    }
+
     /// Recomputes the tab bar layout.
     pub fn update_tab_bar(&mut self) {
         if !self.show_toolbar() {
@@ -79,6 +99,22 @@ impl ChromeBindings {
         }
 
         let logical_w = self.state.resolution[0] / self.state.scale_factor;
+        let logical_h = self.state.resolution[1] / self.state.scale_factor;
+
+        if self.tab_bar.is_vertical() {
+            let y = TOOLBAR_HEIGHT + 4.0;
+            let height = (logical_h - y - 4.0).max(0.0);
+            self.tab_bar.relayout(TabBarBounds {
+                x: 0.0,
+                y,
+                width: SIDEBAR_WIDTH,
+                height,
+            });
+            self.new_tab.update_position(&self.tab_bar, &self.overflow);
+            self.update_tabs_scrollbar();
+            return;
+        }
+
         let x = if self.custom_buttons() {
             TABS_LEFT_INSET_SHOW_BUTTONS
         } else {
@@ -97,21 +133,25 @@ impl ChromeBindings {
             width,
             height: TAB_HEIGHT,
         });
-        self.new_tab.update_position(&self.tab_bar);
+        self.new_tab.update_position(&self.tab_bar, &self.overflow);
         self.update_tabs_scrollbar();
     }
 
     /// Updates the scrollbar state.
     pub fn update_tabs_scrollbar(&mut self) -> bool {
-        let logical_mouse_y = if self.mouse_seen {
-            self.state.mouse_position[1] / self.state.scale_factor
+        let (logical_mouse_x, logical_mouse_y) = if self.mouse_seen {
+            (
+                self.state.mouse_position[0] / self.state.scale_factor,
+                self.state.mouse_position[1] / self.state.scale_factor,
+            )
         } else {
-            f32::MAX
+            (f32::MAX, f32::MAX)
         };
         self.tabs_scrollbar.update(
             self.state.resolution[0] / self.state.scale_factor,
             &self.tab_bar,
             self.show_toolbar(),
+            logical_mouse_x,
             logical_mouse_y,
         )
     }
@@ -181,9 +221,14 @@ impl ChromeBindings {
                 object => return object,
             };
 
+            let right_edge_px = if self.toolbar.is_left() {
+                self.toolbar.sidebar_width * self.state.scale_factor
+            } else {
+                self.state.resolution[0]
+            };
             if self.overflow.hit_test(
                 self.state.scale_factor,
-                self.state.resolution[0],
+                right_edge_px,
                 self.toolbar.height,
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],
@@ -211,9 +256,11 @@ impl ChromeBindings {
         };
 
         if self.show_toolbar()
-            && self
-                .toolbar
-                .hit_test(self.state.scale_factor, self.state.mouse_position[1])
+            && self.toolbar.hit_test(
+                self.state.scale_factor,
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            )
         {
             return HitObject::Toolbar;
         }
@@ -240,10 +287,15 @@ impl ChromeBindings {
             return 1;
         }
 
+        let right_edge_px = if self.toolbar.is_left() {
+            self.toolbar.sidebar_width * self.state.scale_factor
+        } else {
+            self.state.resolution[0]
+        };
         if self.show_toolbar()
             && self.overflow.hit_test(
                 self.state.scale_factor,
-                self.state.resolution[0],
+                right_edge_px,
                 self.toolbar.height,
                 self.state.mouse_position[0],
                 self.state.mouse_position[1],

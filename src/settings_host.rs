@@ -91,6 +91,7 @@ impl Host for NavixHost {
                     "custom"
                 }
             },
+            "tab.position" => "top",
             "tab.new_position" => "next",
             "pane.border" => "compact",
             "pane.focused_color" => "foreground",

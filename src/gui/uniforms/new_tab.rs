@@ -50,7 +50,16 @@ impl NewTabUniform {
     }
 
     /// Updates the button's screen position based on tab bar state.
-    pub fn update_position(&mut self, tab_bar: &TabBar) {
+    pub fn update_position(&mut self, tab_bar: &TabBar, overflow: &OverflowUniform) {
+        if tab_bar.is_vertical() {
+            // Left sidebar header: `<controls>     <+> <overflow>`
+            self.size = NEW_TAB_SIZE_FIXED;
+            self.center_y = TOOLBAR_HEIGHT * 0.5;
+            let overflow_cx = tab_bar.bounds.width - overflow.margin_right;
+            self.center_x = overflow_cx - overflow.size - NEW_TAB_GAP * 0.5 - self.size;
+            return;
+        }
+
         let content_right = tab_bar.bounds.x + tab_bar.content_width();
         let at_right = tab_bar.has_overflow()
             || (tab_bar.unpinned_count() > 0 && tab_bar.tab_width < TAB_MAX_WIDTH);

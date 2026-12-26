@@ -747,7 +747,7 @@ impl PointerMovedHandler {
         }
 
         if engine.tab_is_dragging() {
-            if engine.tab_drag_to(ctx, x / scale_factor) {
+            if engine.tab_drag_to(ctx, x / scale_factor, y / scale_factor) {
                 ctx.window.request_redraw();
             }
             engine.update_mouse_position(ctx, x, y);
@@ -875,7 +875,7 @@ impl PointerMovedHandler {
         }
 
         if engine.tab_is_scrollbar_dragging() {
-            dirty |= engine.tab_scrollbar_drag_to(ctx, x / scale_factor);
+            dirty |= engine.tab_scrollbar_drag_to(ctx, x / scale_factor, y / scale_factor);
         } else if engine.renderer.menu.pipeline.bindings.menu.is_visible {
             let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
             dirty = menu.update_hover(x / scale_factor, y / scale_factor);
@@ -1256,7 +1256,7 @@ impl PointerButtonHandler {
                 true
             },
             HitObject::TabsScrollbarTrack => {
-                engine.tab_scrollbar_jump(ctx, logical_mouse_x);
+                engine.tab_scrollbar_jump(ctx, logical_mouse_x, logical_mouse_y);
                 true
             },
             HitObject::Tab(id, _) => {
@@ -1281,7 +1281,7 @@ impl PointerButtonHandler {
                     if engine.tab_rename.as_ref().is_some_and(|r| r.tab_id != id) {
                         engine.tab_rename_cancel(ctx);
                     }
-                    engine.tab_drag_begin(ctx, id, logical_mouse_x)
+                    engine.tab_drag_begin(ctx, id, logical_mouse_x, logical_mouse_y)
                 }
             },
             HitObject::Pane(id) => {
@@ -1437,10 +1437,15 @@ impl PointerButtonHandler {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMaximize)
             },
             HitObject::Overflow => {
+                let anchor_x = if bindings.toolbar.is_left() {
+                    bindings.toolbar.sidebar_width
+                } else {
+                    ctx.screen.logical_width()
+                };
                 menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items())
                     .show(
                         ctx,
-                        ctx.screen.logical_width(),
+                        anchor_x,
                         bindings.toolbar.height - bindings.overflow.line_gap,
                     );
                 engine.menu_render(ctx);

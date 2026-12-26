@@ -70,13 +70,32 @@ impl MouseWheelHandler {
             return;
         }
 
-        let dx = match delta {
+        let is_vertical = engine
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .is_vertical();
+        let scroll_delta = match delta {
             MouseScrollDelta::LineDelta(dx, dy) => {
-                let raw = if dx.abs() > f32::EPSILON { dx } else { dy };
+                let raw = if is_vertical {
+                    if dy.abs() > f32::EPSILON { dy } else { dx }
+                } else if dx.abs() > f32::EPSILON {
+                    dx
+                } else {
+                    dy
+                };
                 raw * SCROLLBAR_WHEEL_STEP
             },
             MouseScrollDelta::PixelDelta(p) => {
-                let raw = if (p.x as f32).abs() > f32::EPSILON {
+                let raw = if is_vertical {
+                    if (p.y as f32).abs() > f32::EPSILON {
+                        p.y as f32
+                    } else {
+                        p.x as f32
+                    }
+                } else if (p.x as f32).abs() > f32::EPSILON {
                     p.x as f32
                 } else {
                     p.y as f32
@@ -85,11 +104,11 @@ impl MouseWheelHandler {
             },
             _ => 0.0,
         };
-        if dx.abs() <= f32::EPSILON {
+        if scroll_delta.abs() <= f32::EPSILON {
             return;
         }
 
-        if engine.tab_scroll(ctx, -dx) {
+        if engine.tab_scroll(ctx, -scroll_delta) {
             ctx.window.request_redraw();
         }
     }

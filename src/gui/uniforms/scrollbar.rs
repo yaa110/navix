@@ -19,7 +19,8 @@ pub struct ScrollbarUniform {
     pub height: f32,
     pub thumb_radius: f32,
     pub is_visible: f32,
-    _padding: f32,
+    /// `0.0` = horizontal (top bar), `1.0` = vertical (left sidebar).
+    pub is_vertical: f32,
 }
 
 impl ScrollbarUniform {
@@ -35,7 +36,7 @@ impl ScrollbarUniform {
             height: SCROLLBAR_HEIGHT,
             thumb_radius: SCROLLBAR_THUMB_RADIUS,
             is_visible: 0.0,
-            _padding: 0.0,
+            is_vertical: 0.0,
         }
     }
 

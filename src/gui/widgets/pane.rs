@@ -8,8 +8,11 @@ use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
 use rustc_hash::FxHashMap;
 
 use crate::{
-    gui::{Context, Screen, uniforms::TOOLBAR_HEIGHT},
-    manifest::{PaneBorderStyle, PaneEqualizeMode},
+    gui::{
+        Context, Screen,
+        uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT},
+    },
+    manifest::{PaneBorderStyle, PaneEqualizeMode, TabBarPosition},
     term::pty::{PtyHandle, Shell, ThreadPool},
 };
 
@@ -96,6 +99,7 @@ impl PaneState {
             ctx.config.pane.padding,
             ctx.config.pane.border,
             ctx.config.window.decorations_state(),
+            ctx.config.tab.position,
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
             ctx.screen.scale_factor,
@@ -114,6 +118,7 @@ impl PaneState {
             ctx.config.pane.padding,
             ctx.config.pane.border,
             ctx.config.window.decorations_state(),
+            ctx.config.tab.position,
             ctx.screen.logical_width(),
             ctx.screen.logical_height(),
             ctx.screen.scale_factor,
@@ -131,13 +136,24 @@ impl PaneState {
         padding: f32,
         border_style: PaneBorderStyle,
         decorations: crate::manifest::DecorationsState,
+        tab_bar_position: TabBarPosition,
         logical_width: f32,
         logical_height: f32,
         scale_factor: f32,
         cwd: Option<&str>,
     ) -> Self {
-        let top = Self::top(decorations.toolbar, decorations.custom_buttons);
-        let bsp = BspTree::new(0.0, top, logical_width, logical_height - top);
+        let left = Self::left(decorations.toolbar, tab_bar_position);
+        let top = Self::top(
+            decorations.toolbar,
+            decorations.custom_buttons,
+            tab_bar_position,
+        );
+        let bsp = BspTree::new(
+            left,
+            top,
+            (logical_width - left).max(0.0),
+            (logical_height - top).max(0.0),
+        );
 
         let policy = PanePadding::new(padding, border_style);
         let total_panes = bsp.iter().count();
@@ -811,14 +827,21 @@ impl PaneState {
     }
 
     /// Updates the layout based on new screen dimensions.
-    pub fn update(&mut self, screen: &Screen, show_toolbar: bool, custom_buttons: bool) {
+    pub fn update(
+        &mut self,
+        screen: &Screen,
+        show_toolbar: bool,
+        custom_buttons: bool,
+        tab_bar_position: TabBarPosition,
+    ) {
         self.scale_factor = screen.scale_factor;
-        let top = Self::top(show_toolbar, custom_buttons);
+        let left = Self::left(show_toolbar, tab_bar_position);
+        let top = Self::top(show_toolbar, custom_buttons, tab_bar_position);
         self.bsp.relayout(
-            0.0,
+            left,
             top,
-            screen.logical_width(),
-            screen.logical_height() - top,
+            (screen.logical_width() - left).max(0.0),
+            (screen.logical_height() - top).max(0.0),
         );
         self.sync_rects();
     }
@@ -1051,9 +1074,20 @@ impl PaneState {
         Some(target_idx)
     }
 
+    /// Returns the logical X coordinate where panes start.
+    pub fn left(show_toolbar: bool, tab_bar_position: TabBarPosition) -> f32 {
+        if show_toolbar && matches!(tab_bar_position, TabBarPosition::Left) {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        }
+    }
+
     /// Returns the logical Y coordinate where panes start.
-    pub fn top(show_toolbar: bool, custom_buttons: bool) -> f32 {
-        if show_toolbar || custom_buttons {
+    pub fn top(show_toolbar: bool, custom_buttons: bool, tab_bar_position: TabBarPosition) -> f32 {
+        if show_toolbar && matches!(tab_bar_position, TabBarPosition::Left) {
+            0.0
+        } else if show_toolbar || custom_buttons {
             TOOLBAR_HEIGHT
         } else {
             0.0

@@ -102,8 +102,12 @@ impl PaneRenderer {
         }
 
         let decorations = ctx.config.window.decorations_state();
-        let content_left = 0.0f32;
-        let content_top = PaneState::top(decorations.toolbar, decorations.custom_buttons);
+        let content_left = PaneState::left(decorations.toolbar, ctx.config.tab.position);
+        let content_top = PaneState::top(
+            decorations.toolbar,
+            decorations.custom_buttons,
+            ctx.config.tab.position,
+        );
         let content_right = ctx.screen.logical_width();
         let content_bottom = ctx.screen.logical_height();
         let outer_gap = PANE_OUTER_GAP;

@@ -8,7 +8,7 @@ use crate::{
         uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
         widgets::{PaneCloseResult, PaneState},
     },
-    manifest::{PaneEqualizeMode, TabPosition},
+    manifest::{PaneEqualizeMode, TabBarPosition, TabPosition},
     term::pty::PtyHandle,
 };
 
@@ -31,6 +31,11 @@ pub const TAB_PINNED_OVERFLOW_GLYPH: &str = "\u{e345}";
 pub const TAB_PINNED_SCROLL_THRESHOLD_RATIO: f32 = 1.0 / 3.0;
 pub const TAB_PINNED_WIDTH: f32 = 60.0;
 pub const TAB_TITLE_CAP_HEIGHT: f32 = TAB_FONT_SIZE * 0.73;
+pub const SIDEBAR_TAB_HEIGHT: f32 = 32.0;
+pub const SIDEBAR_CATEGORY_HEIGHT: f32 = 24.0;
+pub const SIDEBAR_OTHER_CATEGORY_HEIGHT: f32 = 30.0;
+pub const SIDEBAR_TAB_PADDING_LEFT: f32 = 16.0;
+pub const SIDEBAR_PIN_ICON_GLYPH: &str = "\u{e137}";
 pub const TABS_LEFT_INSET_HIDE_BUTTONS: f32 = BUTTON_MARGIN;
 pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
     BUTTON_MARGIN + 2.0 * BUTTON_RADIUS + 2.0 * BUTTON_SPACING + TABS_LEFT_INSET_HIDE_BUTTONS;
@@ -41,6 +46,7 @@ pub type TabId = u64;
 #[derive(Debug)]
 pub struct TabBar {
     pub bounds: TabBarBounds,
+    pub position: TabBarPosition,
     pub tabs: Vec<Tab>,
     pub state: TabState,
     pub panes: FxHashMap<TabId, PaneState>,
@@ -124,6 +130,7 @@ impl TabBar {
     pub fn new() -> Self {
         Self {
             bounds: TabBarBounds::default(),
+            position: TabBarPosition::default(),
             tabs: Vec::new(),
             panes: FxHashMap::default(),
             tab_width: 0.0,
@@ -283,9 +290,10 @@ impl TabBar {
     }
 
     pub fn update_panes(&mut self, screen: &Screen, show_toolbar: bool, custom_buttons: bool) {
+        let pos = self.position;
         self.panes
             .values_mut()
-            .for_each(|pane| pane.update(screen, show_toolbar, custom_buttons));
+            .for_each(|pane| pane.update(screen, show_toolbar, custom_buttons, pos));
     }
 
     pub fn split(&mut self, mouse_pos: Option<(usize, usize)>, split: Split) -> bool {
@@ -297,6 +305,43 @@ impl TabBar {
         true
     }
 
+    #[inline]
+    pub fn is_vertical(&self) -> bool {
+        matches!(self.position, TabBarPosition::Left)
+    }
+
+    #[inline]
+    pub fn has_categories(&self) -> bool {
+        self.is_vertical() && self.state.pinned_count > 0
+    }
+
+    #[inline]
+    pub fn pinned_header_height(&self) -> f32 {
+        if self.has_categories() {
+            SIDEBAR_CATEGORY_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    #[inline]
+    pub fn other_header_height(&self) -> f32 {
+        if self.has_categories() && self.unpinned_count() > 0 {
+            SIDEBAR_OTHER_CATEGORY_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Local Y offset of the `"OTHER TABS"` category header in vertical mode.
+    pub fn other_header_local_y(&self) -> Option<f32> {
+        if self.has_categories() && self.unpinned_count() > 0 {
+            Some(self.pinned_region_extent())
+        } else {
+            None
+        }
+    }
+
     pub fn unpinned_count(&self) -> usize {
         self.tabs.len() - self.state.pinned_count
     }
@@ -305,8 +350,22 @@ impl TabBar {
         self.state.pinned_count as f32 * TAB_PINNED_WIDTH
     }
 
+    /// Primary-axis extent of the pinned region (width in top mode, height
+    /// including `"PINNED"` header in left mode).
+    pub fn pinned_region_extent(&self) -> f32 {
+        if self.is_vertical() {
+            self.pinned_header_height() + self.state.pinned_count as f32 * SIDEBAR_TAB_HEIGHT
+        } else {
+            self.pinned_region_width()
+        }
+    }
+
     pub fn pinned_scrolls(&self) -> bool {
-        self.pinned_region_width() > self.bounds.width * TAB_PINNED_SCROLL_THRESHOLD_RATIO
+        if self.is_vertical() {
+            self.pinned_region_extent() > self.bounds.height * TAB_PINNED_SCROLL_THRESHOLD_RATIO
+        } else {
+            self.pinned_region_width() > self.bounds.width * TAB_PINNED_SCROLL_THRESHOLD_RATIO
+        }
     }
 
     pub fn scroll_offset_for(&self, index: usize) -> f32 {
@@ -358,29 +417,40 @@ impl TabBar {
     pub fn dragging_left_local(&self) -> Option<f32> {
         let drag = self.state.drag.as_ref()?;
         let index = self.position(drag.id)?;
+        let origin = if self.is_vertical() {
+            self.bounds.y
+        } else {
+            self.bounds.x
+        };
         let cursor_local =
-            (drag.cursor_x - self.bounds.x) + self.scroll_offset_for(index) - drag.grab_offset;
+            (drag.cursor_x - origin) + self.scroll_offset_for(index) - drag.grab_offset;
         Some(cursor_local)
     }
 
-    /// Initiates a tab drag interaction.
-    pub fn begin_drag(&mut self, id: TabId, logical_mouse_x: f32) -> bool {
+    /// Initiates a tab drag interaction (`cursor_pos` is logical X in top mode,
+    /// logical Y in left mode).
+    pub fn begin_drag(&mut self, id: TabId, cursor_pos: f32) -> bool {
         let Some(index) = self.position(id) else {
             return false;
         };
-        let w = self.tab_width_at(index);
-        if w <= 0.0 {
+        let extent = self.tab_extent_at(index);
+        if extent <= 0.0 {
             return false;
         }
 
         let pinned = index < self.state.pinned_count;
         self.tabs[index].visual_offset_x = 0.0;
-        let cursor_local = (logical_mouse_x - self.bounds.x) + self.scroll_offset_for(index);
-        let grab_offset = (cursor_local - self.tab_left_local(index)).clamp(0.0, w);
+        let origin = if self.is_vertical() {
+            self.bounds.y
+        } else {
+            self.bounds.x
+        };
+        let cursor_local = (cursor_pos - origin) + self.scroll_offset_for(index);
+        let grab_offset = (cursor_local - self.tab_start_local(index)).clamp(0.0, extent);
         self.state.drag = Some(TabDrag {
             id,
             grab_offset,
-            cursor_x: logical_mouse_x,
+            cursor_x: cursor_pos,
             pinned,
         });
 
@@ -395,9 +465,14 @@ impl TabBar {
             return false;
         };
         if let Some(index) = self.position(drag.id) {
-            let drag_left_local =
-                (drag.cursor_x - self.bounds.x) + self.scroll_offset_for(index) - drag.grab_offset;
-            let delta = drag_left_local - self.tab_left_local(index);
+            let origin = if self.is_vertical() {
+                self.bounds.y
+            } else {
+                self.bounds.x
+            };
+            let drag_start_local =
+                (drag.cursor_x - origin) + self.scroll_offset_for(index) - drag.grab_offset;
+            let delta = drag_start_local - self.tab_start_local(index);
             if delta.abs() >= 0.25 {
                 self.tabs[index].visual_offset_x = delta;
                 self.last_anim_tick
@@ -444,7 +519,7 @@ impl TabBar {
     }
 
     /// Updates the dragged tab's position and reorders tabs if necessary.
-    pub fn drag_to(&mut self, logical_mouse_x: f32) -> TabDragState {
+    pub fn drag_to(&mut self, cursor_pos: f32) -> TabDragState {
         let Some(drag) = self.state.drag.as_mut() else {
             return TabDragState {
                 cursor_moved: false,
@@ -452,8 +527,8 @@ impl TabBar {
             };
         };
 
-        let cursor_moved = (drag.cursor_x - logical_mouse_x).abs() > f32::EPSILON;
-        drag.cursor_x = logical_mouse_x;
+        let cursor_moved = (drag.cursor_x - cursor_pos).abs() > f32::EPSILON;
+        drag.cursor_x = cursor_pos;
         let drag_id = drag.id;
         let grab_offset = drag.grab_offset;
         let drag_pinned = drag.pinned;
@@ -464,17 +539,22 @@ impl TabBar {
                 swapped: false,
             };
         };
-        let w = self.tab_width_at(cur_index);
-        if w <= 0.0 {
+        let extent = self.tab_extent_at(cur_index);
+        if extent <= 0.0 {
             return TabDragState {
                 cursor_moved,
                 swapped: false,
             };
         }
 
-        let tab_left_local =
-            (logical_mouse_x - self.bounds.x) + self.scroll_offset_for(cur_index) - grab_offset;
-        let tab_right_local = tab_left_local + w;
+        let origin = if self.is_vertical() {
+            self.bounds.y
+        } else {
+            self.bounds.x
+        };
+        let tab_start_local =
+            (cursor_pos - origin) + self.scroll_offset_for(cur_index) - grab_offset;
+        let tab_end_local = tab_start_local + extent;
 
         let (lo, hi) = if drag_pinned {
             (0, self.state.pinned_count)
@@ -485,23 +565,23 @@ impl TabBar {
         let mut swapped = false;
         while let Some(index) = self.position(drag_id) {
             if index + 1 < hi {
-                let neighbor_left = self.tab_left_local(index + 1);
-                let neighbor_w = self.tab_width_at(index + 1);
-                if tab_right_local > neighbor_left + neighbor_w * 0.5 {
-                    let new_neighbor_left = self.tab_left_local(index);
+                let neighbor_start = self.tab_start_local(index + 1);
+                let neighbor_ext = self.tab_extent_at(index + 1);
+                if tab_end_local > neighbor_start + neighbor_ext * 0.5 {
+                    let new_neighbor_start = self.tab_start_local(index);
                     self.tabs.swap(index, index + 1);
-                    self.tabs[index].visual_offset_x += neighbor_left - new_neighbor_left;
+                    self.tabs[index].visual_offset_x += neighbor_start - new_neighbor_start;
                     swapped = true;
                     continue;
                 }
             }
             if index > lo {
-                let neighbor_left = self.tab_left_local(index - 1);
-                let neighbor_w = self.tab_width_at(index - 1);
-                if tab_left_local < neighbor_left + neighbor_w * 0.5 {
-                    let new_neighbor_left = self.tab_left_local(index);
+                let neighbor_start = self.tab_start_local(index - 1);
+                let neighbor_ext = self.tab_extent_at(index - 1);
+                if tab_start_local < neighbor_start + neighbor_ext * 0.5 {
+                    let new_neighbor_start = self.tab_start_local(index);
                     self.tabs.swap(index, index - 1);
-                    self.tabs[index].visual_offset_x += neighbor_left - new_neighbor_left;
+                    self.tabs[index].visual_offset_x += neighbor_start - new_neighbor_start;
                     swapped = true;
                     continue;
                 }
@@ -924,7 +1004,9 @@ impl TabBar {
             return HitObject::None;
         }
 
-        if y >= PaneState::top(show_toolbar, custom_buttons) {
+        let in_pane_area = x >= PaneState::left(show_toolbar, self.position)
+            && y >= PaneState::top(show_toolbar, custom_buttons, self.position);
+        if in_pane_area {
             return self
                 .panes
                 .get(&self.state.selected)
@@ -941,6 +1023,46 @@ impl TabBar {
         }
 
         let pc = self.state.pinned_count;
+
+        if self.is_vertical() {
+            let local_y_raw = y - self.bounds.y;
+            let pinned_ext = self.pinned_region_extent();
+            let scroll_pinned = self.pinned_scrolls();
+
+            let mut hit_index: Option<usize> = None;
+            for index in 0..self.tabs.len() {
+                let is_pinned = index < pc;
+                if !is_pinned && !scroll_pinned && local_y_raw < pinned_ext {
+                    continue;
+                }
+                let scroll = self.scroll_offset_for(index);
+                let top = self.tab_start_local(index) - scroll;
+                if local_y_raw >= top && local_y_raw < top + SIDEBAR_TAB_HEIGHT {
+                    hit_index = Some(index);
+                    break;
+                }
+            }
+            let Some(index) = hit_index else {
+                return HitObject::None;
+            };
+            let id = self.tabs[index].id;
+            if index < pc {
+                return HitObject::Tab(id, true);
+            }
+            let scroll = self.scroll_offset_for(index);
+            let tab_top_screen = self.bounds.y + self.tab_start_local(index) - scroll;
+            let cx = self.bounds.x + self.bounds.width
+                - TAB_CLOSE_PADDING_RIGHT
+                - TAB_CLOSE_BG_SIZE * 0.5;
+            let cy = tab_top_screen + SIDEBAR_TAB_HEIGHT * 0.5;
+            let half = TAB_CLOSE_BG_SIZE * 0.5;
+            return if x >= cx - half && x <= cx + half && y >= cy - half && y <= cy + half {
+                HitObject::TabCloseButton(id)
+            } else {
+                HitObject::Tab(id, false)
+            };
+        }
+
         let pinned_w = self.pinned_region_width();
         let local_x_raw = x - self.bounds.x;
         let scroll_pinned = self.pinned_scrolls();
@@ -1025,7 +1147,7 @@ impl TabBar {
 
     /// Returns true if a visual splitter should be drawn to the right of the tab.
     pub fn is_right_splitter_visible(&self, idx: usize) -> bool {
-        if idx >= self.tabs.len() {
+        if self.is_vertical() || idx >= self.tabs.len() {
             return false;
         }
         let this_id = self.tabs[idx].id;
@@ -1050,6 +1172,15 @@ impl TabBar {
             return;
         }
 
+        if self.is_vertical() {
+            self.tab_width = self.bounds.width;
+            self.clamp_scroll();
+            if let Some(index) = self.position(self.state.selected) {
+                self.ensure_visible(index);
+            }
+            return;
+        }
+
         let available_width = (self.bounds.width - self.pinned_region_width()).max(0.0);
 
         let n = self.unpinned_count();
@@ -1067,23 +1198,38 @@ impl TabBar {
         }
     }
 
-    /// Returns the total width required to draw all tabs.
+    /// Returns the total width required to draw all tabs (horizontal mode).
     pub fn content_width(&self) -> f32 {
         self.pinned_region_width() + self.unpinned_count() as f32 * self.tab_width
     }
 
-    /// Returns the maximum possible scroll offset.
-    pub fn max_scroll(&self) -> f32 {
-        if self.pinned_scrolls() {
-            (self.content_width() - self.bounds.width).max(0.0)
+    /// Returns the total primary-axis extent required to draw all tabs
+    /// (width in top mode, height including category headers in left mode).
+    pub fn content_extent(&self) -> f32 {
+        if self.is_vertical() {
+            self.pinned_region_extent()
+                + self.other_header_height()
+                + self.unpinned_count() as f32 * SIDEBAR_TAB_HEIGHT
         } else {
-            (self.unpinned_count() as f32 * self.tab_width
-                - (self.bounds.width - self.pinned_region_width()))
-            .max(0.0)
+            self.content_width()
         }
     }
 
-    /// Returns the logical X coordinate of a tab relative to the bar.
+    /// Returns the viewport extent along the primary scroll axis.
+    pub fn viewport_extent(&self) -> f32 {
+        if self.is_vertical() {
+            self.bounds.height
+        } else {
+            self.bounds.width
+        }
+    }
+
+    /// Returns the maximum possible scroll offset.
+    pub fn max_scroll(&self) -> f32 {
+        (self.content_extent() - self.viewport_extent()).max(0.0)
+    }
+
+    /// Returns the logical X coordinate of a tab relative to the bar (top mode).
     pub fn tab_left_local(&self, index: usize) -> f32 {
         if index < self.state.pinned_count {
             index as f32 * TAB_PINNED_WIDTH
@@ -1092,12 +1238,39 @@ impl TabBar {
         }
     }
 
-    /// Returns the logical width of a tab at the specified index.
+    /// Returns the primary-axis start coordinate of a tab relative to the bar
+    /// (local X in top mode, local Y in left mode).
+    pub fn tab_start_local(&self, index: usize) -> f32 {
+        if self.is_vertical() {
+            if index < self.state.pinned_count {
+                self.pinned_header_height() + index as f32 * SIDEBAR_TAB_HEIGHT
+            } else {
+                self.pinned_region_extent()
+                    + self.other_header_height()
+                    + (index - self.state.pinned_count) as f32 * SIDEBAR_TAB_HEIGHT
+            }
+        } else {
+            self.tab_left_local(index)
+        }
+    }
+
+    /// Returns the logical width of a tab at the specified index (top mode).
     pub fn tab_width_at(&self, index: usize) -> f32 {
-        if index < self.state.pinned_count {
+        if self.is_vertical() {
+            self.bounds.width
+        } else if index < self.state.pinned_count {
             TAB_PINNED_WIDTH
         } else {
             self.tab_width
+        }
+    }
+
+    /// Returns the primary-axis size of a tab (width in top mode, height in left mode).
+    pub fn tab_extent_at(&self, index: usize) -> f32 {
+        if self.is_vertical() {
+            SIDEBAR_TAB_HEIGHT
+        } else {
+            self.tab_width_at(index)
         }
     }
 
@@ -1133,7 +1306,8 @@ impl TabBar {
 
     /// Ensures the tab at the specified index is visible.
     pub fn ensure_visible(&mut self, index: usize) {
-        if self.bounds.width <= 0.0 || index >= self.tabs.len() {
+        let vp = self.viewport_extent();
+        if vp <= 0.0 || index >= self.tabs.len() {
             return;
         }
 
@@ -1141,29 +1315,33 @@ impl TabBar {
             return;
         }
 
-        let w = self.tab_width_at(index);
-        if w <= 0.0 {
+        let ext = self.tab_extent_at(index);
+        if ext <= 0.0 {
             return;
         }
 
-        let viewport_left_local = if index < self.state.pinned_count || self.pinned_scrolls() {
+        let viewport_start_local = if index < self.state.pinned_count || self.pinned_scrolls() {
             0.0
         } else {
-            self.pinned_region_width()
+            self.pinned_region_extent()
         };
-        let viewport_width = self.bounds.width - viewport_left_local;
+        let viewport_size = vp - viewport_start_local;
 
-        let left = self.tab_left_local(index);
-        let right = left + w;
-        let viewport_left = viewport_left_local + self.state.scroll_offset;
-        let viewport_right = viewport_left + viewport_width;
+        let start = self.tab_start_local(index);
+        let end = start + ext;
+        let viewport_start = viewport_start_local + self.state.scroll_offset;
+        let viewport_end = viewport_start + viewport_size;
+        let fade = if self.is_vertical() {
+            16.0
+        } else {
+            TAB_FADE_WIDTH
+        };
 
-        if left < viewport_left {
-            self.state.scroll_offset = (left - viewport_left_local - TAB_FADE_WIDTH).max(0.0);
+        if start < viewport_start {
+            self.state.scroll_offset = (start - viewport_start_local - fade).max(0.0);
             self.dirty = true;
-        } else if right > viewport_right {
-            self.state.scroll_offset =
-                right - viewport_left_local - viewport_width + TAB_FADE_WIDTH;
+        } else if end > viewport_end {
+            self.state.scroll_offset = end - viewport_start_local - viewport_size + fade;
             self.dirty = true;
         }
 

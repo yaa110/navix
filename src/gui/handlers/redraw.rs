@@ -457,6 +457,7 @@ impl RedrawRequestedHandler {
             let top_logical = crate::gui::widgets::PaneState::top(
                 decorations.toolbar,
                 decorations.custom_buttons,
+                ctx.config.tab.position,
             );
             let top = ((top_logical * scale).round() as u32).min(full_h.saturating_sub(1));
             let width = full_w;

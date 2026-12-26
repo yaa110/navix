@@ -184,6 +184,10 @@ impl EventListener for ChromeRenderer {
         self.update_appearance(queue, ctx.is_dark, theme);
 
         let decorations = ctx.config.window.decorations_state();
+        self.pipeline
+            .bindings
+            .set_tab_bar_position(ctx.config.tab.position, &ctx.screen);
+        self.update_toolbar(queue);
         self.update_visibility(
             queue,
             &ctx.screen,

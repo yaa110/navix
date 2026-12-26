@@ -28,7 +28,7 @@ struct TabUniform {
     splitter_thickness: f32,
     hover_inset: f32,
     hover_radius: f32,
-    _padding: f32,
+    is_vertical: f32,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;
@@ -146,14 +146,39 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let bottom_radius = top_radius * 0.5;
 
     // Body
-    let dist = sd_tab(local_pos, half_ext, top_radius, bottom_radius, 1.0);
-    let body_mask_sel = coverage(dist, aa) * is_selected;
-
+    var body_mask_sel: f32;
+    var body_mask_hov: f32;
     let hover_only = is_hovered * (1.0 - is_selected);
-    let inset = tab.hover_inset * scale;
-    let hover_half = max(half_ext - vec2<f32>(inset), vec2<f32>(0.0));
-    let dist_hov = sd_rounded_box(local_pos, hover_half, tab.hover_radius * scale);
-    let body_mask_hov = coverage(dist_hov, aa) * hover_only;
+    if tab.is_vertical >= 0.5 {
+        // Left sidebar selected tab: inset 8px on left with rounded left corners,
+        // flush to right edge (connected to content area with same bg color).
+        let left_inset = 8.0 * scale;
+        let sel_center_x = left_inset + (in.size.x - left_inset) * 0.5;
+        let sel_half_w = max((in.size.x - left_inset) * 0.5, 0.0);
+        let sel_local = vec2<f32>(in.local.x - sel_center_x, local_pos.y);
+        let r_left = min(8.0 * scale, min(sel_half_w, half_ext.y));
+        let is_left_side = step(sel_local.x, 0.0);
+        let q = vec2<f32>(abs(sel_local.x), abs(sel_local.y)) - vec2<f32>(sel_half_w, half_ext.y);
+        let q_r = q + vec2<f32>(r_left);
+        let d_round = min(max(q_r.x, q_r.y), 0.0) + length(max(q_r, vec2<f32>(0.0))) - r_left;
+        let d_plain = min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
+        let dist_sel = mix(d_plain, d_round, is_left_side);
+        body_mask_sel = coverage(dist_sel, aa) * is_selected;
+
+        // Left sidebar hovered tab: clean rounded pill inset on all sides.
+        let hov_inset = vec2<f32>(8.0 * scale, 2.0 * scale);
+        let hov_half = max(half_ext - hov_inset, vec2<f32>(0.0));
+        let dist_hov = sd_rounded_box(local_pos, hov_half, tab.hover_radius * scale);
+        body_mask_hov = coverage(dist_hov, aa) * hover_only;
+    } else {
+        let dist = sd_tab(local_pos, half_ext, top_radius, bottom_radius, 1.0);
+        body_mask_sel = coverage(dist, aa) * is_selected;
+
+        let inset = tab.hover_inset * scale;
+        let hover_half = max(half_ext - vec2<f32>(inset), vec2<f32>(0.0));
+        let dist_hov = sd_rounded_box(local_pos, hover_half, tab.hover_radius * scale);
+        body_mask_hov = coverage(dist_hov, aa) * hover_only;
+    }
 
     let body_rgb = mix(mix(tab.normal_rgba.rgb, tab.hover_rgba.rgb, hover_only), tab.selected_rgba.rgb, is_selected);
     let body_a = max(body_mask_sel, body_mask_hov) * mix(mix(tab.normal_rgba.a, tab.hover_rgba.a, hover_only), tab.selected_rgba.a, is_selected);
@@ -216,7 +241,8 @@ fn vs_fade(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_fade(in: VertexOutput) -> @location(0) vec4<f32> {
-    let alpha = mix(in.local.x, 1.0 - in.local.x, in.state.x);
+    let coord = mix(in.local.x, in.local.y, tab.is_vertical);
+    let alpha = mix(coord, 1.0 - coord, in.state.x);
     let eased_alpha = smoothstep(0.0, 1.0, 1.0 - pow(1.0 - alpha, 2.0));
 
     return composite(vec4<f32>(0.0), tab.toolbar_bg_rgba.rgb, tab.toolbar_bg_rgba.a * eased_alpha);

@@ -128,10 +128,24 @@ pub enum Decorations {
 #[serde(default)]
 pub struct Tab {
     #[config(
+        display_name = "Tab bar position",
+        description = "Position of the tab bar (top or left)"
+    )]
+    pub position: TabBarPosition,
+    #[config(
         display_name = "New tab position",
         description = "Where new tabs are created"
     )]
     pub new_position: TabPosition,
+}
+
+/// Position of the tab bar within the window.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, ConfigMeta)]
+#[serde(rename_all = "lowercase")]
+pub enum TabBarPosition {
+    #[default]
+    Top,
+    Left,
 }
 
 /// Position where new tabs are created.
@@ -522,6 +536,7 @@ impl Default for Config {
                 context_menu: ContextMenuStyle::default(),
             },
             tab: Tab {
+                position: TabBarPosition::default(),
                 new_position: TabPosition::default(),
             },
             pane: Pane {
@@ -556,6 +571,7 @@ pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
         "Appearance" => Appearance::VARIANTS,
         "ContextMenuStyle" => ContextMenuStyle::VARIANTS,
         "Decorations" => Decorations::VARIANTS,
+        "TabBarPosition" => TabBarPosition::VARIANTS,
         "TabPosition" => TabPosition::VARIANTS,
         "PaneBorderStyle" => PaneBorderStyle::VARIANTS,
         "PaneEqualizeMode" => PaneEqualizeMode::VARIANTS,
@@ -581,7 +597,7 @@ impl Config {
                     "window.context_menu",
                 ],
             ),
-            ("Tabs", vec!["tab.new_position"]),
+            ("Tabs", vec!["tab.position", "tab.new_position"]),
             (
                 "Panes",
                 vec![
