@@ -134,6 +134,8 @@ struct App<H: Host> {
     recording_kitty_pushed: bool,
     /// Detected OS / hosting terminal appearance (`true` = dark, `false` = light).
     system_is_dark: bool,
+    /// Cached UI color palette derived from the active saved theme's background luminance.
+    palette: Palette,
     status: String,
     saved: bool,
     /// Host lookups are associated functions, so only the type is carried.
@@ -186,10 +188,12 @@ impl<H: Host> App<H> {
             keymap_editor: None,
             recording_kitty_pushed: false,
             system_is_dark: detect_system_is_dark(),
+            palette: Palette::dark(),
             status: String::new(),
             saved: false,
             _host: PhantomData,
         };
+        app.palette = app.compute_palette();
         app.status = startup_status(&app.conf_path).unwrap_or_else(|| default_help().to_owned());
         app.rebuild();
         app
@@ -233,6 +237,17 @@ impl<H: Host> App<H> {
 
     fn field_at_sel(&self) -> Option<&FieldMeta> {
         self.visible.get(self.sel).and_then(|i| self.fields.get(*i))
+    }
+
+    /// Returns the currently saved (active) value for `path`, ignoring unsaved edits.
+    fn saved_value(&self, path: &str) -> String {
+        if let Some(v) = self.file_values.get(path)
+            && !v.trim().is_empty()
+            && !is_legacy_default_path(path, v)
+        {
+            return v.clone();
+        }
+        H::default_value(path).unwrap_or_default()
     }
 
     /// Display value: pending edit, else file value (ignoring legacy `data/...`
@@ -323,6 +338,7 @@ impl<H: Host> App<H> {
                 // Drop edits now identical to the file (e.g. reset-to-same).
                 self.edited
                     .retain(|p, v| Some(&*v) != self.file_values.get(p));
+                self.palette = self.compute_palette();
                 self.status = format!("saved {} — live reload triggered", self.conf_path);
             },
             Err(e) => {
@@ -541,6 +557,22 @@ impl<H: Host> App<H> {
                 self.recording_kitty_pushed = want_record_kitty;
             }
             term.draw(|f| self.render(f))?;
+            // Poll with a short timeout so live OS appearance switches (when
+            // `appearance: system`) update the TUI palette even while idle.
+            loop {
+                if event::poll(std::time::Duration::from_millis(500))? {
+                    break;
+                }
+                let appearance = self.saved_value("appearance");
+                if appearance.is_empty() || appearance.eq_ignore_ascii_case("system") {
+                    let now_dark = detect_system_is_dark();
+                    if now_dark != self.system_is_dark {
+                        self.system_is_dark = now_dark;
+                        self.palette = self.compute_palette();
+                        term.draw(|f| self.render(f))?;
+                    }
+                }
+            }
             let Event::Key(k) = event::read()? else {
                 continue;
             };
@@ -929,21 +961,34 @@ impl<H: Host> App<H> {
         }
     }
 
-    /// Resolves the active TUI palette from the live `appearance` setting
-    /// (falling back to the detected host/system appearance when set to `system`).
-    fn palette(&self) -> Palette {
-        let (appearance, _) = self.shown("appearance");
-        let is_dark = match appearance.trim().to_ascii_lowercase().as_str() {
+    /// Resolves the active TUI palette from the saved `appearance` and active theme's
+    /// background luminance so TUI colors always match the terminal's actual background
+    /// (including when a light theme is chosen in dark mode or vice versa).
+    fn compute_palette(&self) -> Palette {
+        let appearance = self.saved_value("appearance");
+        let appearance_is_dark = match appearance.trim().to_ascii_lowercase().as_str() {
             "light" => false,
             "dark" => true,
             _ => self.system_is_dark,
         };
-        Palette::for_mode(is_dark)
+        let theme_path = if appearance_is_dark {
+            "theme.dark"
+        } else {
+            "theme.light"
+        };
+        let theme_name = self.saved_value(theme_path);
+        let bg_is_dark = if theme_name.is_empty() {
+            appearance_is_dark
+        } else {
+            let [r, g, b] = H::theme_preview(&theme_name).background;
+            is_dark_rgb(r, g, b)
+        };
+        Palette::for_mode(bg_is_dark)
     }
 
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, f: &mut ratatui::Frame) {
-        let p = self.palette();
+        let p = self.palette;
         if self.mode == Mode::ThemePicker {
             self.render_theme_picker(f, &p);
             return;
@@ -1644,16 +1689,15 @@ impl<H: Host> App<H> {
     }
 }
 
+/// Returns true when the given RGB background color is perceived as dark
+/// (Rec. 709 relative luminance < 128).
+fn is_dark_rgb(r: u8, g: u8, b: u8) -> bool {
+    let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+    luma < 128.0
+}
+
 /// Detects whether the hosting terminal / OS is currently in dark mode.
 fn detect_system_is_dark() -> bool {
-    if let Ok(val) = std::env::var("NAVIX_APPEARANCE") {
-        if val.eq_ignore_ascii_case("light") {
-            return false;
-        }
-        if val.eq_ignore_ascii_case("dark") {
-            return true;
-        }
-    }
     #[cfg(target_os = "macos")]
     {
         if let Ok(out) = std::process::Command::new("defaults")
@@ -1664,6 +1708,14 @@ fn detect_system_is_dark() -> bool {
                 && String::from_utf8_lossy(&out.stdout)
                     .trim()
                     .eq_ignore_ascii_case("dark");
+        }
+    }
+    if let Ok(val) = std::env::var("NAVIX_APPEARANCE") {
+        if val.eq_ignore_ascii_case("light") {
+            return false;
+        }
+        if val.eq_ignore_ascii_case("dark") {
+            return true;
         }
     }
     true
@@ -1697,5 +1749,20 @@ pub fn startup_status(conf_path: &str) -> Option<String> {
                 None
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::is_dark_rgb;
+
+    #[test]
+    fn test_is_dark_rgb_distinguishes_dark_and_light_theme_backgrounds() {
+        // Monokai CE Spectrum (#222222) and Dracula (#282a36) -> dark
+        assert!(is_dark_rgb(0x22, 0x22, 0x22));
+        assert!(is_dark_rgb(0x28, 0x2a, 0x36));
+        // Atom One Light (#f9f9f9) and Catppuccin Latte (#eff1f5) -> light
+        assert!(!is_dark_rgb(0xf9, 0xf9, 0xf9));
+        assert!(!is_dark_rgb(0xef, 0xf1, 0xf5));
     }
 }
