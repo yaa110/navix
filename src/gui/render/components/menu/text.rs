@@ -11,7 +11,6 @@ use crate::gui::{
         MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT,
         MENU_LABEL_CAP_HEIGHT, MENU_PADDING, MENU_SHORTCUTS_BODY_PADDING, MENU_SPLITTER_HEIGHT,
         MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem,
-        TOAST_ACTION_LABEL,
     },
 };
 
@@ -374,13 +373,13 @@ impl MenuText {
                 }
             }
 
-            // Render the toast's trailing "Open" button label centered inside its
+            // Render the toast's trailing action button label centered inside its
             // accent pill when enabled (`button_rgba[3] > 0.0`).
             if menu.cache_key == MenuCacheKey::Toast && menu.uniform.button_rgba[3] > 0.0 {
                 let [bx, by, bw, bh] = menu.uniform.button_bounds;
                 let btn_buf = Self::shape(
                     font_system,
-                    TOAST_ACTION_LABEL,
+                    menu.toast_action_label,
                     &FONT_UI,
                     (MENU_FONT_SIZE - 1.0).max(9.0) * scale_factor,
                 );

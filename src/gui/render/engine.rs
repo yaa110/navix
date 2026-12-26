@@ -15,7 +15,7 @@ use crate::{
         render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
         widgets::{
             MENU_FONT_SIZE, MENU_HEADER_HEIGHT, MENU_PADDING, MENU_TEXT_PADDING_X, MENU_WIDTH,
-            MenuCacheKey, MenuItem, TOAST_ACTION_LABEL,
+            MenuCacheKey, MenuItem, TOAST_ACTION_LABEL, TOAST_RESTART_LABEL,
         },
     },
     term::pty::PtyHandle,
@@ -154,13 +154,40 @@ pub(crate) fn rename_click(state: &mut TabRenameState) {
     state.selected = false;
 }
 
-/// Auto-hiding bottom-bar notification (screenshot confirmations, ...).
+/// Optional trailing action button on a toast notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastAction {
+    /// Opens a saved file (e.g. screenshot) using the OS default handler.
+    OpenPath(std::path::PathBuf),
+    /// Saves the current session, spawns a fresh Navix instance, and exits.
+    Restart,
+}
+
+impl ToastAction {
+    /// Text rendered inside the toast's trailing accent button.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::OpenPath(_) => TOAST_ACTION_LABEL,
+            Self::Restart => TOAST_RESTART_LABEL,
+        }
+    }
+
+    /// Auto-dismiss duration for this toast action.
+    pub const fn duration(&self) -> std::time::Duration {
+        match self {
+            Self::OpenPath(_) => TOAST_DURATION,
+            Self::Restart => TOAST_RESTART_DURATION,
+        }
+    }
+}
+
+/// Auto-hiding bottom-bar notification (screenshot confirmations, restart prompts, ...).
 ///
-/// Rendered through the menu overlay; `path` is `Some` on success (clicking
-/// the toast opens the file with the OS default handler) and `None` on
-/// failure (clicking only dismisses).
+/// Rendered through the menu overlay; `action` optionally attaches a trailing
+/// accent pill button (e.g. "Open" for screenshots, "Restart" for settings
+/// requiring an application restart).
 pub struct ToastState {
-    pub path: Option<std::path::PathBuf>,
+    pub action: Option<ToastAction>,
     pub expires_at: std::time::Instant,
 }
 
@@ -191,24 +218,34 @@ const TOAST_BUTTON_OUTER_PAD: f32 = 16.0;
 /// Gap between the message text and the action button.
 const TOAST_BUTTON_GAP: f32 = 16.0;
 
-/// How long a toast stays visible without interaction.
+/// How long a standard toast stays visible without interaction.
 ///
 /// Five seconds: the common actionable-toast middle ground (Material
 /// snackbars run 4s without action, up to 10s with one) — long enough to
 /// read a filename and click, short enough not to linger.
 pub const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
+/// Longer visibility window for restart prompts so users have time to click Restart.
+pub const TOAST_RESTART_DURATION: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl ToastState {
-    pub fn new(path: Option<std::path::PathBuf>, now: std::time::Instant) -> Self {
+    pub fn new(action: Option<ToastAction>, now: std::time::Instant) -> Self {
+        let duration = action
+            .as_ref()
+            .map_or(TOAST_DURATION, ToastAction::duration);
         Self {
-            path,
-            expires_at: now + TOAST_DURATION,
+            action,
+            expires_at: now + duration,
         }
     }
 
     pub fn is_expired(&self, now: std::time::Instant) -> bool {
         now >= self.expires_at
     }
+}
+
+/// Prompt shown when a config change (such as `window.decorations`) requires a restart.
+pub fn toast_restart_message() -> String {
+    "Window decorations changed — restart to apply".to_owned()
 }
 
 /// Success text naming the saved file (basename only — full Desktop paths
@@ -581,12 +618,9 @@ impl Engine {
         dirty | self.renderer.on_escape(ctx, &self.device, &self.queue)
     }
 
-    /// Shows an auto-hiding bottom-bar toast, replacing any visible one.
-    ///
-    /// `path` is `Some` on success (clicking opens the file) and `None` on
-    /// failure (clicking only dismisses). The bar auto-hides after
-    /// [`TOAST_DURATION`] via the normal redraw wakeup.
-    pub fn show_toast(&mut self, ctx: &Context, message: String, path: Option<std::path::PathBuf>) {
+    /// Shows an auto-hiding bottom-bar toast anchored inside the content area.
+    /// When `action` is `Some`, renders a trailing accent button with the action's label.
+    pub fn show_toast(&mut self, ctx: &Context, message: String, action: Option<ToastAction>) {
         let now = std::time::Instant::now();
         let scale = ctx.screen.scale_factor;
         let mut measure = |text: &str| {
@@ -609,8 +643,8 @@ impl Engine {
                 ctx.config.tab.position,
             );
         let content_w = (content_right - content_left).max(0.0);
-        // Success toasts get a trailing action button; error toasts don't.
-        let button_label_w = path.as_ref().map(|_| measure(TOAST_ACTION_LABEL));
+        let button_label = action.as_ref().map(ToastAction::label);
+        let button_label_w = button_label.map(&mut measure);
         let button_w = button_label_w.map(|w| w + TOAST_BUTTON_PAD_X * 2.0);
         let width = (measure(&message)
             + MENU_TEXT_PADDING_X
@@ -627,8 +661,9 @@ impl Engine {
         let height = MENU_PADDING * 2.0 + MENU_HEADER_HEIGHT;
         let (x, y) = toast_frame(content_right, content_bottom, width, height);
         let x = x.max(content_left);
-        if let (Some(label_w), Some(_)) = (button_label_w, &path) {
+        if let (Some(label_w), Some(label)) = (button_label_w, button_label) {
             let [bx, by, bw, bh] = toast_button_rect(x, y, width, label_w);
+            menu.toast_action_label = label;
             menu.uniform.button_bounds = [bx, by, bw, bh];
             menu.uniform.button_rgba = Color::new(74, 222, 128, 1.0).into();
         } else {
@@ -637,8 +672,10 @@ impl Engine {
         }
         menu.show(ctx, x, y);
         self.renderer.render_menu(ctx, &self.queue);
-        self.toast = Some(ToastState::new(path, now));
-        self.schedule_redraw_at(now + TOAST_DURATION);
+        let toast = ToastState::new(action, now);
+        let expires_at = toast.expires_at;
+        self.toast = Some(toast);
+        self.schedule_redraw_at(expires_at);
         ctx.window.request_redraw();
     }
 
@@ -776,7 +813,8 @@ mod toast_tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        TOAST_DURATION, ToastState, toast_button_rect, toast_error_message, toast_success_message,
+        TOAST_DURATION, TOAST_RESTART_DURATION, ToastAction, ToastState, toast_button_rect,
+        toast_error_message, toast_restart_message, toast_success_message,
     };
 
     #[test]
@@ -787,6 +825,16 @@ mod toast_tests {
         assert!(!toast.is_expired(now + TOAST_DURATION - Duration::from_millis(1)));
         assert!(toast.is_expired(now + TOAST_DURATION));
         assert!(toast.is_expired(now + TOAST_DURATION * 2));
+    }
+
+    #[test]
+    fn test_restart_toast_uses_longer_duration_and_restart_label() {
+        let now = Instant::now();
+        let toast = ToastState::new(Some(ToastAction::Restart), now);
+        assert_eq!(ToastAction::Restart.label(), "Restart");
+        assert!(!toast.is_expired(now + TOAST_DURATION));
+        assert!(toast.is_expired(now + TOAST_RESTART_DURATION));
+        assert!(toast_restart_message().to_lowercase().contains("restart"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use wgpu::{
 use crate::gui::{
     Context,
     render::{
-        Engine,
+        Engine, ToastAction,
         components::{
             chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
             pane::PaneDrawer, tab::TabDrawer, term::TermDrawer,
@@ -548,7 +548,11 @@ impl RedrawRequestedHandler {
                     match write_png_rgb(&path, width, height, &rgb) {
                         Ok(()) => {
                             tracing::info!(?path, "screenshot saved");
-                            engine.show_toast(ctx, toast_success_message(&path), Some(path));
+                            engine.show_toast(
+                                ctx,
+                                toast_success_message(&path),
+                                Some(ToastAction::OpenPath(path)),
+                            );
                         },
                         Err(err) => {
                             tracing::warn!(error = %err, ?path, "screenshot save failed");

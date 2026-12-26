@@ -22,8 +22,10 @@ pub const MENU_FONT_SIZE: f32 = 13.0;
 pub const MENU_ICON_SIZE: f32 = 14.0;
 pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73;
 
-/// Label of the toast bar's trailing action button.
+/// Label of the toast bar's default trailing action button.
 pub const TOAST_ACTION_LABEL: &str = "Open";
+/// Label of the toast bar's restart action button.
+pub const TOAST_RESTART_LABEL: &str = "Restart";
 
 /// Identifies the type of menu for caching purposes.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
@@ -57,6 +59,8 @@ pub struct Menu {
     pub generation: u64,
     /// Blinking caret visibility for `MenuItem::SearchInput`.
     pub cursor_visible: bool,
+    /// Label rendered inside the toast's trailing action pill button.
+    pub toast_action_label: &'static str,
     hover_bounds: Option<[f32; 4]>,
     pub uniform: MenuUniform,
 }
@@ -112,6 +116,7 @@ impl Menu {
             y: 0.0,
             generation: 0,
             cursor_visible: true,
+            toast_action_label: TOAST_ACTION_LABEL,
             hover_bounds: None,
             uniform: MenuUniform::new(is_dark),
         }
@@ -277,9 +282,18 @@ impl Menu {
             return HitObject::None;
         }
 
-        // Toasts are one clickable bar: any hit inside dismisses (and, on
-        // success toasts, opens the file).
+        // Toasts are clickable: hits on the trailing action pill return
+        // `ToastAction`; hits elsewhere on the bar return `Toast`.
         if self.cache_key == MenuCacheKey::Toast && self.in_zone(logical_mouse_x, logical_mouse_y) {
+            let [bx, by, bw, bh] = self.uniform.button_bounds;
+            if self.uniform.button_rgba[3] > 0.0
+                && logical_mouse_x >= bx
+                && logical_mouse_x <= bx + bw
+                && logical_mouse_y >= by
+                && logical_mouse_y <= by + bh
+            {
+                return HitObject::ToastAction;
+            }
             return HitObject::Toast;
         }
 

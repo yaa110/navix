@@ -156,8 +156,9 @@ impl Context {
         let is_dark = Self::determine_is_dark(self.window.as_ref().as_ref(), conf.appearance, None);
 
         let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
-        let is_decorations_changed = self.config.window.toolbar != conf.window.toolbar
-            || self.config.window.decorations != conf.window.decorations;
+        let decorations_style_changed = self.config.window.decorations != conf.window.decorations;
+        let is_decorations_changed =
+            self.config.window.toolbar != conf.window.toolbar || decorations_style_changed;
         let is_pane_changed = self.config.pane.border != conf.pane.border
             || self.config.pane.focused_color != conf.pane.focused_color
             || (self.config.pane.padding - conf.pane.padding).abs() > f32::EPSILON;
@@ -181,6 +182,13 @@ impl Context {
         self.publish_theme_colors();
 
         engine.update_config(self);
+        if decorations_style_changed {
+            engine.show_toast(
+                self,
+                crate::gui::render::toast_restart_message(),
+                Some(crate::gui::render::ToastAction::Restart),
+            );
+        }
         let changed =
             is_appearance_changed || is_decorations_changed || is_pane_changed || is_font_changed;
         if changed {

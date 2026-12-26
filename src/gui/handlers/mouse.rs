@@ -881,7 +881,7 @@ impl PointerMovedHandler {
             dirty = menu.update_hover(x / scale_factor, y / scale_factor);
             let is_toggle = matches!(
                 menu.hit_test(x / scale_factor, y / scale_factor),
-                HitObject::SearchToggleCase
+                HitObject::SearchToggleCase | HitObject::ToastAction
             );
             if dirty {
                 engine.menu_update();
@@ -1398,13 +1398,29 @@ impl PointerButtonHandler {
 
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         match menu.hit_test(logical_mouse_x, logical_mouse_y) {
-            HitObject::Toast => {
-                // Success toasts open the file with the OS default handler
-                // (failures are swallowed silently); either way the bar hides
-                // immediately instead of waiting out its timer.
-                let path = engine.toast.as_ref().and_then(|t| t.path.clone());
+            HitObject::ToastAction => {
+                let action = engine.toast.as_ref().and_then(|t| t.action.clone());
                 engine.hide_toast(ctx);
-                if let Some(path) = path {
+                match action {
+                    Some(crate::gui::render::ToastAction::OpenPath(path)) => {
+                        #[cfg(target_os = "macos")]
+                        let _ = std::process::Command::new("open").arg(&path).spawn();
+                        #[cfg(target_os = "linux")]
+                        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                    },
+                    Some(crate::gui::render::ToastAction::Restart) => {
+                        restart_application(ctx, engine, event_loop, conf_path);
+                    },
+                    None => {},
+                }
+                return true;
+            },
+            HitObject::Toast => {
+                // Clicking anywhere on a screenshot toast opens the file;
+                // clicking outside the Restart button on a restart toast only dismisses.
+                let action = engine.toast.as_ref().and_then(|t| t.action.clone());
+                engine.hide_toast(ctx);
+                if let Some(crate::gui::render::ToastAction::OpenPath(path)) = action {
                     #[cfg(target_os = "macos")]
                     let _ = std::process::Command::new("open").arg(&path).spawn();
                     #[cfg(target_os = "linux")]
@@ -1646,5 +1662,88 @@ fn mouse_button_kind(button: &ButtonSource) -> (u8, bool) {
         ButtonSource::Mouse(MouseButton::Back) => (3, false),
         ButtonSource::Mouse(MouseButton::Forward) => (4, false),
         _ => (0, false),
+    }
+}
+
+/// If `exe` is the main executable inside a macOS `.app` bundle
+/// (`.../Foo.app/Contents/MacOS/foo`), returns the `.app` bundle directory.
+#[cfg(any(target_os = "macos", test))]
+fn macos_app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let macos_dir = exe.parent()?;
+    if macos_dir.file_name()? != "MacOS" {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.file_name()? != "Contents" {
+        return None;
+    }
+    let app_dir = contents_dir.parent()?;
+    if app_dir.extension()? == "app" {
+        Some(app_dir.to_path_buf())
+    } else {
+        None
+    }
+}
+
+/// Persists the current session, spawns a fresh Navix instance with `conf_path`,
+/// and cleanly exits the current process.
+fn restart_application(
+    ctx: &Context,
+    engine: &mut Engine,
+    event_loop: &dyn ActiveEventLoop,
+    conf_path: &str,
+) {
+    crate::gui::session::save_session(engine);
+    let spawn_result = std::env::current_exe().and_then(|exe| {
+        #[cfg(target_os = "macos")]
+        if let Some(app_bundle) = macos_app_bundle(&exe) {
+            return std::process::Command::new("open")
+                .arg("-n")
+                .arg(&app_bundle)
+                .arg("--args")
+                .arg("--config")
+                .arg(conf_path)
+                .spawn();
+        }
+        std::process::Command::new(&exe)
+            .arg("--config")
+            .arg(conf_path)
+            .spawn()
+    });
+    match spawn_result {
+        Ok(_) => close_window(ctx, event_loop),
+        Err(err) => {
+            tracing::error!(error = %err, "failed to restart application");
+            engine.show_toast(
+                ctx,
+                "Failed to restart — please restart manually".to_owned(),
+                None,
+            );
+        },
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use std::path::Path;
+
+    use super::macos_app_bundle;
+
+    #[test]
+    fn test_macos_app_bundle_detects_bundle_path() {
+        let exe = Path::new("/Applications/Navix.app/Contents/MacOS/navix");
+        assert_eq!(
+            macos_app_bundle(exe).as_deref(),
+            Some(Path::new("/Applications/Navix.app"))
+        );
+    }
+
+    #[test]
+    fn test_macos_app_bundle_ignores_standalone_binary() {
+        assert_eq!(macos_app_bundle(Path::new("/usr/local/bin/navix")), None);
+        assert_eq!(
+            macos_app_bundle(Path::new("/tmp/target/release/navix")),
+            None
+        );
     }
 }

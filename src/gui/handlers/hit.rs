@@ -20,8 +20,10 @@ pub enum HitObject {
     TabNewButton,
     TabsScrollbarThumb,
     TabsScrollbarTrack,
-    /// Click on the auto-hiding toast bar.
+    /// Click on the auto-hiding toast bar (outside its action button).
     Toast,
+    /// Click on the toast bar's trailing action button (e.g. Open, Restart).
+    ToastAction,
     Toolbar,
     FloatingPaneClose,
     FloatingPaneTopBar,
