@@ -13,7 +13,10 @@ use crate::{
     color::Color,
     gui::{
         Context,
-        render::components::term::{BgVertex, GlyphVertex},
+        render::components::term::{
+            BgVertex, GlyphVertex,
+            blocks::{BlockElement, blend_shade, block_element, cell_bounds},
+        },
         text::{Atlas, Glyph},
     },
     manifest::Theme,
@@ -578,6 +581,7 @@ impl TermShaper {
             );
         } else if fast_cells {
             let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
+            let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
             let mut font_system: Option<std::cell::RefMut<'_, cosmic_text::FontSystem>> = None;
             let mut lazy_base_attrs: Option<cosmic_text::Attrs<'_>> = None;
             let primary_baseline = self.primary_baseline_y;
@@ -593,15 +597,29 @@ impl TermShaper {
                 }
                 let selected =
                     selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, col));
-                let fg_color = if selected {
-                    sel_fg
-                } else {
-                    Self::resolve_cell_colors(theme, cell).0
-                };
+                let (resolved_fg, resolved_bg) = Self::resolve_cell_colors(theme, cell);
+                let fg_color = if selected { sel_fg } else { resolved_fg };
+                let block_bg = if selected { sel_bg } else { resolved_bg };
                 let cell_x = pane_x + col as f32 * glyph_wh.0;
+
+                // Render block elements (U+2580..=U+259F) as integer-snapped
+                // quads so adjacent rows and half-blocks share exact split
+                // lines with zero hairline seams or atlas AA fringes.
+                if Self::draw_block_char(
+                    cell.ch,
+                    cell_x,
+                    row_y,
+                    glyph_wh,
+                    fg_color,
+                    block_bg,
+                    bg_vertices,
+                ) {
+                    continue;
+                }
 
                 // Render standard box-drawing characters geometrically so they
                 // align cleanly to exact cell bounds with zero row bleed.
+                // never bleed into adjacent rows.
                 if Self::draw_box_char(
                     cell.ch,
                     cell_x,
@@ -614,6 +632,17 @@ impl TermShaper {
                     continue;
                 }
 
+                if Self::draw_braille_char(
+                    cell.ch,
+                    cell_x,
+                    row_y,
+                    glyph_wh,
+                    ctx.screen.scale_factor,
+                    fg_color,
+                    glyph_vertices,
+                ) {
+                    continue;
+                }
                 let style_flags = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
                 let resolved: Option<(Glyph, f32)> = if let Some(idx) =
                     ascii_cache_index(cell.ch, style_flags)
@@ -1096,20 +1125,124 @@ impl TermShaper {
             return;
         }
 
-        let gx = (cell_x + meta.offset[0] as f32).round();
-        let raw_gy = (row_y + baseline_y - meta.offset[1] as f32).round();
-        // Keep tall narrow glyphs (e.g. `|`) strictly inside their row so they
-        // never bleed upward into box-drawing stems on the row above.
-        let min_gy = row_y.round();
-        let max_gy = (row_y + box_h - src_h).round().max(min_gy);
-        let gy = raw_gy.clamp(min_gy, max_gy);
+        let top = row_y.round();
+        let bottom = (row_y + box_h).round();
+        let max_h = (bottom - top).max(1.0);
+        // Fallback fonts can rasterize glyphs taller than the cell's line
+        // height. Scale them down proportionally so they stay strictly inside
+        // the row instead of leaving clipped slivers in the row below (e.g.
+        // under the separator between OpenCode's diff box and input box).
+        let scale = (max_h / src_h).min(1.0);
+        let draw_w = (src_w * scale).round().max(1.0);
+        let draw_h = (src_h * scale).min(max_h).max(1.0);
+        let gx = (cell_x + meta.offset[0] as f32 * scale).round();
+        let raw_gy = (row_y + baseline_y * scale - meta.offset[1] as f32 * scale).round();
+        // Clamp both top and bottom so tall glyphs (e.g. `|`) never bleed into
+        // adjacent rows or box-drawing stems.
+        let gy = raw_gy.clamp(top, bottom - draw_h);
         out.push(GlyphVertex {
             origin: [gx, gy],
-            size: [src_w, src_h],
+            size: [draw_w, draw_h],
             uv: meta.uv,
             color: fg_color,
             flags: [0.0, 0.0, 0.0, 0.0],
         });
+    }
+
+    /// Draw Unicode block elements (`U+2580..=U+259F`) as integer-snapped
+    /// quads so half-blocks, full blocks and quadrants tile flush with zero
+    /// hairline seams or dark font-atlas antialiasing fringes.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_block_char(
+        ch: char,
+        cell_x: f32,
+        row_y: f32,
+        glyph_wh: (f32, f32),
+        fg_color: [f32; 4],
+        bg_color: [f32; 4],
+        bg_vertices: &mut Vec<BgVertex>,
+    ) -> bool {
+        let bounds = cell_bounds(cell_x, row_y, glyph_wh);
+        match block_element(ch, bounds) {
+            Some(BlockElement::Rects(rects)) => {
+                for rect in rects.into_iter().flatten() {
+                    bg_vertices.push(BgVertex {
+                        origin: [rect.x0 as f32, rect.y0 as f32],
+                        size: [(rect.x1 - rect.x0) as f32, (rect.y1 - rect.y0) as f32],
+                        color: fg_color,
+                    });
+                }
+                true
+            },
+            Some(BlockElement::Shade(numerator)) => {
+                bg_vertices.push(BgVertex {
+                    origin: [bounds.x0 as f32, bounds.y0 as f32],
+                    size: [
+                        (bounds.x1 - bounds.x0) as f32,
+                        (bounds.y1 - bounds.y0) as f32,
+                    ],
+                    color: blend_shade(fg_color, bg_color, numerator as f32 / 4.0),
+                });
+                true
+            },
+            None => false,
+        }
+    }
+
+    /// Draw Braille characters (U+2800..=U+28FF) as perfect circles.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_braille_char(
+        ch: char,
+        cell_x: f32,
+        row_y: f32,
+        glyph_wh: (f32, f32),
+        scale_factor: f32,
+        fg_color: [f32; 4],
+        out: &mut Vec<GlyphVertex>,
+    ) -> bool {
+        let cp = ch as u32;
+        if !(0x2800..=0x28ff).contains(&cp) {
+            return false;
+        }
+
+        let bits = cp - 0x2800;
+        if bits == 0 {
+            return true;
+        }
+
+        let box_w = glyph_wh.0;
+        let box_h = glyph_wh.1;
+
+        let dot_r = (1.5 * scale_factor).round().max(1.0);
+        let dot_d = dot_r * 2.0;
+        let col_spacing = (box_w * 0.45).round();
+        let row_spacing = (box_h * 0.22).round();
+
+        let start_x = cell_x + (box_w - col_spacing - dot_d) * 0.5;
+        let start_y = row_y + (box_h - 3.0 * row_spacing - dot_d) * 0.5;
+
+        for row in 0..4 {
+            for col in 0..2 {
+                let bit = if col == 0 {
+                    [0, 1, 2, 6][row]
+                } else {
+                    [3, 4, 5, 7][row]
+                };
+                if (bits >> bit) & 1 != 0 {
+                    let cx = (start_x + col as f32 * col_spacing).round();
+                    let cy = (start_y + row as f32 * row_spacing).round();
+
+                    out.push(GlyphVertex {
+                        origin: [cx, cy],
+                        size: [dot_d, dot_d],
+                        uv: [-1.0, -1.0, -1.0, -1.0],
+                        color: fg_color,
+                        flags: [0.0, 0.0, 1.0, 0.0], // is_braille = 1.0 (flags.z)
+                    });
+                }
+            }
+        }
+        true
     }
 
     /// Draw standard Unicode box-drawing characters (`U+2500..=U+257F`) as
@@ -1204,10 +1337,11 @@ impl TermShaper {
             _ => return false,
         };
 
-        let x0 = cell_x.round();
-        let x1 = (cell_x + glyph_wh.0).round();
-        let y0 = row_y.round();
-        let y1 = (row_y + glyph_wh.1).round();
+        let bounds = cell_bounds(cell_x, row_y, glyph_wh);
+        let x0 = bounds.x0 as f32;
+        let x1 = bounds.x1 as f32;
+        let y0 = bounds.y0 as f32;
+        let y1 = bounds.y1 as f32;
         let light = scale_factor.round().max(1.0);
         let heavy = (light * 2.0).round();
         let cx = ((x0 + x1 - light) * 0.5).round();
@@ -1295,6 +1429,7 @@ impl TermShaper {
         out: &mut Vec<GlyphVertex>,
     ) {
         let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
+        let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
         let baseline_y = primary_baseline_y.unwrap_or(cached.baseline_y);
 
         for (logical_col, cache_key, _is_color) in cached.glyphs.iter() {
@@ -1303,9 +1438,14 @@ impl TermShaper {
             let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
             let cell_selected =
                 selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
-            let (base_fg, _) = Self::resolve_cell_colors(theme, &cell);
+            let (base_fg, base_bg) = Self::resolve_cell_colors(theme, &cell);
             let fg = if cell_selected { sel_fg } else { base_fg };
+            let block_bg = if cell_selected { sel_bg } else { base_bg };
             let cell_x = pane_x + visual_col as f32 * glyph_wh.0;
+
+            if Self::draw_block_char(cell.ch, cell_x, row_y, glyph_wh, fg, block_bg, bg_vertices) {
+                continue;
+            }
 
             if Self::draw_box_char(
                 cell.ch,
@@ -1316,6 +1456,10 @@ impl TermShaper {
                 fg,
                 bg_vertices,
             ) {
+                continue;
+            }
+
+            if Self::draw_braille_char(cell.ch, cell_x, row_y, glyph_wh, scale_factor, fg, out) {
                 continue;
             }
 
@@ -1691,6 +1835,289 @@ mod tests {
     }
 
     #[test]
+    fn narrow_glyphs_never_bleed_into_the_row_below() {
+        let fg = [1.0; 4];
+        for scale in [1.0f32, 1.5, 2.0, 3.0] {
+            let box_h = (18.0 * scale).round();
+            let row_y = 100.0 * scale;
+            let top = row_y.round();
+            let bottom = (row_y + box_h).round();
+            // Rasterized fallback glyph taller than the cell line height.
+            let meta = Glyph::for_test(
+                [0.0, 0.0, 0.1, 1.0],
+                [0, 0],
+                [10, (box_h + 5.0 * scale).round() as u32],
+                false,
+            );
+            let mut out = Vec::new();
+            TermShaper::emit_glyph_quad(
+                meta,
+                box_h * 0.85,
+                0.0,
+                row_y,
+                (10.0 * scale, box_h),
+                false,
+                fg,
+                &mut out,
+            );
+            assert_eq!(out.len(), 1);
+            assert!(
+                out[0].origin[1] >= top,
+                "glyph bleeds above row at scale {scale}"
+            );
+            assert!(
+                out[0].origin[1] + out[0].size[1] <= bottom,
+                "glyph bleeds below row at scale {scale}: {} > {bottom}",
+                out[0].origin[1] + out[0].size[1]
+            );
+        }
+    }
+
+    #[test]
+    fn block_elements_emit_pixel_aligned_quads_across_dpi_scales() {
+        use crate::gui::render::components::term::blocks::cell_bounds;
+
+        let fg: [f32; 4] = Color::new(0x8a, 0xc8, 0xfa, 1.0).into();
+        let bg: [f32; 4] = Color::new(0x1e, 0x1e, 0x1e, 1.0).into();
+
+        for scale in [1.0f32, 1.5, 2.0, 3.0] {
+            let wh = ((9.0 * scale).round(), (18.0 * scale).round());
+            let cell_x = 13.4 * scale;
+            let row_y = 27.6 * scale;
+            let bounds = cell_bounds(cell_x, row_y, wh);
+            let split = bounds.y0 + (bounds.y1 - bounds.y0 + 1) / 2;
+
+            let mut upper = Vec::new();
+            assert!(TermShaper::draw_block_char(
+                '▀', cell_x, row_y, wh, fg, bg, &mut upper
+            ));
+            assert_eq!(upper.len(), 1);
+            assert_eq!(
+                upper[0].origin,
+                [bounds.x0 as f32, bounds.y0 as f32],
+                "upper origin at scale {scale}"
+            );
+            assert_eq!(
+                upper[0].size,
+                [(bounds.x1 - bounds.x0) as f32, (split - bounds.y0) as f32]
+            );
+            assert_eq!(upper[0].color, fg);
+
+            let mut lower = Vec::new();
+            assert!(TermShaper::draw_block_char(
+                '▄', cell_x, row_y, wh, fg, bg, &mut lower
+            ));
+            assert_eq!(lower.len(), 1);
+            assert_eq!(
+                lower[0].origin[1],
+                upper[0].origin[1] + upper[0].size[1],
+                "upper/lower halves must meet flush at scale {scale}"
+            );
+            assert_eq!(
+                lower[0].origin[1] + lower[0].size[1],
+                bounds.y1 as f32,
+                "lower half must end flush with cell bottom at scale {scale}"
+            );
+            assert_eq!(lower[0].color, fg);
+
+            // A full block on the next row starts exactly where this row ends.
+            let mut next_row_full = Vec::new();
+            assert!(TermShaper::draw_block_char(
+                '█',
+                cell_x,
+                row_y + wh.1,
+                wh,
+                fg,
+                bg,
+                &mut next_row_full
+            ));
+            assert_eq!(
+                next_row_full[0].origin[1],
+                lower[0].origin[1] + lower[0].size[1],
+                "adjacent rows must meet flush at scale {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn box_drawing_segments_stay_inside_cell_bounds() {
+        let fg = [1.0; 4];
+        for scale in [1.0f32, 1.5, 2.0, 3.0] {
+            let wh = ((9.0 * scale).round(), (18.0 * scale).round());
+            let (x0, y0) = (17.0, 33.0);
+            let bounds = crate::gui::render::components::term::blocks::cell_bounds(x0, y0, wh);
+            for cp in 0x2500u32..=0x257f {
+                let ch = char::from_u32(cp).unwrap();
+                let mut verts = Vec::new();
+                if !TermShaper::draw_box_char(ch, x0, y0, wh, scale, fg, &mut verts) {
+                    continue;
+                }
+                for v in &verts {
+                    let vx0 = v.origin[0].round() as i32;
+                    let vy0 = v.origin[1].round() as i32;
+                    let vx1 = (v.origin[0] + v.size[0]).round() as i32;
+                    let vy1 = (v.origin[1] + v.size[1]).round() as i32;
+                    assert!(
+                        vx0 >= bounds.x0
+                            && vx1 <= bounds.x1
+                            && vy0 >= bounds.y0
+                            && vy1 <= bounds.y1,
+                        "U+{cp:04X} overdraw at scale {scale}: [{vx0},{vy0},{vx1},{vy1}] vs {:?}",
+                        bounds
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shade_blocks_composite_fg_over_cell_bg_without_darkening() {
+        use crate::gui::render::components::term::blocks::blend_shade;
+
+        let fg: [f32; 4] = Color::new(200, 100, 50, 1.0).into();
+        let bg: [f32; 4] = Color::new(40, 44, 52, 1.0).into();
+        let mut verts = Vec::new();
+        assert!(TermShaper::draw_block_char(
+            '▒',
+            0.0,
+            0.0,
+            (10.0, 20.0),
+            fg,
+            bg,
+            &mut verts
+        ));
+        assert_eq!(verts.len(), 1);
+        assert_eq!(verts[0].origin, [0.0, 0.0]);
+        assert_eq!(verts[0].size, [10.0, 20.0]);
+        assert_eq!(verts[0].color, blend_shade(fg, bg, 0.5));
+        assert_eq!(verts[0].color[3], 1.0);
+    }
+
+    #[test]
+    fn gemini_style_half_block_logo_tiles_flush_with_zero_gaps() {
+        use crate::gui::render::components::term::blocks::cell_bounds;
+
+        let blue: [f32; 4] = Color::new(0x5a, 0x9c, 0xf5, 1.0).into();
+        let light_blue: [f32; 4] = Color::new(0x8a, 0xc8, 0xfa, 1.0).into();
+        let green: [f32; 4] = Color::new(0x76, 0xd8, 0xa0, 1.0).into();
+        let green2: [f32; 4] = Color::new(0x6c, 0xc8, 0x92, 1.0).into();
+        let dark: [f32; 4] = Color::new(0x1e, 0x1e, 0x1e, 1.0).into();
+
+        // Two rows of a Gemini-style half-block logo with different fg/bg
+        // colors per cell, mirroring what shape_row_range emits.
+        let rows: [[(char, [f32; 4]); 3]; 2] = [
+            [('▀', blue), ('▄', light_blue), ('█', green)],
+            [('▄', light_blue), ('▀', green2), ('█', blue)],
+        ];
+
+        for scale in [1.0f32, 2.0, 3.0] {
+            let cw = (9.0 * scale).round();
+            let ch = (18.0 * scale).round();
+            let pane_x = 11.3 * scale;
+            let pane_y = 21.7 * scale;
+            let origin = cell_bounds(pane_x, pane_y, (0.0, 0.0));
+            let (ox, oy) = (origin.x0, origin.y0);
+            let (w, h) = (3 * cw as i32, 2 * ch as i32);
+
+            let mut verts = Vec::new();
+            for (r, row) in rows.iter().enumerate() {
+                let row_y = pane_y + r as f32 * ch;
+                for (c, &(glyph, fg)) in row.iter().enumerate() {
+                    let cell_x = pane_x + c as f32 * cw;
+                    let b = cell_bounds(cell_x, row_y, (cw, ch));
+                    // Cell background quad (source-over opaque).
+                    verts.push(BgVertex {
+                        origin: [b.x0 as f32, b.y0 as f32],
+                        size: [(b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32],
+                        color: dark,
+                    });
+                    assert!(TermShaper::draw_block_char(
+                        glyph,
+                        cell_x,
+                        row_y,
+                        (cw, ch),
+                        fg,
+                        dark,
+                        &mut verts
+                    ));
+                }
+            }
+
+            // Rasterize emitted opaque quads in emission order (matches
+            // PREMULTIPLIED_ALPHA_BLENDING over an opaque background).
+            let mut pixels = vec![None; (w * h) as usize];
+            for v in &verts {
+                let x0 = v.origin[0].round() as i32 - ox;
+                let y0 = v.origin[1].round() as i32 - oy;
+                let x1 = x0 + v.size[0].round() as i32;
+                let y1 = y0 + v.size[1].round() as i32;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        if x >= 0 && x < w && y >= 0 && y < h {
+                            pixels[(y * w + x) as usize] = Some(v.color);
+                        }
+                    }
+                }
+            }
+
+            let split = (ch as i32 + 1) / 2;
+            for y in 0..h {
+                let row = (y / ch as i32) as usize;
+                let half = if y % (ch as i32) < split { 0 } else { 1 };
+                for x in 0..w {
+                    let col = (x / cw as i32) as usize;
+                    let (glyph, fg) = rows[row][col];
+                    let expected = match glyph {
+                        '▀' if half == 0 => fg,
+                        '▄' if half == 1 => fg,
+                        '█' => fg,
+                        _ => dark,
+                    };
+                    let actual = pixels[(y * w + x) as usize];
+                    assert_eq!(
+                        actual,
+                        Some(expected),
+                        "seam/bleed at scale {scale} row {row} col {col} y={y} x={x}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn block_element_colors_resolve_inverse_and_dim() {
+        let theme = Theme::default_dark();
+        let rgb = scrollback::encode_rgb(0x8a, 0xc8, 0xfa);
+        let expected: [f32; 4] = Color::new(0x8a, 0xc8, 0xfa, 1.0).into();
+        let normal = Cell {
+            ch: '▀',
+            fg: rgb,
+            bg: 0,
+            flags: 0,
+            extra_index: 0,
+        };
+        let expected_bg: [f32; 4] = (&theme.surface.primary.background).into();
+        let (fg, bg) = TermShaper::resolve_cell_colors(&theme, &normal);
+        assert_eq!(fg, expected);
+        assert_eq!(bg, expected_bg);
+
+        let inverted = Cell {
+            flags: FLAG_INVERSE,
+            ..normal
+        };
+        let (ifg, ibg) = TermShaper::resolve_cell_colors(&theme, &inverted);
+        assert_eq!(ifg, expected_bg);
+        assert_eq!(ibg, expected);
+
+        let dim = Cell {
+            flags: FLAG_DIM,
+            ..normal
+        };
+        let (dfg, _) = TermShaper::resolve_cell_colors(&theme, &dim);
+        assert_eq!(dfg[3], 0.5);
+    }
+
+    #[test]
     fn sgr7_27_and_0_do_not_leak_inverse_into_adjacent_cells() {
         use navix_vte::parser::ParserState;
 
@@ -1708,5 +2135,623 @@ mod tests {
         assert_eq!(row[2].flags & FLAG_INVERSE, 0);
         assert_ne!(row[3].flags & FLAG_INVERSE, 0);
         assert_eq!(row[4].flags & FLAG_INVERSE, 0);
+    }
+
+    #[test]
+    fn braille_spinner_frame_alignment_regression() {
+        let frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏', '⣿'];
+        let glyph_wh = (10.0, 20.0);
+        let scale_factor = 2.0;
+        let fg_color = [1.0, 1.0, 1.0, 1.0];
+
+        // ⣿ (U+28FF) contains all 8 dots. We use it to establish the baseline for dot positions.
+        let mut ref_out = Vec::new();
+        assert!(TermShaper::draw_braille_char(
+            '⣿',
+            0.0,
+            0.0,
+            glyph_wh,
+            scale_factor,
+            fg_color,
+            &mut ref_out
+        ));
+        assert_eq!(ref_out.len(), 8);
+
+        // Sort by y, then x so we can predictably index dots:
+        // 0: top-left, 1: top-right, 2: mid-left, 3: mid-right, 4: bot-left, 5: bot-right, 6:
+        // bot2-left, 7: bot2-right
+        ref_out.sort_by(|a, b| {
+            a.origin[1]
+                .partial_cmp(&b.origin[1])
+                .unwrap()
+                .then(a.origin[0].partial_cmp(&b.origin[0]).unwrap())
+        });
+
+        for &ch in &frames {
+            let mut out = Vec::new();
+            assert!(TermShaper::draw_braille_char(
+                ch,
+                0.0,
+                0.0,
+                glyph_wh,
+                scale_factor,
+                fg_color,
+                &mut out
+            ));
+
+            let bits = ch as u32 - 0x2800;
+            let mut expected_dots = 0;
+
+            for row in 0..4 {
+                for col in 0..2 {
+                    let bit = if col == 0 {
+                        [0, 1, 2, 6][row]
+                    } else {
+                        [3, 4, 5, 7][row]
+                    };
+
+                    if (bits >> bit) & 1 != 0 {
+                        // The reference array has them sorted by row then col.
+                        let ref_idx = row * 2 + col;
+                        let expected_vertex = ref_out[ref_idx];
+
+                        // Check if the output contains a dot at EXACTLY this position.
+                        let found = out.iter().any(|v| {
+                            v.origin == expected_vertex.origin && v.size == expected_vertex.size
+                        });
+                        assert!(
+                            found,
+                            "Missing dot {row},{col} (bit {bit}) for character {ch} at expected position {:?}",
+                            expected_vertex.origin
+                        );
+                        expected_dots += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                out.len(),
+                expected_dots,
+                "Character {ch} rendered with wrong number of dots"
+            );
+        }
+    }
+
+    // TEMPORARY diagnostic probe: measures frame-to-frame stability of the
+    // braille spinner through the real shaping + rasterization + quad math.
+    #[test]
+    fn probe_braille_spinner_frame_stability() {
+        use cosmic_text::{Attrs, Buffer, FontSystem};
+        use swash::{
+            scale::{Render, ScaleContext, Source},
+            zeno::{Format, Vector},
+        };
+
+        use crate::gui::fonts::FONT_UI;
+
+        let mut fs = FontSystem::new();
+        {
+            let db = fs.db_mut();
+            db.load_system_fonts();
+            db.load_font_data(include_bytes!("../../../../../fonts/vazir-code/normal.ttf").into());
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/source-code-pro/normal.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/source-code-pro/bold.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/source-code-pro/italic.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/source-code-pro/bold-italic.ttf").into(),
+            );
+            db.load_font_data(include_bytes!("../../../../../fonts/inter/normal.ttf").into());
+        }
+
+        let frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+        let mut scale_ctx = ScaleContext::new();
+
+        /// Rasterized glyph bitmap captured from swash (test-local so the
+        /// private `swash::scale::Image` type never appears in signatures).
+        struct Rast {
+            data: Vec<u8>,
+            w: u32,
+            h: u32,
+            left: i32,
+            top: i32,
+            adv: f32,
+            font_name: String,
+            glyph_id: u16,
+        }
+
+        /// Rasterizes `ch` exactly like `Atlas::insert` does for its cache key.
+        fn raster(
+            fs: &mut FontSystem,
+            scale_ctx: &mut ScaleContext,
+            ch: char,
+            attrs: &Attrs<'_>,
+            metrics: Metrics,
+            hint: bool,
+        ) -> Option<Rast> {
+            let mut buf = Buffer::new(fs, metrics);
+            let text = ch.to_string();
+            buf.set_text(&text, attrs, Shaping::Advanced, None);
+            buf.shape_until_scroll(fs, false);
+            let run = buf.layout_runs().next()?;
+            let g = run.glyphs.first()?;
+            let phys = g.physical((0.0, 0.0), 1.0);
+            let key = phys.cache_key;
+            let font_name = fs
+                .db()
+                .faces()
+                .find(|f| f.id == key.font_id)
+                .and_then(|f| f.families.first().map(|(n, _)| n.clone()))
+                .unwrap_or_default();
+            let font = fs.get_font(key.font_id, key.font_weight)?;
+            let sw = font.as_swash();
+            let mut scaler = scale_ctx
+                .builder(sw)
+                .size(f32::from_bits(key.font_size_bits))
+                .hint(hint)
+                .build();
+            let img = Render::new(&[Source::Outline])
+                .format(Format::Alpha)
+                .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
+                .render(&mut scaler, key.glyph_id)?;
+            Some(Rast {
+                data: img.data,
+                w: img.placement.width,
+                h: img.placement.height,
+                left: img.placement.left,
+                top: img.placement.top,
+                adv: g.w,
+                font_name,
+                glyph_id: key.glyph_id,
+            })
+        }
+
+        // ---- Section A: terminal path dot-level stability sweep ----
+        // Production inputs: hint=true (Atlas::insert always hints —
+        // DISABLE_HINTING is never set), the primary Source Code Pro baseline
+        // (prewarm 'M' line_y), fractional pane/row origins. Sweeps every
+        // plausible rendered size — integer points at 1x..2x DPI scales — and
+        // checks each braille dot lands on identical absolute pixels (mass +
+        // centroid) in every spinner frame whose Unicode bit pattern contains
+        // that dot. Dot cells are derived from ⠿'s absolute INK bbox (not its
+        // quad) so the capture grid straddles the gaps between the regularly
+        // spaced braille dots.
+        {
+            let mut sizes: Vec<f32> = Vec::new();
+            for scale in [1.0f32, 1.25, 1.5, 2.0] {
+                for pt in 8..=20 {
+                    sizes.push(pt as f32 * scale);
+                }
+            }
+            sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            sizes.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+
+            let attrs = Attrs::new().family(Family::Name("Source Code Pro"));
+            let hint = true; // production rasterization
+            let cell_x = 50.3f32; // fractional pane origin
+            let row_y = 100.6f32; // fractional row origin
+            let mut unstable_sizes: Vec<String> = Vec::new();
+            for &size in &sizes {
+                let metrics = Metrics::new(size, size * 1.2);
+                let glyph_wh = (size * 0.6, size * 1.2);
+
+                // Production baseline: Source Code Pro's line_y (set by
+                // prewarm_ascii from 'M'), NOT Apple Braille's.
+                let mut mbuf = Buffer::new(&mut fs, metrics);
+                mbuf.set_text("M", &attrs, Shaping::Advanced, None);
+                mbuf.shape_until_scroll(&mut fs, false);
+                let primary_baseline = mbuf.layout_runs().next().unwrap().line_y;
+
+                // Reference ⠿ (all 8 dots) defines the absolute dot grid.
+                let img_ref = raster(&mut fs, &mut scale_ctx, '⠿', &attrs, metrics, hint)
+                    .expect("⠿ must rasterize");
+                let meta_ref = Glyph::for_test(
+                    [0.0; 4],
+                    [img_ref.left, img_ref.top],
+                    [img_ref.w, img_ref.h],
+                    false,
+                );
+                let mut out = Vec::new();
+                TermShaper::emit_glyph_quad(
+                    meta_ref,
+                    primary_baseline,
+                    cell_x,
+                    row_y,
+                    glyph_wh,
+                    false,
+                    [1.0; 4],
+                    &mut out,
+                );
+                let (gx0, gy0) = (out[0].origin[0], out[0].origin[1]);
+                let (mut ix0, mut iy0, mut ix1, mut iy1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                let (ref_w, ref_h) = (img_ref.w as usize, img_ref.h as usize);
+                for y in 0..ref_h {
+                    for x in 0..ref_w {
+                        if img_ref.data[y * ref_w + x] > 0 {
+                            ix0 = ix0.min(gx0 + x as f32);
+                            iy0 = iy0.min(gy0 + y as f32);
+                            ix1 = ix1.max(gx0 + x as f32 + 1.0);
+                            iy1 = iy1.max(gy0 + y as f32 + 1.0);
+                        }
+                    }
+                }
+                if ix0 >= ix1 || iy0 >= iy1 {
+                    println!("A size={size:>5.1} SKIP (no reference ink)");
+                    continue;
+                }
+                let (bw, bh) = (ix1 - ix0, iy1 - iy0);
+
+                // Braille Unicode bit for dot (row, col): rows of
+                // 1 4 / 2 5 / 3 6 / 7 8 -> bits 0 3 / 1 4 / 2 5 / 6 7.
+                let dot_bit = |row: usize, col: usize| -> u32 {
+                    if col == 0 {
+                        [0, 1, 2, 6][row]
+                    } else {
+                        [3, 4, 5, 7][row]
+                    }
+                };
+
+                // dot cell -> observations (mass, centroid) across frames
+                // whose char bit pattern contains that dot.
+                let mut dot_obs: Vec<Vec<(u32, f32, f32)>> = vec![Vec::new(); 8];
+                let mut clamped = false;
+                for &ch in &frames {
+                    let bits = (ch as u32).wrapping_sub(0x2800);
+                    let Some(img) = raster(&mut fs, &mut scale_ctx, ch, &attrs, metrics, hint)
+                    else {
+                        continue;
+                    };
+                    let meta =
+                        Glyph::for_test([0.0; 4], [img.left, img.top], [img.w, img.h], false);
+                    let mut q = Vec::new();
+                    TermShaper::emit_glyph_quad(
+                        meta,
+                        primary_baseline,
+                        cell_x,
+                        row_y,
+                        glyph_wh,
+                        false,
+                        [1.0; 4],
+                        &mut q,
+                    );
+                    let (gx, gy) = (q[0].origin[0], q[0].origin[1]);
+                    let raw_gy = (row_y + primary_baseline - img.top as f32).round();
+                    if (raw_gy - gy).abs() > 0.01 {
+                        clamped = true;
+                    }
+                    for row in 0..4 {
+                        for col in 0..2 {
+                            if (bits >> dot_bit(row, col)) & 1 == 0 {
+                                continue;
+                            }
+                            let (cx0, cy0) =
+                                (ix0 + col as f32 * bw * 0.5, iy0 + row as f32 * bh * 0.25);
+                            let (cx1, cy1) = (cx0 + bw * 0.5, cy0 + bh * 0.25);
+                            let (mut m, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);
+                            let w = img.w as usize;
+                            let h = img.h as usize;
+                            for y in 0..h {
+                                for x in 0..w {
+                                    let ax = gx + x as f32 + 0.5;
+                                    let ay = gy + y as f32 + 0.5;
+                                    if ax >= cx0 && ax < cx1 && ay >= cy0 && ay < cy1 {
+                                        let a = img.data[y * w + x] as f32;
+                                        if a > 0.0 {
+                                            m += a;
+                                            sx += ax * a;
+                                            sy += ay * a;
+                                        }
+                                    }
+                                }
+                            }
+                            if m > 5.0 {
+                                dot_obs[row * 2 + col].push((m as u32, sx / m, sy / m));
+                            }
+                        }
+                    }
+                }
+
+                // A dot must land on the exact same absolute pixels (same mass
+                // and centroid) in every frame that contains it.
+                let mut varying: Vec<String> = Vec::new();
+                for (i, obs) in dot_obs.iter().enumerate() {
+                    if obs.len() < 2 {
+                        continue;
+                    }
+                    let (m0, cx0, cy0) = obs[0];
+                    let unstable = obs.iter().any(|&(m, cx, cy)| {
+                        m.abs_diff(m0) > 1 || (cx - cx0).abs() > 0.02 || (cy - cy0).abs() > 0.02
+                    });
+                    if unstable {
+                        let detail: Vec<String> = obs
+                            .iter()
+                            .map(|&(m, cx, cy)| format!("m={m}@({cx:.2},{cy:.2})"))
+                            .collect();
+                        varying.push(format!("[dot{i} {}]", detail.join(" ")));
+                    }
+                }
+                if !varying.is_empty() || clamped {
+                    let status = if varying.is_empty() {
+                        "quad-clamped".to_string()
+                    } else {
+                        varying.join(" ")
+                    };
+                    unstable_sizes.push(format!(
+                        "size={size:.1}{} {status}",
+                        if clamped { " CLAMP" } else { "" }
+                    ));
+
+                    // Diagnostic: per-frame connected components (centroid,
+                    // mass) distinguish real dot movement from capture-cell
+                    // bleed between neighbouring dots at tiny sizes.
+                    println!("   -- size={size:.1} components per frame --");
+                    // Raw bitmap dump of the all-dots reference and the
+                    // anomalous frame char for grid verification (both hint
+                    // modes to isolate hinting corruption).
+                    for hint_dump in [true, false] {
+                        for &dump_ch in &['⠿', '⠧'] {
+                            if let Some(dimg) =
+                                raster(&mut fs, &mut scale_ctx, dump_ch, &attrs, metrics, hint_dump)
+                            {
+                                println!(
+                                    "      dump {dump_ch} U+{:04X} hint={hint_dump} {}x{} top={} left={}",
+                                    dump_ch as u32, dimg.w, dimg.h, dimg.top, dimg.left
+                                );
+                                for y in 0..dimg.h as usize {
+                                    let mut line = String::new();
+                                    for x in 0..dimg.w as usize {
+                                        let a = dimg.data[y * dimg.w as usize + x];
+                                        line.push(if a == 0 {
+                                            '.'
+                                        } else if a < 64 {
+                                            '-'
+                                        } else if a < 160 {
+                                            '+'
+                                        } else {
+                                            '#'
+                                        });
+                                    }
+                                    println!("         {line}");
+                                }
+                            }
+                        }
+                    }
+                    // Font/glyph resolution per spinner frame: different
+                    // fonts or mismatched glyph ids across frames would make
+                    // each frame render from a different outline.
+                    for &ch in frames.iter().chain(std::iter::once(&'⠿')) {
+                        if let Some(img) =
+                            raster(&mut fs, &mut scale_ctx, ch, &attrs, metrics, hint)
+                        {
+                            println!(
+                                "      resolve {ch} U+{:04X} font={} gid={} adv={:.2} bmp={}x{}",
+                                ch as u32, img.font_name, img.glyph_id, img.adv, img.w, img.h
+                            );
+                        }
+                    }
+                    for &ch in &frames {
+                        let Some(img) = raster(&mut fs, &mut scale_ctx, ch, &attrs, metrics, hint)
+                        else {
+                            continue;
+                        };
+                        let meta =
+                            Glyph::for_test([0.0; 4], [img.left, img.top], [img.w, img.h], false);
+                        let mut q = Vec::new();
+                        TermShaper::emit_glyph_quad(
+                            meta,
+                            primary_baseline,
+                            cell_x,
+                            row_y,
+                            glyph_wh,
+                            false,
+                            [1.0; 4],
+                            &mut q,
+                        );
+                        let (gx, gy) = (q[0].origin[0], q[0].origin[1]);
+                        let (w, h) = (img.w as usize, img.h as usize);
+                        let mut seen = vec![false; w * h];
+                        let mut comps = Vec::new();
+                        for start in 0..w * h {
+                            if seen[start] || img.data[start] == 0 {
+                                continue;
+                            }
+                            let mut stack = vec![start];
+                            seen[start] = true;
+                            let (mut sx, mut sy, mut sm) = (0.0f32, 0.0f32, 0.0f32);
+                            while let Some(i) = stack.pop() {
+                                let a = img.data[i] as f32;
+                                let (px, py) = (i % w, i / w);
+                                sx += (px as f32 + 0.5) * a;
+                                sy += (py as f32 + 0.5) * a;
+                                sm += a;
+                                let (x, y) = (px, py);
+                                let neighbors = [
+                                    (x + 1, y),
+                                    (x.wrapping_sub(1), y),
+                                    (x, y + 1),
+                                    (x, y.wrapping_sub(1)),
+                                ];
+                                for (nx, ny) in neighbors {
+                                    if nx < w && ny < h {
+                                        let j = ny * w + nx;
+                                        if !seen[j] && img.data[j] > 0 {
+                                            seen[j] = true;
+                                            stack.push(j);
+                                        }
+                                    }
+                                }
+                            }
+                            comps.push((gx + sx / sm, gy + sy / sm, sm as u32));
+                        }
+                        comps.sort_by(|a, b| {
+                            a.1.partial_cmp(&b.1)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                                .then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+                        });
+                        let rendered: Vec<String> = comps
+                            .iter()
+                            .map(|&(cx, cy, m)| format!("@({cx:.2},{cy:.2})m{m}"))
+                            .collect();
+                        println!("      {ch} gy={gy} {}", rendered.join(" "));
+                    }
+                }
+            }
+            if unstable_sizes.is_empty() {
+                println!(
+                    "A STABLE: {} sizes (8-20pt @1x/1.25x/1.5x/2x), hint=true, production baseline",
+                    sizes.len()
+                );
+            } else {
+                println!("A VARYING at {} sizes:", unstable_sizes.len());
+                for line in &unstable_sizes {
+                    println!("   {line}");
+                }
+            }
+        }
+
+        // ---- Section B: advances in the title string ----
+        {
+            let font_size = 24.0f32; // TAB_FONT_SIZE 12.0 @2x
+            let metrics = Metrics::new(font_size, font_size * 1.2);
+            println!("=== B: title string advances (Inter {font_size}) ===");
+            for &ch in &frames {
+                let title = format!("{ch} debug-navix");
+                let mut buf = Buffer::new(&mut fs, metrics);
+                buf.set_text(&title, &FONT_UI, Shaping::Advanced, None);
+                buf.shape_until_scroll(&mut fs, false);
+                let run = buf.layout_runs().next().unwrap();
+                let ws: Vec<String> = run
+                    .glyphs
+                    .iter()
+                    .take(4)
+                    .map(|g| format!("{:.2}", g.w))
+                    .collect();
+                let pens: Vec<String> = run
+                    .glyphs
+                    .iter()
+                    .take(4)
+                    .map(|g| format!("{:.2}", g.x))
+                    .collect();
+                println!(
+                    "{ch} line_w={:.2} w=[{}] pen_x=[{}]",
+                    run.line_w,
+                    ws.join(","),
+                    pens.join(",")
+                );
+            }
+        }
+
+        // ---- Section C: title path (TextVertex math) dot-level stability ----
+        {
+            let hint = true;
+            let font_size = 24.0f32; // TAB_FONT_SIZE 12.0 @ 2x
+            let metrics = Metrics::new(font_size, font_size * 1.2);
+            let origin = (61.3f32, 37.7f32); // fractional title origin
+
+            // Shape + rasterize the first glyph of `title` like TextVertex/Atlas.
+            let first_glyph = |fs: &mut FontSystem,
+                               scale_ctx: &mut ScaleContext,
+                               title: &str|
+             -> Option<(Rast, cosmic_text::PhysicalGlyph, Vec<f32>)> {
+                let mut buf = Buffer::new(fs, metrics);
+                buf.set_text(title, &FONT_UI, Shaping::Advanced, None);
+                buf.shape_until_scroll(fs, false);
+                let run = buf.layout_runs().next()?;
+                let g = run.glyphs.first()?;
+                let phys = g.physical(origin, 1.0);
+                let key = phys.cache_key;
+                let font = fs.get_font(key.font_id, key.font_weight)?;
+                let sw = font.as_swash();
+                let mut scaler = scale_ctx
+                    .builder(sw)
+                    .size(f32::from_bits(key.font_size_bits))
+                    .hint(hint)
+                    .build();
+                let img = Render::new(&[Source::Outline])
+                    .format(Format::Alpha)
+                    .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
+                    .render(&mut scaler, key.glyph_id)?;
+                let rast = Rast {
+                    data: img.data,
+                    w: img.placement.width,
+                    h: img.placement.height,
+                    left: img.placement.left,
+                    top: img.placement.top,
+                    adv: g.w,
+                    font_name: String::new(),
+                    glyph_id: key.glyph_id,
+                };
+                let pens: Vec<f32> = run.glyphs.iter().take(3).map(|g| g.x).collect();
+                Some((rast, phys, pens))
+            };
+
+            // Reference: full braille box ⠿ defines the 8 dot cells.
+            let (img_ref, phys_ref, _) =
+                first_glyph(&mut fs, &mut scale_ctx, "⠿").expect("⠿ must rasterize");
+            let (rx0, ry0) = (
+                phys_ref.x as f32 + img_ref.left as f32,
+                phys_ref.y as f32 - img_ref.top as f32,
+            );
+            let (rw, rh) = (img_ref.w as f32, img_ref.h as f32);
+            println!(
+                "=== C: title path (Inter {font_size} @ origin {origin:?}) ref box=({rx0},{ry0}) {rw}x{rh} ==="
+            );
+
+            for &ch in &frames {
+                let title = format!("{ch} debug-navix");
+                let Some((img, phys, pens)) = first_glyph(&mut fs, &mut scale_ctx, &title) else {
+                    continue;
+                };
+                let gx = phys.x as f32 + img.left as f32;
+                let gy = phys.y as f32 - img.top as f32;
+                let mut cells = String::new();
+                for row in 0..4 {
+                    for col in 0..2 {
+                        let (cx0, cy0) =
+                            (rx0 + col as f32 * rw * 0.5, ry0 + row as f32 * rh * 0.25);
+                        let (cx1, cy1) = (cx0 + rw * 0.5, cy0 + rh * 0.25);
+                        let (mut m, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);
+                        let w = img.w as usize;
+                        let h = img.h as usize;
+                        for y in 0..h {
+                            for x in 0..w {
+                                let ax = gx + x as f32 + 0.5;
+                                let ay = gy + y as f32 + 0.5;
+                                if ax >= cx0 && ax < cx1 && ay >= cy0 && ay < cy1 {
+                                    let a = img.data[y * w + x] as f32;
+                                    if a > 0.0 {
+                                        m += a;
+                                        sx += ax * a;
+                                        sy += ay * a;
+                                    }
+                                }
+                            }
+                        }
+                        if m > 10.0 {
+                            cells.push_str(&format!(
+                                " [{row}{col} m={m:.0} @({:.1},{:.1})]",
+                                sx / m,
+                                sy / m
+                            ));
+                        } else {
+                            cells.push_str(&format!(" [{row}{col} -]"));
+                        }
+                    }
+                }
+                println!(
+                    "{ch} quad=({gx},{gy}) {}x{} adv={:.2} pens=[{:.2},{:.2},{:.2}]{cells}",
+                    img.w,
+                    img.h,
+                    img.adv,
+                    pens.first().copied().unwrap_or(0.0),
+                    pens.get(1).copied().unwrap_or(0.0),
+                    pens.get(2).copied().unwrap_or(0.0),
+                );
+            }
+        }
     }
 }

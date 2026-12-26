@@ -70,14 +70,22 @@ fn dashed_underline_mask(local_uv: vec2<f32>) -> f32 {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let sampled = textureSample(font_texture, font_sampler, in.uv);
     let is_color = step(0.5, in.flags.x);
+    let is_braille = step(0.5, in.flags.z);
+
+    let braille_dist = length(in.local_uv - vec2(0.5, 0.5));
+    let braille_alpha = 1.0 - smoothstep(0.40, 0.45, braille_dist);
+    let braille_rgb = in.color.rgb * braille_alpha * in.color.a;
 
     let normal_rgb = in.color.rgb * sampled.a;
     // Color emoji bitmaps are uploaded as straight (non-premultiplied) RGBA
     // into an sRGB texture; multiply by sampled.a in linear light for
     // PREMULTIPLIED_ALPHA_BLENDING to eliminate halo/fringe artifacts.
     let color_rgb = sampled.rgb * sampled.a * in.color.a;
-    let rgb = mix(normal_rgb, color_rgb, is_color);
-    let alpha = sampled.a * in.color.a;
+    let base_rgb = mix(normal_rgb, color_rgb, is_color);
+    let base_alpha = sampled.a * in.color.a;
+
+    let rgb = mix(base_rgb, braille_rgb, is_braille);
+    let alpha = mix(base_alpha, braille_alpha * in.color.a, is_braille);
 
     let decorations = in.flags.y;
     let is_solid = step(0.5, decorations) * step(decorations, 1.5);

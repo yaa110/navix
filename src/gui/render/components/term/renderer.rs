@@ -2025,6 +2025,13 @@ fn clip_pane_vertices(
     right: f32,
     bottom: f32,
 ) {
+    // Snap clip bounds to integer physical pixels so fractional scale factors
+    // never leave sub-pixel slivers on row boundaries.
+    let left = left.round();
+    let top = top.round();
+    let right = right.round();
+    let bottom = bottom.round();
+
     for v in &mut bg[bg_start..] {
         let x0 = v.origin[0].max(left);
         let x1 = (v.origin[0] + v.size[0]).min(right);
@@ -2036,18 +2043,37 @@ fn clip_pane_vertices(
         v.size[1] = (y1 - y0).max(0.0);
     }
 
+    // Glyph quads must be clipped to the same bounds (with UVs adjusted to the
+    // visible sub-rect), not merely culled when fully outside. Otherwise a
+    // partially visible row at the pane edge bleeds clipped glyph slivers into
+    // the separator below it on incremental redraws.
     let mut write = 0usize;
     let len = glyph.len() - glyph_start;
     for read in 0..len {
-        let g = glyph[glyph_start + read];
+        let mut g = glyph[glyph_start + read];
         let gx0 = g.origin[0];
-        let gx1 = gx0 + g.size[0];
         let gy0 = g.origin[1];
+        let gx1 = gx0 + g.size[0];
         let gy1 = gy0 + g.size[1];
-        if gx1 > left && gx0 < right && gy1 > top && gy0 < bottom {
-            glyph[glyph_start + write] = g;
-            write += 1;
+        if gx1 <= left || gx0 >= right || gy1 <= top || gy0 >= bottom {
+            continue;
         }
+        let cx0 = gx0.max(left);
+        let cy0 = gy0.max(top);
+        let cx1 = gx1.min(right);
+        let cy1 = gy1.min(bottom);
+        if cx1 <= cx0 || cy1 <= cy0 || g.size[0] <= 0.0 || g.size[1] <= 0.0 {
+            continue;
+        }
+        let u0 = g.uv[0] + ((cx0 - gx0) / g.size[0]) * (g.uv[2] - g.uv[0]);
+        let v0 = g.uv[1] + ((cy0 - gy0) / g.size[1]) * (g.uv[3] - g.uv[1]);
+        let u1 = g.uv[0] + ((cx1 - gx0) / g.size[0]) * (g.uv[2] - g.uv[0]);
+        let v1 = g.uv[1] + ((cy1 - gy0) / g.size[1]) * (g.uv[3] - g.uv[1]);
+        g.origin = [cx0, cy0];
+        g.size = [cx1 - cx0, cy1 - cy0];
+        g.uv = [u0, v0, u1, v1];
+        glyph[glyph_start + write] = g;
+        write += 1;
     }
     glyph.truncate(glyph_start + write);
 }
@@ -2111,5 +2137,178 @@ impl EventListener for TermRenderer {
         self.composite_count = 0;
         self.cursor_count = 0;
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
+    }
+}
+
+#[cfg(test)]
+mod clipping_tests {
+    use super::*;
+
+    #[test]
+    fn incremental_row_redraw_clips_glyph_slivers_at_pane_bottom() {
+        // Physical pane bounds; the last visible row starts 4px above the
+        // bottom edge so its glyph quad spills 32px below the separator.
+        let left = 20.0;
+        let top = 40.0;
+        let right = 500.0;
+        let bottom = 400.0;
+        let cell_h = 36.0;
+        let last_row_y = bottom - 4.0;
+
+        let mut bg = vec![BgVertex {
+            origin: [left, last_row_y],
+            size: [right - left, cell_h],
+            color: [0.0, 0.0, 0.0, 1.0],
+        }];
+        let mut glyph = vec![
+            // Full row above: untouched.
+            GlyphVertex {
+                origin: [left, last_row_y - cell_h],
+                size: [10.0, cell_h],
+                uv: [0.0, 0.0, 0.25, 1.0],
+                color: [1.0, 1.0, 1.0, 1.0],
+                flags: [0.0; 4],
+            },
+            // Last row crossing pane_bottom: must be clipped, not emitted whole.
+            GlyphVertex {
+                origin: [left + 10.0, last_row_y],
+                size: [10.0, cell_h],
+                uv: [0.25, 0.0, 0.5, 1.0],
+                color: [1.0, 1.0, 1.0, 1.0],
+                flags: [0.0; 4],
+            },
+            // Row entirely below pane_bottom: must be culled.
+            GlyphVertex {
+                origin: [left + 20.0, last_row_y + cell_h],
+                size: [10.0, cell_h],
+                uv: [0.5, 0.0, 0.75, 1.0],
+                color: [1.0, 1.0, 1.0, 1.0],
+                flags: [0.0; 4],
+            },
+        ];
+
+        clip_pane_vertices(&mut bg, 0, &mut glyph, 0, left, top, right, bottom);
+
+        assert_eq!(
+            bg[0].origin[1] + bg[0].size[1],
+            bottom,
+            "row background must stop at pane bottom"
+        );
+        assert_eq!(glyph.len(), 2, "below-pane glyph must be culled");
+        assert_eq!(
+            glyph[1].origin[1] + glyph[1].size[1],
+            bottom,
+            "clipped glyph must not bleed below pane bottom"
+        );
+        // UV must follow the clipped geometry so the visible top 4px of the
+        // glyph maps to the top 4/36 of the atlas tile (no stretching).
+        let expected_v1 = 4.0 / cell_h;
+        assert!(
+            (glyph[1].uv[3] - expected_v1).abs() < 1e-5,
+            "clipped UV v1={} expected {expected_v1}",
+            glyph[1].uv[3]
+        );
+        assert_eq!(glyph[1].uv[0], 0.25);
+        assert_eq!(glyph[1].uv[1], 0.0);
+        assert_eq!(glyph[1].uv[2], 0.5);
+        assert_eq!(
+            glyph[0].origin[1] + glyph[0].size[1],
+            last_row_y,
+            "fully visible row above must be unchanged"
+        );
+    }
+
+    #[test]
+    fn incremental_separator_row_repaint_leaves_no_slivers_below_it() {
+        use crate::term::{
+            pty::Selection,
+            scrollback::{Cell, ScrollbackBuffer},
+        };
+
+        // Simulate an OpenCode-style UI: a diff panel, a separator row of
+        // box/text glyphs, and an input row below it. Only the separator row
+        // is dirtied on the incremental frame (e.g. the diff panel shrank).
+        let cols = 12;
+        let visible = 4;
+        let glyph_h = 36.0;
+        let sb = ScrollbackBuffer::new(cols, visible, 100);
+        for _ in 0..visible {
+            sb.push_blank(Cell::BLANK);
+        }
+        let mut tracker = super::super::dirty::DirtyTracker::new();
+        let origin = (20.0, 40.0, 240.0, 180.0);
+        let no_sel = Selection::default();
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            super::super::dirty::DirtyResult::All
+        ));
+
+        let separator_row = 2;
+        sb.with_row_mut(separator_row, |row| {
+            for cell in row.iter_mut() {
+                cell.ch = ' ';
+            }
+        });
+        let dirty_rows = match tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin) {
+            super::super::dirty::DirtyResult::Partial(rows) => rows,
+            other => panic!("expected Partial dirty rows, got {other:?}"),
+        };
+        assert_eq!(dirty_rows, vec![(separator_row, 0, cols)]);
+
+        // Physical pane content ends 4px before the separator row's bottom,
+        // matching a non-integral row-height / content-height ratio.
+        let inner_y = 40.0;
+        let pane_bottom = inner_y + separator_row as f32 * glyph_h + glyph_h - 4.0;
+        let row_y = inner_y + separator_row as f32 * glyph_h;
+        let bg_y = row_y.round();
+        let bg_h = ((row_y + glyph_h).round() - bg_y).max(1.0);
+
+        let mut bg = vec![BgVertex {
+            origin: [20.0, bg_y],
+            size: [240.0, bg_h],
+            color: [0.0, 0.0, 0.0, 1.0],
+        }];
+        // Stale separator glyph from the previous frame that extends below
+        // the pane's physical bottom edge.
+        let mut glyph = vec![GlyphVertex {
+            origin: [20.0, row_y],
+            size: [10.0, glyph_h],
+            uv: [0.0, 0.0, 0.1, 1.0],
+            color: [1.0; 4],
+            flags: [0.0; 4],
+        }];
+        clip_pane_vertices(&mut bg, 0, &mut glyph, 0, 20.0, 40.0, 260.0, pane_bottom);
+
+        assert_eq!(bg[0].origin[1] + bg[0].size[1], pane_bottom);
+        assert_eq!(glyph.len(), 1);
+        assert_eq!(
+            glyph[0].origin[1] + glyph[0].size[1],
+            pane_bottom,
+            "stale separator glyph must be clipped flush at the pane bottom"
+        );
+        assert!((glyph[0].uv[3] - 32.0 / glyph_h).abs() < 1e-5);
+    }
+
+    #[test]
+    fn clip_pane_vertices_snaps_subpixel_bounds_to_physical_pixels() {
+        let mut bg = vec![BgVertex {
+            origin: [10.0, 10.0],
+            size: [100.0, 100.0],
+            color: [0.0; 4],
+        }];
+        let mut glyph = vec![GlyphVertex {
+            origin: [12.0, 12.0],
+            size: [10.0, 90.0],
+            uv: [0.0, 0.0, 0.1, 1.0],
+            color: [1.0; 4],
+            flags: [0.0; 4],
+        }];
+        // Fractional physical clip bounds (e.g. 1.25x scale) must snap to
+        // integers so no half-pixel slivers survive on row boundaries.
+        clip_pane_vertices(&mut bg, 0, &mut glyph, 0, 10.2, 10.2, 110.4, 90.4);
+        assert_eq!(bg[0].origin, [10.0, 10.0]);
+        assert_eq!(bg[0].size, [100.0, 80.0]);
+        assert_eq!(glyph[0].origin, [12.0, 12.0]);
+        assert_eq!(glyph[0].size, [10.0, 78.0]);
     }
 }

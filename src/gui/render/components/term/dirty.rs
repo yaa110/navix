@@ -4,7 +4,7 @@ use crate::term::{
 };
 
 /// Outcome of checking dirty rows for a single frame.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum DirtyResult {
     /// Full viewport rebuild needed.
     All,
@@ -154,7 +154,7 @@ impl DirtyTracker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn check_with_state(
+    pub(super) fn check_with_state(
         &mut self,
         sb: &ScrollbackBuffer,
         viewport_start: usize,

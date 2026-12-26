@@ -26,6 +26,7 @@ impl TextVertex {
         offset: (f32, f32),
         color: [f32; 4],
     ) -> Vec<Self> {
+        let offset = (offset.0.round(), offset.1.round());
         let mut glyph_count = 0;
         for run in buffer.layout_runs() {
             glyph_count += run.glyphs.len();

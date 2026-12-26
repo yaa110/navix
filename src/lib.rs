@@ -159,6 +159,7 @@ pub mod gui {
 
             pub mod term {
                 mod bindings;
+                mod blocks;
                 mod dirty;
                 mod drawer;
                 mod overlay;
@@ -168,8 +169,8 @@ pub mod gui {
                 mod vertex;
 
                 pub use self::{
-                    bindings::*, dirty::*, drawer::*, overlay::*, pipeline::*, renderer::*,
-                    shaper::*, vertex::*,
+                    bindings::*, blocks::*, dirty::*, drawer::*, overlay::*, pipeline::*,
+                    renderer::*, shaper::*, vertex::*,
                 };
             }
         }

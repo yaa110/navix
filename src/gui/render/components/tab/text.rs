@@ -391,7 +391,7 @@ impl TabText {
                         atlas,
                         queue,
                         font_system,
-                        (title_x, drag_y + baseline_offset),
+                        (title_x.round(), (drag_y + baseline_offset).round()),
                         max_x,
                         color,
                     );

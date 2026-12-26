@@ -67,6 +67,24 @@ pub struct Glyph {
     last_used: u64,
 }
 
+#[cfg(test)]
+impl Glyph {
+    /// Constructs synthetic glyph metadata for geometry unit tests.
+    pub fn for_test(uv: [f32; 4], offset: [i32; 2], size: [u32; 2], is_color: bool) -> Self {
+        // `AllocId` only needs to be a distinct opaque token for tests; no
+        // allocator is involved because this glyph is never inserted into Atlas.
+        let alloc_id = unsafe { std::mem::zeroed() };
+        Self {
+            uv,
+            offset,
+            size,
+            is_color,
+            alloc_id,
+            last_used: 0,
+        }
+    }
+}
+
 impl Atlas {
     /// Creates a new glyph atlas of the specified size.
     pub fn new(device: &Device, size: u32) -> Self {

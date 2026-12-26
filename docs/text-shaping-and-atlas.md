@@ -1,6 +1,6 @@
 # Text Shaping and Glyph Atlas Hot Path
 
-Implementation: `src/gui/render/components/term/shaper.rs`, `src/gui/text/atlas.rs`
+Implementation: `src/gui/render/components/term/shaper.rs`, `src/gui/render/components/term/blocks.rs`, `src/gui/text/atlas.rs`
 
 ## ASCII & Direct CMAP Fast-Path Caches
 
@@ -26,3 +26,9 @@ Rows with non-ASCII content fall through to row-level rich-text shaping (`cosmic
 - **Color atlas (`Rgba8UnormSrgb`)**: Color emoji bitmaps scaled with Lanczos3 downsampling to preserve crispness inside 2-cell slots, padded to prevent UV bleed.
 
 Glyph cell metrics (`glyph_size`) are snapped to physical pixel multiples in `Context::measure_glyph` so cell backgrounds, box-drawing stems, and GPU scroll blits align without sub-pixel seams.
+
+## Geometric Box & Block Elements
+
+Box drawing (`U+2500..=U+257F`) and block elements (`U+2580..=U+259F`) bypass font shaping and the glyph atlas entirely. Both use `cell_bounds` to snap cell edges to exact integer physical pixels; block halves, eighths, and quadrants share deterministic round-half-up split lines so adjacent rows and half-blocks tile with zero hairline seams or antialiased corner fringes. Shade characters (`░`, `▒`, `▓`) composite the resolved foreground over the cell background in linear light, preserving opaque alpha.
+
+Glyph quads are scaled and clamped to their own row (so fallback fonts taller than the line height never leave slivers in the row below), and `clip_pane_vertices` clips both backgrounds and glyphs—with proportional UV adjustment—to integer-snapped physical pane bounds on full and incremental redraws.
