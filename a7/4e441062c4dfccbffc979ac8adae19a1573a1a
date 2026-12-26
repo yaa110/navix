@@ -1,0 +1,24 @@
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 41,64,186-187,189-196,231,567,580-634
+src/term/grid.rs
+  h_20fc4d483d1064 30-32,77
+src/term/pty/context.rs
+  h_20fc4d483d1064 36-39
+src/term/pty/worker.rs
+  h_20fc4d483d1064 267,307-308,314-315,326,486
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 253-257,303,1057-1060
+src/term/vte/mode.rs
+  h_20fc4d483d1064 191,203-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a74e441062c4dfccbffc979ac8adae19a1573a1a",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
