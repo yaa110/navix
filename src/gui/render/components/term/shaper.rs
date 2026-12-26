@@ -372,23 +372,10 @@ impl TermShaper {
             let span_end = col.min(total_cols);
             let span_cells = span_end - span_start;
 
-            let is_inverse = anchor.flags & FLAG_INVERSE != 0;
             let is_hidden = anchor.flags & FLAG_HIDDEN != 0;
 
-            let base_bg =
-                Self::resolve_color(theme, if is_inverse { anchor.fg } else { anchor.bg }, false);
+            let (base_fg, base_bg) = Self::resolve_cell_colors(theme, anchor);
             let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
-            let base_fg = {
-                let mut c = Self::resolve_color(
-                    theme,
-                    if is_inverse { anchor.bg } else { anchor.fg },
-                    true,
-                );
-                if anchor.flags & FLAG_DIM != 0 {
-                    c[3] = 0.5;
-                }
-                c
-            };
 
             let bg_y = row_y.round();
             let bg_h = ((row_y + glyph_wh.1).round() - bg_y).max(1.0);
@@ -613,16 +600,7 @@ impl TermShaper {
                 let fg_color = if selected {
                     sel_fg
                 } else {
-                    let is_inverse = cell.flags & FLAG_INVERSE != 0;
-                    let mut c = Self::resolve_color(
-                        theme,
-                        if is_inverse { cell.bg } else { cell.fg },
-                        true,
-                    );
-                    if cell.flags & FLAG_DIM != 0 {
-                        c[3] = 0.5;
-                    }
-                    c
+                    Self::resolve_cell_colors(theme, cell).0
                 };
                 let cell_x = pane_x + col as f32 * glyph_wh.0;
 
@@ -1301,16 +1279,8 @@ impl TermShaper {
             let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
             let cell_selected =
                 selection.is_some_and(|sel| Self::is_cell_selected(sel, logical_row, abs_col));
-            let is_inverse = cell.flags & FLAG_INVERSE != 0;
-            let mut base_fg =
-                Self::resolve_color(theme, if is_inverse { cell.bg } else { cell.fg }, true);
-            if cell.flags & FLAG_DIM != 0 {
-                base_fg[3] = 0.5;
-            }
-            let mut fg = if cell_selected { sel_fg } else { base_fg };
-            if !cell_selected && cell.flags & FLAG_DIM != 0 {
-                fg[3] = 0.5;
-            }
+            let (base_fg, _) = Self::resolve_cell_colors(theme, &cell);
+            let fg = if cell_selected { sel_fg } else { base_fg };
             let cell_x = pane_x + visual_col as f32 * glyph_wh.0;
 
             if Self::draw_box_char(
@@ -1520,6 +1490,24 @@ impl TermShaper {
         sel.contains(screen_row, col)
     }
 
+    /// Resolves `(fg, bg)` for a cell, resolving default foreground/background
+    /// against `theme` *before* applying `FLAG_INVERSE` (SGR 7) so reversing a
+    /// cell with default colors genuinely swaps the theme's light foreground
+    /// and dark background instead of resolving `0` back to the unswapped side.
+    fn resolve_cell_colors(theme: &Theme, cell: &Cell) -> ([f32; 4], [f32; 4]) {
+        let raw_fg = Self::resolve_color(theme, cell.fg, true);
+        let raw_bg = Self::resolve_color(theme, cell.bg, false);
+        let (mut fg, bg) = if cell.flags & FLAG_INVERSE != 0 {
+            (raw_bg, raw_fg)
+        } else {
+            (raw_fg, raw_bg)
+        };
+        if cell.flags & FLAG_DIM != 0 {
+            fg[3] = 0.5;
+        }
+        (fg, bg)
+    }
+
     fn resolve_color(theme: &Theme, code: u32, is_fg: bool) -> [f32; 4] {
         if scrollback::color_is_default(code) {
             return if is_fg {
@@ -1626,4 +1614,75 @@ fn is_perso_arabic_char(ch: char) -> bool {
             | 0xFB50..=0xFDFF
             | 0xFE70..=0xFEFF
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sgr7_inverse_swaps_resolved_default_fg_and_bg() {
+        let theme = Theme::default_dark();
+        let expected_fg: [f32; 4] = (&theme.surface.primary.foreground).into();
+        let expected_bg: [f32; 4] = (&theme.surface.primary.background).into();
+        assert_ne!(
+            expected_fg, expected_bg,
+            "default theme fg and bg must differ"
+        );
+
+        // Normal cell with default fg (0) and default bg (0).
+        let normal = Cell::BLANK;
+        assert_eq!(
+            TermShaper::resolve_cell_colors(&theme, &normal),
+            (expected_fg, expected_bg)
+        );
+
+        // SGR 7 inverse on default fg + default bg: background must become the
+        // resolved light foreground color, and foreground the dark background.
+        let inverted = Cell {
+            ch: ' ',
+            fg: 0,
+            bg: 0,
+            flags: FLAG_INVERSE,
+            extra_index: 0,
+        };
+        let (inv_fg, inv_bg) = TermShaper::resolve_cell_colors(&theme, &inverted);
+        assert_eq!(inv_bg, expected_fg);
+        assert_eq!(inv_fg, expected_bg);
+
+        // SGR 7 inverse on default fg + explicit input-box bg (e.g. Gemini CLI):
+        // background must still be the resolved light foreground, not dark primary bg.
+        let input_bar_bg = scrollback::encode_rgb(40, 44, 52);
+        let input_cursor = Cell {
+            ch: ' ',
+            fg: 0,
+            bg: input_bar_bg,
+            flags: FLAG_INVERSE,
+            extra_index: 0,
+        };
+        let (cur_fg, cur_bg) = TermShaper::resolve_cell_colors(&theme, &input_cursor);
+        let expected_input_bg: [f32; 4] = Color::new(40, 44, 52, 1.0).into();
+        assert_eq!(cur_bg, expected_fg);
+        assert_eq!(cur_fg, expected_input_bg);
+    }
+
+    #[test]
+    fn sgr7_27_and_0_do_not_leak_inverse_into_adjacent_cells() {
+        use navix_vte::parser::ParserState;
+
+        use crate::term::{TerminalGrid, vte::handler::TermHandler};
+
+        let grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let p = ParserState::default();
+        let _ = navix_vte::parse(&p, b"A\x1b[7m \x1b[27mB\x1b[7m \x1b[0mC", &mut handler);
+
+        let mut row = vec![Cell::BLANK; 20];
+        handler.grid.scrollback().read_row(0, &mut row);
+        assert_eq!(row[0].flags & FLAG_INVERSE, 0);
+        assert_ne!(row[1].flags & FLAG_INVERSE, 0);
+        assert_eq!(row[2].flags & FLAG_INVERSE, 0);
+        assert_ne!(row[3].flags & FLAG_INVERSE, 0);
+        assert_eq!(row[4].flags & FLAG_INVERSE, 0);
+    }
 }
