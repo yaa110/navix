@@ -595,8 +595,20 @@ impl Engine {
                 .measure_text(text, MENU_FONT_SIZE * scale)
                 / scale.max(f32::EPSILON)
         };
-        let screen_w = ctx.screen.logical_width();
-        let screen_h = ctx.screen.logical_height();
+        let decorations = ctx.config.window.decorations_state();
+        let content_left =
+            crate::gui::widgets::PaneState::left(decorations.toolbar, ctx.config.tab.position);
+        let content_right = ctx.screen.logical_width()
+            - crate::gui::widgets::PaneState::right_inset(
+                decorations.toolbar,
+                ctx.config.tab.position,
+            );
+        let content_bottom = ctx.screen.logical_height()
+            - crate::gui::widgets::PaneState::bottom_inset(
+                decorations.toolbar,
+                ctx.config.tab.position,
+            );
+        let content_w = (content_right - content_left).max(0.0);
         // Success toasts get a trailing action button; error toasts don't.
         let button_label_w = path.as_ref().map(|_| measure(TOAST_ACTION_LABEL));
         let button_w = button_label_w.map(|w| w + TOAST_BUTTON_PAD_X * 2.0);
@@ -604,7 +616,7 @@ impl Engine {
             + MENU_TEXT_PADDING_X
             + button_w.map_or(0.0, |bw| TOAST_BUTTON_GAP + bw)
             + MENU_TEXT_PADDING_X)
-            .clamp(MENU_WIDTH.min(screen_w), screen_w.max(MENU_WIDTH));
+            .clamp(MENU_WIDTH.min(content_w), content_w.max(MENU_WIDTH));
         let menu = &mut self.renderer.menu.pipeline.bindings.menu;
         menu.set_items(
             MenuCacheKey::Toast,
@@ -613,7 +625,8 @@ impl Engine {
         menu.set_width(width);
         // Single Header row: padding above and below the text.
         let height = MENU_PADDING * 2.0 + MENU_HEADER_HEIGHT;
-        let (x, y) = toast_frame(screen_w, screen_h, width, height);
+        let (x, y) = toast_frame(content_right, content_bottom, width, height);
+        let x = x.max(content_left);
         if let (Some(label_w), Some(_)) = (button_label_w, &path) {
             let [bx, by, bw, bh] = toast_button_rect(x, y, width, label_w);
             menu.uniform.button_bounds = [bx, by, bw, bh];
