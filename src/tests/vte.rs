@@ -2035,3 +2035,70 @@ fn test_kitty_graphics_erase_display_clears_active_screen_only() {
     assert_eq!(handler.graphics.placements[0].image_id, 1);
     assert!(!handler.graphics.placements[0].is_alt);
 }
+
+#[test]
+fn test_horizontal_split_preserves_scrolled_up_viewport_top() {
+    use std::sync::atomic::Ordering;
+
+    let grid = TerminalGrid::new(40, 20, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    for i in 0..80 {
+        let line = format!("line-{i:03}\r\n");
+        parser = navix_vte::parse(&parser, line.as_bytes(), &mut handler);
+    }
+
+    // Scroll up 30 rows from bottom (viewport_top = len - 20 - 30).
+    let sb_before = handler.grid.scrollback();
+    let len_before = sb_before.len();
+    sb_before.reader.store(30, Ordering::Release);
+    let expected_top = len_before - 20 - 30;
+
+    // Horizontal split: same cols (40), half rows (10).
+    handler.grid.resize(40, 10);
+
+    let sb_after = handler.grid.scrollback();
+    let reader_after = sb_after.reader.load(Ordering::Acquire).max(0) as usize;
+    let actual_top = sb_after
+        .len()
+        .saturating_sub(10)
+        .saturating_sub(reader_after);
+    assert_eq!(
+        actual_top, expected_top,
+        "horizontal split must keep the scrolled-up viewport pinned to the same top line"
+    );
+}
+
+#[test]
+fn test_split_after_clear_keeps_prompt_at_top_instead_of_jumping_to_bottom() {
+    let grid = TerminalGrid::new(40, 20, 8.0, 16.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Generate scrollback history.
+    for i in 0..50 {
+        let line = format!("hist-{i:03}\r\n");
+        parser = navix_vte::parse(&parser, line.as_bytes(), &mut handler);
+    }
+    // Simulate `clear` (`CSI 2 J` + `CSI H`) and draw a prompt at the top of the viewport.
+    parser = navix_vte::parse(&parser, b"\x1b[2J\x1b[Hprompt> ", &mut handler);
+    let _ = parser;
+
+    let sb_before = handler.grid.scrollback();
+    let vp_before = sb_before.len().saturating_sub(20);
+    assert_eq!(
+        handler.grid.cursor.row, vp_before,
+        "cursor should sit at row 0 of the cleared viewport before split"
+    );
+
+    // Vertical split (cols halved, rows slightly reduced for pane frame).
+    handler.grid.resize(20, 18);
+
+    let sb_after = handler.grid.scrollback();
+    let vp_after = sb_after.len().saturating_sub(18);
+    assert_eq!(
+        handler.grid.cursor.row, vp_after,
+        "vertical split after clear must keep prompt at top of viewport instead of jumping to bottom"
+    );
+}

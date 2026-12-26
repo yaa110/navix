@@ -1127,8 +1127,13 @@ impl TerminalGrid {
         // reflow in sync with it instead of using the stale `viewport_top`.
         let old_viewport_top = old_len.saturating_sub(old_rows).saturating_sub(old_reader);
 
+        let old_trailing_blanks = if !self.is_alt {
+            old_len.saturating_sub(self.cursor.row + 1)
+        } else {
+            0
+        };
         let has_trailing_blanks_below_cursor =
-            !self.is_alt && new_rows < old_rows && old_len > self.cursor.row + 1;
+            !self.is_alt && new_rows < old_rows && old_trailing_blanks > 0;
 
         if new_cols == self.state.cols && !has_trailing_blanks_below_cursor {
             self.state.rows = new_rows;
@@ -1137,16 +1142,17 @@ impl TerminalGrid {
                 .alt_rows
                 .store(new_rows, Ordering::Release);
             let max_reader = self.state.scrollback.len().saturating_sub(new_rows) as i64;
-            let reader = self
-                .state
-                .scrollback
-                .reader
-                .load(Ordering::Acquire)
-                .clamp(0, max_reader);
+            let new_reader = if old_reader == 0 {
+                0
+            } else {
+                old_len
+                    .saturating_sub(new_rows)
+                    .saturating_sub(old_viewport_top) as i64
+            };
             self.state
                 .scrollback
                 .reader
-                .store(reader, Ordering::Release);
+                .store(new_reader.clamp(0, max_reader), Ordering::Release);
 
             if !self.is_alt {
                 self.cursor.row = self
@@ -1220,6 +1226,17 @@ impl TerminalGrid {
 
             let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
             new_sb.copy_runtime_meta_from(&self.state.scrollback);
+            // If the live viewport had trailing blank rows below the cursor
+            // (e.g. after `clear` / `Ctrl+L` with scrollback history above),
+            // preserve enough blank padding so the prompt stays anchored at
+            // `new_viewport_top` instead of jumping to the bottom of the pane.
+            if old_reader == 0 && old_trailing_blanks > 0 && new_viewport_top > 0 {
+                let needed = (new_viewport_top + new_rows).saturating_sub(new_sb.len());
+                let pad = needed.min(old_trailing_blanks);
+                if pad > 0 {
+                    new_sb.push_blanks(pad, self.erase_cell());
+                }
+            }
             self.state.scrollback = Arc::new(new_sb);
             self.state
                 .scrollback
