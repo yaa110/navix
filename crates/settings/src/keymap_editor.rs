@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph,
@@ -10,14 +10,7 @@ use ratatui::{
     },
 };
 
-use crate::{Host, KeymapData};
-
-const ACCENT: Color = Color::Rgb(74, 222, 128);
-const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
-const SEL_BG: Color = Color::Rgb(36, 43, 56);
-const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
-const KEYCAP_BG: Color = Color::Rgb(46, 54, 70);
-const KEYCAP_FG: Color = Color::Rgb(236, 240, 248);
+use crate::{Host, KeymapData, palette::Palette};
 
 /// Target currently being recorded in the keymap editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,9 +379,14 @@ impl KeymapEditor {
         }
     }
 
-    /// Renders the full-screen Keymap Editor UI.
-    #[allow(clippy::too_many_lines)]
+    /// Renders the full-screen Keymap Editor UI using the default dark palette.
     pub fn render(&mut self, f: &mut Frame) {
+        self.render_with_palette(f, &Palette::dark());
+    }
+
+    /// Renders the full-screen Keymap Editor UI using the supplied palette.
+    #[allow(clippy::too_many_lines)]
+    pub fn render_with_palette(&mut self, f: &mut Frame, p: &Palette) {
         let area = f.area();
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -416,23 +414,26 @@ impl KeymapEditor {
             Span::styled(
                 " ⌨ KEYMAP EDITOR ",
                 Style::default()
-                    .fg(Color::Rgb(15, 20, 24))
-                    .bg(ACCENT)
+                    .fg(p.accent_fg)
+                    .bg(p.accent)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("  Mode: ", Style::default().fg(TEXT_MUTED)),
+            Span::styled("  Mode: ", Style::default().fg(p.text_muted)),
             Span::styled(
                 format!(" {} ", self.data.mapping),
                 Style::default()
-                    .fg(Color::Rgb(15, 20, 24))
-                    .bg(Color::Cyan)
+                    .fg(p.info_fg)
+                    .bg(p.info)
                     .add_modifier(Modifier::BOLD),
             ),
         ];
 
         if self.data.mapping == "prefix" {
-            header_spans.push(Span::styled("  Prefix: ", Style::default().fg(TEXT_MUTED)));
-            header_spans.extend(keycap_spans(&self.data.prefix_key));
+            header_spans.push(Span::styled(
+                "  Prefix: ",
+                Style::default().fg(p.text_muted),
+            ));
+            header_spans.extend(keycap_spans_with_palette(&self.data.prefix_key, p));
         }
 
         if custom_count > 0 {
@@ -440,12 +441,12 @@ impl KeymapEditor {
             header_spans.push(Span::styled(
                 format!(" ● {custom_count} custom "),
                 Style::default()
-                    .fg(Color::Rgb(20, 18, 10))
-                    .bg(Color::Rgb(250, 204, 21))
+                    .fg(p.warn_fg)
+                    .bg(p.warn)
                     .add_modifier(Modifier::BOLD),
             ));
         } else {
-            header_spans.push(Span::styled("  ✓ default", Style::default().fg(ACCENT)));
+            header_spans.push(Span::styled("  ✓ default", Style::default().fg(p.accent)));
         }
 
         f.render_widget(
@@ -453,7 +454,7 @@ impl KeymapEditor {
                 Block::default()
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(BORDER_DIM)),
+                    .border_style(Style::default().fg(p.border)),
             ),
             header_split[0],
         );
@@ -462,22 +463,19 @@ impl KeymapEditor {
             Line::from(vec![
                 Span::styled(
                     " / ",
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(
-                    format!("{}▌", self.query),
-                    Style::default().fg(Color::White),
-                ),
+                Span::styled(format!("{}▌", self.query), Style::default().fg(p.text)),
             ])
         } else if !self.query.is_empty() {
             Line::from(vec![
-                Span::styled(" / ", Style::default().fg(ACCENT)),
-                Span::styled(self.query.clone(), Style::default().fg(Color::White)),
+                Span::styled(" / ", Style::default().fg(p.accent)),
+                Span::styled(self.query.clone(), Style::default().fg(p.text)),
             ])
         } else {
             Line::from(vec![
-                Span::styled(" / ", Style::default().fg(TEXT_MUTED)),
-                Span::styled("Search shortcuts…", Style::default().fg(TEXT_MUTED)),
+                Span::styled(" / ", Style::default().fg(p.text_muted)),
+                Span::styled("Search shortcuts…", Style::default().fg(p.text_muted)),
             ])
         };
         f.render_widget(
@@ -486,9 +484,9 @@ impl KeymapEditor {
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
                     .border_style(Style::default().fg(if self.searching {
-                        ACCENT
+                        p.accent
                     } else {
-                        BORDER_DIM
+                        p.border
                     })),
             ),
             header_split[1],
@@ -501,68 +499,68 @@ impl KeymapEditor {
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Length(22), Constraint::Min(44)])
                 .split(body);
-            self.render_category_sidebar(f, split[0]);
+            self.render_category_sidebar(f, split[0], p);
             split[1]
         } else {
             body
         };
 
-        self.render_shortcuts_pane(f, right_area);
+        self.render_shortcuts_pane(f, right_area, p);
 
         // ── Recording Modal Overlay ─────────────────────────────────────────
         if let Some(target) = self.recording {
-            self.render_record_modal(f, area, target);
+            self.render_record_modal(f, area, target, p);
         }
 
         // ── Footer ──────────────────────────────────────────────────────────
         let footer = if self.recording.is_some() {
             Line::from(vec![
-                footer_keycap(" Any key "),
-                Span::styled(" capture  ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Enter "),
-                Span::styled(" save  ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Backspace "),
-                Span::styled(" clear  ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Esc "),
-                Span::styled(" cancel", Style::default().fg(TEXT_MUTED)),
+                footer_keycap(" Any key ", p),
+                Span::styled(" capture  ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Enter ", p),
+                Span::styled(" save  ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Backspace ", p),
+                Span::styled(" clear  ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Esc ", p),
+                Span::styled(" cancel", Style::default().fg(p.text_muted)),
             ])
         } else if self.searching {
             Line::from(vec![
-                footer_keycap(" Type "),
-                Span::styled(" filter  ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Enter "),
-                Span::styled(" keep  ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Esc "),
-                Span::styled(" clear", Style::default().fg(TEXT_MUTED)),
+                footer_keycap(" Type ", p),
+                Span::styled(" filter  ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Enter ", p),
+                Span::styled(" keep  ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Esc ", p),
+                Span::styled(" clear", Style::default().fg(p.text_muted)),
             ])
         } else {
             Line::from(vec![
-                footer_keycap(" ↑↓ "),
-                Span::styled(" move ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Tab "),
-                Span::styled(" category ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Enter "),
-                Span::styled(" edit ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" u "),
-                Span::styled(" unbind ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" r "),
-                Span::styled(" reset ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" m "),
-                Span::styled(" mode ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" p "),
-                Span::styled(" prefix ", Style::default().fg(TEXT_MUTED)),
-                footer_keycap(" Esc "),
-                Span::styled(" back", Style::default().fg(TEXT_MUTED)),
+                footer_keycap(" ↑↓ ", p),
+                Span::styled(" move ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Tab ", p),
+                Span::styled(" category ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Enter ", p),
+                Span::styled(" edit ", Style::default().fg(p.text_muted)),
+                footer_keycap(" u ", p),
+                Span::styled(" unbind ", Style::default().fg(p.text_muted)),
+                footer_keycap(" r ", p),
+                Span::styled(" reset ", Style::default().fg(p.text_muted)),
+                footer_keycap(" m ", p),
+                Span::styled(" mode ", Style::default().fg(p.text_muted)),
+                footer_keycap(" p ", p),
+                Span::styled(" prefix ", Style::default().fg(p.text_muted)),
+                footer_keycap(" Esc ", p),
+                Span::styled(" back", Style::default().fg(p.text_muted)),
             ])
         };
         let status = Line::from(Span::styled(
             format!(" {}", self.status),
-            Style::default().fg(TEXT_MUTED),
+            Style::default().fg(p.text_muted),
         ));
         f.render_widget(Paragraph::new(vec![footer, status]), chunks[2]);
     }
 
-    fn render_category_sidebar(&self, f: &mut Frame, area: Rect) {
+    fn render_category_sidebar(&self, f: &mut Frame, area: Rect, p: &Palette) {
         let mut items = Vec::with_capacity(self.categories.len());
         for (i, cat) in self.categories.iter().enumerate() {
             let is_active = i == self.cat_idx;
@@ -585,20 +583,16 @@ impl KeymapEditor {
             let spans = vec![
                 Span::styled(
                     bar,
-                    Style::default().fg(if is_active { ACCENT } else { BORDER_DIM }),
+                    Style::default().fg(if is_active { p.accent } else { p.border }),
                 ),
                 Span::styled(
                     format!(" {icon} "),
-                    Style::default().fg(if is_active { ACCENT } else { TEXT_MUTED }),
+                    Style::default().fg(if is_active { p.accent } else { p.text_muted }),
                 ),
                 Span::styled(
                     format!("{cat:<11}"),
                     Style::default()
-                        .fg(if is_active {
-                            Color::White
-                        } else {
-                            Color::Rgb(200, 206, 218)
-                        })
+                        .fg(if is_active { p.text } else { p.text_secondary })
                         .add_modifier(if is_active {
                             Modifier::BOLD
                         } else {
@@ -607,16 +601,12 @@ impl KeymapEditor {
                 ),
                 Span::styled(
                     format!("{dot}{count:>2}"),
-                    Style::default().fg(if has_custom {
-                        Color::Yellow
-                    } else {
-                        TEXT_MUTED
-                    }),
+                    Style::default().fg(if has_custom { p.warn } else { p.text_muted }),
                 ),
             ];
             let mut item = ListItem::new(Line::from(spans));
             if is_active {
-                item = item.style(Style::default().bg(SEL_BG));
+                item = item.style(Style::default().bg(p.sel_bg));
             }
             items.push(item);
         }
@@ -624,16 +614,18 @@ impl KeymapEditor {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER_DIM))
+            .border_style(Style::default().fg(p.border))
             .title(Span::styled(
                 " Categories ",
-                Style::default().fg(TEXT_MUTED).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(p.text_muted)
+                    .add_modifier(Modifier::BOLD),
             ));
         f.render_widget(List::new(items).block(block), area);
     }
 
     #[allow(clippy::too_many_lines)]
-    fn render_shortcuts_pane(&mut self, f: &mut Frame, area: Rect) {
+    fn render_shortcuts_pane(&mut self, f: &mut Frame, area: Rect, p: &Palette) {
         let rows = self.selectable_rows();
         let entry_count = rows
             .iter()
@@ -653,18 +645,18 @@ impl KeymapEditor {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER_DIM))
+            .border_style(Style::default().fg(p.border))
             .padding(Padding::horizontal(1))
             .title(Span::styled(
                 format!(" Shortcuts · {title_cat} ({entry_count}) "),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(area);
         f.render_widget(block, area);
 
         if rows.is_empty() {
             let msg = Paragraph::new("No matching shortcuts — press Esc to clear search.")
-                .style(Style::default().fg(TEXT_MUTED));
+                .style(Style::default().fg(p.text_muted));
             f.render_widget(msg, inner);
             return;
         }
@@ -683,11 +675,11 @@ impl KeymapEditor {
                         let header = Line::from(vec![
                             Span::styled(
                                 "⌨ KEYMAP MODE ",
-                                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                                Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                             ),
                             Span::styled(
                                 "─".repeat(inner.width.saturating_sub(16) as usize),
-                                Style::default().fg(Color::Rgb(50, 56, 68)),
+                                Style::default().fg(p.divider),
                             ),
                         ]);
                         items.push(ListItem::new(header));
@@ -697,24 +689,20 @@ impl KeymapEditor {
                     }
                     let is_direct = self.data.mapping != "prefix";
                     let active_style = Style::default()
-                        .fg(Color::Rgb(15, 20, 24))
-                        .bg(ACCENT)
+                        .fg(p.accent_fg)
+                        .bg(p.accent)
                         .add_modifier(Modifier::BOLD);
-                    let inactive_style = Style::default().fg(TEXT_MUTED).bg(Color::Rgb(40, 46, 58));
+                    let inactive_style = Style::default().fg(p.pill_fg).bg(p.pill_bg);
                     let spans = vec![
                         Span::styled(
                             if selected { "▸ " } else { "  " },
-                            Style::default().fg(ACCENT),
+                            Style::default().fg(p.accent),
                         ),
                         Span::raw("  "),
                         Span::styled(
                             format!("{:<26}", "Mapping Mode"),
                             Style::default()
-                                .fg(if selected {
-                                    Color::White
-                                } else {
-                                    Color::Rgb(210, 215, 224)
-                                })
+                                .fg(if selected { p.text } else { p.text_secondary })
                                 .add_modifier(if selected {
                                     Modifier::BOLD
                                 } else {
@@ -749,7 +737,7 @@ impl KeymapEditor {
                     ];
                     let mut item = ListItem::new(Line::from(spans));
                     if selected {
-                        item = item.style(Style::default().bg(SEL_BG));
+                        item = item.style(Style::default().bg(p.sel_bg));
                     }
                     items.push(item);
                 },
@@ -761,20 +749,16 @@ impl KeymapEditor {
                     let mut spans = vec![
                         Span::styled(
                             if selected { "▸ " } else { "  " },
-                            Style::default().fg(ACCENT),
+                            Style::default().fg(p.accent),
                         ),
                         Span::styled(
                             if is_custom_prefix { "● " } else { "  " },
-                            Style::default().fg(Color::Yellow),
+                            Style::default().fg(p.warn),
                         ),
                         Span::styled(
                             format!("{:<26}", "Prefix Bind Key"),
                             Style::default()
-                                .fg(if selected {
-                                    Color::White
-                                } else {
-                                    Color::Rgb(210, 215, 224)
-                                })
+                                .fg(if selected { p.text } else { p.text_secondary })
                                 .add_modifier(if selected {
                                     Modifier::BOLD
                                 } else {
@@ -782,14 +766,14 @@ impl KeymapEditor {
                                 }),
                         ),
                     ];
-                    spans.extend(keycap_spans(&self.data.prefix_key));
+                    spans.extend(keycap_spans_with_palette(&self.data.prefix_key, p));
                     spans.push(Span::styled(
                         "  (Enter to change)",
-                        Style::default().fg(TEXT_MUTED),
+                        Style::default().fg(p.text_muted),
                     ));
                     let mut item = ListItem::new(Line::from(spans));
                     if selected {
-                        item = item.style(Style::default().bg(SEL_BG));
+                        item = item.style(Style::default().bg(p.sel_bg));
                     }
                     items.push(item);
                 },
@@ -801,14 +785,14 @@ impl KeymapEditor {
                         let header = Line::from(vec![
                             Span::styled(
                                 format!("{icon} {} ", entry.category.to_uppercase()),
-                                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                                Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                             ),
                             Span::styled(
                                 "─".repeat(
                                     inner.width.saturating_sub(entry.category.len() as u16 + 6)
                                         as usize,
                                 ),
-                                Style::default().fg(Color::Rgb(50, 56, 68)),
+                                Style::default().fg(p.divider),
                             ),
                         ]);
                         items.push(ListItem::new(header));
@@ -829,20 +813,16 @@ impl KeymapEditor {
                     let mut spans = vec![
                         Span::styled(
                             if selected { "▸ " } else { "  " },
-                            Style::default().fg(ACCENT),
+                            Style::default().fg(p.accent),
                         ),
                         Span::styled(
                             if is_custom { "● " } else { "  " },
-                            Style::default().fg(Color::Yellow),
+                            Style::default().fg(p.warn),
                         ),
                         Span::styled(
                             format!("{:<26}", entry.label),
                             Style::default()
-                                .fg(if selected {
-                                    Color::White
-                                } else {
-                                    Color::Rgb(210, 215, 224)
-                                })
+                                .fg(if selected { p.text } else { p.text_secondary })
                                 .add_modifier(if selected {
                                     Modifier::BOLD
                                 } else {
@@ -855,29 +835,26 @@ impl KeymapEditor {
                         spans.push(Span::styled(
                             "unbound",
                             Style::default()
-                                .fg(TEXT_MUTED)
+                                .fg(p.text_muted)
                                 .add_modifier(Modifier::ITALIC),
                         ));
                     } else {
                         if self.data.mapping == "prefix" && !self.data.prefix_key.is_empty() {
-                            spans.extend(keycap_spans(&self.data.prefix_key));
-                            spans.push(Span::styled("  ", Style::default().fg(TEXT_MUTED)));
+                            spans.extend(keycap_spans_with_palette(&self.data.prefix_key, p));
+                            spans.push(Span::styled("  ", Style::default().fg(p.text_muted)));
                         }
-                        spans.extend(keycap_spans(&entry.binding));
+                        spans.extend(keycap_spans_with_palette(&entry.binding, p));
                     }
 
                     if has_conflict {
-                        spans.push(Span::styled(
-                            "  ⚠ conflict",
-                            Style::default().fg(Color::Rgb(250, 204, 21)),
-                        ));
+                        spans.push(Span::styled("  ⚠ conflict", Style::default().fg(p.warn)));
                     } else if is_custom {
-                        spans.push(Span::styled("  custom", Style::default().fg(Color::Cyan)));
+                        spans.push(Span::styled("  custom", Style::default().fg(p.info)));
                     }
 
                     let mut item = ListItem::new(Line::from(spans));
                     if selected {
-                        item = item.style(Style::default().bg(SEL_BG));
+                        item = item.style(Style::default().bg(p.sel_bg));
                     }
                     items.push(item);
                 },
@@ -900,13 +877,13 @@ impl KeymapEditor {
         if total > view_h {
             let mut sb_state = ScrollbarState::new(total).position(selected_visual_idx);
             let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .thumb_style(Style::default().fg(ACCENT))
-                .track_style(Style::default().fg(Color::Rgb(45, 50, 60)));
+                .thumb_style(Style::default().fg(p.accent))
+                .track_style(Style::default().fg(p.track));
             f.render_stateful_widget(sb, area, &mut sb_state);
         }
     }
 
-    fn render_record_modal(&self, f: &mut Frame, area: Rect, target: RecordTarget) {
+    fn render_record_modal(&self, f: &mut Frame, area: Rect, target: RecordTarget, p: &Palette) {
         let (title_name, current_binding, default_binding, exclude_idx) = match target {
             RecordTarget::Action(idx) => {
                 let e = &self.data.entries[idx];
@@ -931,12 +908,12 @@ impl KeymapEditor {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(ACCENT))
-            .style(Style::default().bg(Color::Rgb(22, 26, 34)))
+            .border_style(Style::default().fg(p.accent))
+            .style(Style::default().bg(p.modal_bg))
             .padding(Padding::new(2, 2, 1, 1))
             .title(Span::styled(
                 format!(" ⌨ Record Keybinding · {title_name} "),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(popup);
         f.render_widget(block, popup);
@@ -944,20 +921,20 @@ impl KeymapEditor {
         let mut lines = Vec::new();
 
         // Current & default info line.
-        let mut info = vec![Span::styled("Current: ", Style::default().fg(TEXT_MUTED))];
+        let mut info = vec![Span::styled("Current: ", Style::default().fg(p.text_muted))];
         if current_binding.is_empty() {
-            info.push(Span::styled("unbound", Style::default().fg(TEXT_MUTED)));
+            info.push(Span::styled("unbound", Style::default().fg(p.text_muted)));
         } else {
-            info.extend(keycap_spans(current_binding));
+            info.extend(keycap_spans_with_palette(current_binding, p));
         }
         if !default_binding.is_empty() && default_binding != current_binding {
             info.push(Span::styled(
                 "   Default: ",
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             ));
             info.push(Span::styled(
                 format_binding_plain(default_binding),
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             ));
         }
         lines.push(Line::from(info));
@@ -967,9 +944,9 @@ impl KeymapEditor {
         if let Some(captured) = &self.captured {
             let mut cap_spans = vec![Span::styled(
                 "New:     ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
             )];
-            cap_spans.extend(keycap_spans(captured));
+            cap_spans.extend(keycap_spans_with_palette(captured, p));
             lines.push(Line::from(cap_spans));
 
             // Check conflict.
@@ -985,44 +962,40 @@ impl KeymapEditor {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
                     format!("⚠ Already bound to \"{other}\" — Enter to assign anyway"),
-                    Style::default().fg(Color::Rgb(250, 204, 21)),
+                    Style::default().fg(p.warn),
                 )));
             } else {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
                     "Press Enter to save, another key to replace, or Esc to cancel.",
-                    Style::default().fg(ACCENT),
+                    Style::default().fg(p.accent),
                 )));
             }
         } else if let Some(held) = &self.held_modifier {
             let mut spans = vec![Span::styled(
                 "Held:    ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(p.info).add_modifier(Modifier::BOLD),
             )];
-            spans.extend(keycap_spans(held));
+            spans.extend(keycap_spans_with_palette(held, p));
             spans.push(Span::styled(
                 "  +  press a key…",
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             ));
             lines.push(Line::from(spans));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 "Press Backspace to unbind · Esc to cancel",
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             )));
         } else {
             lines.push(Line::from(Span::styled(
                 "  ● Listening… press any key combination",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(p.info).add_modifier(Modifier::BOLD),
             )));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 "Press Backspace to unbind · Esc to cancel",
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             )));
         }
 
@@ -1190,23 +1163,29 @@ pub fn crossterm_key_to_config(code: KeyCode, mods: KeyModifiers) -> Option<Stri
     Some(parts.join(" "))
 }
 
-/// Formats a config-syntax binding (e.g. `"Ctrl Shift KeyT"`) into styled keycap spans.
+/// Formats a config-syntax binding (e.g. `"Ctrl Shift KeyT"`) into styled keycap spans
+/// using the default dark palette.
 pub fn keycap_spans(binding: &str) -> Vec<Span<'static>> {
+    keycap_spans_with_palette(binding, &Palette::dark())
+}
+
+/// Formats a config-syntax binding (e.g. `"Ctrl Shift KeyT"`) into styled keycap spans.
+pub fn keycap_spans_with_palette(binding: &str, p: &Palette) -> Vec<Span<'static>> {
     let tokens: Vec<&str> = binding.split_whitespace().collect();
     if tokens.is_empty() {
-        return vec![Span::styled("unbound", Style::default().fg(TEXT_MUTED))];
+        return vec![Span::styled("unbound", Style::default().fg(p.text_muted))];
     }
     let mut out = Vec::with_capacity(tokens.len() * 2);
     for (i, tok) in tokens.iter().enumerate() {
         if i > 0 {
-            out.push(Span::styled(" + ", Style::default().fg(TEXT_MUTED)));
+            out.push(Span::styled(" + ", Style::default().fg(p.text_muted)));
         }
         let label = pretty_token(tok);
         out.push(Span::styled(
             format!(" {label} "),
             Style::default()
-                .fg(KEYCAP_FG)
-                .bg(KEYCAP_BG)
+                .fg(p.keycap_fg)
+                .bg(p.keycap_bg)
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -1267,12 +1246,12 @@ fn shortcut_category_icon(cat: &str) -> &'static str {
     }
 }
 
-fn footer_keycap(label: &'static str) -> Span<'static> {
+fn footer_keycap(label: &'static str, p: &Palette) -> Span<'static> {
     Span::styled(
         label,
         Style::default()
-            .fg(Color::Rgb(220, 226, 236))
-            .bg(Color::Rgb(46, 54, 68))
+            .fg(p.keycap_fg)
+            .bg(p.keycap_bg)
             .add_modifier(Modifier::BOLD),
     )
 }

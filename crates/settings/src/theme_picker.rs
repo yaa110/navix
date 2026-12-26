@@ -9,7 +9,7 @@ use ratatui::{
     },
 };
 
-use crate::{Host, format::keycap};
+use crate::{Host, format::keycap, palette::Palette};
 
 /// Renders the fullscreen Theme Picker sub-page with live fuzzy search and palette preview.
 #[allow(clippy::too_many_lines)]
@@ -20,12 +20,8 @@ pub(crate) fn render_theme_picker<H: Host>(
     theme_query: &str,
     theme_sel: &mut usize,
     theme_scroll: &mut usize,
+    p: &Palette,
 ) {
-    const ACCENT: Color = Color::Rgb(74, 222, 128);
-    const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
-    const SEL_BG: Color = Color::Rgb(36, 43, 56);
-    const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
-
     let area = f.area();
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -54,17 +50,14 @@ pub(crate) fn render_theme_picker<H: Host>(
         Span::styled(
             " ◈ THEME PICKER ",
             Style::default()
-                .fg(Color::Rgb(15, 20, 24))
-                .bg(ACCENT)
+                .fg(p.accent_fg)
+                .bg(p.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            format!("  {target_path}  "),
-            Style::default().fg(Color::Cyan),
-        ),
+        Span::styled(format!("  {target_path}  "), Style::default().fg(p.info)),
         Span::styled(
             format!("({}/{total} themes)", matches.len()),
-            Style::default().fg(TEXT_MUTED),
+            Style::default().fg(p.text_muted),
         ),
     ]);
     f.render_widget(
@@ -72,7 +65,7 @@ pub(crate) fn render_theme_picker<H: Host>(
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(BORDER_DIM)),
+                .border_style(Style::default().fg(p.border)),
         ),
         header_split[0],
     );
@@ -80,15 +73,15 @@ pub(crate) fn render_theme_picker<H: Host>(
     let search_line = Line::from(vec![
         Span::styled(
             " / ",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
         ),
         if theme_query.is_empty() {
             Span::styled(
                 "Type to fuzzy-search themes…▌",
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             )
         } else {
-            Span::styled(format!("{theme_query}▌"), Style::default().fg(Color::White))
+            Span::styled(format!("{theme_query}▌"), Style::default().fg(p.text))
         },
     ]);
     f.render_widget(
@@ -96,7 +89,7 @@ pub(crate) fn render_theme_picker<H: Host>(
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(ACCENT)),
+                .border_style(Style::default().fg(p.accent)),
         ),
         header_split[1],
     );
@@ -110,10 +103,10 @@ pub(crate) fn render_theme_picker<H: Host>(
     let list_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER_DIM))
+        .border_style(Style::default().fg(p.border))
         .title(Span::styled(
             " Themes ",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
         ));
     let list_inner = list_block.inner(body_split[0]);
     f.render_widget(list_block, body_split[0]);
@@ -127,20 +120,16 @@ pub(crate) fn render_theme_picker<H: Host>(
             let line = Line::from(vec![
                 Span::styled(
                     if is_sel { "▸ " } else { "  " },
-                    Style::default().fg(ACCENT),
+                    Style::default().fg(p.accent),
                 ),
                 Span::styled(
                     if is_active { "✓ " } else { "  " },
-                    Style::default().fg(ACCENT),
+                    Style::default().fg(p.accent),
                 ),
                 Span::styled(
                     name,
                     Style::default()
-                        .fg(if is_sel {
-                            Color::White
-                        } else {
-                            Color::Rgb(200, 206, 218)
-                        })
+                        .fg(if is_sel { p.text } else { p.text_secondary })
                         .add_modifier(if is_sel {
                             Modifier::BOLD
                         } else {
@@ -150,7 +139,7 @@ pub(crate) fn render_theme_picker<H: Host>(
             ]);
             let mut item = ListItem::new(line);
             if is_sel {
-                item = item.style(Style::default().bg(SEL_BG));
+                item = item.style(Style::default().bg(p.sel_bg));
             }
             item
         })
@@ -174,8 +163,8 @@ pub(crate) fn render_theme_picker<H: Host>(
         let mut sb_state = ScrollbarState::new(matches.len()).position(*theme_sel);
         f.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .thumb_style(Style::default().fg(ACCENT))
-                .track_style(Style::default().fg(Color::Rgb(45, 50, 60))),
+                .thumb_style(Style::default().fg(p.accent))
+                .track_style(Style::default().fg(p.track)),
             body_split[0],
             &mut sb_state,
         );
@@ -186,11 +175,11 @@ pub(crate) fn render_theme_picker<H: Host>(
     let preview_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(ACCENT))
+        .border_style(Style::default().fg(p.accent))
         .padding(Padding::uniform(1))
         .title(Span::styled(
             format!(" Preview: {} ", preview_name.unwrap_or("none")),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
         ));
     let preview_inner = preview_block.inner(body_split[1]);
     f.render_widget(preview_block, body_split[1]);
@@ -322,18 +311,18 @@ pub(crate) fn render_theme_picker<H: Host>(
 
     // Footer keycaps.
     let footer = Line::from(vec![
-        keycap(" Type "),
-        Span::styled(" fuzzy search ", Style::default().fg(TEXT_MUTED)),
-        keycap(" ↑↓ "),
-        Span::styled(" move ", Style::default().fg(TEXT_MUTED)),
-        keycap(" PgUp/Dn "),
-        Span::styled(" jump ", Style::default().fg(TEXT_MUTED)),
-        keycap(" Ctrl+U "),
-        Span::styled(" clear ", Style::default().fg(TEXT_MUTED)),
-        keycap(" Enter "),
-        Span::styled(" apply theme ", Style::default().fg(TEXT_MUTED)),
-        keycap(" Esc "),
-        Span::styled(" back", Style::default().fg(TEXT_MUTED)),
+        keycap(" Type ", p),
+        Span::styled(" fuzzy search ", Style::default().fg(p.text_muted)),
+        keycap(" ↑↓ ", p),
+        Span::styled(" move ", Style::default().fg(p.text_muted)),
+        keycap(" PgUp/Dn ", p),
+        Span::styled(" jump ", Style::default().fg(p.text_muted)),
+        keycap(" Ctrl+U ", p),
+        Span::styled(" clear ", Style::default().fg(p.text_muted)),
+        keycap(" Enter ", p),
+        Span::styled(" apply theme ", Style::default().fg(p.text_muted)),
+        keycap(" Esc ", p),
+        Span::styled(" back", Style::default().fg(p.text_muted)),
     ]);
     f.render_widget(Paragraph::new(footer), chunks[2]);
 }

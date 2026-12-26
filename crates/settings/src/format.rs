@@ -7,12 +7,14 @@ use ratatui::{
     text::Span,
 };
 
-pub(crate) fn keycap(label: &'static str) -> Span<'static> {
+use crate::palette::Palette;
+
+pub(crate) fn keycap(label: &'static str, p: &Palette) -> Span<'static> {
     Span::styled(
         label,
         Style::default()
-            .fg(Color::White)
-            .bg(Color::Rgb(50, 56, 70))
+            .fg(p.keycap_fg)
+            .bg(p.keycap_bg)
             .add_modifier(Modifier::BOLD),
     )
 }
@@ -35,15 +37,14 @@ pub(crate) fn format_modern_control(
     kind: &FieldKind,
     val: &str,
     is_edit: bool,
+    p: &Palette,
 ) -> Vec<Span<'static>> {
-    const ACCENT: Color = Color::Rgb(74, 222, 128);
-    const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
     let val_color = if is_edit {
-        ACCENT
+        p.accent
     } else if val == "(unset)" {
-        TEXT_MUTED
+        p.text_muted
     } else {
-        Color::White
+        p.text
     };
 
     match kind {
@@ -53,16 +54,14 @@ pub(crate) fn format_modern_control(
                 vec![Span::styled(
                     " [ ● ON  ] ",
                     Style::default()
-                        .fg(Color::Rgb(15, 20, 24))
-                        .bg(ACCENT)
+                        .fg(p.accent_fg)
+                        .bg(p.accent)
                         .add_modifier(Modifier::BOLD),
                 )]
             } else {
                 vec![Span::styled(
                     " [ OFF ○ ] ",
-                    Style::default()
-                        .fg(Color::Rgb(180, 186, 198))
-                        .bg(Color::Rgb(50, 56, 68)),
+                    Style::default().fg(p.pill_fg).bg(p.pill_bg),
                 )]
             }
         },
@@ -72,7 +71,7 @@ pub(crate) fn format_modern_control(
         } if *hi > *lo => {
             let cur = val.parse::<i128>().unwrap_or(*lo).clamp(*lo, *hi);
             let ratio = (cur - *lo) as f64 / (*hi - *lo) as f64;
-            slider_spans(ratio, val, val_color)
+            slider_spans(ratio, val, val_color, p)
         },
         FieldKind::Float {
             min: Some(lo),
@@ -80,12 +79,12 @@ pub(crate) fn format_modern_control(
         } if *hi > *lo => {
             let cur = val.parse::<f64>().unwrap_or(*lo).clamp(*lo, *hi);
             let ratio = (cur - *lo) / (*hi - *lo);
-            slider_spans(ratio, val, val_color)
+            slider_spans(ratio, val, val_color, p)
         },
         FieldKind::Enum { .. } => vec![
-            Span::styled(" [ ▾ ", Style::default().fg(TEXT_MUTED)),
+            Span::styled(" [ ▾ ", Style::default().fg(p.text_muted)),
             Span::styled(val.to_owned(), Style::default().fg(val_color)),
-            Span::styled(" ]", Style::default().fg(TEXT_MUTED)),
+            Span::styled(" ]", Style::default().fg(p.text_muted)),
         ],
         FieldKind::Color => {
             let swatch = parse_swatch_color(val);
@@ -109,23 +108,22 @@ pub(crate) fn format_modern_control(
             )]
         },
         _ => vec![
-            Span::styled(" [ ", Style::default().fg(TEXT_MUTED)),
+            Span::styled(" [ ", Style::default().fg(p.text_muted)),
             Span::styled(val.to_owned(), Style::default().fg(val_color)),
-            Span::styled(" ]", Style::default().fg(TEXT_MUTED)),
+            Span::styled(" ]", Style::default().fg(p.text_muted)),
         ],
     }
 }
 
-fn slider_spans(ratio: f64, val: &str, val_color: Color) -> Vec<Span<'static>> {
+fn slider_spans(ratio: f64, val: &str, val_color: Color, p: &Palette) -> Vec<Span<'static>> {
     const WIDTH: usize = 12;
-    const ACCENT: Color = Color::Rgb(74, 222, 128);
     let filled = ((ratio.clamp(0.0, 1.0)) * WIDTH as f64).round() as usize;
     let left = "━".repeat(filled.min(WIDTH));
     let right = "─".repeat(WIDTH.saturating_sub(filled));
     vec![
-        Span::styled(format!(" {left}"), Style::default().fg(ACCENT)),
-        Span::styled("●", Style::default().fg(Color::White)),
-        Span::styled(right, Style::default().fg(Color::Rgb(68, 76, 88))),
+        Span::styled(format!(" {left}"), Style::default().fg(p.accent)),
+        Span::styled("●", Style::default().fg(p.text)),
+        Span::styled(right, Style::default().fg(p.border)),
         Span::styled(format!("  {val}"), Style::default().fg(val_color)),
     ]
 }

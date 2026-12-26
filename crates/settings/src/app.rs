@@ -17,7 +17,7 @@ use ratatui::{
     Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph,
@@ -33,6 +33,7 @@ use crate::{
         keycap, load_values, parse_map, parse_seq, parse_swatch_color,
     },
     keymap_editor::{KeymapEditor, KeymapOutcome},
+    palette::Palette,
     save::save_config,
     theme_picker::{fuzzy_rank_themes, render_theme_picker},
     validate::{validate_pending_edit, validate_scalar},
@@ -131,6 +132,8 @@ struct App<H: Host> {
     keymap_editor: Option<KeymapEditor>,
     /// Whether `REPORT_ALL_KEYS_AS_ESCAPE_CODES` is currently pushed for key recording.
     recording_kitty_pushed: bool,
+    /// Detected OS / hosting terminal appearance (`true` = dark, `false` = light).
+    system_is_dark: bool,
     status: String,
     saved: bool,
     /// Host lookups are associated functions, so only the type is carried.
@@ -182,6 +185,7 @@ impl<H: Host> App<H> {
             theme_scroll: 0,
             keymap_editor: None,
             recording_kitty_pushed: false,
+            system_is_dark: detect_system_is_dark(),
             status: String::new(),
             saved: false,
             _host: PhantomData,
@@ -925,22 +929,31 @@ impl<H: Host> App<H> {
         }
     }
 
+    /// Resolves the active TUI palette from the live `appearance` setting
+    /// (falling back to the detected host/system appearance when set to `system`).
+    fn palette(&self) -> Palette {
+        let (appearance, _) = self.shown("appearance");
+        let is_dark = match appearance.trim().to_ascii_lowercase().as_str() {
+            "light" => false,
+            "dark" => true,
+            _ => self.system_is_dark,
+        };
+        Palette::for_mode(is_dark)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, f: &mut ratatui::Frame) {
+        let p = self.palette();
         if self.mode == Mode::ThemePicker {
-            self.render_theme_picker(f);
+            self.render_theme_picker(f, &p);
             return;
         }
         if self.mode == Mode::KeymapEditor {
             if let Some(editor) = self.keymap_editor.as_mut() {
-                editor.render(f);
+                editor.render_with_palette(f, &p);
             }
             return;
         }
-
-        const ACCENT: Color = Color::Rgb(74, 222, 128);
-        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
-        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
 
         let area = f.area();
         let chunks = Layout::default()
@@ -956,7 +969,7 @@ impl<H: Host> App<H> {
         let dirty = self
             .edited
             .iter()
-            .filter(|(p, v)| Some(*v) != self.file_values.get(*p))
+            .filter(|(path, v)| Some(*v) != self.file_values.get(*path))
             .count();
         let header_chunks = Layout::default()
             .direction(Direction::Horizontal)
@@ -967,32 +980,32 @@ impl<H: Host> App<H> {
             Span::styled(
                 " ⚙ NAVIX SETTINGS ",
                 Style::default()
-                    .fg(Color::Rgb(15, 20, 24))
-                    .bg(ACCENT)
+                    .fg(p.accent_fg)
+                    .bg(p.accent)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!("  {}  ", self.conf_path),
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             ),
             if dirty > 0 {
                 Span::styled(
                     format!(" ● {dirty} unsaved "),
                     Style::default()
-                        .fg(Color::Rgb(20, 18, 10))
-                        .bg(Color::Rgb(250, 204, 21))
+                        .fg(p.warn_fg)
+                        .bg(p.warn)
                         .add_modifier(Modifier::BOLD),
                 )
             } else if self.saved {
                 Span::styled(
                     " ✓ saved ",
                     Style::default()
-                        .fg(Color::Rgb(15, 20, 24))
-                        .bg(ACCENT)
+                        .fg(p.accent_fg)
+                        .bg(p.accent)
                         .add_modifier(Modifier::BOLD),
                 )
             } else {
-                Span::styled(" ✓ clean ", Style::default().fg(ACCENT))
+                Span::styled(" ✓ clean ", Style::default().fg(p.accent))
             },
         ]);
         f.render_widget(
@@ -1000,7 +1013,7 @@ impl<H: Host> App<H> {
                 Block::default()
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(BORDER_DIM)),
+                    .border_style(Style::default().fg(p.border)),
             ),
             header_chunks[0],
         );
@@ -1010,26 +1023,23 @@ impl<H: Host> App<H> {
             Line::from(vec![
                 Span::styled(
                     " / ",
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(
-                    format!("{}▌", self.filter),
-                    Style::default().fg(Color::White),
-                ),
+                Span::styled(format!("{}▌", self.filter), Style::default().fg(p.text)),
             ])
         } else if !self.filter.is_empty() {
             Line::from(vec![
-                Span::styled(" / ", Style::default().fg(ACCENT)),
-                Span::styled(self.filter.clone(), Style::default().fg(Color::White)),
+                Span::styled(" / ", Style::default().fg(p.accent)),
+                Span::styled(self.filter.clone(), Style::default().fg(p.text)),
                 Span::styled(
                     format!(" ({}/{})", self.visible.len(), self.fields.len()),
-                    Style::default().fg(TEXT_MUTED),
+                    Style::default().fg(p.text_muted),
                 ),
             ])
         } else {
             Line::from(vec![
-                Span::styled(" / ", Style::default().fg(TEXT_MUTED)),
-                Span::styled("Search settings…", Style::default().fg(TEXT_MUTED)),
+                Span::styled(" / ", Style::default().fg(p.text_muted)),
+                Span::styled("Search settings…", Style::default().fg(p.text_muted)),
             ])
         };
         f.render_widget(
@@ -1038,9 +1048,9 @@ impl<H: Host> App<H> {
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
                     .border_style(Style::default().fg(if search_active {
-                        ACCENT
+                        p.accent
                     } else {
-                        BORDER_DIM
+                        p.border
                     })),
             ),
             header_chunks[1],
@@ -1053,7 +1063,7 @@ impl<H: Host> App<H> {
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Length(24), Constraint::Min(40)])
                 .split(body);
-            self.render_sidebar(f, split[0]);
+            self.render_sidebar(f, split[0], &p);
             split[1]
         } else {
             body
@@ -1064,75 +1074,70 @@ impl<H: Host> App<H> {
             .constraints([Constraint::Min(6), Constraint::Length(5)])
             .split(right_area);
 
-        self.render_fields_pane(f, right_chunks[0]);
-        self.render_inspector(f, right_chunks[1]);
+        self.render_fields_pane(f, right_chunks[0], &p);
+        self.render_inspector(f, right_chunks[1], &p);
 
         if self.mode == Mode::EnumPopup {
-            self.render_enum_popup(f, area);
+            self.render_enum_popup(f, area, &p);
         } else if self.mode == Mode::ColorPopup {
-            self.render_color_popup(f, area);
+            self.render_color_popup(f, area, &p);
         } else if self.mode == Mode::ListEdit {
-            self.render_list_popup(f, area);
+            self.render_list_popup(f, area, &p);
         } else if self.mode == Mode::MapEdit {
-            self.render_map_popup(f, area);
+            self.render_map_popup(f, area, &p);
         }
 
         // Modern keycap footer bar.
         let footer = if self.mode == Mode::Filter {
             Line::from(vec![
-                keycap(" Type "),
-                Span::styled(" filter  ", Style::default().fg(TEXT_MUTED)),
-                keycap(" Enter/Esc "),
-                Span::styled(" done", Style::default().fg(TEXT_MUTED)),
+                keycap(" Type ", &p),
+                Span::styled(" filter  ", Style::default().fg(p.text_muted)),
+                keycap(" Enter/Esc ", &p),
+                Span::styled(" done", Style::default().fg(p.text_muted)),
             ])
         } else if self.mode == Mode::Edit {
             Line::from(vec![
-                keycap(" Enter "),
-                Span::styled(" apply  ", Style::default().fg(TEXT_MUTED)),
-                keycap(" Esc "),
-                Span::styled(" cancel  ", Style::default().fg(TEXT_MUTED)),
+                keycap(" Enter ", &p),
+                Span::styled(" apply  ", Style::default().fg(p.text_muted)),
+                keycap(" Esc ", &p),
+                Span::styled(" cancel  ", Style::default().fg(p.text_muted)),
                 Span::styled(
                     format!("│  editing: {}▌", self.buffer),
-                    Style::default().fg(Color::Cyan),
+                    Style::default().fg(p.info),
                 ),
             ])
         } else {
             Line::from(vec![
-                keycap(" ↑↓ "),
-                Span::styled(" move ", Style::default().fg(TEXT_MUTED)),
-                keycap(" ◄► "),
-                Span::styled(" step ", Style::default().fg(TEXT_MUTED)),
-                keycap(" Tab "),
-                Span::styled(" section ", Style::default().fg(TEXT_MUTED)),
-                keycap(" Enter "),
-                Span::styled(" edit ", Style::default().fg(TEXT_MUTED)),
-                keycap(" Space "),
-                Span::styled(" toggle ", Style::default().fg(TEXT_MUTED)),
-                keycap(" Ctrl+S "),
-                Span::styled(" save ", Style::default().fg(TEXT_MUTED)),
-                keycap(" r/R "),
-                Span::styled(" reset ", Style::default().fg(TEXT_MUTED)),
-                keycap(" q "),
-                Span::styled(" quit", Style::default().fg(TEXT_MUTED)),
+                keycap(" ↑↓ ", &p),
+                Span::styled(" move ", Style::default().fg(p.text_muted)),
+                keycap(" ◄► ", &p),
+                Span::styled(" step ", Style::default().fg(p.text_muted)),
+                keycap(" Tab ", &p),
+                Span::styled(" section ", Style::default().fg(p.text_muted)),
+                keycap(" Enter ", &p),
+                Span::styled(" edit ", Style::default().fg(p.text_muted)),
+                keycap(" Space ", &p),
+                Span::styled(" toggle ", Style::default().fg(p.text_muted)),
+                keycap(" Ctrl+S ", &p),
+                Span::styled(" save ", Style::default().fg(p.text_muted)),
+                keycap(" r/R ", &p),
+                Span::styled(" reset ", Style::default().fg(p.text_muted)),
+                keycap(" q ", &p),
+                Span::styled(" quit", Style::default().fg(p.text_muted)),
             ])
         };
         let status_line = Line::from(Span::styled(
             format!(" {}", self.status),
             Style::default().fg(if self.errors.is_empty() {
-                TEXT_MUTED
+                p.text_muted
             } else {
-                Color::LightRed
+                p.error
             }),
         ));
         f.render_widget(Paragraph::new(vec![footer, status_line]), chunks[2]);
     }
 
-    fn render_sidebar(&self, f: &mut ratatui::Frame, area: Rect) {
-        const ACCENT: Color = Color::Rgb(74, 222, 128);
-        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
-        const SEL_BG: Color = Color::Rgb(36, 43, 56);
-        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
-
+    fn render_sidebar(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let active_cat = self.current_row();
         let mut items = Vec::with_capacity(self.cats.len());
         for (ci, cat) in self.cats.iter().enumerate() {
@@ -1152,21 +1157,21 @@ impl<H: Host> App<H> {
             let spans = vec![
                 Span::styled(
                     bar,
-                    Style::default().fg(if is_active { ACCENT } else { BORDER_DIM }),
+                    Style::default().fg(if is_active { p.accent } else { p.border }),
                 ),
                 Span::styled(
                     format!(" {icon} "),
-                    Style::default().fg(if is_active { ACCENT } else { TEXT_MUTED }),
+                    Style::default().fg(if is_active { p.accent } else { p.text_muted }),
                 ),
                 Span::styled(
                     format!("{:<12}", cat.title),
                     Style::default()
                         .fg(if is_active {
-                            Color::White
+                            p.text
                         } else if count == 0 {
-                            BORDER_DIM
+                            p.border
                         } else {
-                            Color::Rgb(200, 206, 218)
+                            p.text_secondary
                         })
                         .add_modifier(if is_active {
                             Modifier::BOLD
@@ -1176,48 +1181,45 @@ impl<H: Host> App<H> {
                 ),
                 Span::styled(
                     format!("{dot} {count:>2}"),
-                    Style::default().fg(if dirty { Color::Yellow } else { TEXT_MUTED }),
+                    Style::default().fg(if dirty { p.warn } else { p.text_muted }),
                 ),
             ];
             let mut item = ListItem::new(Line::from(spans));
             if is_active {
-                item = item.style(Style::default().bg(SEL_BG));
+                item = item.style(Style::default().bg(p.sel_bg));
             }
             items.push(item);
         }
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER_DIM))
+            .border_style(Style::default().fg(p.border))
             .title(Span::styled(
                 " Categories ",
-                Style::default().fg(TEXT_MUTED).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(p.text_muted)
+                    .add_modifier(Modifier::BOLD),
             ));
         f.render_widget(List::new(items).block(block), area);
     }
 
     #[allow(clippy::too_many_lines)]
-    fn render_fields_pane(&mut self, f: &mut ratatui::Frame, area: Rect) {
-        const ACCENT: Color = Color::Rgb(74, 222, 128);
-        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
-        const SEL_BG: Color = Color::Rgb(36, 43, 56);
-        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
-
+    fn render_fields_pane(&mut self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER_DIM))
+            .border_style(Style::default().fg(p.border))
             .padding(Padding::horizontal(1))
             .title(Span::styled(
                 " Settings ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(area);
         f.render_widget(block, area);
 
         if self.visible.is_empty() {
             let msg = Paragraph::new("No matching settings — press Esc to clear filter.")
-                .style(Style::default().fg(TEXT_MUTED));
+                .style(Style::default().fg(p.text_muted));
             f.render_widget(msg, inner);
             return;
         }
@@ -1243,11 +1245,11 @@ impl<H: Host> App<H> {
                         category_icon(&cat.title),
                         cat.title.to_uppercase()
                     ),
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
                     "─".repeat(inner.width.saturating_sub(cat.title.len() as u16 + 6) as usize),
-                    Style::default().fg(Color::Rgb(50, 56, 68)),
+                    Style::default().fg(p.divider),
                 ),
             ]);
             items.push(ListItem::new(header));
@@ -1266,20 +1268,13 @@ impl<H: Host> App<H> {
                 let mut spans = vec![
                     Span::styled(
                         if selected { "▸ " } else { "  " },
-                        Style::default().fg(ACCENT),
+                        Style::default().fg(p.accent),
                     ),
-                    Span::styled(
-                        if dirty { "● " } else { "  " },
-                        Style::default().fg(Color::Yellow),
-                    ),
+                    Span::styled(if dirty { "● " } else { "  " }, Style::default().fg(p.warn)),
                     Span::styled(
                         format!("{:<22}", field.display_name),
                         Style::default()
-                            .fg(if selected {
-                                Color::White
-                            } else {
-                                Color::Rgb(210, 215, 224)
-                            })
+                            .fg(if selected { p.text } else { p.text_secondary })
                             .add_modifier(if selected {
                                 Modifier::BOLD
                             } else {
@@ -1291,9 +1286,7 @@ impl<H: Host> App<H> {
                 if self.mode == Mode::Edit && selected {
                     spans.push(Span::styled(
                         format!(" [ {}▌ ]", self.buffer),
-                        Style::default()
-                            .fg(Color::Cyan)
-                            .add_modifier(Modifier::BOLD),
+                        Style::default().fg(p.info).add_modifier(Modifier::BOLD),
                     ));
                 } else if field.path == "keymap" {
                     let is_def = self.is_using_default("keymap");
@@ -1305,37 +1298,37 @@ impl<H: Host> App<H> {
                     spans.push(Span::styled(
                         badge,
                         Style::default()
-                            .fg(if is_def { ACCENT } else { Color::Cyan })
+                            .fg(if is_def { p.accent } else { p.info })
                             .add_modifier(Modifier::BOLD),
                     ));
                 } else if field.path == "theme.dark" || field.path == "theme.light" {
                     let is_def = self.is_using_default(field.path);
-                    spans.push(Span::styled(" [ ◈ ", Style::default().fg(ACCENT)));
+                    spans.push(Span::styled(" [ ◈ ", Style::default().fg(p.accent)));
                     spans.push(Span::styled(
                         val.clone(),
-                        Style::default().fg(if is_edit { Color::Yellow } else { Color::White }),
+                        Style::default().fg(if is_edit { p.warn } else { p.text }),
                     ));
-                    spans.push(Span::styled(" ▸ ]", Style::default().fg(TEXT_MUTED)));
+                    spans.push(Span::styled(" ▸ ]", Style::default().fg(p.text_muted)));
                     if is_def {
-                        spans.push(Span::styled("  default", Style::default().fg(TEXT_MUTED)));
+                        spans.push(Span::styled("  default", Style::default().fg(p.text_muted)));
                     }
                 } else {
-                    spans.extend(format_modern_control(&field.kind, &val, is_edit));
+                    spans.extend(format_modern_control(&field.kind, &val, is_edit, p));
                     if self.is_using_default(field.path) {
-                        spans.push(Span::styled("  default", Style::default().fg(TEXT_MUTED)));
+                        spans.push(Span::styled("  default", Style::default().fg(p.text_muted)));
                     }
                 }
 
                 if let Some(e) = err {
                     spans.push(Span::styled(
                         format!("  ✗ {e}"),
-                        Style::default().fg(Color::LightRed),
+                        Style::default().fg(p.error),
                     ));
                 }
 
                 let mut item = ListItem::new(Line::from(spans));
                 if selected {
-                    item = item.style(Style::default().bg(SEL_BG));
+                    item = item.style(Style::default().bg(p.sel_bg));
                 }
                 items.push(item);
             }
@@ -1358,16 +1351,13 @@ impl<H: Host> App<H> {
         if total_items > view_h {
             let mut sb_state = ScrollbarState::new(total_items).position(selected_visual_idx);
             let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .thumb_style(Style::default().fg(ACCENT))
-                .track_style(Style::default().fg(Color::Rgb(45, 50, 60)));
+                .thumb_style(Style::default().fg(p.accent))
+                .track_style(Style::default().fg(p.track));
             f.render_stateful_widget(sb, area, &mut sb_state);
         }
     }
 
-    fn render_inspector(&self, f: &mut ratatui::Frame, area: Rect) {
-        const BORDER_DIM: Color = Color::Rgb(68, 76, 88);
-        const TEXT_MUTED: Color = Color::Rgb(140, 148, 162);
-
+    fn render_inspector(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let lines = if let Some(field) = self.field_at_sel() {
             let constraint = if field.path == "keymap" {
                 "keymap  (Enter to open interactive shortcut editor)".to_owned()
@@ -1396,56 +1386,46 @@ impl<H: Host> App<H> {
                 Line::from(vec![
                     Span::styled(
                         field.display_name,
-                        Style::default()
-                            .fg(Color::White)
-                            .add_modifier(Modifier::BOLD),
+                        Style::default().fg(p.text).add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(
-                        format!("  ({})", field.path),
-                        Style::default().fg(Color::Cyan),
-                    ),
+                    Span::styled(format!("  ({})", field.path), Style::default().fg(p.info)),
                     Span::styled(
                         format!("  ·  {constraint}"),
-                        Style::default().fg(TEXT_MUTED),
+                        Style::default().fg(p.text_muted),
                     ),
                 ]),
                 Line::from(Span::styled(
                     field.description,
-                    Style::default().fg(Color::Rgb(190, 196, 208)),
+                    Style::default().fg(p.text_secondary),
                 )),
             ];
             if let Some(err) = self.errors.get(field.path) {
                 out.push(Line::from(Span::styled(
                     format!("✗ {err}"),
-                    Style::default()
-                        .fg(Color::LightRed)
-                        .add_modifier(Modifier::BOLD),
+                    Style::default().fg(p.error).add_modifier(Modifier::BOLD),
                 )));
             }
             out
         } else {
             vec![Line::from(Span::styled(
                 "Select a setting to view details.",
-                Style::default().fg(TEXT_MUTED),
+                Style::default().fg(p.text_muted),
             ))]
         };
 
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER_DIM))
+            .border_style(Style::default().fg(p.border))
             .padding(Padding::horizontal(1))
-            .title(Span::styled(" Details ", Style::default().fg(TEXT_MUTED)));
+            .title(Span::styled(" Details ", Style::default().fg(p.text_muted)));
         f.render_widget(
             Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
             area,
         );
     }
 
-    fn render_enum_popup(&self, f: &mut ratatui::Frame, area: Rect) {
-        const ACCENT: Color = Color::Rgb(74, 222, 128);
-        const SEL_BG: Color = Color::Rgb(36, 43, 56);
-
+    fn render_enum_popup(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let cur_val = self
             .field_at_sel()
             .map(|m| self.shown(m.path).0)
@@ -1460,16 +1440,12 @@ impl<H: Host> App<H> {
                 let line = Line::from(vec![
                     Span::styled(
                         if active { " ✓ " } else { "   " },
-                        Style::default().fg(ACCENT),
+                        Style::default().fg(p.accent),
                     ),
                     Span::styled(
                         o,
                         Style::default()
-                            .fg(if selected {
-                                Color::White
-                            } else {
-                                Color::Rgb(200, 206, 218)
-                            })
+                            .fg(if selected { p.text } else { p.text_secondary })
                             .add_modifier(if selected {
                                 Modifier::BOLD
                             } else {
@@ -1492,20 +1468,17 @@ impl<H: Host> App<H> {
                         .border_type(BorderType::Rounded)
                         .title(Span::styled(
                             " Select option (Enter · Esc) ",
-                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                         ))
-                        .border_style(Style::default().fg(ACCENT)),
+                        .border_style(Style::default().fg(p.accent)),
                 )
-                .highlight_style(Style::default().bg(SEL_BG)),
+                .highlight_style(Style::default().bg(p.sel_bg)),
             popup,
             &mut state,
         );
     }
 
-    fn render_color_popup(&self, f: &mut ratatui::Frame, area: Rect) {
-        const ACCENT: Color = Color::Rgb(74, 222, 128);
-        const SEL_BG: Color = Color::Rgb(36, 43, 56);
-
+    fn render_color_popup(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let mut names = self.color_options();
         let custom_idx = names.len();
         names.push("custom hex…".to_owned());
@@ -1514,22 +1487,25 @@ impl<H: Host> App<H> {
             .enumerate()
             .map(|(i, n)| {
                 let swatch = parse_swatch_color(&n);
+                let label_style = Style::default().fg(if i == self.popup_sel {
+                    p.text
+                } else {
+                    p.text_secondary
+                });
                 if i == custom_idx && self.popup_sel == i {
                     let custom_swatch = parse_swatch_color(&self.buffer);
                     ListItem::new(Line::from(vec![
                         Span::styled(" ██ ", Style::default().fg(custom_swatch)),
-                        Span::raw(format!("{n}  ")),
+                        Span::styled(format!("{n}  "), label_style),
                         Span::styled(
                             format!("{}▌", self.buffer),
-                            Style::default()
-                                .fg(Color::Cyan)
-                                .add_modifier(Modifier::BOLD),
+                            Style::default().fg(p.info).add_modifier(Modifier::BOLD),
                         ),
                     ]))
                 } else {
                     ListItem::new(Line::from(vec![
                         Span::styled(" ██ ", Style::default().fg(swatch)),
-                        Span::raw(n),
+                        Span::styled(n, label_style),
                     ]))
                 }
             })
@@ -1546,20 +1522,17 @@ impl<H: Host> App<H> {
                         .border_type(BorderType::Rounded)
                         .title(Span::styled(
                             " Color picker (Enter · Esc) ",
-                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                         ))
-                        .border_style(Style::default().fg(ACCENT)),
+                        .border_style(Style::default().fg(p.accent)),
                 )
-                .highlight_style(Style::default().bg(SEL_BG)),
+                .highlight_style(Style::default().bg(p.sel_bg)),
             popup,
             &mut state,
         );
     }
 
-    fn render_list_popup(&self, f: &mut ratatui::Frame, area: Rect) {
-        const ACCENT: Color = Color::Rgb(74, 222, 128);
-        const SEL_BG: Color = Color::Rgb(36, 43, 56);
-
+    fn render_list_popup(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let items: Vec<ListItem> = self
             .scratch
             .iter()
@@ -1567,16 +1540,20 @@ impl<H: Host> App<H> {
             .map(|(i, s)| {
                 if self.scratch_edit && i == self.popup_sel {
                     ListItem::new(Line::from(vec![
-                        Span::styled(format!(" {i:>2} │ "), Style::default().fg(ACCENT)),
-                        Span::styled(
-                            format!("{}▌", self.buffer),
-                            Style::default().fg(Color::Cyan),
-                        ),
+                        Span::styled(format!(" {i:>2} │ "), Style::default().fg(p.accent)),
+                        Span::styled(format!("{}▌", self.buffer), Style::default().fg(p.info)),
                     ]))
                 } else {
                     ListItem::new(Line::from(vec![
-                        Span::styled(format!(" {i:>2} │ "), Style::default().fg(Color::DarkGray)),
-                        Span::raw(s.clone()),
+                        Span::styled(format!(" {i:>2} │ "), Style::default().fg(p.text_muted)),
+                        Span::styled(
+                            s.clone(),
+                            Style::default().fg(if i == self.popup_sel {
+                                p.text
+                            } else {
+                                p.text_secondary
+                            }),
+                        ),
                     ]))
                 }
             })
@@ -1593,20 +1570,17 @@ impl<H: Host> App<H> {
                         .border_type(BorderType::Rounded)
                         .title(Span::styled(
                             " List — a add · d delete · Enter edit · Esc done ",
-                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                         ))
-                        .border_style(Style::default().fg(ACCENT)),
+                        .border_style(Style::default().fg(p.accent)),
                 )
-                .highlight_style(Style::default().bg(SEL_BG)),
+                .highlight_style(Style::default().bg(p.sel_bg)),
             popup,
             &mut state,
         );
     }
 
-    fn render_map_popup(&self, f: &mut ratatui::Frame, area: Rect) {
-        const ACCENT: Color = Color::Rgb(74, 222, 128);
-        const SEL_BG: Color = Color::Rgb(36, 43, 56);
-
+    fn render_map_popup(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let items: Vec<ListItem> = self
             .scratch_map
             .iter()
@@ -1614,17 +1588,21 @@ impl<H: Host> App<H> {
             .map(|(i, (k, v))| {
                 if self.scratch_edit && i == self.popup_sel {
                     ListItem::new(Line::from(vec![
-                        Span::styled(format!(" {k} = "), Style::default().fg(ACCENT)),
-                        Span::styled(
-                            format!("{}▌", self.buffer),
-                            Style::default().fg(Color::Cyan),
-                        ),
+                        Span::styled(format!(" {k} = "), Style::default().fg(p.accent)),
+                        Span::styled(format!("{}▌", self.buffer), Style::default().fg(p.info)),
                     ]))
                 } else {
                     ListItem::new(Line::from(vec![
-                        Span::styled(format!(" {k}"), Style::default().fg(Color::Cyan)),
-                        Span::styled(" = ", Style::default().fg(Color::DarkGray)),
-                        Span::raw(v.clone()),
+                        Span::styled(format!(" {k}"), Style::default().fg(p.info)),
+                        Span::styled(" = ", Style::default().fg(p.text_muted)),
+                        Span::styled(
+                            v.clone(),
+                            Style::default().fg(if i == self.popup_sel {
+                                p.text
+                            } else {
+                                p.text_secondary
+                            }),
+                        ),
                     ]))
                 }
             })
@@ -1641,17 +1619,17 @@ impl<H: Host> App<H> {
                         .border_type(BorderType::Rounded)
                         .title(Span::styled(
                             " Map — a add · d delete · Enter edit · Esc done ",
-                            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                         ))
-                        .border_style(Style::default().fg(ACCENT)),
+                        .border_style(Style::default().fg(p.accent)),
                 )
-                .highlight_style(Style::default().bg(SEL_BG)),
+                .highlight_style(Style::default().bg(p.sel_bg)),
             popup,
             &mut state,
         );
     }
 
-    fn render_theme_picker(&mut self, f: &mut ratatui::Frame) {
+    fn render_theme_picker(&mut self, f: &mut ratatui::Frame, p: &Palette) {
         let target_path = self.field_at_sel().map(|m| m.path).unwrap_or("theme");
         let active_theme = self.shown(target_path).0;
         render_theme_picker::<H>(
@@ -1661,8 +1639,34 @@ impl<H: Host> App<H> {
             &self.theme_query,
             &mut self.theme_sel,
             &mut self.theme_scroll,
+            p,
         );
     }
+}
+
+/// Detects whether the hosting terminal / OS is currently in dark mode.
+fn detect_system_is_dark() -> bool {
+    if let Ok(val) = std::env::var("NAVIX_APPEARANCE") {
+        if val.eq_ignore_ascii_case("light") {
+            return false;
+        }
+        if val.eq_ignore_ascii_case("dark") {
+            return true;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+        {
+            return out.status.success()
+                && String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .eq_ignore_ascii_case("dark");
+        }
+    }
+    true
 }
 
 /// Value shown for a row: the in-progress edit buffer when this row is being

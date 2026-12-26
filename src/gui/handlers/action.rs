@@ -993,6 +993,10 @@ impl ActionHandler {
                 let mut envs = std::collections::HashMap::new();
                 envs.insert("NAVIX_SETTINGS".to_owned(), "1".to_owned());
                 envs.insert("NAVIX_CONFIG_PATH".to_owned(), conf_path.to_owned());
+                envs.insert(
+                    "NAVIX_APPEARANCE".to_owned(),
+                    if ctx.is_dark { "dark" } else { "light" }.to_owned(),
+                );
                 let args = vec![
                     "config".to_owned(),
                     "--config".to_owned(),
