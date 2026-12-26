@@ -1,0 +1,56 @@
+src/gui/handlers/wheel.rs
+  h_20fc4d483d1064 6,141,165
+src/term/vte/csi/dispatch.rs
+  h_20fc4d483d1064 278,285,318
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 25-103,106-107,111,125-133,151-159,204,216-220,222-226,268-277,291,296,298,301,363,367-370,391-455,474,476-499,573,578,594-605,608,613-615,635-646,649,651,654-660,662-717,721-779,789-794,796-806,808-820,857-858,873-882,1027-1058,1249,1254-1281,1283-1284,1295-1297,1303-1304,1310-1317,1320,1326,1357-1358,1373-1374,1376,1379-1391,1395-1411,1414-1417,1421-1423,1425-1431,1434-1438,1934,1936-1939,2025-2254,2256-2272,2304-2490
+  h_20fc4d483d1064 456-473,475,2255,2273-2303
+src/utils/collections/ring.rs
+  h_20fc4d483d1064 134-163
+src/tests/ring.rs
+  h_20fc4d483d1064 65-90
+src/tests/vte.rs
+  h_20fc4d483d1064 2731-2862
+Cargo.lock
+  h_20fc4d483d1064 1753
+src/gui/handlers/focused.rs
+  h_20fc4d483d1064 13
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 77,80-82,94-116,121-153,567-641
+src/term/keyboard.rs
+  h_20fc4d483d1064 274-298,300,302-303
+src/term/pty/worker.rs
+  s_70501c2a65aabb::t_934de6b3ba2713 231-234
+  h_20fc4d483d1064 56,204,236,253,255-259,261,265-274,288-294,296,328-330,494-496,831-847,855-858,862,864,868-872
+src/term/pty/handle.rs
+  h_20fc4d483d1064 23,198-216
+src/term/vte/mode.rs
+  h_20fc4d483d1064 70-75,86-88,123,140,183-189
+src/gui/handlers/keyboard.rs
+  h_20fc4d483d1064 386-387,394-406,417,419-420,427-440,442,446,496-510,548-597
+Cargo.toml
+  h_20fc4d483d1064 20
+src/term/vte/osc.rs
+  h_20fc4d483d1064 350-357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "69d17c10325a70251ecc35635955b0fc8e7e314b",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_70501c2a65aabb": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da797f15fffeeX5LOfWtp1gLSd",
+        "model": "muse-spark-1.3-contributor"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
