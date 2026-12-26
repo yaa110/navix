@@ -6,8 +6,8 @@ Implementation: `src/term/pty/worker.rs`, `src/term/pty/pool.rs`, `src/gui/handl
 
 PTY file descriptors are owned by background worker threads (`Worker` / `Runner`) multiplexed via `kqueue` (macOS) or `epoll` (Linux):
 
-- **Read path**: Worker drains up to 16 KB per poll iteration into a stack buffer, feeds bytes into `navix_vte::parse`, and records the PTY ID in `dirty_ptys`. State publication (`publish_context_state`) runs once per dirty PTY per poll batch instead of per read chunk.
-- **Redraw coalescing**: Worker caps `window.request_redraw()` wakeups to ~120 Hz (`REDRAW_MIN_INTERVAL = 8 ms`) during flood output so the main GUI thread remains responsive to keyboard/mouse input, while waking immediately (0 ms delay) after idle gaps.
+- **Read path**: Worker drains up to 64 KiB per `read_fd` call into `EventLoop::read_buf`, feeds bytes into `navix_vte::parse`, and marks the PTY ID in `dirty_ptys`.
+- **Frame-paced state publication & redraw coalescing**: Both `publish_context_state` (alt-screen diffing, cursor/title/extra-table snapshots) and `window.request_redraw()` are paced to ~120 Hz (`REDRAW_MIN_INTERVAL = 8 ms`) during flood output, avoiding redundant 96 KiB alt-screen copies and lock contention between frames while publishing and waking immediately (0 ms delay) after idle gaps.
 - **Write path**: Keystrokes and paste payloads are enqueued into a lock-free queue with a 16 KB non-blocking PTY write buffer (`WRITE_BUF_SIZE`), avoiding blocking the GUI thread on full kernel pipe buffers.
 
 ## Lock-Free Input Encoding

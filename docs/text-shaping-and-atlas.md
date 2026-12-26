@@ -2,11 +2,13 @@
 
 Implementation: `src/gui/render/components/term/shaper.rs`, `src/gui/text/atlas.rs`
 
-## ASCII Fast-Path Cache
+## ASCII & Direct CMAP Fast-Path Caches
 
-Most terminal output is printable ASCII (`0x20..=0x7e`) with simple SGR flags (normal, bold, italic, dim). `TermShaper` pre-warms and caches a flat array `ascii_cache: [Option<CachedAscii>; 95 * 4]` indexed directly by `(ch - 0x20, style_bucket)`:
+Simple LTR rows (no RTL, combining marks, or adjacent ligature operators) bypass full HarfRust row shaping via a three-tier cache:
 
-- When a row contains no RTL, CJK, combining marks, or emoji clusters, `shape_row_range` bypasses `cosmic-text` layout entirely and emits background and glyph quads directly from `ascii_cache` with zero allocations.
+- **ASCII flat array (`ascii_cache`)**: Pre-warmed `[Option<CachedAscii>; 96 * 4]` indexed directly by `(ch - 0x20, style_bucket)` for printable ASCII (`0x20..=0x7e`) with zero hashing or `FontSystem` borrows.
+- **L1 `cell_cache` & L2 `glyph_key_cache` (`FxBuildHasher` LRU)**: Single standalone non-ASCII codepoints resolve through `cell_cache` (16,384 entries, caching both hits and misses). When atlas eviction bumps `atlas.generation()`, L1 is cleared while L2 `glyph_key_cache` (65,536 entries) survives so evicted glyphs re-rasterize directly from their `CacheKey` without re-running font fallback.
+- **L3 direct `swash` CMAP lookup (`fallback_fonts`)**: Per-style-bucket discovered fonts (primary at index 0, color emoji fonts next, then monochrome fallbacks) resolve new codepoints via `font.as_swash().charmap().map(ch)` in ~20 ns, invoking `cosmic-text` / HarfRust only once per newly discovered fallback font.
 
 ## Complex Script, Bidi, and Emoji Shaping
 

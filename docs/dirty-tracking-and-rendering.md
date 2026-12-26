@@ -10,14 +10,15 @@ Each row in `ScrollbackBuffer` maintains an atomic packed `(col_start, col_end)`
 - `DirtyResult::Partial(rows)`: Only the listed `(logical_row, col_start, col_end)` spans are reshaped and drawn onto the persistent `accum_texture`.
 - `DirtyResult::Scroll { delta, dirty_rows }`: When the viewport shifts vertically by `delta` rows with integer row height and no structural change, the renderer records a `ScrollBlit` (VRAM-to-VRAM texture copy via a scratch texture) to shift surviving rows and shapes only the newly revealed rows.
 - `DirtyResult::All`: Triggered on column/row count changes, `epoch` bumps (clear/eviction/reset), alt-screen transitions, selection changes, sub-pixel scroll changes, or pane bounds changes. Rebuilds the full pane region.
+- **Selection invalidation**: When terminal output rewrites rows covered by an active selection (or evicts/shrinks history), `DirtyTracker::check` automatically clears the selection so stale highlight backgrounds never linger over new content.
 
 ## Accumulation Texture and Overlay Separation
 
 Terminal backgrounds and glyphs render into an offscreen `accum_texture`. The final swapchain pass composites:
 
-1. `accum_texture` (cached terminal content)
-2. Window chrome (tab bar, pane borders, floating pane chrome)
-3. Dynamic cursor and scrollbar overlay (`cursor_overlay` vertices), rebuilt independently so cursor movement or blinking never invalidates `accum_texture` or re-shapes text.
+1. `accum_texture` (cached terminal content) and clipped Kitty Graphics image quads
+2. Window chrome (top or left-sidebar tab bar, pane borders, floating pane chrome)
+3. Dedicated scrollbar overlay (`fs_scrollbar`) and dynamic cursor / `OSC 9;4` progress bar overlay, rebuilt independently so cursor movement, blinking, or progress animations never invalidate `accum_texture` or re-shape text.
 
 ## Frame Pacing and Latency
 

@@ -26,6 +26,8 @@ spec:
     context_menu: native
 
   tab:
+    # top | left
+    position: top
     # last | next | previous | first
     new_position: next
 
