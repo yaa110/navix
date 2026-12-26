@@ -1,0 +1,14 @@
+src/gui/render/engine.rs
+  h_20fc4d483d1064 598-611,619,628-629
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "646893d4cfe326b331efba1f67b31bfbe1dd7573",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
