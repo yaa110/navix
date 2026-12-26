@@ -188,6 +188,7 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
             }
         },
         2026 => {
+            let was_sync = handler.grid.sync_output;
             handler.grid.sync_output = state;
             handler.grid.sync_output_since = if state {
                 Some(
@@ -199,6 +200,13 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
             } else {
                 None
             };
+            if !state && was_sync {
+                handler.grid.sync_completed_gen = handler.grid.sync_completed_gen.wrapping_add(1);
+                handler.grid.state.scrollback.sync_completed_gen.store(
+                    handler.grid.sync_completed_gen,
+                    std::sync::atomic::Ordering::Release,
+                );
+            }
             handler
                 .grid
                 .state

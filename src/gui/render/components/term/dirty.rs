@@ -38,6 +38,7 @@ pub struct DirtyTracker {
     last_origin: Option<(f32, f32, f32, f32)>,
     last_is_alt: bool,
     last_scroll_subpixel: i32,
+    last_sync_completed_gen: u64,
 }
 
 impl DirtyTracker {
@@ -60,6 +61,7 @@ impl Default for DirtyTracker {
             last_origin: None,
             last_is_alt: false,
             last_scroll_subpixel: 0,
+            last_sync_completed_gen: 0,
         }
     }
 }
@@ -181,9 +183,17 @@ impl DirtyTracker {
         };
 
         // Hold the previous rendered frame while DEC 2026 Synchronized Output
-        // is active (unless geometry, pane identity, alt-screen state, or
+        // is active and no synchronized frame has completed since the last
+        // render (unless geometry, pane identity, alt-screen state, or
         // selection changed), leaving dirty bits intact until `CSI ? 2026 l`.
-        if sb.sync_output.load(std::sync::atomic::Ordering::Acquire)
+        // Load `sync_output` BEFORE `sync_completed_gen` (both Acquire) to pair
+        // with `mode.rs` storing `sync_completed_gen` before `sync_output`.
+        let sync_active = sb.sync_output.load(std::sync::atomic::Ordering::Acquire);
+        let sync_completed_gen = sb
+            .sync_completed_gen
+            .load(std::sync::atomic::Ordering::Acquire);
+        if sync_active
+            && sync_completed_gen == self.last_sync_completed_gen
             && self.last_cols == cols
             && self.last_visible_rows == visible_rows
             && self.last_is_alt == is_alt
@@ -218,6 +228,7 @@ impl DirtyTracker {
         self.last_viewport_start = viewport_start;
         self.last_is_alt = is_alt;
         self.last_scroll_subpixel = scroll_subpixel;
+        self.last_sync_completed_gen = sync_completed_gen;
         self.last_selection = active_selection;
         self.last_pty_id = Some(pty_id);
         self.last_origin = Some(origin);
@@ -553,6 +564,7 @@ mod tests {
         ));
 
         // End synchronized output: the accumulated dirty row must now be reported.
+        sb.sync_completed_gen.fetch_add(1, Ordering::Release);
         sb.sync_output.store(false, Ordering::Release);
         match tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin) {
             DirtyResult::Partial(rows) => {
@@ -563,6 +575,61 @@ mod tests {
             },
             _ => panic!("expected DirtyResult::Partial once sync_output ends"),
         }
+    }
+
+    #[test]
+    fn back_to_back_sync_output_frames_do_not_starve_renderer() {
+        use std::sync::atomic::Ordering;
+
+        let cols = 20;
+        let visible = 5;
+        let sb = ScrollbackBuffer::new(cols, visible, 100);
+        for _ in 0..visible {
+            sb.push_blank(Cell::BLANK);
+        }
+        let mut tracker = DirtyTracker::new();
+        let origin = (0.0, 0.0, 320.0, 160.0);
+        let no_sel = Selection::default();
+
+        // Initial render.
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            DirtyResult::All
+        ));
+
+        // Simulate `sync_medium_cells`: frame 1 completes (`CSI ? 2026 l`
+        // bumps `sync_completed_gen`), then frame 2 immediately begins
+        // (`CSI ? 2026 h` sets `sync_output = true`) before the main thread
+        // runs `DirtyTracker::check`.
+        sb.with_row_mut(1, |row| {
+            row[0] = Cell {
+                ch: 'A',
+                ..Cell::BLANK
+            };
+        });
+        sb.sync_completed_gen.store(1, Ordering::Release);
+        sb.sync_output.store(true, Ordering::Release);
+
+        // Must NOT starve: a completed sync frame arrived since the last render.
+        match tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin) {
+            DirtyResult::Partial(rows) => {
+                assert!(rows.iter().any(|&(r, _, _)| r == 1));
+            },
+            _ => panic!("expected completed back-to-back sync frame to render"),
+        }
+
+        // While still inside frame 2 (no new `CSI ? 2026 l` yet), a redraw
+        // must hold the frame cleanly without tearing.
+        sb.with_row_mut(3, |row| {
+            row[0] = Cell {
+                ch: 'B',
+                ..Cell::BLANK
+            };
+        });
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            DirtyResult::Clean
+        ));
     }
 
     #[test]

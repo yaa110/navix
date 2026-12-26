@@ -250,6 +250,11 @@ pub struct ScrollbackBuffer {
     /// True while DEC Mode 2026 (Synchronized Output) is active so the GUI
     /// renderer holds the previous frame instead of flushing half-drawn rows.
     pub sync_output: AtomicBool,
+    /// Monotonic counter incremented on every `CSI ? 2026 l` (end of a
+    /// completed synchronized frame) so rapid back-to-back sync streams (e.g.
+    /// `sync_medium_cells`) still present completed frames instead of starving
+    /// the renderer when the next `CSI ? 2026 h` begins immediately.
+    pub sync_completed_gen: AtomicU64,
     pub keyboard_state: AtomicU64,
     pub reader: AtomicI64,
     pub is_closed: AtomicBool,
@@ -295,6 +300,7 @@ impl ScrollbackBuffer {
             alt_rows: AtomicUsize::new(rows),
             is_alt: AtomicBool::new(false),
             sync_output: AtomicBool::new(false),
+            sync_completed_gen: AtomicU64::new(0),
             keyboard_state: AtomicU64::new(0),
             reader: AtomicI64::new(0),
             is_closed: AtomicBool::new(false),
@@ -1048,6 +1054,10 @@ impl ScrollbackBuffer {
         );
         self.sync_output
             .store(old.sync_output.load(Ordering::Acquire), Ordering::Release);
+        self.sync_completed_gen.store(
+            old.sync_completed_gen.load(Ordering::Acquire),
+            Ordering::Release,
+        );
     }
 
     pub fn logical_line_count(&self) -> usize {

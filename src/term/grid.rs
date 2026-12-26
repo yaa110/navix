@@ -27,6 +27,9 @@ pub struct TerminalGrid {
     /// Timestamp when Synchronized Output (`CSI ? 2026 h`) was enabled, used
     /// by the PTY worker to enforce a safety flush timeout if an app hangs.
     pub sync_output_since: Option<std::time::Instant>,
+    /// Incremented on every `CSI ? 2026 l` completion so back-to-back
+    /// synchronized frames still publish at display refresh cadence.
+    pub sync_completed_gen: u64,
     pub use_margins: bool,
     pub margin_left: usize,
     pub margin_right: usize,
@@ -71,6 +74,7 @@ impl TerminalGrid {
             auto_wrap: true,
             sync_output: false,
             sync_output_since: None,
+            sync_completed_gen: 0,
             use_margins: false,
             margin_left: 0,
             margin_right: cols.saturating_sub(1),

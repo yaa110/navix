@@ -264,6 +264,7 @@ impl Runner {
                 for &pty_id in &self.dirty_ptys {
                     let rem = if let Some(ctx) = self.contexts.get(&pty_id)
                         && ctx.handler.grid.sync_output
+                        && ctx.handler.grid.sync_completed_gen == ctx.published_sync_gen
                         && let Some(since) = ctx.handler.grid.sync_output_since
                     {
                         SYNC_OUTPUT_TIMEOUT
@@ -303,13 +304,15 @@ impl Runner {
                 let mut still_syncing = Vec::new();
                 for pty_id in self.dirty_ptys.drain() {
                     if let Some(ctx) = self.contexts.get_mut(&pty_id) {
+                        let sync_completed =
+                            ctx.handler.grid.sync_completed_gen != ctx.published_sync_gen;
                         let sync_timed_out = ctx
                             .handler
                             .grid
                             .sync_output_since
                             .is_none_or(|since| since.elapsed() >= SYNC_OUTPUT_TIMEOUT);
-                        if !ctx.handler.grid.sync_output || sync_timed_out {
-                            if sync_timed_out && ctx.handler.grid.sync_output {
+                        if !ctx.handler.grid.sync_output || sync_completed || sync_timed_out {
+                            if sync_timed_out && ctx.handler.grid.sync_output && !sync_completed {
                                 ctx.handler.grid.sync_output = false;
                                 ctx.handler.grid.sync_output_since = None;
                                 ctx.handler
@@ -320,6 +323,7 @@ impl Runner {
                                     .store(false, Ordering::Release);
                             }
                             Self::publish_context_state(ctx);
+                            ctx.published_sync_gen = ctx.handler.grid.sync_completed_gen;
                             self.needs_redraw = true;
                         } else {
                             still_syncing.push(pty_id);
@@ -479,6 +483,7 @@ impl Runner {
                                     published_kitty_gen: 0,
                                     published_hyperlink_len: 0,
                                     published_prompt_len: 0,
+                                    published_sync_gen: 0,
                                     pending_write: Vec::new(),
                                 },
                             );

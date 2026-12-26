@@ -33,6 +33,10 @@ pub struct PtyContext {
     pub published_hyperlink_len: usize,
     /// Last published OSC 133 semantic_zones length so prompt rows only lock on delta.
     pub published_prompt_len: usize,
+    /// Last published `grid.sync_completed_gen` so back-to-back DEC 2026
+    /// synchronized frames still publish at frame cadence even when the next
+    /// `CSI ? 2026 h` begins immediately inside the same read batch.
+    pub published_sync_gen: u64,
     /// Unsent input bytes buffered when the PTY write queue returns WouldBlock.
     pub pending_write: Vec<u8>,
 }
