@@ -54,12 +54,12 @@ impl Theme {
 
     /// Returns the default light theme.
     pub fn default_light() -> Self {
-        Theme::Builtin(&THEME_GITHUB_LIGHT_DEFAULT)
+        Theme::Builtin(&THEME_ATOM_ONE_LIGHT)
     }
 
     /// Built-in name of the default light theme.
     pub fn default_light_name() -> &'static str {
-        "GitHub Light Default"
+        "Atom One Light"
     }
 
     /// Returns the default dark theme.

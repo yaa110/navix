@@ -12,7 +12,7 @@ spec:
   theme:
     # Built-in theme name (from `themes/`) or path to a custom Theme manifest
     dark: Monokai Classic
-    light: GitHub Light Default
+    light: Atom One Light
 
   # Optional path to a custom Keymap manifest (empty = built-in defaults)
   # keymap: /path/to/keymap.yaml
