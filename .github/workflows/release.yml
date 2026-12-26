@@ -134,9 +134,53 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
 
+  package-dmg:
+    name: Package macOS DMGs
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-aarch64-apple-darwin
+          path: artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-x86_64-apple-darwin
+          path: artifacts
+
+      - name: Build per-architecture macOS DMG installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist
+
+          for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
+            ARCHIVE="artifacts/navix-${TAG}-${TARGET}.tar.gz"
+            EXTRACT_DIR="$(mktemp -d)"
+            tar -xzf "${ARCHIVE}" -C "${EXTRACT_DIR}"
+
+            codesign --force --deep --sign - "${EXTRACT_DIR}/Navix.app"
+
+            DMG="navix-${TARGET}.dmg"
+            bash scripts/build-macos-dmg.sh "${EXTRACT_DIR}/Navix.app" "dist/${DMG}" "Navix"
+            (cd dist && shasum -a 256 "${DMG}" > "${DMG}.sha256")
+            rm -rf "${EXTRACT_DIR}"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-dmg
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+
   release:
     name: Create GitHub Release
-    needs: build
+    needs: [build, package-dmg]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -189,6 +233,7 @@ jobs:
           generate_release_notes: true
           files: |
             artifacts/*.tar.gz
+            artifacts/*.dmg
             artifacts/SHA256SUMS.txt
             artifacts/navix-cask.rb
 

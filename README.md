@@ -43,6 +43,13 @@
 
 ## Installation
 
+### macOS Installer (DMG)
+
+Download the latest macOS disk image, open it, and drag `Navix.app` into `Applications`:
+
+- **Apple Silicon (`aarch64`)**: [navix-aarch64-apple-darwin.dmg](https://github.com/yaa110/navix/releases/latest/download/navix-aarch64-apple-darwin.dmg)
+- **Intel (`x86_64`)**: [navix-x86_64-apple-darwin.dmg](https://github.com/yaa110/navix/releases/latest/download/navix-x86_64-apple-darwin.dmg)
+
 ### Homebrew (macOS — Standalone App Cask)
 
 Installs `Navix.app` into `/Applications` along with the `navix` CLI from GitHub Releases:
