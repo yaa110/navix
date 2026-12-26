@@ -37,9 +37,9 @@
 | :---: | :---: |
 | ![Navix settings TUI](screenshots/navix-settings.png) | ![Navix theme picker](screenshots/navix-themes.png) |
 
-| Interactive Keymap Editor |
-| :---: |
-| ![Navix keymap editor](screenshots/navix-keymap.png) |
+| Interactive Keymap Editor | Built-in Screenshot Capture |
+| :---: | :---: |
+| ![Navix keymap editor](screenshots/navix-keymap.png) | ![Navix screenshot capture](screenshots/navix-capture.png) |
 
 ## Installation
 
