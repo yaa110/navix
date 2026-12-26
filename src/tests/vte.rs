@@ -2728,3 +2728,135 @@ fn test_decst8c_csi_question_5_w_resets_tab_stops_and_replays_agy_model_switcher
         "            Balanced speed and reasoning quality for most tasks"
     );
 }
+
+#[test]
+fn test_mouse_sgr_mode_transitions_pager_exit_and_shift_bypass() {
+    use crate::gui::handlers::MouseForwardState;
+
+    let grid = TerminalGrid::new(80, 24, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+    let mut forward = MouseForwardState::new();
+
+    // Simulate `git log` / `less -R --mouse` startup: enters alt screen and enables ?1000h +
+    // ?1006h.
+    parser = navix_vte::parse(
+        &parser,
+        b"\x1b[?1049h\x1b[24;1H\x1b[?1h\x1b=\x1b[?1000h\x1b[?1006hcommit b6d23f4f\r\n:",
+        &mut handler,
+    );
+    let enc = handler.build_keyboard_encoder();
+    assert_eq!(enc.mouse_tracking_mode, 2);
+    assert_eq!(enc.mouse_encoding, 2);
+
+    // Shift + double-click bypass inside `less` must leak zero `\x1b[<` bytes.
+    for _ in 0..2 {
+        assert_eq!(
+            forward.handle_button(&enc, 1, 10, 0, 0, true, 4, true, (16, 32)),
+            None
+        );
+        assert_eq!(
+            forward.handle_button(&enc, 1, 10, 0, 0, false, 4, true, (16, 32)),
+            None
+        );
+    }
+
+    // Normal click inside `less` sends complete SGR press + release.
+    let press = forward
+        .handle_button(&enc, 1, 10, 0, 0, true, 0, false, (16, 32))
+        .expect("normal click press in mode 1000+1006");
+    assert_eq!(press, "\x1b[<0;11;1M");
+
+    // Abrupt pager exit (`?1049l` WITHOUT `?1000l`/`?1006l`) must reset mouse modes
+    // so neither the pending release nor subsequent clicks leak `ESC[<`.
+    parser = navix_vte::parse(&parser, b"\x1b[?1049l", &mut handler);
+    let enc_after_exit = handler.build_keyboard_encoder();
+    assert_eq!(enc_after_exit.mouse_tracking_mode, 0);
+    assert_eq!(enc_after_exit.mouse_encoding, 0);
+    assert_eq!(
+        forward.handle_button(&enc_after_exit, 1, 10, 0, 0, false, 0, false, (16, 32)),
+        None
+    );
+    assert_eq!(
+        forward.handle_button(&enc_after_exit, 1, 10, 0, 0, true, 0, false, (16, 32)),
+        None
+    );
+
+    // Child enables ?1002h + ?1006h on main screen and exits without disabling:
+    // OSC 133;D (CommandFinished) resets mouse modes before the shell prompt runs.
+    parser = navix_vte::parse(&parser, b"\x1b[?1002h\x1b[?1006h", &mut handler);
+    assert_eq!(handler.mouse.tracking_mode, 3);
+    assert_eq!(handler.mouse.encoding, 2);
+    parser = navix_vte::parse(&parser, b"\x1b]133;D;0\x07", &mut handler);
+    let enc_prompt = handler.build_keyboard_encoder();
+    assert_eq!(enc_prompt.mouse_tracking_mode, 0);
+    assert_eq!(enc_prompt.mouse_encoding, 0);
+    assert_eq!(
+        forward.handle_button(&enc_prompt, 1, 4, 2, 0, true, 0, false, (16, 32)),
+        None
+    );
+
+    // CSI ? 1006 h alone (no tracking mode) and CSI > 1 s must never emit SGR clicks.
+    parser = navix_vte::parse(&parser, b"\x1b[?1006h\x1b[>1s", &mut handler);
+    let enc_1006_only = handler.build_keyboard_encoder();
+    assert_eq!(enc_1006_only.mouse_tracking_mode, 0);
+    assert_eq!(
+        forward.handle_button(&enc_1006_only, 1, 4, 2, 0, true, 0, false, (16, 32)),
+        None
+    );
+
+    // SGR pixel mode (?1000h + ?1016h) encodes pixel coords and cleans up on ?1016l / ?1000l.
+    parser = navix_vte::parse(&parser, b"\x1b[?1000h\x1b[?1016h", &mut handler);
+    let enc_px = handler.build_keyboard_encoder();
+    assert!(enc_px.sgr_pixels_mode);
+    assert_eq!(
+        enc_px.encode_mouse(2, 3, 0, true, 0, (16, 32)).as_deref(),
+        Some("\x1b[<0;32;96M")
+    );
+    let _ = navix_vte::parse(&parser, b"\x1b[?1016l\x1b[?1000l", &mut handler);
+    let enc_clean = handler.build_keyboard_encoder();
+    assert!(!enc_clean.sgr_pixels_mode);
+    assert_eq!(enc_clean.mouse_tracking_mode, 0);
+    assert_eq!(enc_clean.encode_mouse(2, 3, 0, true, 0, (16, 32)), None);
+}
+
+#[test]
+fn test_less_mouse_two_chunk_esc_echo_clears_back_to_colon_prompt() {
+    use crate::term::scrollback::Cell;
+
+    let cols = 80;
+    let rows = 24;
+    let grid = TerminalGrid::new(cols, rows, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // `less --mouse -R` startup in alt screen with bottom-row `:` prompt.
+    parser = navix_vte::parse(
+        &parser,
+        b"\x1b[?1049h\x1b[24;1H\x1b[?1h\x1b=\x1b[?1000h\x1b[?1006h\rcommit b6d23f4f\r\n:\x1b[K",
+        &mut handler,
+    );
+    handler.grid.sync_alt_to_scrollback();
+
+    // Exact 2-write burst emitted by macOS `less 668 --mouse` on an SGR click:
+    // chunk 1 echoes ` ESC[<`, chunk 2 restores `:\x1b[K` ~0.1ms later.
+    parser = navix_vte::parse(
+        &parser,
+        b"\r\x1b[K \x1b[KESC\x08\x08\x08ESC\x1b[K[\x08[\x1b[K<\x08<",
+        &mut handler,
+    );
+    let _ = navix_vte::parse(&parser, b"\r\x1b[K:\x1b[K", &mut handler);
+    handler.grid.sync_alt_to_scrollback();
+
+    let sb = handler.grid.scrollback();
+    let bottom_logical = sb.len().saturating_sub(1);
+    let mut row_buf = vec![Cell::BLANK; cols];
+    sb.read_row(bottom_logical, &mut row_buf).unwrap();
+    let text: String = row_buf.iter().map(|c| c.ch).collect();
+    assert_eq!(text.trim_end(), ":");
+    assert!(
+        !text.contains("ESC"),
+        "transient ESC[< echo must be fully erased back to colon prompt, got {:?}",
+        text.trim_end()
+    );
+}

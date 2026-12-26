@@ -275,14 +275,14 @@ fn dispatch_rect_copy(handler: &mut TermHandler, params: &[u16], _p: &CsiParams<
 fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p: &CsiParams<'_>) {
     if p.has_intermediate(b'$') {
         // DECCARA (CSI ... $ r) — rectangular attribute change; do not touch scroll margins.
-    } else if !intermediates.is_empty() {
+    } else if p.has_intermediate(b'?') {
         for &mode in params {
             if let Some(idx) = handler.saved_modes.iter().rposition(|m| m.mode == mode) {
                 let saved = handler.saved_modes.remove(idx);
                 crate::term::vte::mode::set(handler, mode, saved.state);
             }
         }
-    } else {
+    } else if intermediates.is_empty() {
         let rows = handler.grid.active_rows();
         if rows == 0 {
             return;
@@ -315,9 +315,7 @@ fn dispatch_s(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
                 state: crate::term::vte::mode::get_state(handler, mode),
             });
         }
-    } else if p.has_intermediate(b'>') {
-        handler.mouse.encoding = if param_or(params, 0, 0) >= 1 { 1 } else { 0 };
-    } else {
+    } else if p.intermediates.is_empty() {
         csi::keyboard::save_cursor(handler, p);
     }
 }

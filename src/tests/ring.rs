@@ -62,3 +62,29 @@ fn full_ring_does_not_overwrite_unread_data() {
     assert_eq!(n, 63);
     assert_eq!(&out[..n], &payload);
 }
+
+#[test]
+fn write_atomic_never_splits_sgr_mouse_sequence() {
+    let (rx, tx) = RingBuffer::new(64).into_split();
+    // Fill 60 of the 63 usable bytes, leaving only 3 bytes free (exact length of "\x1b[<").
+    let filler = [b'X'; 60];
+    assert_eq!(tx.write(&filler), 60);
+
+    let sgr = b"\x1b[<0;11;6M";
+    assert!(
+        !tx.write_atomic(sgr),
+        "atomic write must fail instead of writing truncated ESC[< prefix"
+    );
+
+    // Drain filler and verify zero partial SGR bytes leaked.
+    let mut out = [0u8; 64];
+    let n = rx.read(&mut out);
+    assert_eq!(n, 60);
+    assert_eq!(&out[..n], &filler);
+    assert_eq!(rx.read(&mut out), 0);
+
+    // Once space is available, the entire SGR sequence lands intact.
+    assert!(tx.write_atomic(sgr));
+    let n = rx.read(&mut out);
+    assert_eq!(&out[..n], sgr);
+}

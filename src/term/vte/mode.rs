@@ -67,6 +67,12 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
                 handler.grid.enter_alt();
             } else {
                 handler.grid.exit_alt();
+                // Reset mouse reporting when leaving the alternate screen so a
+                // TUI/pager that exits without explicit `?1000l`/`?1006l` cannot
+                // leak SGR mouse sequences into the shell prompt.
+                handler.mouse.tracking_mode = 0;
+                handler.mouse.encoding = 0;
+                set_bit(handler, MODE_SGR_PIXELS, false);
             }
         },
         1049 => {
@@ -77,6 +83,9 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
             } else {
                 handler.grid.exit_alt();
                 crate::term::vte::esc::restore_cursor_state(handler);
+                handler.mouse.tracking_mode = 0;
+                handler.mouse.encoding = 0;
+                set_bit(handler, MODE_SGR_PIXELS, false);
             }
         },
         1048 => {
@@ -111,6 +120,7 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         1005 => {
             if state {
                 handler.mouse.encoding = 1;
+                set_bit(handler, MODE_SGR_PIXELS, false);
             } else if handler.mouse.encoding == 1 {
                 handler.mouse.encoding = 0;
             }
@@ -127,6 +137,7 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         1015 => {
             if state {
                 handler.mouse.encoding = 3;
+                set_bit(handler, MODE_SGR_PIXELS, false);
             } else if handler.mouse.encoding == 3 {
                 handler.mouse.encoding = 0;
             }
@@ -167,6 +178,13 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
             handler.grid.use_margins = state;
             if handler.grid.is_alt {
                 handler.grid.alt.state.use_margins = state;
+            }
+        },
+        1016 => {
+            if state {
+                handler.mouse.encoding = 2;
+            } else if handler.mouse.encoding == 2 {
+                handler.mouse.encoding = 0;
             }
         },
         2026 => {

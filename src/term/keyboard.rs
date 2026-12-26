@@ -271,13 +271,36 @@ impl KeyboardEncoder {
         mods: u8,
         cell_size: (u16, u16),
     ) -> Option<String> {
-        if self.mouse_tracking_mode == 0 {
-            return None;
+        // Tracking mode must be explicitly enabled (9/1000/1002/1003); encoding
+        // flags (1005/1006/1015/1016) alone never enable mouse reporting.
+        match self.mouse_tracking_mode {
+            0 => return None,
+            // Mode 9 (X10): press-only, no release or motion events.
+            1 => {
+                if !press || (button & 32 != 0) {
+                    return None;
+                }
+            },
+            // Mode 1000 (Normal): press, release, wheel; no motion events.
+            2 => {
+                if button & 32 != 0 {
+                    return None;
+                }
+            },
+            // Mode 1002 (Button-event): press, release, wheel, drag motion; no hover motion (35).
+            3 => {
+                if button == 35 {
+                    return None;
+                }
+            },
+            // Mode 1003 (Any-event): all events allowed.
+            4 => {},
+            _ => return None,
         }
-        let mode = if self.mouse_encoding == 1 {
-            MouseMode::Utf8
-        } else if self.mouse_encoding == 2 {
+        let mode = if self.sgr_pixels_mode || self.mouse_encoding == 2 {
             MouseMode::Sgr
+        } else if self.mouse_encoding == 1 {
+            MouseMode::Utf8
         } else if self.mouse_encoding == 3 {
             MouseMode::Urxvt
         } else {

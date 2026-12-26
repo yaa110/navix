@@ -10,6 +10,7 @@ impl FocusedHandler {
     pub fn handle(ctx: &mut Context, engine: &mut Engine, focused: bool) {
         if !focused {
             ctx.key_modifiers = winit::keyboard::ModifiersState::empty();
+            crate::gui::handlers::mouse::reset_mouse_forward_state();
             engine.tab_reset_pending_close();
             let had_url = engine.renderer.term.hovered_url.take().is_some();
             if engine.escape(ctx) || had_url {

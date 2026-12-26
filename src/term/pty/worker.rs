@@ -53,6 +53,7 @@ struct Runner {
     window: Arc<Box<dyn winit::window::Window>>,
     needs_redraw: bool,
     dirty_ptys: FxHashSet<PtyId>,
+    dirty_since: Option<Instant>,
     last_redraw_request: Instant,
 }
 
@@ -200,6 +201,7 @@ impl Runner {
             window,
             needs_redraw: false,
             dirty_ptys: FxHashSet::default(),
+            dirty_since: None,
             last_redraw_request: Instant::now() - Duration::from_secs(1),
         }
     }
@@ -226,9 +228,12 @@ impl Runner {
 
             // Cap redraw wakeups to ~120Hz during flood output (e.g. `yes`,
             // `cat`, `cargo build`) so the AppKit main thread is never starved
-            // of keyboard/mouse events, while firing immediately (0ms delay)
-            // after any idle gap (interactive typing).
+            // of keyboard/mouse events. Coalesce freshly-arrived PTY writes for
+            // a brief 3ms window so multi-write updates (e.g. `less --mouse`
+            // echoing `ESC[<` in one syscall and clearing it to `:` or repainting
+            // 0.2ms later) never flash intermediate torn frames on screen.
             const REDRAW_MIN_INTERVAL: Duration = Duration::from_millis(8);
+            const OUTPUT_COALESCE_WINDOW: Duration = Duration::from_millis(3);
             if self.needs_redraw && self.last_redraw_request.elapsed() >= REDRAW_MIN_INTERVAL {
                 self.window.request_redraw();
                 self.last_redraw_request = Instant::now();
@@ -245,18 +250,29 @@ impl Runner {
                 poll_override = Some(poll_override.map_or(rem, |cur| cur.min(rem)));
             }
             if !self.dirty_ptys.is_empty() {
-                let mut soonest =
+                let frame_rem =
                     REDRAW_MIN_INTERVAL.saturating_sub(self.last_redraw_request.elapsed());
+                let coalesce_rem = self.dirty_since.map_or(Duration::ZERO, |since| {
+                    OUTPUT_COALESCE_WINDOW.saturating_sub(since.elapsed())
+                });
+                let ready_rem = frame_rem.max(coalesce_rem);
+                let mut soonest: Option<Duration> = None;
                 for &pty_id in &self.dirty_ptys {
-                    if let Some(ctx) = self.contexts.get(&pty_id)
+                    let rem = if let Some(ctx) = self.contexts.get(&pty_id)
                         && ctx.handler.grid.sync_output
                         && let Some(since) = ctx.handler.grid.sync_output_since
                     {
-                        let rem = SYNC_OUTPUT_TIMEOUT.saturating_sub(since.elapsed());
-                        soonest = soonest.max(rem).min(SYNC_OUTPUT_TIMEOUT);
-                    }
+                        SYNC_OUTPUT_TIMEOUT
+                            .saturating_sub(since.elapsed())
+                            .max(frame_rem)
+                    } else {
+                        ready_rem
+                    };
+                    soonest = Some(soonest.map_or(rem, |cur| cur.min(rem)));
                 }
-                poll_override = Some(poll_override.map_or(soonest, |cur| cur.min(soonest)));
+                if let Some(rem) = soonest {
+                    poll_override = Some(poll_override.map_or(rem, |cur| cur.min(rem)));
+                }
             }
             event_loop.poll_timeout_override = poll_override.map(Some);
 
@@ -269,13 +285,15 @@ impl Runner {
                 break;
             }
 
-            // Publish state at the ~120Hz frame cadence (`REDRAW_MIN_INTERVAL`)
-            // rather than on every 4–64 KiB read chunk: interactive input still
-            // publishes with 0ms latency (elapsed >= 8ms), while flood output
-            // avoids redundant 96 KiB alt-screen copies between frames.
-            // While DEC 2026 Synchronized Output is active, hold publication
-            // until `CSI ? 2026 l` arrives (or the 1s safety timeout expires).
+            // Publish state once both the ~120Hz frame interval and the brief
+            // 3ms write-coalescing window have elapsed. While DEC 2026
+            // Synchronized Output is active, hold publication until
+            // `CSI ? 2026 l` arrives (or the 1s safety timeout expires).
+            let coalesce_ready = self
+                .dirty_since
+                .is_none_or(|since| since.elapsed() >= OUTPUT_COALESCE_WINDOW);
             if !self.dirty_ptys.is_empty()
+                && coalesce_ready
                 && self.last_redraw_request.elapsed() >= REDRAW_MIN_INTERVAL
             {
                 let mut still_syncing = Vec::new();
@@ -306,6 +324,9 @@ impl Runner {
                 }
                 for pty_id in still_syncing {
                     self.dirty_ptys.insert(pty_id);
+                }
+                if self.dirty_ptys.is_empty() {
+                    self.dirty_since = None;
                 }
             }
 
@@ -470,6 +491,9 @@ impl Runner {
                 PtyRequest::Close(pty_id) => {
                     pending_resizes.remove(&pty_id);
                     self.dirty_ptys.remove(&pty_id);
+                    if self.dirty_ptys.is_empty() {
+                        self.dirty_since = None;
+                    }
                     if let Some(ctx) = self.contexts.remove(&pty_id) {
                         // Move the PtyContext to a background thread for Drop.
                         // The terminal grid + scrollback can be tens of MB; freeing
@@ -804,6 +828,23 @@ impl PtyHandler for Runner {
         if let Some(ctx) = self.contexts.get_mut(&id) {
             ctx.handler.grid.state.last_marked_row.set(None);
             ctx.parser_state = navix_vte::parse(&ctx.parser_state, data, &mut ctx.handler);
+            // Publish keyboard/mouse mode flags immediately so the GUI thread
+            // never forwards stale mouse tracking sequences (e.g. `\x1b[<...`)
+            // while redraw publication is throttled or held by DEC 2026 sync output.
+            let packed = ctx.handler.build_keyboard_encoder().pack();
+            ctx.handler
+                .grid
+                .scrollback()
+                .keyboard_state
+                .store(packed, Ordering::Release);
+            let source_sb = ctx
+                .scrollback_source
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            source_sb.keyboard_state.store(packed, Ordering::Release);
+            if self.dirty_ptys.is_empty() {
+                self.dirty_since = Some(Instant::now());
+            }
             self.dirty_ptys.insert(id);
         }
         true
@@ -811,13 +852,24 @@ impl PtyHandler for Runner {
 
     fn exit(&mut self, id: PtyId) {
         if let Some(ctx) = self.contexts.get_mut(&id) {
+            ctx.parser_state = ParserState::new();
+            ctx.handler.mouse = crate::term::vte::state::MouseState::default();
+            ctx.handler.keyboard = crate::term::vte::state::KeyboardState::default();
+            ctx.handler.modes &= !crate::term::vte::types::MODE_SGR_PIXELS;
             ctx.handler.shell.progress = None;
             ctx.handler.grid.sync_output = false;
             ctx.handler.grid.sync_output_since = None;
+            let packed = ctx.handler.build_keyboard_encoder().pack();
             let sb = ctx.handler.grid.scrollback();
+            sb.keyboard_state.store(packed, Ordering::Release);
             sb.sync_output.store(false, Ordering::Release);
             sb.progress_state.store(0, Ordering::Release);
             sb.is_closed.store(true, Ordering::Release);
+            let source_sb = ctx
+                .scrollback_source
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            source_sb.keyboard_state.store(packed, Ordering::Release);
             self.needs_redraw = true;
         }
     }

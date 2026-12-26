@@ -20,7 +20,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SelectionMode {
     Char,
-    Word,
+    Word { start_col: usize, end_col: usize },
     Line,
 }
 
@@ -195,6 +195,25 @@ impl PtyHandle {
                 "pty input ring full, dropped bytes"
             );
         }
+        self.wake_worker();
+    }
+
+    /// Atomically writes a complete escape sequence (such as an SGR mouse report)
+    /// into the PTY input ring, or drops the entire sequence if insufficient space
+    /// remains so partial prefixes like `\x1b[<` can never leak into the child.
+    pub fn write_atomic(&self, data: &[u8]) -> bool {
+        if !self.writer.write_atomic(data) {
+            tracing::warn!(
+                total = data.len(),
+                "pty input ring full, dropped atomic sequence"
+            );
+            return false;
+        }
+        self.wake_worker();
+        true
+    }
+
+    fn wake_worker(&self) {
         let buf = [1u8; 1];
         loop {
             let n = unsafe { libc::write(self.waker, buf.as_ptr() as *const libc::c_void, 1) };

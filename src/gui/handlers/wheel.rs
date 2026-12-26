@@ -3,7 +3,7 @@ use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 use crate::{
     gui::{
         Context,
-        handlers::mouse::{mouse_mods, pty_under_cursor, send_mouse_event},
+        handlers::mouse::{mouse_mods, pty_under_cursor, send_mouse_wheel_event},
         render::{
             Engine,
             operators::{MenuOperator, TabOperator},
@@ -138,7 +138,7 @@ fn scroll_pty_wheel(
     }
 
     let encoder = pty.keyboard_encoder();
-    if encoder.mouse_tracking_mode > 0 {
+    if encoder.mouse_tracking_mode > 0 && !ctx.key_modifiers.shift_key() {
         // Mouse tracking on: TUI apps (Helix, Neovim, tmux, htop) already apply
         // their own per-event line multiplier (typically 3 lines per wheel
         // event). Never clamp sub-row trackpad deltas up to 1 event per tick or
@@ -162,7 +162,7 @@ fn scroll_pty_wheel(
         if steps > 0 {
             let btn = if raw_dy > 0.0 { 4u8 } else { 5u8 };
             for _ in 0..steps {
-                send_mouse_event(ctx, engine, x, y, btn, true, mods, 1);
+                send_mouse_wheel_event(ctx, engine, x, y, btn, mods);
             }
         }
         return;

@@ -347,6 +347,14 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             .push((handler.grid.cursor.row, SemanticZone::CommandFinished));
                         handler.grid.prompt_active = false;
                         handler.grid.prompt_start_row = None;
+                        // Reset any mouse tracking left dangling by an exited or crashed
+                        // foreground child (e.g., pager/git log) before the shell prompt
+                        // begins reading input.
+                        if !handler.grid.is_alt {
+                            handler.mouse.tracking_mode = 0;
+                            handler.mouse.encoding = 0;
+                            handler.modes &= !crate::term::vte::types::MODE_SGR_PIXELS;
+                        }
                     },
                     _ => {},
                 }

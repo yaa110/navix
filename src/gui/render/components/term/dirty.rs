@@ -74,8 +74,12 @@ impl DirtyTracker {
         origin: (f32, f32, f32, f32),
     ) -> DirtyResult {
         let selection = pty.selection.get();
+        let same_pty = self.last_pty_id == Some(pty.pty_id.0);
         let prev_epoch = self.last_epoch;
         let prev_len = self.last_len;
+        let prev_cols = self.last_cols;
+        let prev_is_alt = self.last_is_alt;
+        let cur_is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
         let selection_unchanged = selection.active && self.last_selection == Some(selection);
         let mut result = self.check_with_state(
             sb,
@@ -87,28 +91,64 @@ impl DirtyTracker {
             origin,
         );
 
-        // Like Ghostty/kitty: when terminal content under an active selection
-        // changes (output rewrote the selected rows, or history was evicted),
-        // drop the selection so a stale highlight never lingers.
-        if selection_unchanged {
-            let (sr, _, er, _) = selection.normalized();
-            let content_changed = match &result {
-                DirtyResult::Partial(rows) => rows.iter().any(|&(r, _, _)| r >= sr && r <= er),
-                DirtyResult::Scroll { dirty_rows, .. } => dirty_rows
-                    .iter()
-                    .any(|&(r, _, _)| r >= sr && r <= er && r < prev_len),
-                DirtyResult::All => sb.epoch() != prev_epoch || sb.len() < prev_len,
-                DirtyResult::Clean => false,
-            };
-            if content_changed {
-                let mut cleared = selection;
-                cleared.active = false;
-                pty.selection.set(cleared);
-                self.last_selection = None;
-                result = DirtyResult::All;
-            }
+        // Like Ghostty/kitty: drop an active selection whenever the terminal
+        // screen state changes (entering/exiting alt screen such as closing
+        // `git log`/`less` with `q`, column resize/reflow, history clear/eviction,
+        // or output rewriting cells under the selection) so a stale highlight
+        // never lingers across screen transitions.
+        if selection.active
+            && same_pty
+            && Self::should_clear_selection(
+                selection,
+                selection_unchanged,
+                &result,
+                (prev_is_alt, cur_is_alt),
+                (prev_cols, sb.cols()),
+                (prev_epoch, sb.epoch()),
+                (prev_len, sb.len()),
+            )
+        {
+            let mut cleared = selection;
+            cleared.active = false;
+            pty.selection.set(cleared);
+            pty.is_selecting.set(false);
+            self.last_selection = None;
+            result = DirtyResult::All;
         }
         result
+    }
+
+    fn should_clear_selection(
+        selection: Selection,
+        selection_unchanged: bool,
+        result: &DirtyResult,
+        is_alt: (bool, bool),
+        cols: (usize, usize),
+        epoch: (u64, u64),
+        len: (usize, usize),
+    ) -> bool {
+        let (prev_is_alt, cur_is_alt) = is_alt;
+        let (prev_cols, cur_cols) = cols;
+        let (prev_epoch, cur_epoch) = epoch;
+        let (prev_len, cur_len) = len;
+        if cur_is_alt != prev_is_alt
+            || cur_cols != prev_cols
+            || cur_epoch != prev_epoch
+            || cur_len < prev_len
+        {
+            return true;
+        }
+        if !selection_unchanged {
+            return false;
+        }
+        let (sr, _, er, _) = selection.normalized();
+        match result {
+            DirtyResult::Partial(rows) => rows.iter().any(|&(r, _, _)| r >= sr && r <= er),
+            DirtyResult::Scroll { dirty_rows, .. } => dirty_rows
+                .iter()
+                .any(|&(r, _, _)| r >= sr && r <= er && r < prev_len),
+            DirtyResult::All | DirtyResult::Clean => false,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -523,5 +563,80 @@ mod tests {
             },
             _ => panic!("expected DirtyResult::Partial once sync_output ends"),
         }
+    }
+
+    #[test]
+    fn active_selection_clears_on_alt_screen_exit_and_enter_and_resize() {
+        let sel = Selection {
+            active: true,
+            anchor_row: 10,
+            anchor_col: 2,
+            extent_row: 10,
+            extent_col: 12,
+            mode: crate::term::pty::SelectionMode::Char,
+        };
+
+        // Exiting alt screen (e.g. pressing `q` in `git log`/`less`) must clear selection
+        // even when epoch and scrollback length are unchanged.
+        assert!(DirtyTracker::should_clear_selection(
+            sel,
+            true,
+            &DirtyResult::All,
+            (true, false),
+            (80, 80),
+            (0, 0),
+            (100, 100),
+        ));
+        // Even if selection was created on the same frame as alt-screen exit.
+        assert!(DirtyTracker::should_clear_selection(
+            sel,
+            false,
+            &DirtyResult::All,
+            (true, false),
+            (80, 80),
+            (0, 0),
+            (100, 100),
+        ));
+        // Entering alt screen must also clear main-screen selection.
+        assert!(DirtyTracker::should_clear_selection(
+            sel,
+            true,
+            &DirtyResult::All,
+            (false, true),
+            (80, 80),
+            (0, 0),
+            (100, 100),
+        ));
+        // Column resize/reflow invalidates selection coordinates.
+        assert!(DirtyTracker::should_clear_selection(
+            sel,
+            true,
+            &DirtyResult::All,
+            (false, false),
+            (80, 100),
+            (0, 0),
+            (100, 100),
+        ));
+        // Normal user scrollback wheel scrolling (no alt/col/epoch/len change, no dirty row in
+        // selection) must preserve the active selection.
+        assert!(!DirtyTracker::should_clear_selection(
+            sel,
+            true,
+            &DirtyResult::All,
+            (false, false),
+            (80, 80),
+            (0, 0),
+            (100, 100),
+        ));
+        // Rewriting a row inside the selection clears it.
+        assert!(DirtyTracker::should_clear_selection(
+            sel,
+            true,
+            &DirtyResult::Partial(vec![(10, 0, 80)]),
+            (false, false),
+            (80, 80),
+            (0, 0),
+            (100, 100),
+        ));
     }
 }

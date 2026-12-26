@@ -383,13 +383,27 @@ impl KeyboardInputHandler {
                 .is_visible;
             if fp_visible {
                 if let Some(fp_pty) = &engine.floating_pane_pty {
-                    let encoded = fp_pty.keyboard_encoder().encode_press(
+                    let encoder = fp_pty.keyboard_encoder();
+                    let encoded = encoder.encode_press(
                         key,
                         event.text.as_deref(),
                         ctx.key_modifiers,
                         event.repeat,
                     );
                     if !encoded.is_empty() {
+                        if Self::should_clear_selection_on_enter(
+                            key,
+                            ctx.key_modifiers,
+                            !crate::gui::handlers::SearchHandler::is_shell_screen(fp_pty),
+                            encoder.mouse_tracking_mode,
+                        ) {
+                            let mut sel = fp_pty.selection.get();
+                            if sel.active {
+                                sel.active = false;
+                                fp_pty.selection.set(sel);
+                                fp_pty.is_selecting.set(false);
+                            }
+                        }
                         fp_pty.scroll_target.set(None);
                         let _ = fp_pty.set_scroll_pos(0.0);
                         fp_pty.write(encoded.as_bytes());
@@ -400,21 +414,36 @@ impl KeyboardInputHandler {
             }
 
             let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-            let mut scrolled_to_bottom = false;
+            let mut needs_redraw = false;
             for pty in tab_bar.active_ptys() {
-                let encoded = pty.keyboard_encoder().encode_press(
+                let encoder = pty.keyboard_encoder();
+                let encoded = encoder.encode_press(
                     key,
                     event.text.as_deref(),
                     ctx.key_modifiers,
                     event.repeat,
                 );
                 if !encoded.is_empty() {
+                    if Self::should_clear_selection_on_enter(
+                        key,
+                        ctx.key_modifiers,
+                        !crate::gui::handlers::SearchHandler::is_shell_screen(pty),
+                        encoder.mouse_tracking_mode,
+                    ) {
+                        let mut sel = pty.selection.get();
+                        if sel.active {
+                            sel.active = false;
+                            pty.selection.set(sel);
+                            pty.is_selecting.set(false);
+                            needs_redraw = true;
+                        }
+                    }
                     pty.scroll_target.set(None);
-                    scrolled_to_bottom |= pty.set_scroll_pos(0.0);
+                    needs_redraw |= pty.set_scroll_pos(0.0);
                     pty.write(encoded.as_bytes());
                 }
             }
-            if scrolled_to_bottom {
+            if needs_redraw {
                 ctx.window.request_redraw();
             }
             return;
@@ -464,6 +493,21 @@ impl KeyboardInputHandler {
         )
     }
 
+    /// Returns true when pressing Enter should clear an active history selection:
+    /// only on the normal shell screen (never in alternate-screen apps like
+    /// Vim/Neovim/Helix/less or apps with mouse tracking enabled).
+    fn should_clear_selection_on_enter(
+        key: KeyCode,
+        mods: winit::keyboard::ModifiersState,
+        is_alt: bool,
+        mouse_tracking_mode: u8,
+    ) -> bool {
+        matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
+            && mods.is_empty()
+            && !is_alt
+            && mouse_tracking_mode == 0
+    }
+
     fn is_modifier(key: KeyCode) -> bool {
         matches!(
             key,
@@ -491,13 +535,64 @@ impl ModifiersChangedHandler {
             .mouse_position;
         let scale = ctx.screen.scale_factor.max(f32::EPSILON);
         if crate::gui::handlers::update_hovered_url(ctx, engine, pos[0] / scale, pos[1] / scale) {
-            let icon = if engine.renderer.term.hovered_url.is_some() {
-                winit::cursor::CursorIcon::Pointer
+            if engine.renderer.term.hovered_url.is_some() {
+                engine.set_cursor_icon(ctx, winit::cursor::CursorIcon::Pointer);
             } else {
-                winit::cursor::CursorIcon::Default
-            };
-            engine.set_cursor_icon(ctx, icon);
+                crate::gui::handlers::sync_pane_pointer_cursor(ctx, engine);
+            }
             ctx.window.request_redraw();
+        } else if engine.renderer.term.hovered_url.is_none() {
+            crate::gui::handlers::sync_pane_pointer_cursor(ctx, engine);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    use super::KeyboardInputHandler;
+
+    #[test]
+    fn enter_clears_selection_in_normal_shell_prompt_only() {
+        assert!(KeyboardInputHandler::should_clear_selection_on_enter(
+            KeyCode::Enter,
+            ModifiersState::empty(),
+            false,
+            0,
+        ));
+        assert!(KeyboardInputHandler::should_clear_selection_on_enter(
+            KeyCode::NumpadEnter,
+            ModifiersState::empty(),
+            false,
+            0,
+        ));
+        // Must not affect alternate-screen apps like Vim / Neovim / Helix / less.
+        assert!(!KeyboardInputHandler::should_clear_selection_on_enter(
+            KeyCode::Enter,
+            ModifiersState::empty(),
+            true,
+            0,
+        ));
+        // Must not affect apps with active mouse tracking on the main screen.
+        assert!(!KeyboardInputHandler::should_clear_selection_on_enter(
+            KeyCode::Enter,
+            ModifiersState::empty(),
+            false,
+            2,
+        ));
+        // Modified Enter or other keys must not clear.
+        assert!(!KeyboardInputHandler::should_clear_selection_on_enter(
+            KeyCode::Enter,
+            ModifiersState::SHIFT,
+            false,
+            0,
+        ));
+        assert!(!KeyboardInputHandler::should_clear_selection_on_enter(
+            KeyCode::KeyA,
+            ModifiersState::empty(),
+            false,
+            0,
+        ));
     }
 }

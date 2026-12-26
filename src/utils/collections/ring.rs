@@ -131,6 +131,36 @@ impl RingWriteHalf {
             return 0;
         }
 
+        self.copy_in(head, &data[..n]);
+        n
+    }
+
+    /// Writes `data` atomically (all-or-nothing) into the ring buffer.
+    ///
+    /// Returns `true` if all bytes were written, or `false` (writing zero bytes)
+    /// when insufficient free space remains. Use for multi-byte escape sequences
+    /// (e.g. SGR mouse reports `\x1b[<...M`) so a full ring can never truncate a
+    /// sequence mid-flight and leak a partial prefix into the child PTY.
+    pub fn write_atomic(&self, data: &[u8]) -> bool {
+        if data.is_empty() {
+            return true;
+        }
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        let head = self.ring.head.load(Ordering::Relaxed);
+        let tail = self.ring.tail.load(Ordering::Acquire);
+        let used = head.wrapping_sub(tail);
+        let free = self.ring.capacity.saturating_sub(used).saturating_sub(1);
+        if free < data.len() {
+            return false;
+        }
+
+        self.copy_in(head, data);
+        true
+    }
+
+    fn copy_in(&self, head: usize, data: &[u8]) {
+        let n = data.len();
         let start = head & self.ring.mask;
         let ptr = self.ring.buf.as_ptr() as *mut u8;
 
@@ -145,7 +175,6 @@ impl RingWriteHalf {
         self.ring
             .head
             .store(head.wrapping_add(n), Ordering::Release);
-        n
     }
 }
 
