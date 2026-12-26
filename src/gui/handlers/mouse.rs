@@ -28,26 +28,12 @@ fn cell_under_cursor<'a>(
     logical_mouse_x: f32,
     logical_mouse_y: f32,
 ) -> Option<(&'a PtyHandle, usize, usize)> {
-    if let Some(hit) =
-        floating_pane_cell_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)
-    {
-        return Some(hit);
-    }
-    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-    let pane_state = tab_bar.panes.get(&tab_bar.state.selected)?;
-    let leaf_id = pane_state.find(logical_mouse_x, logical_mouse_y)?;
-    let stack = pane_state.stacks.get(&leaf_id)?;
-    let active_pane = &stack.panes[stack.active];
-    let pty = active_pane.pty.as_ref()?;
-    let content = pane_state
-        .stack_content_rect(leaf_id)
-        .unwrap_or(stack.bounds);
-    let pane_x = (logical_mouse_x - content.x - pane_state.padding()).max(0.0);
-    let pane_y = (logical_mouse_y - content.y - pane_state.padding()).max(0.0);
-    let cell_w = pane_state.glyph_w().max(1.0);
-    let cell_h = pane_state.glyph_h().max(1.0);
-    let col = (pane_x / cell_w) as usize;
-    let row = (pane_y / cell_h) as usize;
+    let (pty, pane_x, pane_y) = pty_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)?;
+    let scale = ctx.screen.scale_factor;
+    let glyph_w_px = (ctx.glyph_size.0 * scale).round().max(1.0);
+    let glyph_h_px = (ctx.glyph_size.1 * scale).round().max(1.0);
+    let col = ((pane_x * scale).max(0.0) / glyph_w_px) as usize;
+    let row = ((pane_y * scale).max(0.0) / glyph_h_px) as usize;
     Some((pty, col, row))
 }
 
@@ -416,25 +402,13 @@ fn floating_pane_pty_under_cursor<'a>(
         return None;
     }
     let pty = engine.floating_pane_pty()?;
+    let scale = ctx.screen.scale_factor;
     let padding = ctx.config.pane.padding;
-    let pane_x = logical_mouse_x - fp.x - padding;
-    let pane_y = logical_mouse_y - fp.y - FLOATING_PANE_TOP_BAR_HEIGHT - padding;
+    let inner_x = (fp.x * scale + padding * scale).round() / scale;
+    let inner_y = ((fp.y + FLOATING_PANE_TOP_BAR_HEIGHT) * scale + padding * scale).round() / scale;
+    let pane_x = logical_mouse_x - inner_x;
+    let pane_y = logical_mouse_y - inner_y;
     Some((pty, pane_x, pane_y))
-}
-
-fn floating_pane_cell_under_cursor<'a>(
-    ctx: &Context,
-    engine: &'a Engine,
-    logical_mouse_x: f32,
-    logical_mouse_y: f32,
-) -> Option<(&'a PtyHandle, usize, usize)> {
-    let (pty, pane_x, pane_y) =
-        floating_pane_pty_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)?;
-    let cell_w = ctx.glyph_size.0.max(1.0);
-    let cell_h = ctx.glyph_size.1.max(1.0);
-    let col = (pane_x.max(0.0) / cell_w) as usize;
-    let row = (pane_y.max(0.0) / cell_h) as usize;
-    Some((pty, col, row))
 }
 
 pub(super) fn pty_under_cursor<'a>(
@@ -453,8 +427,22 @@ pub(super) fn pty_under_cursor<'a>(
     let stack = pane_state.stacks.get(&leaf_id)?;
     let active_pane = &stack.panes[stack.active];
     let pty = active_pane.pty.as_ref()?;
-    let pane_x = logical_mouse_x - stack.bounds.x - pane_state.padding();
-    let pane_y = logical_mouse_y - stack.bounds.y - pane_state.padding();
+    let content = pane_state
+        .stack_content_rect(leaf_id)
+        .unwrap_or(stack.bounds);
+    if logical_mouse_x < content.x
+        || logical_mouse_x >= content.x + content.w
+        || logical_mouse_y < content.y
+        || logical_mouse_y >= content.y + content.h
+    {
+        return None;
+    }
+    let scale = ctx.screen.scale_factor;
+    let padding = pane_state.padding();
+    let inner_x = (content.x * scale + padding * scale).round() / scale;
+    let inner_y = (content.y * scale + padding * scale).round() / scale;
+    let pane_x = logical_mouse_x - inner_x;
+    let pane_y = logical_mouse_y - inner_y;
     Some((pty, pane_x, pane_y))
 }
 
@@ -490,10 +478,20 @@ pub(super) fn send_mouse_event(
         }
     }
 
-    let cell_w = ctx.glyph_size.0.max(1.0);
-    let cell_h = ctx.glyph_size.1.max(1.0);
-    let cell_col = (pane_x.max(0.0) / cell_w) as u16;
-    let cell_row = (pane_y.max(0.0) / cell_h) as u16;
+    let scale = ctx.screen.scale_factor;
+    let glyph_w_px = (ctx.glyph_size.0 * scale).round().max(1.0);
+    let glyph_h_px = (ctx.glyph_size.1 * scale).round().max(1.0);
+    let (max_col, max_row) = {
+        let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+        let cols = sb.cols().saturating_sub(1);
+        let rows = sb
+            .alt_rows
+            .load(std::sync::atomic::Ordering::Acquire)
+            .saturating_sub(1);
+        (cols as u16, rows as u16)
+    };
+    let cell_col = (((pane_x * scale).max(0.0) / glyph_w_px) as u16).min(max_col);
+    let cell_row = (((pane_y * scale).max(0.0) / glyph_h_px) as u16).min(max_row);
 
     // Deduplicate motion events (bit 32 set) within the same cell.
     if button & 32 != 0 {
@@ -509,7 +507,7 @@ pub(super) fn send_mouse_event(
         button,
         press,
         mods,
-        (cell_w as u16, cell_h as u16),
+        (glyph_w_px as u16, glyph_h_px as u16),
     ) {
         pty.write(seq.as_bytes());
     }
@@ -920,7 +918,11 @@ impl PointerButtonHandler {
         let logical_mouse_y = y / scale_factor;
         engine.last_mouse_logical = Some((logical_mouse_x, logical_mouse_y));
 
-        {
+        let menu_blocks_pty = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.is_visible && menu.contains(logical_mouse_x, logical_mouse_y)
+        };
+        if !menu_blocks_pty {
             let mods = mouse_mods(ctx);
             let (btn, scroll) = mouse_button_kind(&button);
             if scroll {
