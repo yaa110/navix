@@ -1,0 +1,16 @@
+example/config.yaml
+  h_20fc4d483d1064 15
+src/manifest/theme_impl.rs
+  h_20fc4d483d1064 57,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "15a0c0c2c9495c853d3f3bfb3deacf1720d3cd5a",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
