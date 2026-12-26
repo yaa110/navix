@@ -1,0 +1,62 @@
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 750,878,1259,1284,1440-1444,1448
+src/gui/handlers/redraw.rs
+  h_20fc4d483d1064 460
+src/gui/handlers/wheel.rs
+  h_20fc4d483d1064 73-80,82-88,92-98,107,111
+src/gui/render/components/chrome/bindings.rs
+  h_20fc4d483d1064 7,14,45-49,52-56,82-93,102-117,136,142-146,148,154,224-228,231,259-263,290-294,298
+src/gui/render/components/chrome/renderer.rs
+  h_20fc4d483d1064 187-190
+src/gui/render/components/floating_pane/renderer.rs
+  h_20fc4d483d1064 65-69
+src/gui/render/components/pane/renderer.rs
+  h_20fc4d483d1064 105-110
+src/gui/render/components/pane/text.rs
+  h_20fc4d483d1064 142-146
+src/gui/render/components/tab/renderer.rs
+  h_20fc4d483d1064 10,67-72,74,89,91-96,114-124,127-128,146,154-164,166-167,189-215,217-224,226-244
+src/gui/render/components/tab/text.rs
+  h_20fc4d483d1064 12-13,75,77-83,90-109,119-151,156-168,170,209-213,221-222,231,258,284-301,340,349-359,361,369,375-380,412,430-490
+src/gui/render/operators/floating_pane.rs
+  h_20fc4d483d1064 139-143,216-220,260-264,321-325,339-343
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 43-49,51,63-74,396-404,418-424,426-432,439,444,446-451,459,461-467,469-474,476-477,479-481,484,487-488,505,547-552,557-562,564-569,584-589,591-596,603
+src/gui/shaders/chrome.wgsl
+  h_20fc4d483d1064 25-26,66,120-122,127-128,208-241
+src/gui/shaders/tab.wgsl
+  h_20fc4d483d1064 31,149-150,152-181,244-245
+src/gui/uniforms/new_tab.rs
+  h_20fc4d483d1064 53-62
+src/gui/uniforms/overflow.rs
+  h_20fc4d483d1064 67,73
+src/gui/uniforms/scrollbar.rs
+  h_20fc4d483d1064 22-23,39
+src/gui/uniforms/tab.rs
+  h_20fc4d483d1064 40-41,71
+src/gui/uniforms/toolbar.rs
+  h_20fc4d483d1064 7,12,20-22,29,33-34,40-57
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 11-15,102,121,139,145-156,830-836,838-839,841,843-844,1077-1085,1087-1090
+src/gui/widgets/scrollbar.rs
+  h_20fc4d483d1064 3,15,36-40,47-69,95-97,106,109-110,114-115,118-121,125-126,135,138-140,142,144,146-147,154-166,168-169,171,175-176,180-181,183-188
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 11,34-38,49,133,293,296,308-344,353-362,364-368,420-424,426,430-432,436-437,443-449,453,468-475,522,530-531,542-543,550-557,568-571,573,579-582,584,1007-1009,1026-1065,1150,1175-1183,1201,1206-1212,1214,1218-1232,1241-1257,1259-1261,1268-1276,1309-1310,1318-1319,1323,1326-1337,1340-1341,1343-1344
+src/manifest/config.rs
+  h_20fc4d483d1064 130-134,142-150,539,574,600
+src/settings_host.rs
+  h_20fc4d483d1064 94
+src/tests/settings_tab.rs
+  h_20fc4d483d1064 40-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4ca9d25b5dd0bb66bee1551bb237d9c59d44613d",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
