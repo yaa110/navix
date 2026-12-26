@@ -1,0 +1,18 @@
+.github/workflows/release.yml
+  h_20fc4d483d1064 137-180,183,236
+README.md
+  h_20fc4d483d1064 46-52
+scripts/build-macos-dmg.sh
+  h_20fc4d483d1064 1-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b00c652656d13341ef5cc5e6c8f9def0ff14ec5f",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
