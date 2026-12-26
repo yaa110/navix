@@ -27,6 +27,20 @@
 - **Input & shell integration**: Kitty keyboard protocol, `modifyOtherKeys`, SGR mouse tracking, configurable scroll speed (`terminal.scroll_speed`), bracketed paste, and automatic shell integration (`OSC 7` / `OSC 133`) for Fish, Zsh, Bash, and Nushell.
 - **Themes & keymaps**: Built-in dark and light themes with automatic system appearance switching, configurable padding/fonts/cursor, and standardized Direct and Prefix (`Ctrl+B`) keymaps.
 
+## Screenshots
+
+| Vertical Sidebar | Light Mode |
+| :---: | :---: |
+| ![Navix vertical sidebar](screenshots/navix-sidebar.png) | ![Navix light mode](screenshots/navix-light.png) |
+
+| Settings TUI | Live Theme Picker |
+| :---: | :---: |
+| ![Navix settings TUI](screenshots/navix-settings.png) | ![Navix theme picker](screenshots/navix-themes.png) |
+
+| Interactive Keymap Editor |
+| :---: |
+| ![Navix keymap editor](screenshots/navix-keymap.png) |
+
 ## Installation
 
 ### Homebrew (macOS — Standalone App Cask)
