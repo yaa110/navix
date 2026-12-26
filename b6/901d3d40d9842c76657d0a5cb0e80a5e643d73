@@ -1,0 +1,63 @@
+.github/workflows/ci.yml
+  h_20fc4d483d1064 5-6
+Cargo.toml
+  h_20fc4d483d1064 20
+crates/settings/Cargo.toml
+  h_20fc4d483d1064 9
+src/term/vte/csi/dispatch.rs
+  h_20fc4d483d1064 26-35,38-42,44,47-53
+src/term/vte/print.rs
+  h_20fc4d483d1064 371-378,380,386-389,393-396,399,403-407
+src/term/grid.rs
+  h_20fc4d483d1064 190,261,357,683,703,720,722,739,741,795,831,893,1116-1123,1125-1128
+  h_20fc4d483d1064 231
+crates/vte/src/tests/parser.rs
+  h_20fc4d483d1064 112-139
+Cargo.lock
+  h_20fc4d483d1064 1753,1833,1848
+src/term/keyboard.rs
+  h_20fc4d483d1064 237-249
+src/tests/vte.rs
+  h_20fc4d483d1064 2105-2235
+  h_20fc4d483d1064 2236-2449
+src/term/alt.rs
+  h_20fc4d483d1064 182-188,315,369-370,403-404,506-509,513-518,726-727,777-778,782-785,791-795,798-805,808,813-816,822-826,829-834,837
+  h_20fc4d483d1064 248,302-304,312-314,354-368,380
+src/term/grid/state.rs
+  h_20fc4d483d1064 169,171-177,247,249-254,337,339-344,471,580-585,628-631,634-638,653-656,658-660,704-705,713-720,722,860,868-875
+  h_20fc4d483d1064 415,458-460,468-470
+crates/vte/src/encode/kitty.rs
+  h_20fc4d483d1064 38-53
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 847
+  h_20fc4d483d1064 341-344,839-846,848
+src/term/vte/handler.rs
+  h_20fc4d483d1064 60-72,81-85
+src/term/vte/esc.rs
+  h_20fc4d483d1064 150-152,154-156,170-172,175
+crates/settings/src/keymap_editor.rs
+  h_20fc4d483d1064 1270-1315
+crates/vte/src/parser/state.rs
+  h_20fc4d483d1064 32,50
+crates/vte/src/encode/key.rs
+  h_20fc4d483d1064 557-588
+src/term/vte/csi/keyboard.rs
+  h_20fc4d483d1064 77,83
+crates/vte/Cargo.toml
+  h_20fc4d483d1064 9
+crates/vte/src/parser/context.rs
+  h_20fc4d483d1064 22,39,56,73,194-204,224-236
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 237-421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b6901d3d40d9842c76657d0a5cb0e80a5e643d73",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
