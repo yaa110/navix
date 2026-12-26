@@ -22,18 +22,22 @@ PKG_VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' "${SRC_DIR}/C
 PKG_VERSION="${PKG_VERSION:-1.0.0}"
 
 ICON_PNG="${SRC_DIR}/assets/icon-256.png"
-if [ -f "${ICON_PNG}" ] && [ -x /usr/bin/sips ] && [ -x /usr/bin/iconutil ]; then
-  ICONSET="$(mktemp -d)/Navix.iconset"
-  mkdir -p "${ICONSET}"
-  for sz in 16 32 64 128 256; do
-    /usr/bin/sips -z "${sz}" "${sz}" "${ICON_PNG}" --out "${ICONSET}/icon_${sz}x${sz}.png" >/dev/null
-    sz2=$((sz * 2))
-    if [ "${sz2}" -le 256 ]; then
-      /usr/bin/sips -z "${sz2}" "${sz2}" "${ICON_PNG}" --out "${ICONSET}/icon_${sz}x${sz}@2x.png" >/dev/null
-    fi
-  done
-  /usr/bin/iconutil -c icns "${ICONSET}" -o "${RESOURCES_DIR}/Navix.icns"
-  rm -rf "$(dirname "${ICONSET}")"
+if [ -f "${ICON_PNG}" ]; then
+  if [ -x /usr/bin/sips ] && [ -x /usr/bin/iconutil ]; then
+    ICONSET="$(mktemp -d)/Navix.iconset"
+    mkdir -p "${ICONSET}"
+    for sz in 16 32 64 128 256; do
+      /usr/bin/sips -z "${sz}" "${sz}" "${ICON_PNG}" --out "${ICONSET}/icon_${sz}x${sz}.png" >/dev/null
+      sz2=$((sz * 2))
+      if [ "${sz2}" -le 256 ]; then
+        /usr/bin/sips -z "${sz2}" "${sz2}" "${ICON_PNG}" --out "${ICONSET}/icon_${sz}x${sz}@2x.png" >/dev/null
+      fi
+    done
+    /usr/bin/iconutil -c icns "${ICONSET}" -o "${RESOURCES_DIR}/Navix.icns"
+    rm -rf "$(dirname "${ICONSET}")"
+  elif command -v png2icns >/dev/null 2>&1; then
+    png2icns "${RESOURCES_DIR}/Navix.icns" "${ICON_PNG}" >/dev/null
+  fi
 fi
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
