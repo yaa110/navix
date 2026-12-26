@@ -12,6 +12,7 @@ pub struct TermHandler {
     pub grid: TerminalGrid,
     pub sgr: SgrState,
     pub saved: Vec<SavedState>,
+    pub saved_alt: Vec<SavedState>,
     pub last_char: char,
     pub modes: u64,
     pub saved_modes: Vec<SavedMode>,
@@ -57,9 +58,20 @@ impl Handler for TermHandler {
         ignore: bool,
         final_byte: char,
     ) {
-        // SGR (m) and REP (b) must not clear pending_wrap so styled or repeated
-        // text at the right margin wraps properly.
-        if final_byte != 'm' && final_byte != 'b' {
+        // SGR (m), REP (b), mode toggles (h/l), queries (n/c/q/p/t),
+        // Kitty keyboard stack ops (u with intermediates), cursor save (s),
+        // and private mode save/restore (?s/?r) must not clear pending_wrap
+        // so styled, hyperlinked, or synchronized output at the right margin
+        // wraps properly.
+        let preserves_pending_wrap = matches!(
+            final_byte,
+            'm' | 'b' | 'h' | 'l' | 'n' | 'c' | 'q' | 't' | 'W' | 'g'
+        ) || (final_byte == 'u' && !intermediates.is_empty())
+            || (final_byte == 'p' && intermediates.contains(&b'$'))
+            || (final_byte == 's'
+                && (!intermediates.is_empty() || self.modes & MODE_LR_MARGIN == 0))
+            || (final_byte == 'r' && !intermediates.is_empty());
+        if !preserves_pending_wrap {
             self.grid.clear_pending_wrap();
         }
         csi::dispatch(self, params, subparams, intermediates, ignore, final_byte);
@@ -68,7 +80,11 @@ impl Handler for TermHandler {
         let is_charset = intermediates
             .first()
             .is_some_and(|b| matches!(b, b'(' | b')' | b'*' | b'+'));
-        if !is_charset {
+        // ST (`ESC \`, terminating OSC/DCS/APC such as OSC 8 hyperlinks) and
+        // DECSC (`ESC 7`, which saves pending_wrap) must not clear pending_wrap.
+        let preserves_pending_wrap =
+            is_charset || (intermediates.is_empty() && matches!(final_byte, '\\' | '7'));
+        if !preserves_pending_wrap {
             self.grid.clear_pending_wrap();
         }
         esc::dispatch(self, intermediates, ignore, final_byte);

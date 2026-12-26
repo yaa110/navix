@@ -63,6 +63,7 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         40 => {},
         47 | 1047 => {
             if state {
+                handler.saved_alt.clear();
                 handler.grid.enter_alt();
             } else {
                 handler.grid.exit_alt();
@@ -70,18 +71,19 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         },
         1049 => {
             if state {
-                handler.grid.save_cursor();
+                crate::term::vte::esc::save_cursor_state(handler);
+                handler.saved_alt.clear();
                 handler.grid.enter_alt();
             } else {
                 handler.grid.exit_alt();
-                handler.grid.restore_cursor();
+                crate::term::vte::esc::restore_cursor_state(handler);
             }
         },
         1048 => {
             if state {
-                handler.grid.save_cursor();
+                crate::term::vte::esc::save_cursor_state(handler);
             } else {
-                handler.grid.restore_cursor();
+                crate::term::vte::esc::restore_cursor_state(handler);
             }
         },
         1000 => {
@@ -179,6 +181,12 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
             } else {
                 None
             };
+            handler
+                .grid
+                .state
+                .scrollback
+                .sync_output
+                .store(state, std::sync::atomic::Ordering::Release);
         },
         _ => {},
     }

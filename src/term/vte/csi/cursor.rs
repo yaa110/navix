@@ -36,13 +36,19 @@ pub fn cursor_position(handler: &mut TermHandler, params: &CsiParams<'_>) {
     let row = params.cursor_row().saturating_sub(1);
     let col = params.cursor_col().saturating_sub(1);
     if handler.modes & MODE_ORIGIN != 0 {
-        let target =
+        let target_row =
             (handler.grid.scroll_region_top + row as usize).min(handler.grid.scroll_region_bottom);
-        handler.grid.move_cursor_row(target);
+        let target_col = if handler.grid.use_margins {
+            (handler.grid.margin_left + col as usize).min(handler.grid.margin_right)
+        } else {
+            col as usize
+        };
+        handler.grid.move_cursor_row(target_row);
+        handler.grid.move_cursor_col(target_col);
     } else {
         handler.grid.move_cursor_row(row as usize);
+        handler.grid.move_cursor_col(col as usize);
     }
-    handler.grid.move_cursor_col(col as usize);
 }
 
 pub fn cursor_vertical_absolute(handler: &mut TermHandler, params: &CsiParams<'_>) {

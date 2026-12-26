@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "navix"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1830,7 +1830,7 @@ version = "1.0.0"
 
 [[package]]
 name = "navix-settings"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "crossterm",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "navix-vte"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "ndk"

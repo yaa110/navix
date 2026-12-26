@@ -47,6 +47,16 @@ impl GridState {
         }
     }
 
+    pub fn reset_tab_stops(&mut self, cols: usize) {
+        let tabs = cols.div_ceil(64).max(1);
+        let mut tab_stops = vec![0u64; tabs].into_boxed_slice();
+        for c in (8..cols).step_by(8) {
+            tab_stops[c >> 6] |= 1 << (c & 63);
+        }
+        self.tab_stops = tab_stops;
+        self.tab_stops_len = cols;
+    }
+
     pub fn resize_tab_stops(&mut self, old_cols: usize, new_cols: usize) {
         let new_tabs = new_cols.div_ceil(64).max(1);
         let mut new_stops = vec![0u64; new_tabs].into_boxed_slice();

@@ -363,32 +363,48 @@ pub fn dispatch_print_ascii_bulk(handler: &mut TermHandler, bytes: &[u8]) {
 }
 
 pub fn dispatch_execute(handler: &mut TermHandler, byte: u8) {
-    handler.grid.clear_pending_wrap();
     match byte {
         0x05 => handler.queue_response_always(b"navix\r"),
         0x07 => {
             handler.output.bell_pending = true;
         },
-        0x08 => handler.grid.backspace(),
-        0x09 => handler.grid.tab_next(),
+        0x08 => {
+            handler.grid.clear_pending_wrap();
+            handler.grid.backspace();
+        },
+        0x09 => {
+            handler.grid.clear_pending_wrap();
+            handler.grid.tab_next();
+        },
         0x0a..=0x0c => {
+            handler.grid.clear_pending_wrap();
             handler.grid.newline();
             if handler.modes & MODE_NEWLINE != 0 {
                 handler.grid.carriage_return();
             }
         },
-        0x0d => handler.grid.carriage_return(),
+        0x0d => {
+            handler.grid.clear_pending_wrap();
+            handler.grid.carriage_return();
+        },
         0x0e => handler.charset.shift_out(),
         0x0f => handler.charset.shift_in(),
         // C1 controls
-        0x84 => handler.grid.newline(), // IND
+        0x84 => {
+            handler.grid.clear_pending_wrap();
+            handler.grid.newline(); // IND
+        },
         0x85 => {
             // NEL
+            handler.grid.clear_pending_wrap();
             handler.grid.newline();
             handler.grid.carriage_return();
         },
-        0x88 => handler.grid.tab_set(),                        // HTS
-        0x8d => crate::term::vte::esc::reverse_index(handler), // RI
+        0x88 => handler.grid.tab_set(), // HTS
+        0x8d => {
+            handler.grid.clear_pending_wrap();
+            crate::term::vte::esc::reverse_index(handler); // RI
+        },
         0x8e => handler
             .charset
             .single_shift(crate::term::charset::GlMap::G2), // SS2

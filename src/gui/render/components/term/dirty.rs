@@ -140,6 +140,21 @@ impl DirtyTracker {
             (scroll_accum.clamp(0.0, 0.9999) * 1000.0) as i32
         };
 
+        // Hold the previous rendered frame while DEC 2026 Synchronized Output
+        // is active (unless geometry, pane identity, alt-screen state, or
+        // selection changed), leaving dirty bits intact until `CSI ? 2026 l`.
+        if sb.sync_output.load(std::sync::atomic::Ordering::Acquire)
+            && self.last_cols == cols
+            && self.last_visible_rows == visible_rows
+            && self.last_is_alt == is_alt
+            && self.last_scroll_subpixel == scroll_subpixel
+            && self.last_selection == active_selection
+            && self.last_pty_id == Some(pty_id)
+            && self.last_origin == Some(origin)
+        {
+            return DirtyResult::Clean;
+        }
+
         // Cursor movement is handled by the separate cursor overlay (drawn in
         // the final compositing pass), so `cursor_gen` must NOT force a full
         // text rebuild. Selection, pane identity, alt-screen transitions,
@@ -234,6 +249,191 @@ mod tests {
     use super::*;
     use crate::term::scrollback::Cell;
 
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    fn key(c: &Cell) -> (char, u32, u32, u16, bool) {
+        (c.ch, c.fg, c.bg, c.flags, c.extra_index != 0)
+    }
+
+    /// Differential test: simulate the renderer's incremental repaint
+    /// (scroll blit + dirty column ranges) on a shadow "painted" screen and
+    /// verify it always matches the real grid after every frame.
+    fn run_fuzz(seed: u64, use_alt: bool) -> Result<(), String> {
+        use navix_vte::parser::ParserState;
+
+        use crate::term::{TerminalGrid, vte::handler::TermHandler};
+        let (cols, rows) = (30usize, 10usize);
+        let mut handler = TermHandler::new(TerminalGrid::new(cols, rows, 8.0, 16.0, 1000));
+        let mut parser = ParserState::default();
+        let mut rng = Rng(seed.wrapping_mul(0x9e3779b97f4a7c15) | 1);
+        let mut tracker = DirtyTracker::new();
+        let origin = (0.0, 0.0, 640.0, 200.0);
+        let no_sel = Selection::default();
+        let mut shadow: Vec<Vec<Cell>> = vec![vec![Cell::BLANK; cols]; rows];
+        let mut log = String::new();
+
+        let words = [
+            "hello",
+            "world",
+            "release.yml",
+            "src/term/grid.rs:1-2",
+            "x",
+            "Generating...",
+            "é✓",
+            "日本",
+            "😀",
+            "☀️",
+        ];
+        if use_alt {
+            parser = navix_vte::parse(&parser, b"\x1b[?1049h", &mut handler);
+        }
+        for step in 0..400 {
+            let mut chunk = String::new();
+            for _ in 0..(1 + rng.below(6)) {
+                match rng.below(24) {
+                    0 => chunk.push_str("\r\n"),
+                    1 => chunk.push('\r'),
+                    2 => chunk.push_str(&format!("\x1b[{}A", rng.below(5))),
+                    3 => chunk.push_str(&format!("\x1b[{}B", rng.below(5))),
+                    4 => chunk.push_str(&format!("\x1b[{}C", rng.below(8))),
+                    5 => chunk.push_str(&format!("\x1b[{}D", rng.below(8))),
+                    6 => chunk.push_str(&format!("\x1b[{}G", rng.below(31))),
+                    7 => chunk.push_str(&format!("\x1b[{};{}H", rng.below(11), rng.below(31))),
+                    8 => chunk.push_str(&format!("\x1b[{}K", rng.below(3))),
+                    9 => chunk.push_str("\x1b[2K"),
+                    10 => chunk.push_str(&format!("\x1b[{}L", rng.below(4))),
+                    11 => chunk.push_str(&format!("\x1b[{}M", rng.below(4))),
+                    12 => chunk.push_str(&format!("\x1b[{}P", rng.below(6))),
+                    13 => chunk.push_str(&format!("\x1b[{}@", rng.below(6))),
+                    14 => chunk.push_str(&format!("\x1b[{}X", rng.below(6))),
+                    15 => chunk.push_str(&format!("\x1b[{}S", rng.below(3))),
+                    16 => chunk.push_str(&format!("\x1b[{}T", rng.below(3))),
+                    17 => chunk.push_str(&format!(
+                        "\x1b[{}m",
+                        [0, 1, 4, 7, 31, 44][rng.below(6) as usize]
+                    )),
+                    18 => chunk.push_str("\x1b]8;;http://a.b/c\x1b\\"),
+                    19 => chunk.push_str("\x1b]8;;\x1b\\"),
+                    20 => chunk.push_str("\x1b[J"),
+                    21 => {
+                        let t = rng.below(rows as u64 - 1);
+                        let b = t + 1 + rng.below(rows as u64 - 1 - t);
+                        chunk.push_str(&format!("\x1b[{};{}r", t + 1, b + 1));
+                    },
+                    22 => chunk.push_str("\x1b[r"),
+                    _ => chunk.push_str(words[rng.below(words.len() as u64) as usize]),
+                }
+            }
+            log.push_str(&format!("{:?}\n", chunk));
+            handler.grid.state.last_marked_row.set(None);
+            parser = navix_vte::parse(&parser, chunk.as_bytes(), &mut handler);
+            handler.grid.sync_alt_to_scrollback();
+
+            let sb = handler.grid.scrollback();
+            let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+            let total = sb.len();
+            let vs = total.saturating_sub(visible);
+            let ve = vs + visible;
+            let res = tracker.check_with_state(&sb, vs, ve, 1, no_sel, 0.0, origin);
+            let mut actual: Vec<Vec<Cell>> = Vec::new();
+            for r in 0..visible {
+                let mut buf = vec![Cell::BLANK; cols];
+                if sb.read_row(vs + r, &mut buf).is_none() {
+                    buf = vec![Cell::BLANK; cols];
+                }
+                actual.push(buf);
+            }
+            let paint = |shadow: &mut Vec<Vec<Cell>>, row: usize, s: usize, e: usize| {
+                let r = row - vs;
+                if r >= visible {
+                    return;
+                }
+                let s = s.saturating_sub(1);
+                let e = (e + 1).min(cols);
+                if s < e {
+                    shadow[r][s..e].copy_from_slice(&actual[r][s..e]);
+                }
+            };
+            match res {
+                DirtyResult::All => {
+                    shadow[..visible].clone_from_slice(&actual[..visible]);
+                },
+                DirtyResult::Clean => {},
+                DirtyResult::Partial(rows_) => {
+                    for (row, s, e) in rows_ {
+                        if row >= vs {
+                            paint(&mut shadow, row, s, e);
+                        }
+                    }
+                },
+                DirtyResult::Scroll { delta, dirty_rows } => {
+                    let shift = delta.unsigned_abs();
+                    if delta > 0 {
+                        for i in 0..visible - shift {
+                            shadow[i] = shadow[i + shift].clone();
+                        }
+                    } else {
+                        for i in (shift..visible).rev() {
+                            shadow[i] = shadow[i - shift].clone();
+                        }
+                    }
+                    for (row, s, e) in dirty_rows {
+                        if row >= vs {
+                            paint(&mut shadow, row, s, e);
+                        }
+                    }
+                },
+            }
+            for r in 0..visible {
+                for c in 0..cols {
+                    if actual[r][c].ch == crate::term::scrollback::WIDE_CONT
+                        && shadow[r][c].ch == crate::term::scrollback::WIDE_CONT
+                    {
+                        continue;
+                    }
+                    if key(&actual[r][c]) != key(&shadow[r][c]) {
+                        return Err(format!(
+                            "seed {seed} alt={use_alt} step {step}: row {r} col {c} painted {:?} actual {:?}\nlast chunks:\n{}",
+                            shadow[r][c],
+                            actual[r][c],
+                            log.lines().rev().take(6).collect::<Vec<_>>().join("\n")
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn incremental_repaint_matches_grid_main_screen() {
+        for seed in 1..300 {
+            if let Err(e) = run_fuzz(seed, false) {
+                panic!("{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_repaint_matches_grid_alt_screen() {
+        for seed in 1..300 {
+            if let Err(e) = run_fuzz(seed, true) {
+                panic!("{e}");
+            }
+        }
+    }
+
     #[test]
     fn scroll_marks_all_revealed_rows_full_width_and_falls_back_on_partial_viewport() {
         let cols = 80;
@@ -275,5 +475,53 @@ mod tests {
             tracker.check_with_state(&sb, 6, 6 + visible, 1, no_sel, 0.0, origin),
             DirtyResult::All
         ));
+    }
+
+    #[test]
+    fn sync_output_mode_2026_holds_frame_without_flushing_dirty_bits() {
+        use std::sync::atomic::Ordering;
+
+        let cols = 20;
+        let visible = 5;
+        let sb = ScrollbackBuffer::new(cols, visible, 100);
+        for _ in 0..visible {
+            sb.push_blank(Cell::BLANK);
+        }
+        let mut tracker = DirtyTracker::new();
+        let origin = (0.0, 0.0, 320.0, 160.0);
+        let no_sel = Selection::default();
+
+        // First frame -> All.
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            DirtyResult::All
+        ));
+
+        // Begin synchronized output (DEC 2026) and mutate row 2.
+        sb.sync_output.store(true, Ordering::Release);
+        sb.with_row_mut(2, |row| {
+            row[0] = Cell {
+                ch: 'X',
+                ..Cell::BLANK
+            };
+        });
+
+        // Redraw while sync_output is active must return Clean and preserve dirty bits.
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            DirtyResult::Clean
+        ));
+
+        // End synchronized output: the accumulated dirty row must now be reported.
+        sb.sync_output.store(false, Ordering::Release);
+        match tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin) {
+            DirtyResult::Partial(rows) => {
+                assert!(
+                    rows.iter().any(|&(r, _, _)| r == 2),
+                    "dirty row 2 must survive sync_output hold"
+                );
+            },
+            _ => panic!("expected DirtyResult::Partial once sync_output ends"),
+        }
     }
 }

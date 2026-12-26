@@ -29,6 +29,7 @@ pub struct ParserState {
     pub(crate) utf8_buffer: [u8; 4],
     pub(crate) utf8_len: usize,
     pub(crate) utf8_needed: usize,
+    pub(crate) string_utf8_rem: u8,
     pub(crate) string_type: StringType,
 }
 
@@ -46,6 +47,7 @@ impl ParserState {
             utf8_buffer: [0; 4],
             utf8_len: 0,
             utf8_needed: 0,
+            string_utf8_rem: 0,
             string_type: StringType::Apc,
         }
     }

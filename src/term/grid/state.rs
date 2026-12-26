@@ -94,15 +94,31 @@ impl GridState {
     /// in-place to `cursor.row + 1` (ensuring the row exists) and marks it
     /// `wrapped = true` instead of pushing a detached row at the bottom of the
     /// scrollback buffer.
-    fn advance_wrapped_row(&self, cursor: &mut CursorState, _formatting: &FormattingState) {
+    fn advance_wrapped_row(
+        &self,
+        cursor: &mut CursorState,
+        _formatting: &FormattingState,
+        scroll_region: (usize, usize),
+    ) {
         // Newly allocated continuation rows from auto-wrap must start blank
         // (default background) rather than inheriting the active SGR background
         // color, so wrapping a colored span does not paint unprinted cells all
         // the way to the right margin.
         let sb_len = self.scrollback.len();
         let viewport_start = sb_len.saturating_sub(self.rows);
-        let region_bottom = viewport_start + self.rows.saturating_sub(1);
-        if cursor.row >= region_bottom {
+        let max_bottom = self.rows.saturating_sub(1);
+        let (sr_top, sr_bottom) = (scroll_region.0, scroll_region.1.min(max_bottom));
+        let screen_bottom = viewport_start + max_bottom;
+        let region_bottom = viewport_start + sr_bottom;
+        if cursor.row == region_bottom {
+            if sr_top == 0 && sr_bottom >= max_bottom {
+                cursor.row = self.scrollback.push_blank_wrapped(Cell::BLANK);
+            } else {
+                self.scroll_region_up(1, sr_top, sr_bottom, self.rows, Cell::BLANK);
+                self.scrollback.set_wrapped(region_bottom, true);
+                cursor.row = region_bottom;
+            }
+        } else if cursor.row >= screen_bottom {
             cursor.row = self.scrollback.push_blank_wrapped(Cell::BLANK);
         } else {
             cursor.row += 1;
@@ -114,6 +130,7 @@ impl GridState {
         cursor.col = 0;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn place_cell(
         &self,
         cell_info: (Cell, usize, u32, u32),
@@ -122,12 +139,13 @@ impl GridState {
         extra_table: &mut Vec<CellExtra>,
         auto_wrap: bool,
         insert_mode: bool,
+        scroll_region: (usize, usize),
     ) {
         let (cell, w, ul, hyperlink_id) = cell_info;
         let mut was_wrapped = false;
         if cursor.pending_wrap {
             if auto_wrap {
-                self.advance_wrapped_row(cursor, formatting);
+                self.advance_wrapped_row(cursor, formatting, scroll_region);
                 was_wrapped = true;
             } else {
                 cursor.col = self.cols.saturating_sub(1);
@@ -151,7 +169,7 @@ impl GridState {
         }
         let c = cursor.col;
         if auto_wrap && w == 2 && c + 1 >= self.cols {
-            self.advance_wrapped_row(cursor, formatting);
+            self.advance_wrapped_row(cursor, formatting, scroll_region);
             cursor.pending_wrap = false;
             was_wrapped = true;
         }
@@ -166,7 +184,15 @@ impl GridState {
         } else {
             (wc + w).min(self.cols)
         };
+        let ec = formatting.erase_cell();
         self.with_row_mut_cached(wr, dirty_start, dirty_end, |row| {
+            // Clear orphaned wide-char halves if overwriting mid-wide-char.
+            if wc > 0 && row[wc].ch == WIDE_CONT {
+                row[wc - 1] = ec;
+            }
+            if wc + w < row.len() && row[wc + w].ch == WIDE_CONT {
+                row[wc + w] = ec;
+            }
             row[wc] = cell;
             if w == 2 && wc + 1 < self.cols {
                 row[wc + 1] = Cell {
@@ -190,6 +216,7 @@ impl GridState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn write_ascii(
         &self,
         char_info: (char, u32, u32, u16, u32, u32),
@@ -198,12 +225,13 @@ impl GridState {
         extra_table: &mut Vec<CellExtra>,
         auto_wrap: bool,
         insert_mode: bool,
+        scroll_region: (usize, usize),
     ) {
         let (ch, fg, bg, flags, ul, hyperlink_id) = char_info;
         let mut was_wrapped = false;
         if cursor.pending_wrap {
             if auto_wrap {
-                self.advance_wrapped_row(cursor, formatting);
+                self.advance_wrapped_row(cursor, formatting, scroll_region);
                 was_wrapped = true;
             } else {
                 cursor.col = self.cols.saturating_sub(1);
@@ -236,7 +264,14 @@ impl GridState {
         } else {
             (wc + 1).min(self.cols)
         };
+        let ec = formatting.erase_cell();
         self.with_row_mut_cached(wr, dirty_start, dirty_end, |row| {
+            if wc > 0 && row[wc].ch == WIDE_CONT {
+                row[wc - 1] = ec;
+            }
+            if wc + 1 < row.len() && row[wc + 1].ch == WIDE_CONT {
+                row[wc + 1] = ec;
+            }
             row[wc] = Cell {
                 ch,
                 fg,
@@ -274,6 +309,7 @@ impl GridState {
         cursor: &mut CursorState,
         formatting: &FormattingState,
         auto_wrap: bool,
+        scroll_region: (usize, usize),
     ) {
         if bytes.is_empty() || self.cols == 0 {
             return;
@@ -284,7 +320,7 @@ impl GridState {
             let mut was_wrapped = false;
             if cursor.pending_wrap {
                 if auto_wrap {
-                    self.advance_wrapped_row(cursor, formatting);
+                    self.advance_wrapped_row(cursor, formatting, scroll_region);
                     was_wrapped = true;
                 } else {
                     cursor.col = cols - 1;
@@ -319,7 +355,14 @@ impl GridState {
             let chunk = &bytes[offset..offset + count];
             let end_col = wc + count;
 
+            let ec = formatting.erase_cell();
             self.with_row_mut_cached(wr, wc, end_col, |row| {
+                if wc > 0 && row[wc].ch == WIDE_CONT {
+                    row[wc - 1] = ec;
+                }
+                if end_col < row.len() && row[end_col].ch == WIDE_CONT {
+                    row[end_col] = ec;
+                }
                 for (dst, &b) in row[wc..end_col].iter_mut().zip(chunk.iter()) {
                     *dst = Cell {
                         ch: b as char,
@@ -360,6 +403,7 @@ impl GridState {
         cursor: &mut CursorState,
         formatting: &FormattingState,
         auto_wrap: bool,
+        scroll_region: (usize, usize),
     ) -> usize {
         if s.is_empty() || self.cols == 0 {
             return 0;
@@ -372,7 +416,7 @@ impl GridState {
             let mut was_wrapped = false;
             if cursor.pending_wrap {
                 if auto_wrap {
-                    self.advance_wrapped_row(cursor, formatting);
+                    self.advance_wrapped_row(cursor, formatting, scroll_region);
                     was_wrapped = true;
                 } else {
                     cursor.col = cols - 1;
@@ -390,6 +434,7 @@ impl GridState {
             let mut stop_at_extender = false;
             let mut need_wrap_for_wide = false;
             let start_byte = byte_pos;
+            let ec = formatting.erase_cell();
 
             self.with_row_mut_cached(wr, wc, cols, |row| {
                 // If entering the fast path right after a cell with `extra_index`
@@ -432,12 +477,19 @@ impl GridState {
                         flags,
                         extra_index: 0,
                     };
+                    if col == wc && wc > 0 && row[wc].ch == WIDE_CONT {
+                        row[wc - 1] = ec;
+                    }
                     row[col] = cell;
                     if w == 2 {
                         row[col + 1] = Cell {
                             ch: WIDE_CONT,
                             ..cell
                         };
+                    }
+                    // A wide char we overwrote leaves its continuation orphaned.
+                    if col + w < cols && row[col + w].ch == WIDE_CONT {
+                        row[col + w] = ec;
                     }
                     col += w;
                     byte_pos = start_byte + rel + ch.len_utf8();
@@ -460,7 +512,7 @@ impl GridState {
             }
 
             if need_wrap_for_wide {
-                self.advance_wrapped_row(cursor, formatting);
+                self.advance_wrapped_row(cursor, formatting, scroll_region);
                 cursor.pending_wrap = false;
                 continue;
             }
@@ -547,6 +599,12 @@ impl GridState {
         let end = (col + n).min(self.cols);
         let ec = formatting.erase_cell();
         self.with_row_mut_cached(row_idx, col, end, |row| {
+            if col > 0 && row[col].ch == WIDE_CONT {
+                row[col - 1] = ec;
+            }
+            if end < row.len() && row[end].ch == WIDE_CONT {
+                row[end] = ec;
+            }
             row[col..end].fill(ec);
         });
     }
@@ -589,10 +647,18 @@ impl GridState {
         let shift = self.cols - col - count;
         let row_idx = cursor.row;
         self.scrollback.with_row_mut(row_idx, |row| {
+            let ec = formatting.erase_cell();
+            if col > 0 && row[col].ch == WIDE_CONT {
+                row[col - 1] = ec;
+            }
             if shift > 0 {
                 row.copy_within(col..col + shift, col + count);
+                if let Some(last) = row.last_mut()
+                    && crate::term::scrollback::char_col_width(last.ch) == 2
+                {
+                    *last = ec;
+                }
             }
-            let ec = formatting.erase_cell();
             row[col..col + count].fill(ec);
         });
     }
@@ -606,10 +672,16 @@ impl GridState {
         let shift = self.cols - col - count;
         let row_idx = cursor.row;
         self.scrollback.with_row_mut(row_idx, |row| {
+            let ec = formatting.erase_cell();
+            if col > 0 && row[col].ch == WIDE_CONT {
+                row[col - 1] = ec;
+            }
             if shift > 0 {
+                if row[col + count].ch == WIDE_CONT {
+                    row[col + count] = ec;
+                }
                 row.copy_within(col + count.., col);
             }
-            let ec = formatting.erase_cell();
             let len = row.len();
             row[len - count..].fill(ec);
         });
@@ -651,7 +723,8 @@ impl GridState {
         ec: Cell,
     ) {
         let count = n.max(1);
-        let sb_len = self.scrollback.len();
+        let bottom = scroll_region_bottom.min(sb_rows.saturating_sub(1));
+        let mut sb_len = self.scrollback.len();
         if sb_len == 0 {
             return;
         }
@@ -659,9 +732,16 @@ impl GridState {
         if viewport_start + scroll_region_top >= sb_len {
             return;
         }
+        // When the viewport isn't full yet (sb_len < viewport_start + bottom + 1),
+        // grow scrollback into the unused rows below so shifting down pushes
+        // existing lines down instead of discarding the bottom `count` lines.
+        let target_len = (sb_len + count).min(viewport_start + bottom + 1);
+        if target_len > sb_len {
+            self.scrollback.push_blanks(target_len - sb_len, ec);
+            sb_len = self.scrollback.len();
+        }
         let region_top = viewport_start + scroll_region_top;
-        let region_bottom = (viewport_start + scroll_region_bottom.min(sb_rows.saturating_sub(1)))
-            .min(sb_len.saturating_sub(1));
+        let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));
         if region_top > region_bottom {
             return;
         }
@@ -799,13 +879,21 @@ impl GridState {
     ) {
         let count = n.max(1);
         let bottom = scroll_region_bottom.min(sb_rows.saturating_sub(1));
-        let sb_len = self.scrollback.len();
+        let mut sb_len = self.scrollback.len();
         if sb_len == 0 {
             return;
         }
         let viewport_start = sb_len.saturating_sub(sb_rows);
         if viewport_start + scroll_region_top >= sb_len {
             return;
+        }
+        // When the viewport isn't full yet (sb_len < viewport_start + bottom + 1),
+        // grow scrollback into the unused rows below so IL shifts existing lines
+        // down instead of discarding the bottom `count` lines.
+        let target_len = (sb_len + count).min(viewport_start + bottom + 1);
+        if target_len > sb_len {
+            self.scrollback.push_blanks(target_len - sb_len, ec);
+            sb_len = self.scrollback.len();
         }
         let region_top = viewport_start + scroll_region_top;
         let region_bottom = (viewport_start + bottom).min(sb_len.saturating_sub(1));

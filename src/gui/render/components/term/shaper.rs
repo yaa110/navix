@@ -338,7 +338,10 @@ impl TermShaper {
 
         let mut col = range_start;
         while col < end {
-            if col < total_cols && cells[col].ch == WIDE_CONT {
+            // Skip the trailing half of a real wide char (painted with its
+            // lead), but never an orphaned continuation: skipping it would
+            // leave stale pixels from earlier frames un-erased.
+            if col < total_cols && cells[col].ch == WIDE_CONT && !Self::is_orphan_cont(cells, col) {
                 col += 1;
                 continue;
             }
@@ -831,6 +834,16 @@ impl TermShaper {
                 base_fg,
             );
         }
+    }
+
+    /// True when `cells[col]` is a `WIDE_CONT` with no wide lead before it.
+    fn is_orphan_cont(cells: &[Cell], col: usize) -> bool {
+        if col == 0 {
+            return true;
+        }
+        let prev = &cells[col - 1];
+        prev.ch == WIDE_CONT
+            || (prev.extra_index == 0 && crate::term::scrollback::char_col_width(prev.ch) != 2)
     }
 
     fn record_fallback_font(

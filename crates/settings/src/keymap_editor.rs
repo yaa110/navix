@@ -839,10 +839,6 @@ impl KeymapEditor {
                                 .add_modifier(Modifier::ITALIC),
                         ));
                     } else {
-                        if self.data.mapping == "prefix" && !self.data.prefix_key.is_empty() {
-                            spans.extend(keycap_spans_with_palette(&self.data.prefix_key, p));
-                            spans.push(Span::styled("  ", Style::default().fg(p.text_muted)));
-                        }
                         spans.extend(keycap_spans_with_palette(&entry.binding, p));
                     }
 
@@ -1270,6 +1266,52 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_prefix_mode_does_not_repeat_prefix_key_on_entry_rows() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        use crate::KeymapEntry;
+
+        let data = KeymapData {
+            mapping: "prefix".to_owned(),
+            inherit: true,
+            prefix_key: "Ctrl KeyB".to_owned(),
+            file_path: String::new(),
+            entries: vec![KeymapEntry {
+                action_id: "quit".to_owned(),
+                label: "Quit".to_owned(),
+                category: "Application".to_owned(),
+                category_rank: 6,
+                binding: "KeyQ".to_owned(),
+                default_binding: "KeyQ".to_owned(),
+            }],
+        };
+
+        let mut editor = KeymapEditor::new(data);
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| editor.render(f)).unwrap();
+
+        let buf = terminal.backend().buffer();
+        let quit_row = (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .find(|line| line.contains("Quit"))
+            .expect("Quit row should be rendered");
+
+        assert!(
+            quit_row.contains(" Q "),
+            "Quit row should display its binding keycap: {quit_row:?}"
+        );
+        assert!(
+            !quit_row.contains("Ctrl"),
+            "Quit row must not repeat the prefix key: {quit_row:?}"
+        );
+    }
 
     #[test]
     fn test_crossterm_key_to_config_conversion() {

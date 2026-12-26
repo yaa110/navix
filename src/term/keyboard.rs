@@ -234,6 +234,19 @@ impl KeyboardEncoder {
         if !self.kitty.flags.report_events {
             return None;
         }
+        // Match `encode_press`: macOS Command line-editing shortcuts are
+        // translated to legacy control characters on press, so do not emit a
+        // mismatched Kitty release sequence for them.
+        #[cfg(target_os = "macos")]
+        if !self.kitty.flags.report_all
+            && mods == ModifiersState::META
+            && matches!(
+                key,
+                KeyCode::Backspace | KeyCode::Delete | KeyCode::ArrowLeft | KeyCode::ArrowRight
+            )
+        {
+            return None;
+        }
         let mut buf = self.buf.borrow_mut();
         buf.clear();
         let config = self.to_config();

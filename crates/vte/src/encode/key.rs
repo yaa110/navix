@@ -555,6 +555,38 @@ mod tests {
     }
 
     #[test]
+    fn kitty_disambiguate_keeps_legacy_enter_tab_backspace() {
+        let config = KeyEncoderConfig {
+            kitty_flags: crate::types::KittyFlags {
+                disambiguate: true,
+                ..Default::default()
+            },
+            ..KeyEncoderConfig::default()
+        };
+        // Unmodified Enter, Tab, and Backspace must remain legacy in disambiguate-only mode.
+        assert_eq!(encode_key(13, Some("\r"), 0, &config), "\r");
+        assert_eq!(encode_key(9, Some("\t"), 0, &config), "\t");
+        assert_eq!(encode_key(127, None, 0, &config), "\x7f");
+        // Escape is still disambiguated as CSI 27 u.
+        assert_eq!(encode_key(27, None, 0, &config), "\x1b[27u");
+        // Modified Backspace / Enter / Tab still use CSI u.
+        assert_eq!(encode_key(127, None, 2, &config), "\x1b[127;3u");
+        assert_eq!(encode_key(13, Some("\r"), 1, &config), "\x1b[13;2u");
+        // Under report_all, unmodified Backspace / Enter / Tab use CSI u.
+        let report_all_cfg = KeyEncoderConfig {
+            kitty_flags: crate::types::KittyFlags {
+                disambiguate: true,
+                report_all: true,
+                ..Default::default()
+            },
+            ..KeyEncoderConfig::default()
+        };
+        assert_eq!(encode_key(127, None, 0, &report_all_cfg), "\x1b[127u");
+        assert_eq!(encode_key(13, Some("\r"), 0, &report_all_cfg), "\x1b[13u");
+        assert_eq!(encode_key(9, Some("\t"), 0, &report_all_cfg), "\x1b[9u");
+    }
+
+    #[test]
     fn alt_printable_sends_escape_prefix() {
         let config = KeyEncoderConfig {
             alt_sends_escape: true,

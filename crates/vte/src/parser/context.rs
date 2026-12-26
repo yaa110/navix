@@ -19,6 +19,7 @@ pub struct ParserContext {
     utf8_buffer: [u8; 4],
     utf8_len: usize,
     utf8_needed: usize,
+    string_utf8_rem: u8,
     string_type: StringType,
 }
 
@@ -35,6 +36,7 @@ impl ParserContext {
             utf8_buffer: state.utf8_buffer,
             utf8_len: state.utf8_len,
             utf8_needed: state.utf8_needed,
+            string_utf8_rem: state.string_utf8_rem,
             string_type: state.string_type,
         }
     }
@@ -51,6 +53,7 @@ impl ParserContext {
             utf8_buffer: self.utf8_buffer,
             utf8_len: self.utf8_len,
             utf8_needed: self.utf8_needed,
+            string_utf8_rem: self.string_utf8_rem,
             string_type: self.string_type,
         }
     }
@@ -67,6 +70,7 @@ impl ParserContext {
         self.subparams = 0;
         self.intermediates_len = 0;
         self.ignore = false;
+        self.string_utf8_rem = 0;
     }
 
     #[allow(clippy::manual_range_contains)]
@@ -187,7 +191,17 @@ impl ParserContext {
     }
 
     fn advance<H: Handler>(&mut self, byte: u8, handler: &mut H) {
-        if byte == 0x1b || byte == 0x9c {
+        let in_string = matches!(
+            self.state,
+            State::OscString | State::DcsPassthrough | State::SosPmApcString
+        );
+        // Inside OSC/DCS/APC strings, UTF-8 multi-byte characters frequently
+        // contain 0x9c as a continuation byte (e.g. `✓` = E2 9C 93,
+        // `✦` = E2 9C A6, `✨` = E2 9C A8, `Ü` = C3 9C). Never let a UTF-8
+        // continuation 0x9c prematurely terminate the control string as C1 ST.
+        let is_utf8_cont_9c = in_string && byte == 0x9c && self.string_utf8_rem > 0;
+
+        if byte == 0x1b || (byte == 0x9c && !is_utf8_cont_9c) {
             if self.utf8_len > 0 {
                 handler.print(char::REPLACEMENT_CHARACTER);
                 self.utf8_len = 0;
@@ -206,6 +220,19 @@ impl ParserContext {
                 State::Ground
             };
             return;
+        }
+        if in_string {
+            if self.string_utf8_rem > 0 && (byte & 0xc0) == 0x80 {
+                self.string_utf8_rem -= 1;
+            } else if (0xc2..=0xdf).contains(&byte) {
+                self.string_utf8_rem = 1;
+            } else if (0xe0..=0xef).contains(&byte) {
+                self.string_utf8_rem = 2;
+            } else if (0xf0..=0xf4).contains(&byte) {
+                self.string_utf8_rem = 3;
+            } else {
+                self.string_utf8_rem = 0;
+            }
         }
         if byte == 0x18 || byte == 0x1a {
             if self.utf8_len > 0 {

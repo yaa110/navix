@@ -35,6 +35,22 @@ pub fn encode<W: Write>(
     };
     let include_event = config.kitty_flags.report_events && event != 1;
 
+    // Per the Kitty keyboard protocol spec, Enter (13), Tab (9), and Backspace
+    // (127/8) MUST still use their legacy encodings when pressed without
+    // modifiers unless `report_all` (flag 8) is active (or `report_events` is
+    // reporting a repeat/release event). Only Escape (27) is disambiguated when
+    // unmodified under flag 1.
+    if !config.kitty_flags.report_all && mods == 1 && !include_event {
+        match key_num {
+            13 | 57345 => return w.write_str("\r"),
+            9 | 57346 => return w.write_str("\t"),
+            127 | 8 | 57347 => {
+                return w.write_str(if config.decbkm { "\x08" } else { "\x7f" });
+            },
+            _ => {},
+        }
+    }
+
     // Functional/navigation keys ALWAYS use their standard CSI/SS3 encodings
     // (arrows = A/B/C/D, Home/End = H/F, F1-F4 = P/Q/R/S, Ins/Del/PgUp/PgDn/F5-F12 = ~),
     // NEVER `CSI 57350 u`.

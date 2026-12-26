@@ -19,6 +19,7 @@ pub fn new(grid: TerminalGrid) -> TermHandler {
         grid,
         sgr: SgrState::default(),
         saved: Vec::with_capacity(4),
+        saved_alt: Vec::with_capacity(4),
         last_char: ' ',
         modes: MODE_AUTO_WRAP | MODE_CURSOR_VISIBLE | MODE_ALT_SENDS_ESC | MODE_GRAPHEME_CLUSTER,
         saved_modes: Vec::new(),
@@ -43,6 +44,7 @@ pub fn new(grid: TerminalGrid) -> TermHandler {
 pub fn soft(h: &mut TermHandler) {
     h.sgr = SgrState::default();
     h.saved.clear();
+    h.saved_alt.clear();
     h.modes = MODE_AUTO_WRAP | MODE_CURSOR_VISIBLE | MODE_ALT_SENDS_ESC | MODE_GRAPHEME_CLUSTER;
     h.mouse = MouseState::default();
     h.cursor = CursorState::default();
@@ -50,6 +52,11 @@ pub fn soft(h: &mut TermHandler) {
     h.grid.use_margins = false;
     h.grid.sync_output = false;
     h.grid.sync_output_since = None;
+    h.grid
+        .state
+        .scrollback
+        .sync_output
+        .store(false, std::sync::atomic::Ordering::Release);
     h.shell.progress = None;
     h.grid.formatting.erase_bg = 0;
     h.grid.alt.state.erase_bg = 0;

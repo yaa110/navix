@@ -247,6 +247,9 @@ pub struct ScrollbackBuffer {
     alt_cells: RwLock<Vec<Cell>>,
     pub alt_rows: AtomicUsize,
     pub is_alt: AtomicBool,
+    /// True while DEC Mode 2026 (Synchronized Output) is active so the GUI
+    /// renderer holds the previous frame instead of flushing half-drawn rows.
+    pub sync_output: AtomicBool,
     pub keyboard_state: AtomicU64,
     pub reader: AtomicI64,
     pub is_closed: AtomicBool,
@@ -291,6 +294,7 @@ impl ScrollbackBuffer {
             alt_cells: RwLock::new(alt_cells),
             alt_rows: AtomicUsize::new(rows),
             is_alt: AtomicBool::new(false),
+            sync_output: AtomicBool::new(false),
             keyboard_state: AtomicU64::new(0),
             reader: AtomicI64::new(0),
             is_closed: AtomicBool::new(false),
@@ -1035,6 +1039,8 @@ impl ScrollbackBuffer {
             old.progress_state.load(Ordering::Acquire),
             Ordering::Release,
         );
+        self.sync_output
+            .store(old.sync_output.load(Ordering::Acquire), Ordering::Release);
     }
 
     pub fn logical_line_count(&self) -> usize {

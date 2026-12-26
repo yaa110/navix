@@ -51,73 +51,8 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
         }
     }
     match final_byte {
-        '7' => {
-            let row = if handler.grid.is_alt {
-                handler.grid.cursor.row
-            } else {
-                let sb_len = handler
-                    .grid
-                    .state
-                    .scrollback
-                    .len()
-                    .max(handler.grid.cursor.row + 1);
-                let viewport_top = sb_len.saturating_sub(handler.grid.rows());
-                handler.grid.cursor.row.saturating_sub(viewport_top)
-            };
-            handler.saved.clear();
-            handler.saved.push(SavedState {
-                col: handler.grid.cursor.col,
-                row,
-                sgr: handler.sgr.clone(),
-                charset: handler.charset.clone(),
-                origin_mode: handler.modes & MODE_ORIGIN != 0,
-                auto_wrap: handler.grid.auto_wrap,
-                pending_wrap: handler.grid.cursor.pending_wrap,
-            });
-            handler.grid.save_cursor();
-        },
-        '8' => {
-            if let Some(s) = handler.saved.last().cloned() {
-                handler.sgr = s.sgr;
-                handler.charset = s.charset;
-                if s.origin_mode {
-                    handler.modes |= MODE_ORIGIN;
-                } else {
-                    handler.modes &= !MODE_ORIGIN;
-                }
-                handler.grid.auto_wrap = s.auto_wrap;
-                handler.grid.alt.state.auto_wrap = s.auto_wrap;
-                if s.auto_wrap {
-                    handler.modes |= MODE_AUTO_WRAP;
-                } else {
-                    handler.modes &= !MODE_AUTO_WRAP;
-                }
-                handler.grid.set_erase_bg(handler.sgr.bg);
-                let col = s.col.min(handler.grid.cols().saturating_sub(1));
-                handler.grid.cursor.col = col;
-                handler.grid.cursor.pending_wrap = s.pending_wrap;
-                if handler.grid.is_alt {
-                    let row = s.row.min(handler.grid.alt.rows.saturating_sub(1));
-                    handler.grid.cursor.row = row;
-                    handler.grid.alt.state.cursor_col = col;
-                    handler.grid.alt.state.cursor_row = row;
-                    handler.grid.alt.state.pending_wrap = s.pending_wrap;
-                } else {
-                    let sb_len = handler
-                        .grid
-                        .state
-                        .scrollback
-                        .len()
-                        .max(handler.grid.cursor.row + 1);
-                    let viewport_top = sb_len.saturating_sub(handler.grid.rows());
-                    let clamped = s.row.min(handler.grid.rows().saturating_sub(1));
-                    handler.grid.cursor.row = viewport_top + clamped;
-                    handler.grid.ensure_row();
-                }
-            } else {
-                handler.grid.restore_cursor();
-            }
-        },
+        '7' => save_cursor_state(handler),
+        '8' => restore_cursor_state(handler),
         '=' => handler.modes |= MODE_APP_KEYPAD,
         '>' => handler.modes &= !MODE_APP_KEYPAD,
         'D' => {
@@ -147,8 +82,13 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
             // DECBI - Back Index: move cursor left, scroll if at left margin
             if handler.grid.cursor.col > handler.grid.margin_left {
                 handler.grid.cursor.col -= 1;
+                if handler.grid.is_alt {
+                    handler.grid.alt.state.cursor_col = handler.grid.cursor.col;
+                }
             } else if handler.grid.is_alt {
-                handler.grid.alt.state.cursor_col = handler.grid.alt.cols.saturating_sub(1);
+                let col = handler.grid.alt.cols.saturating_sub(1);
+                handler.grid.alt.state.cursor_col = col;
+                handler.grid.cursor.col = col;
             }
         },
         '9' => {
@@ -162,11 +102,107 @@ pub fn dispatch(handler: &mut TermHandler, intermediates: &[u8], ignore: bool, f
             };
             if handler.grid.cursor.col < right {
                 handler.grid.cursor.col += 1;
+                if handler.grid.is_alt {
+                    handler.grid.alt.state.cursor_col = handler.grid.cursor.col;
+                }
             } else if handler.grid.is_alt {
                 handler.grid.alt.state.cursor_col = 0;
+                handler.grid.cursor.col = 0;
             }
         },
         _ => {},
+    }
+}
+
+/// Saves cursor position, SGR attributes, charset, origin/wrap modes, and
+/// `pending_wrap` into the active screen's independent DECSC slot.
+pub fn save_cursor_state(handler: &mut TermHandler) {
+    let (col, row, pending_wrap) = if handler.grid.is_alt {
+        (
+            handler.grid.alt.state.cursor_col,
+            handler.grid.alt.state.cursor_row,
+            handler.grid.alt.state.pending_wrap,
+        )
+    } else {
+        let sb_len = handler
+            .grid
+            .state
+            .scrollback
+            .len()
+            .max(handler.grid.cursor.row + 1);
+        let viewport_top = sb_len.saturating_sub(handler.grid.rows());
+        (
+            handler.grid.cursor.col,
+            handler.grid.cursor.row.saturating_sub(viewport_top),
+            handler.grid.cursor.pending_wrap,
+        )
+    };
+    let state = SavedState {
+        col,
+        row,
+        sgr: handler.sgr.clone(),
+        charset: handler.charset.clone(),
+        origin_mode: handler.modes & MODE_ORIGIN != 0,
+        auto_wrap: handler.grid.auto_wrap,
+        pending_wrap,
+    };
+    let slot = if handler.grid.is_alt {
+        &mut handler.saved_alt
+    } else {
+        &mut handler.saved
+    };
+    slot.clear();
+    slot.push(state);
+    handler.grid.save_cursor();
+}
+
+/// Restores cursor position, SGR attributes, charset, origin/wrap modes, and
+/// `pending_wrap` from the active screen's independent DECSC slot.
+pub fn restore_cursor_state(handler: &mut TermHandler) {
+    let saved = if handler.grid.is_alt {
+        handler.saved_alt.last().cloned()
+    } else {
+        handler.saved.last().cloned()
+    };
+    if let Some(s) = saved {
+        handler.sgr = s.sgr;
+        handler.charset = s.charset;
+        if s.origin_mode {
+            handler.modes |= MODE_ORIGIN;
+        } else {
+            handler.modes &= !MODE_ORIGIN;
+        }
+        handler.grid.auto_wrap = s.auto_wrap;
+        handler.grid.alt.state.auto_wrap = s.auto_wrap;
+        if s.auto_wrap {
+            handler.modes |= MODE_AUTO_WRAP;
+        } else {
+            handler.modes &= !MODE_AUTO_WRAP;
+        }
+        handler.grid.set_erase_bg(handler.sgr.bg);
+        let col = s.col.min(handler.grid.cols().saturating_sub(1));
+        handler.grid.cursor.col = col;
+        handler.grid.cursor.pending_wrap = s.pending_wrap;
+        if handler.grid.is_alt {
+            let row = s.row.min(handler.grid.alt.rows.saturating_sub(1));
+            handler.grid.cursor.row = row;
+            handler.grid.alt.state.cursor_col = col;
+            handler.grid.alt.state.cursor_row = row;
+            handler.grid.alt.state.pending_wrap = s.pending_wrap;
+        } else {
+            let sb_len = handler
+                .grid
+                .state
+                .scrollback
+                .len()
+                .max(handler.grid.cursor.row + 1);
+            let viewport_top = sb_len.saturating_sub(handler.grid.rows());
+            let clamped = s.row.min(handler.grid.rows().saturating_sub(1));
+            handler.grid.cursor.row = viewport_top + clamped;
+            handler.grid.ensure_row();
+        }
+    } else {
+        handler.grid.restore_cursor();
     }
 }
 

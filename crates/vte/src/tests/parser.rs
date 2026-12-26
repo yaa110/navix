@@ -110,6 +110,34 @@ fn test_osc() {
 }
 
 #[test]
+fn test_osc_utf8_containing_0x9c_does_not_terminate_string() {
+    // `✦` (E2 9C A6), `✓` (E2 9C 93), `✨` (E2 9C A8), `Ü` (C3 9C) all contain
+    // 0x9c as a UTF-8 continuation byte; none may prematurely terminate OSC.
+    let state = ParserState::new();
+    let mut handler = TestHandler::default();
+    let payload = "0;✦ ✓ ✨ Ü title";
+    let mut input = Vec::new();
+    input.extend_from_slice(b"\x1b]");
+    input.extend_from_slice(payload.as_bytes());
+    input.push(0x07);
+    let _ = parse(&state, &input, &mut handler);
+    assert!(
+        handler.printed.is_empty(),
+        "OSC payload leaked onto screen: {:?}",
+        handler.printed
+    );
+    assert_eq!(handler.osc.len(), 1);
+    assert_eq!(handler.osc[0], payload.as_bytes());
+
+    // Standalone 8-bit C1 ST (0x9c) outside UTF-8 must still terminate OSC.
+    let mut handler2 = TestHandler::default();
+    let _ = parse(&state, b"\x9d9;4;4;65\x9c", &mut handler2);
+    assert!(handler2.printed.is_empty());
+    assert_eq!(handler2.osc.len(), 1);
+    assert_eq!(handler2.osc[0], b"9;4;4;65");
+}
+
+#[test]
 fn test_esc() {
     let state = ParserState::new();
     let mut handler = TestHandler::default();

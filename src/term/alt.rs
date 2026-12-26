@@ -179,6 +179,13 @@ impl AlternateScreen {
             let end_col = wc + count;
             let phys = self.row_map[row] as usize;
             let base = phys * cols;
+            let ec = self.erase_cell();
+            if wc > 0 && self.cells[base + wc].ch == WIDE_CONT {
+                self.cells[base + wc - 1] = ec;
+            }
+            if end_col < cols && self.cells[base + end_col].ch == WIDE_CONT {
+                self.cells[base + end_col] = ec;
+            }
             for (dst, &b) in self.cells[base + wc..base + end_col]
                 .iter_mut()
                 .zip(&bytes[offset..offset + count])
@@ -238,6 +245,7 @@ impl AlternateScreen {
         let auto_wrap = self.state.auto_wrap;
         let bytes = s.as_bytes();
         let mut byte_pos = 0usize;
+        let ec = self.erase_cell();
 
         while byte_pos < bytes.len() {
             if self.state.pending_wrap {
@@ -291,12 +299,19 @@ impl AlternateScreen {
                     flags,
                     extra_index: 0,
                 };
+                if col == wc && wc > 0 && row_slice[wc].ch == WIDE_CONT {
+                    row_slice[wc - 1] = ec;
+                }
                 row_slice[col] = cell;
                 if w == 2 {
                     row_slice[col + 1] = Cell {
                         ch: WIDE_CONT,
                         ..cell
                     };
+                }
+                // A wide char we overwrote leaves its continuation orphaned.
+                if col + w < cols && row_slice[col + w].ch == WIDE_CONT {
+                    row_slice[col + w] = ec;
                 }
                 col += w;
                 byte_pos = start_byte + rel + ch.len_utf8();
@@ -336,6 +351,23 @@ impl AlternateScreen {
         byte_pos
     }
 
+    /// Blanks halves of wide characters that would be orphaned by writing a
+    /// `w`-cell glyph at `col` on the cursor row.
+    pub fn clear_wide_orphans(&mut self, col: usize, w: usize) {
+        if col >= self.cols {
+            return;
+        }
+        let row = self.state.cursor_row;
+        let ec = self.erase_cell();
+        if col > 0 && self.get(col, row).ch == WIDE_CONT {
+            self.set(col - 1, row, ec);
+        }
+        let nxt = col + w;
+        if nxt < self.cols && self.get(nxt, row).ch == WIDE_CONT {
+            self.set(nxt, row, ec);
+        }
+    }
+
     pub fn advance_cursor(&mut self, cell: Cell) {
         let col = self.state.cursor_col;
         if col >= self.cols {
@@ -345,6 +377,7 @@ impl AlternateScreen {
             return;
         }
         let w = scrollback::char_col_width(cell.ch);
+        self.clear_wide_orphans(col, w);
         self.set(col, self.state.cursor_row, cell);
         if w == 2 && col + 1 < self.cols {
             self.set(
@@ -367,7 +400,8 @@ impl AlternateScreen {
     }
 
     pub fn backspace(&mut self) {
-        self.state.cursor_col = self.state.cursor_col.saturating_sub(1);
+        let max_col = self.cols.saturating_sub(1);
+        self.state.cursor_col = self.state.cursor_col.min(max_col).saturating_sub(1);
         self.state.pending_wrap = false;
     }
 
@@ -469,10 +503,19 @@ impl AlternateScreen {
     }
 
     pub fn erase_chars(&mut self, n: usize) {
-        let col = self.state.cursor_col;
+        if self.cols == 0 {
+            return;
+        }
+        let col = self.state.cursor_col.min(self.cols - 1);
         let end = (col + n).min(self.cols);
         let row = self.state.cursor_row;
         let ec = self.erase_cell();
+        if col > 0 && self.get(col, row).ch == WIDE_CONT {
+            self.set(col - 1, row, ec);
+        }
+        if end < self.cols && self.get(end, row).ch == WIDE_CONT {
+            self.set(end, row, ec);
+        }
         for c in col..end {
             self.set(c, row, ec);
         }
@@ -680,6 +723,8 @@ impl AlternateScreen {
                 self.line_types[r] = LINE_NORMAL;
             }
         }
+        self.state.cursor_col = 0;
+        self.state.pending_wrap = false;
     }
 
     pub fn delete_lines(&mut self, n: usize) {
@@ -729,42 +774,67 @@ impl AlternateScreen {
                 self.line_types[r] = LINE_NORMAL;
             }
         }
+        self.state.cursor_col = 0;
+        self.state.pending_wrap = false;
     }
 
     pub fn insert_chars(&mut self, n: usize) {
-        let col = self.state.cursor_col;
+        if self.cols == 0 {
+            return;
+        }
+        let col = self.state.cursor_col.min(self.cols - 1);
         let avail = self.cols.saturating_sub(col);
         let count = n.min(avail);
         if count == 0 {
             return;
         }
+        let row = self.state.cursor_row;
+        let ec = self.erase_cell();
+        if col > 0 && self.get(col, row).ch == WIDE_CONT {
+            self.set(col - 1, row, ec);
+        }
         let shift = self.cols - col - count;
         if shift > 0 {
-            let row = self.state.cursor_row;
-            self.row_mut(row).copy_within(col..col + shift, col + count);
+            let row_cells = self.row_mut(row);
+            row_cells.copy_within(col..col + shift, col + count);
+            // If a wide character was split at the right edge, blank its orphaned leading half.
+            if let Some(last) = row_cells.last_mut()
+                && crate::term::scrollback::char_col_width(last.ch) == 2
+            {
+                *last = ec;
+            }
         }
-        let ec = self.erase_cell();
         for c in col..col + count {
-            self.set(c, self.state.cursor_row, ec);
+            self.set(c, row, ec);
         }
     }
 
     pub fn delete_chars(&mut self, n: usize) {
-        let col = self.state.cursor_col;
+        if self.cols == 0 {
+            return;
+        }
+        let col = self.state.cursor_col.min(self.cols - 1);
         let avail = self.cols.saturating_sub(col);
         let count = n.min(avail);
         if count == 0 {
             return;
         }
+        let row = self.state.cursor_row;
+        let ec = self.erase_cell();
+        if col > 0 && self.get(col, row).ch == WIDE_CONT {
+            self.set(col - 1, row, ec);
+        }
         let shift = self.cols - col - count;
         if shift > 0 {
-            let row = self.state.cursor_row;
-            self.row_mut(row)
-                .copy_within(col + count..col + count + shift, col);
+            let row_cells = self.row_mut(row);
+            // If deletion ends mid-wide-char, blank the orphaned continuation before shifting.
+            if row_cells[col + count].ch == WIDE_CONT {
+                row_cells[col + count] = ec;
+            }
+            row_cells.copy_within(col + count..col + count + shift, col);
         }
-        let ec = self.erase_cell();
         for c in (self.cols - count)..self.cols {
-            self.set(c, self.state.cursor_row, ec);
+            self.set(c, row, ec);
         }
     }
 

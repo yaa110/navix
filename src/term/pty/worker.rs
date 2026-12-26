@@ -290,6 +290,12 @@ impl Runner {
                             if sync_timed_out && ctx.handler.grid.sync_output {
                                 ctx.handler.grid.sync_output = false;
                                 ctx.handler.grid.sync_output_since = None;
+                                ctx.handler
+                                    .grid
+                                    .state
+                                    .scrollback
+                                    .sync_output
+                                    .store(false, Ordering::Release);
                             }
                             Self::publish_context_state(ctx);
                             self.needs_redraw = true;
@@ -809,6 +815,7 @@ impl PtyHandler for Runner {
             ctx.handler.grid.sync_output = false;
             ctx.handler.grid.sync_output_since = None;
             let sb = ctx.handler.grid.scrollback();
+            sb.sync_output.store(false, Ordering::Release);
             sb.progress_state.store(0, Ordering::Release);
             sb.is_closed.store(true, Ordering::Release);
             self.needs_redraw = true;

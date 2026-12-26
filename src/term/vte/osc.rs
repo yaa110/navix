@@ -269,6 +269,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             },
             111 => {
                 handler.sgr.bg = 0;
+                handler.grid.set_erase_bg(0);
             },
             112 => {
                 handler.cursor.color = None;

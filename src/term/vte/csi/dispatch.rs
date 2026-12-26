@@ -23,33 +23,39 @@ pub fn dispatch(
 
     match final_byte {
         'm' => dispatch_m(handler, params, &p),
-        'A' => csi::cursor::cursor_up(handler, &p),
-        'B' => csi::cursor::cursor_down(handler, &p),
-        'C' => csi::cursor::cursor_forward(handler, &p),
-        'D' => csi::cursor::cursor_backward(handler, &p),
-        'E' => csi::cursor::cursor_next_line(handler, &p),
-        'F' => csi::cursor::cursor_prev_line(handler, &p),
-        'G' | '`' => csi::cursor::cursor_horizontal_absolute(handler, &p),
-        'H' | 'f' => csi::cursor::cursor_position(handler, &p),
-        'J' => csi::erase::erase_display(handler, &p),
-        'K' => csi::erase::erase_line(handler, &p),
-        'L' => csi::erase::insert_lines(handler, &p),
-        'M' => csi::erase::delete_lines(handler, &p),
-        'P' => csi::erase::delete_chars(handler, &p),
-        '@' => csi::erase::insert_chars(handler, &p),
-        'X' => csi::erase::erase_chars(handler, &p),
+        'A' if intermediates.is_empty() => csi::cursor::cursor_up(handler, &p),
+        'B' if intermediates.is_empty() => csi::cursor::cursor_down(handler, &p),
+        'C' if intermediates.is_empty() => csi::cursor::cursor_forward(handler, &p),
+        'D' if intermediates.is_empty() => csi::cursor::cursor_backward(handler, &p),
+        'E' if intermediates.is_empty() => csi::cursor::cursor_next_line(handler, &p),
+        'F' if intermediates.is_empty() => csi::cursor::cursor_prev_line(handler, &p),
+        'G' | '`' if intermediates.is_empty() => {
+            csi::cursor::cursor_horizontal_absolute(handler, &p)
+        },
+        'H' | 'f' if intermediates.is_empty() => csi::cursor::cursor_position(handler, &p),
+        'J' if intermediates.is_empty() || intermediates == b"?" => {
+            csi::erase::erase_display(handler, &p)
+        },
+        'K' if intermediates.is_empty() || intermediates == b"?" => {
+            csi::erase::erase_line(handler, &p)
+        },
+        'L' if intermediates.is_empty() => csi::erase::insert_lines(handler, &p),
+        'M' if intermediates.is_empty() => csi::erase::delete_lines(handler, &p),
+        'P' if intermediates.is_empty() => csi::erase::delete_chars(handler, &p),
+        '@' if intermediates.is_empty() => csi::erase::insert_chars(handler, &p),
+        'X' if intermediates.is_empty() => csi::erase::erase_chars(handler, &p),
         'W' => dispatch_w(handler, &p),
-        'S' => handler.grid.scroll_up(param_or(params, 0, 1) as usize),
+        'S' if intermediates.is_empty() => handler.grid.scroll_up(param_or(params, 0, 1) as usize),
         'T' => dispatch_t(handler, params, intermediates),
-        'b' => dispatch_b(handler, params),
-        'd' => csi::cursor::cursor_vertical_absolute(handler, &p),
-        'e' => csi::cursor::cursor_down(handler, &p),
-        'a' => csi::cursor::cursor_forward(handler, &p),
-        'j' => csi::cursor::cursor_backward(handler, &p),
-        'k' => csi::cursor::cursor_up(handler, &p),
-        'Z' => csi::cursor::cursor_backward_tab(handler, &p),
-        'I' => csi::cursor::cursor_forward_tab(handler, &p),
-        'g' => handler.grid.tab_clear(param_or(params, 0, 0)),
+        'b' if intermediates.is_empty() => dispatch_b(handler, params),
+        'd' if intermediates.is_empty() => csi::cursor::cursor_vertical_absolute(handler, &p),
+        'e' if intermediates.is_empty() => csi::cursor::cursor_down(handler, &p),
+        'a' if intermediates.is_empty() => csi::cursor::cursor_forward(handler, &p),
+        'j' if intermediates.is_empty() => csi::cursor::cursor_backward(handler, &p),
+        'k' if intermediates.is_empty() => csi::cursor::cursor_up(handler, &p),
+        'Z' if intermediates.is_empty() => csi::cursor::cursor_backward_tab(handler, &p),
+        'I' if intermediates.is_empty() => csi::cursor::cursor_forward_tab(handler, &p),
+        'g' if intermediates.is_empty() => handler.grid.tab_clear(param_or(params, 0, 0)),
         'h' => csi::mode::set_mode(handler, &p),
         'l' => csi::mode::reset_mode(handler, &p),
         'n' => dispatch_n(handler, params, intermediates, &p),
@@ -69,7 +75,7 @@ pub fn dispatch(
         'r' => dispatch_r(handler, params, intermediates, &p),
         's' => dispatch_s(handler, params, &p),
         'u' => dispatch_u(handler, params, &p),
-        't' => csi::window::window_manipulation(handler, &p),
+        't' if intermediates.is_empty() => csi::window::window_manipulation(handler, &p),
         '}' => {},
         _ => {},
     }
@@ -95,12 +101,22 @@ fn dispatch_m(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
             0
         };
         handler.queue_response(format!("\x1b[?4;{};{}m", level, sub).as_bytes());
-    } else {
+    } else if p.intermediates.is_empty() {
         csi::sgr::select_graphic_rendition(handler, p);
     }
 }
 
 fn dispatch_w(handler: &mut TermHandler, p: &CsiParams<'_>) {
+    if p.intermediates == b"?" {
+        // DECST8C (`CSI ? 5 W`): reset tab stops to every 8 columns.
+        if p.get(0, 0) == 5 {
+            handler.grid.tab_reset_8();
+        }
+        return;
+    }
+    if !p.intermediates.is_empty() {
+        return;
+    }
     match p.get(0, 0) {
         0 => handler.grid.tab_set(),
         2 => handler.grid.tab_clear(0),
@@ -173,6 +189,9 @@ fn dispatch_n(handler: &mut TermHandler, params: &[u16], _intermediates: &[u8], 
         }
         return;
     }
+    if !p.intermediates.is_empty() {
+        return;
+    }
     match param_or(params, 0, 0) {
         5 => response::respond_dsr(handler, 5),
         6 => response::respond_dsr(handler, 6),
@@ -186,7 +205,7 @@ fn dispatch_c(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
         response::respond_da2(handler);
     } else if p.has_intermediate(b'=') {
         response::respond_da3(handler);
-    } else if param_or(params, 0, 0) == 0 {
+    } else if p.intermediates.is_empty() && param_or(params, 0, 0) == 0 {
         response::respond_da(handler, true);
     }
 }

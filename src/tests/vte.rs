@@ -2102,3 +2102,629 @@ fn test_split_after_clear_keeps_prompt_at_top_instead_of_jumping_to_bottom() {
         "vertical split after clear must keep prompt at top of viewport instead of jumping to bottom"
     );
 }
+
+#[test]
+fn test_pending_wrap_preserved_across_modes_and_private_csi_s_ignored() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(10, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Fill row 0 completely (10 chars -> pending_wrap = true), then toggle
+    // DEC 2026 / DECTCEM / BEL before printing the next character.
+    parser = navix_vte::parse(
+        &parser,
+        b"0123456789\x1b[?2026l\x1b[?25h\x07A",
+        &mut handler,
+    );
+    assert_eq!(handler.grid.cursor.row, 1);
+    assert_eq!(handler.grid.cursor.col, 1);
+
+    let mut row0 = vec![Cell::BLANK; 10];
+    let mut row1 = vec![Cell::BLANK; 10];
+    handler.grid.scrollback().read_row(0, &mut row0);
+    handler.grid.scrollback().read_row(1, &mut row1);
+    assert_eq!(row0.iter().map(|c| c.ch).collect::<String>(), "0123456789");
+    assert_eq!(row1[0].ch, 'A');
+
+    // Private `CSI ? 1 ; 2 ; 0 S` (XTSMGRAPHICS) must not scroll the screen.
+    let len_before = handler.grid.scrollback().len();
+    let _ = navix_vte::parse(&parser, b"\x1b[?1;2;0S", &mut handler);
+    assert_eq!(handler.grid.scrollback().len(), len_before);
+    handler.grid.scrollback().read_row(0, &mut row0);
+    assert_eq!(row0.iter().map(|c| c.ch).collect::<String>(), "0123456789");
+}
+
+#[test]
+fn test_insert_lines_and_scroll_down_grow_partial_viewport() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(20, 10, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Only 3 lines written in a 10-row viewport (sb_len = 3 < rows = 10).
+    parser = navix_vte::parse(&parser, b"line0\r\nline1\r\nline2", &mut handler);
+    // Move to row 1 (line1) and insert 1 line (`CSI 1 L`).
+    let _ = navix_vte::parse(&parser, b"\x1b[2;1H\x1b[1L", &mut handler);
+
+    let sb = handler.grid.scrollback();
+    assert_eq!(sb.len(), 4);
+    let mut buf = vec![Cell::BLANK; 20];
+    let row_text = |r: usize, buf: &mut [Cell]| {
+        sb.read_row(r, buf);
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    };
+    assert_eq!(row_text(0, &mut buf), "line0");
+    assert_eq!(row_text(1, &mut buf), "");
+    assert_eq!(row_text(2, &mut buf), "line1");
+    assert_eq!(row_text(3, &mut buf), "line2");
+}
+
+#[test]
+fn test_pending_wrap_preserved_across_osc8_st_and_decsc() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(10, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Fill 10 columns with an OSC 8 hyperlink terminated by ST (`ESC \`),
+    // then print 'X'. `ESC \` must NOT clear pending_wrap, so 'X' wraps to row 1 col 0.
+    parser = navix_vte::parse(
+        &parser,
+        b"\x1b]8;;https://example.com\x1b\\0123456789\x1b]8;;\x1b\\X",
+        &mut handler,
+    );
+    let mut row0 = vec![Cell::BLANK; 10];
+    let mut row1 = vec![Cell::BLANK; 10];
+    handler.grid.scrollback().read_row(0, &mut row0);
+    handler.grid.scrollback().read_row(1, &mut row1);
+    assert_eq!(row0.iter().map(|c| c.ch).collect::<String>(), "0123456789");
+    assert_eq!(row1[0].ch, 'X');
+
+    // DECSC (`ESC 7`) / DECRC (`ESC 8`) and SCOSC (`CSI s`) / SCORC (`CSI u`)
+    // must preserve pending_wrap at the right margin.
+    parser = navix_vte::parse(&parser, b"\x1b[3;1Habcdefghij\x1b7\x1b8Y", &mut handler);
+    let mut row2 = vec![Cell::BLANK; 10];
+    let mut row3 = vec![Cell::BLANK; 10];
+    handler.grid.scrollback().read_row(2, &mut row2);
+    handler.grid.scrollback().read_row(3, &mut row3);
+    assert_eq!(row2.iter().map(|c| c.ch).collect::<String>(), "abcdefghij");
+    assert_eq!(row3[0].ch, 'Y');
+
+    let _ = navix_vte::parse(&parser, b"\x1b[4;1H0123456789\x1b[s\x1b[uZ", &mut handler);
+    let mut row4 = vec![Cell::BLANK; 10];
+    handler.grid.scrollback().read_row(3, &mut row3);
+    handler.grid.scrollback().read_row(4, &mut row4);
+    assert_eq!(row3.iter().map(|c| c.ch).collect::<String>(), "0123456789");
+    assert_eq!(row4[0].ch, 'Z');
+}
+
+#[test]
+fn test_alt_screen_insert_and_delete_lines_reset_alt_cursor_col() {
+    let grid = TerminalGrid::new(20, 6, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    // Enter alt screen, move cursor to the rightmost column of row 2,
+    // then insert a line (`CSI 1 L`) and print "hello".
+    // `alt.state.cursor_col` must be reset to 0 so 'h' does NOT land at col 19
+    // and wrap "ello" onto the next row.
+    parser = navix_vte::parse(&parser, b"\x1b[?1049h\x1b[2;20H\x1b[1Lhello", &mut handler);
+    let row1: String = handler.grid.alt.row(1).iter().map(|c| c.ch).collect();
+    let row2: String = handler.grid.alt.row(2).iter().map(|c| c.ch).collect();
+    assert_eq!(row1.trim_end(), "hello");
+    assert_eq!(row2.trim_end(), "");
+    assert_eq!(handler.grid.alt.state.cursor_col, 5);
+    assert_eq!(handler.grid.cursor.col, 5);
+
+    // Same for delete_lines (`CSI 1 M`) from the rightmost column.
+    let _ = navix_vte::parse(&parser, b"\x1b[3;20H\x1b[1Mworld", &mut handler);
+    let row2: String = handler.grid.alt.row(2).iter().map(|c| c.ch).collect();
+    let row3: String = handler.grid.alt.row(3).iter().map(|c| c.ch).collect();
+    assert_eq!(row2.trim_end(), "world");
+    assert_eq!(row3.trim_end(), "");
+    assert_eq!(handler.grid.alt.state.cursor_col, 5);
+    assert_eq!(handler.grid.cursor.col, 5);
+}
+
+#[test]
+fn fuzz_main_screen_matches_alt_screen() {
+    use crate::term::scrollback::Cell;
+
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+    let (cols, rows) = (30usize, 10usize);
+    let words = [
+        "hello",
+        "world",
+        "release.yml",
+        "grid.rs:1-2",
+        "x",
+        "Generating...",
+        "é✓",
+        "日本",
+        "😀",
+        "☀️",
+    ];
+    for seed in 1..2000u64 {
+        let mut main = TermHandler::new(TerminalGrid::new(cols, rows, 8.0, 16.0, 1000));
+        let mut alt = TermHandler::new(TerminalGrid::new(cols, rows, 8.0, 16.0, 1000));
+        let mut mp = ParserState::default();
+        let mut ap = ParserState::default();
+        mp = navix_vte::parse(&mp, "\r\n".repeat(rows - 1).as_bytes(), &mut main);
+        mp = navix_vte::parse(&mp, b"\x1b[H", &mut main);
+        ap = navix_vte::parse(&ap, b"\x1b[?1049h", &mut alt);
+        let mut rng = Rng(seed.wrapping_mul(0x9e3779b97f4a7c15) | 1);
+        let mut log: Vec<String> = Vec::new();
+        for step in 0..60 {
+            let mut chunk = String::new();
+            for _ in 0..(1 + rng.below(5)) {
+                match rng.below(21) {
+                    0 => chunk.push('\r'),
+                    1 => chunk.push_str(&format!("\x1b[{}A", rng.below(5))),
+                    2 => chunk.push_str(&format!("\x1b[{}B", rng.below(5))),
+                    3 => chunk.push_str(&format!("\x1b[{}C", rng.below(8))),
+                    4 => chunk.push_str(&format!("\x1b[{}D", rng.below(8))),
+                    5 => chunk.push_str(&format!("\x1b[{}G", rng.below(31))),
+                    6 => chunk.push_str(&format!("\x1b[{};{}H", rng.below(11), rng.below(31))),
+                    7 => chunk.push_str(&format!("\x1b[{}K", rng.below(3))),
+                    8 => chunk.push_str(&format!("\x1b[{}L", rng.below(4))),
+                    9 => chunk.push_str(&format!("\x1b[{}M", rng.below(4))),
+                    10 => chunk.push_str(&format!("\x1b[{}P", rng.below(6))),
+                    11 => chunk.push_str(&format!("\x1b[{}@", rng.below(6))),
+                    12 => chunk.push_str(&format!("\x1b[{}X", rng.below(6))),
+                    13 => chunk.push_str(&format!("\x1b[{}S", rng.below(3))),
+                    14 => chunk.push_str(&format!("\x1b[{}T", rng.below(3))),
+                    15 => chunk.push_str("\x1b]8;;http://a.b/c\x1b\\"),
+                    16 => chunk.push_str("\x1b]8;;\x1b\\"),
+                    17 => chunk.push_str(&format!("\x1b[{}J", [0, 0, 2][rng.below(3) as usize])),
+                    18 => chunk.push_str("\x1b7"),
+                    19 => chunk.push_str("\x1b8"),
+                    _ => chunk.push_str(words[rng.below(words.len() as u64) as usize]),
+                }
+            }
+            log.push(format!("{chunk:?}"));
+            mp = navix_vte::parse(&mp, chunk.as_bytes(), &mut main);
+            ap = navix_vte::parse(&ap, chunk.as_bytes(), &mut alt);
+            alt.grid.sync_alt_to_scrollback();
+            let msb = main.grid.scrollback();
+            let asb = alt.grid.scrollback();
+            let mvs = msb.len().saturating_sub(rows);
+            let avs = asb.len().saturating_sub(rows);
+            for r in 0..rows {
+                let mut a = vec![Cell::BLANK; cols];
+                let mut b = vec![Cell::BLANK; cols];
+                msb.read_row(mvs + r, &mut a);
+                asb.read_row(avs + r, &mut b);
+                let k = |c: &Cell| (c.ch, c.fg, c.bg, c.flags, c.extra_index != 0);
+                for c in 0..cols {
+                    if k(&a[c]) != k(&b[c]) {
+                        panic!(
+                            "seed {seed} step {step}: row {r} col {c} main {:?} alt {:?}\nmain row: {:?}\nalt  row: {:?}\nchunks:\n{}",
+                            a[c],
+                            b[c],
+                            a.iter().map(|c| c.ch).collect::<String>(),
+                            b.iter().map(|c| c.ch).collect::<String>(),
+                            log.join("\n")
+                        );
+                    }
+                }
+            }
+            let mc = (
+                main.grid.cursor.row.saturating_sub(mvs),
+                main.grid.cursor.col,
+                main.grid.cursor.pending_wrap,
+            );
+            let ac = (
+                alt.grid.cursor.row,
+                alt.grid.cursor.col,
+                alt.grid.cursor.pending_wrap,
+            );
+            if mc != ac {
+                panic!(
+                    "seed {seed} step {step}: cursor main {mc:?} alt {ac:?}\nchunks:\n{}",
+                    log.join("\n")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fuzz_chunk_split_parsing_matches_whole_stream() {
+    use crate::term::scrollback::Cell;
+
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+    let (cols, rows) = (30usize, 10usize);
+    let words = [
+        "hello",
+        "wörld",
+        "release.yml",
+        "✓✦",
+        "日本",
+        "Generating...",
+        "😀",
+    ];
+    for seed in 1..3000u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9e3779b97f4a7c15) | 1);
+        let mut stream: Vec<u8> = Vec::new();
+        stream.extend_from_slice(b"\x1b[?1049h\x1b[?2026h");
+        for _ in 0..80 {
+            let s: String = match rng.below(22) {
+                0 => "\r\n".into(),
+                1 => "\r".into(),
+                2 => format!("\x1b[{}A", rng.below(5)),
+                3 => format!("\x1b[{}B", rng.below(5)),
+                4 => format!("\x1b[{}C", rng.below(8)),
+                5 => format!("\x1b[{}D", rng.below(8)),
+                6 => format!("\x1b[{}G", rng.below(31)),
+                7 => format!("\x1b[{};{}H", rng.below(11), rng.below(31)),
+                8 => format!("\x1b[{}K", rng.below(3)),
+                9 => format!("\x1b[{}L", rng.below(4)),
+                10 => format!("\x1b[{}M", rng.below(4)),
+                11 => format!("\x1b[{}P", rng.below(6)),
+                12 => format!("\x1b[{}X", rng.below(6)),
+                13 => "\x1b]8;;http://a.b/c\x07".into(),
+                14 => "\x1b]8;;http://a.b/c\x1b\\".into(),
+                15 => "\x1b]8;;\x1b\\".into(),
+                16 => "\x1b[38;2;10;20;30;4:3m".into(),
+                17 => "\x1b[0m".into(),
+                18 => "\x1b[?2026l\x1b[?2026h".into(),
+                19 => format!("\x1b[{}b", rng.below(5)),
+                20 => "\x1b[?25l\x1b[?25h".into(),
+                _ => words[rng.below(words.len() as u64) as usize].into(),
+            };
+            stream.extend_from_slice(s.as_bytes());
+        }
+        let mut whole = TermHandler::new(TerminalGrid::new(cols, rows, 8.0, 16.0, 1000));
+        let _ = navix_vte::parse(&ParserState::default(), &stream, &mut whole);
+        let mut split = TermHandler::new(TerminalGrid::new(cols, rows, 8.0, 16.0, 1000));
+        let mut st = ParserState::default();
+        let mut i = 0;
+        let mut cuts = Vec::new();
+        while i < stream.len() {
+            let n = (1 + rng.below(9) as usize).min(stream.len() - i);
+            st = navix_vte::parse(&st, &stream[i..i + n], &mut split);
+            i += n;
+            cuts.push(n);
+        }
+        whole.grid.sync_alt_to_scrollback();
+        split.grid.sync_alt_to_scrollback();
+        for r in 0..rows {
+            let a: Vec<Cell> = whole.grid.alt.row(r).to_vec();
+            let b: Vec<Cell> = split.grid.alt.row(r).to_vec();
+            let k = |v: &Vec<Cell>| {
+                v.iter()
+                    .map(|c| (c.ch, c.fg, c.bg, c.flags, c.extra_index != 0))
+                    .collect::<Vec<_>>()
+            };
+            if k(&a) != k(&b) {
+                panic!(
+                    "seed {seed}: row {r} differs\nwhole: {:?}\nsplit: {:?}\nstream: {:?}",
+                    a.iter().map(|c| c.ch).collect::<String>(),
+                    b.iter().map(|c| c.ch).collect::<String>(),
+                    String::from_utf8_lossy(&stream)
+                );
+            }
+        }
+        let wc = (
+            whole.grid.alt.state.cursor_row,
+            whole.grid.alt.state.cursor_col,
+            whole.grid.alt.state.pending_wrap,
+        );
+        let sc = (
+            split.grid.alt.state.cursor_row,
+            split.grid.alt.state.cursor_col,
+            split.grid.alt.state.pending_wrap,
+        );
+        assert_eq!(
+            wc,
+            sc,
+            "seed {seed}: cursor differs\nstream: {:?}",
+            String::from_utf8_lossy(&stream)
+        );
+    }
+}
+
+#[test]
+fn test_el_and_ed_clear_glyphs_and_sgr_attributes_inclusively() {
+    use crate::term::scrollback::{Cell, FLAG_BOLD, FLAG_ITALIC};
+
+    for use_alt in [false, true] {
+        let grid = TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let mut p = ParserState::default();
+
+        if use_alt {
+            p = navix_vte::parse(&p, b"\x1b[?1049h", &mut handler);
+        }
+
+        // Write styled text on row 0 ("0123456789") with bold+italic yellow fg,
+        // then reset SGR and test EL 0 (`\x1b[0K`), EL 1 (`\x1b[1K`), EL 2 (`\x1b[2K`).
+        p = navix_vte::parse(
+            &p,
+            b"\x1b[1;1H\x1b[1;3;33m0123456789\x1b[0m\x1b[1;6H\x1b[0K",
+            &mut handler,
+        );
+        let read = |h: &TermHandler, r: usize| -> Vec<Cell> {
+            if use_alt {
+                h.grid.alt.row(r).to_vec()
+            } else {
+                let mut buf = vec![Cell::BLANK; 10];
+                h.grid.scrollback().read_row(r, &mut buf);
+                buf
+            }
+        };
+        let r0 = read(&handler, 0);
+        for (c, cell) in r0.iter().enumerate() {
+            if c < 5 {
+                assert_eq!(cell.ch, (b'0' + c as u8) as char);
+                assert_ne!(cell.fg, 0);
+                assert_ne!(cell.flags & (FLAG_BOLD | FLAG_ITALIC), 0);
+            } else {
+                assert_eq!(
+                    *cell,
+                    Cell::BLANK,
+                    "EL 0 left styling at col {c} alt={use_alt}"
+                );
+            }
+        }
+
+        // EL 1 from col 2 (1-based 3) must clear cols 0..=2 inclusively.
+        p = navix_vte::parse(&p, b"\x1b[1;3H\x1b[1K", &mut handler);
+        let r0 = read(&handler, 0);
+        for (c, cell) in r0.iter().enumerate().take(3) {
+            assert_eq!(
+                *cell,
+                Cell::BLANK,
+                "EL 1 left styling at col {c} alt={use_alt}"
+            );
+        }
+        assert_eq!(r0[3].ch, '3');
+        assert_ne!(r0[3].fg, 0);
+
+        // EL 2 clears the entire row including remaining styled cells.
+        p = navix_vte::parse(&p, b"\x1b[2K", &mut handler);
+        assert!(read(&handler, 0).iter().all(|c| *c == Cell::BLANK));
+
+        // ED 0 from row 1 col 3 clears col 3..10 of row 1 and all of rows 2..4.
+        p = navix_vte::parse(
+            &p,
+            b"\x1b[2;1H\x1b[1;31mAAAAAAAAAA\x1b[3;1HBBBBBBBBBB\x1b[0m\x1b[2;4H\x1b[0J",
+            &mut handler,
+        );
+        let r1 = read(&handler, 1);
+        assert_eq!(r1[2].ch, 'A');
+        assert_ne!(r1[2].fg, 0);
+        for (c, cell) in r1.iter().enumerate().skip(3) {
+            assert_eq!(*cell, Cell::BLANK, "ED 0 left styling on row 1 col {c}");
+        }
+        assert!(read(&handler, 2).iter().all(|c| *c == Cell::BLANK));
+    }
+}
+
+#[test]
+fn test_decsc_decrc_isolated_per_screen_with_sgr_and_pending_wrap() {
+    use crate::term::scrollback::{Cell, FLAG_BOLD};
+
+    let grid = TerminalGrid::new(10, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut p = ParserState::default();
+
+    // Main screen: write 10 chars with bold green fg -> pending_wrap = true, then save via ESC 7.
+    p = navix_vte::parse(&p, b"\x1b[1;32m0123456789\x1b7", &mut handler);
+    assert!(handler.grid.cursor.pending_wrap);
+
+    // Enter alt screen via ?1049h (which saves main cursor via DECSC),
+    // save a different cursor/style on alt via ESC 7, mutate, restore on alt.
+    p = navix_vte::parse(
+        &p,
+        b"\x1b[?1049h\x1b[3;4H\x1b[0;31m\x1b7\x1b[1;1H\x1b[0m\x1b8A",
+        &mut handler,
+    );
+    assert_eq!(handler.grid.alt.row(2)[3].ch, 'A');
+    assert_ne!(handler.grid.alt.row(2)[3].fg, 0);
+
+    // Exit alt via ?1049l: must restore main screen's cursor, bold green SGR, AND pending_wrap!
+    let _ = navix_vte::parse(&p, b"\x1b[?1049lX", &mut handler);
+    assert!(!handler.grid.is_alt);
+    let mut row1 = vec![Cell::BLANK; 10];
+    handler.grid.scrollback().read_row(1, &mut row1);
+    assert_eq!(row1[0].ch, 'X');
+    assert_ne!(row1[0].flags & FLAG_BOLD, 0);
+    assert_ne!(row1[0].fg, 0);
+}
+
+#[test]
+fn test_agy_slider_and_arrow_glyph_widths_advance_by_one_cell() {
+    let symbols = ['▸', '◂', '○', '●', '◉', '─', '━', '·', '•', '⠋', '—', '✓'];
+    for &ch in &symbols {
+        assert_eq!(
+            crate::term::scrollback::char_col_width(ch),
+            1,
+            "symbol {:?} (U+{:04X}) must occupy 1 display column",
+            ch,
+            ch as u32
+        );
+    }
+
+    // Print an agy slider line containing multi-byte UTF-8 symbols on both main
+    // and alt screens and verify exact column count with no spurious wrap.
+    let slider = "  Effort  ◂       ●───────────◉─────────○      ▸";
+    let expected_cols = slider.chars().count();
+    for use_alt in [false, true] {
+        let grid = TerminalGrid::new(expected_cols, 4, 8.0, 16.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let mut p = ParserState::default();
+        if use_alt {
+            p = navix_vte::parse(&p, b"\x1b[?1049h", &mut handler);
+        }
+        let _ = navix_vte::parse(&p, slider.as_bytes(), &mut handler);
+        assert_eq!(
+            handler.grid.cursor.row, 0,
+            "slider wrapped unexpectedly (alt={use_alt})"
+        );
+        assert_eq!(handler.grid.cursor.col, expected_cols);
+        assert!(handler.grid.cursor.pending_wrap);
+    }
+}
+
+#[test]
+fn test_main_screen_autowrap_respects_decstbm_scroll_region() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(5, 5, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let mut p = ParserState::default();
+
+    // Fill 5 rows, set scroll region to rows 2..=4 (1-based), move to row 4 col 1,
+    // and write 6 chars ("12345X") so auto-wrap scrolls rows 2..=4 instead of
+    // spilling onto row 5 (outside the scroll region).
+    p = navix_vte::parse(
+        &p,
+        b"ROW00\r\nROW01\r\nROW02\r\nROW03\r\nROW04\x1b[2;4r\x1b[4;1H12345X",
+        &mut handler,
+    );
+    let _ = p;
+    let sb = handler.grid.scrollback();
+    let row_text = |r: usize| {
+        let mut buf = vec![Cell::BLANK; 5];
+        sb.read_row(r, &mut buf);
+        buf.iter().map(|c| c.ch).collect::<String>()
+    };
+    assert_eq!(row_text(0), "ROW00");
+    assert_eq!(row_text(1), "ROW02");
+    assert_eq!(row_text(2), "12345");
+    assert_eq!(row_text(3), "X    ");
+    assert_eq!(row_text(4), "ROW04");
+}
+
+#[test]
+fn test_decst8c_csi_question_5_w_resets_tab_stops_and_replays_agy_model_switcher() {
+    use crate::term::scrollback::Cell;
+
+    // 1. Plain `CSI 5 W` (CTC 5) clears all tab stops, while `CSI ? 5 W` (DECST8C) resets tab stops
+    //    to every 8 columns (8, 16, 24, ...) on both screens.
+    for use_alt in [false, true] {
+        let grid = TerminalGrid::new(40, 6, 8.0, 16.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let mut p = ParserState::default();
+        if use_alt {
+            p = navix_vte::parse(&p, b"\x1b[?1049h", &mut handler);
+        }
+
+        // Clear all tab stops via CTC 5 (`CSI 5 W`): tab jumps to right margin (39).
+        p = navix_vte::parse(&p, b"\x1b[5W\t", &mut handler);
+        assert_eq!(handler.grid.cursor.col, 39, "CTC 5 should clear tab stops");
+
+        // Reset tab stops via DECST8C (`CSI ? 5 W`): tabs land at 8 and 16.
+        p = navix_vte::parse(&p, b"\r\x1b[?5W\t", &mut handler);
+        assert_eq!(
+            handler.grid.cursor.col, 8,
+            "DECST8C must restore 8-col tabs"
+        );
+        let _ = navix_vte::parse(&p, b"\t", &mut handler);
+        assert_eq!(handler.grid.cursor.col, 16);
+    }
+
+    // 2. Replay the exact `agy` Switch Model sequence captured from PTY: `CSI ? 5 W` followed by
+    //    Switch Model frames using `\r\n\t\t` + `\x1b[45D` + `\x1b[9A`. Previously `CSI ? 5 W`
+    //    executed `tab_clear(3)`, causing `\t\t` to jump to `cols - 1`, wrap the effort labels onto
+    //    the next row, and shift all subsequent relative `CSI <n> A` updates onto the wrong rows.
+    let (cols, rows) = (100usize, 24usize);
+    let mut handler = TermHandler::new(TerminalGrid::new(cols, rows, 8.0, 16.0, 1000));
+    let mut p = ParserState::default();
+
+    let agy_stream: &[u8] = concat!(
+        "\x1b[?5W\x1b[?2026h",
+        "\x1b[1mSwitch Model\x1b[m\x1b[K\r\n",
+        "\x1b[K\n",
+        "  Search: \x1b[7m \x1b[m\n",
+        "\x08\x08\x1b[1K \x1b[90m─\x1b[19C\x1b[m\x1b[K\r\n",
+        "\x1b[K\n",
+        "\x1b[94m> Gemini Neon      \x1b[39;2m (current)\x1b[m\r\n",
+        "  Gemini Carbon\r\n",
+        "  Gemini Helium\r\n",
+        "  Gemini Hydrogen\r\n",
+        "  Orchestrator\r\n",
+        "  Claude Opus 5.5\r\n",
+        "  Claude Sonnet 5.5\r\n",
+        "\n",
+        "  Effort  \x1b[94m◂\x1b[m \x1b[31m     ●━━━━━━━━━━●━━━━━━━━━━◉\x1b[39;2m──────────○     \x1b[m \x1b[94m▸\x1b[m\n",
+        "\x1b[46D\x1b[2m    low      medium   \x1b[31;22;1m   high    \x1b[39;22;2m   xhigh   \x1b[m\n",
+        "\x1b[44D\x1b[2;3mDeeper reasoning for complex problems — slower but stronger\x1b[m\r\n",
+        "\n",
+        "\x1b[1mKeyboard: \x1b[94;22m↑/↓\x1b[m \x1b[90mNavigate\x1b[m\n\n",
+        "\x1b[34C\x1b[33mauto\x1b[39;2m · Gemini Neon · high\r\x1b[m\x1b[?2026l",
+        // Frame 2: Down arrow -> Gemini Carbon (uses `\r\n\t\t` + `\x1b[45D`!)
+        "\x1b[?2026h\x1b[14A  Gemini Neon      \r\n",
+        "\x1b[94m> Gemini Carbon    \x1b[m\n\n\n\n\n\n\n",
+        "\x1b[7D\x1b[33m       ●━━━━━━━━━━━━━━◉\x1b[39;2m──────────────○       \x1b[m \x1b[94m▸\x1b[m\r\n",
+        "\t\t\x1b[2m  low      \x1b[33;22;1m    medium     \x1b[39;22;2m     high      \x1b[m\n",
+        "\x1b[45D\x1b[2;3mBalanced speed and reasoning quality for most tasks\x1b[m\x1b[K\x1b[?2026l",
+        // Frame 3: Down arrow -> Gemini Helium (uses `\r\x1b[9A` + `\r\n\t\t` + `\x1b[P`)
+        "\x1b[?2026h\r\x1b[9A  Gemini Carbon\x1b[K\r\n",
+        "\x1b[94m> Gemini Helium    \x1b[m\n\n\n\n\n\n\x08\x08",
+        "\x1b[33m●━━━━━━━━━━◉\x1b[39;2m──────────○──────────○ \x1b[m\x1b[P\r\n",
+        "\t\t\x1b[2mlow    \x1b[33;22;1m  medium   \x1b[39;22;2m   high       xhigh \x1b[m\x1b[P\x1b[?2026l",
+    )
+    .as_bytes();
+
+    p = navix_vte::parse(&p, agy_stream, &mut handler);
+    let _ = p;
+
+    let sb = handler.grid.scrollback();
+    let row_text = |r: usize| {
+        let mut buf = vec![Cell::BLANK; cols];
+        sb.read_row(r, &mut buf);
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    };
+
+    assert_eq!(row_text(0), "Switch Model");
+    assert_eq!(row_text(2), "  Search:");
+    assert_eq!(row_text(5), "  Gemini Neon       (current)");
+    assert_eq!(row_text(6), "  Gemini Carbon");
+    assert_eq!(row_text(7), "> Gemini Helium");
+    assert_eq!(row_text(8), "  Gemini Hydrogen");
+    assert_eq!(row_text(9), "  Orchestrator");
+    assert_eq!(row_text(10), "  Claude Opus 5.5");
+    assert_eq!(row_text(11), "  Claude Sonnet 5.5");
+    assert_eq!(
+        row_text(13),
+        "  Effort  ◂      ●━━━━━━━━━━◉──────────○──────────○      ▸"
+    );
+    assert_eq!(
+        row_text(14),
+        "                low      medium      high       xhigh"
+    );
+    assert_eq!(
+        row_text(15),
+        "            Balanced speed and reasoning quality for most tasks"
+    );
+}
