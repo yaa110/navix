@@ -1,0 +1,54 @@
+src/term/vte/handler.rs
+  h_20fc4d483d1064 60-68,71-72
+  h_20fc4d483d1064 69-70,81-85
+src/term/keyboard.rs
+  h_20fc4d483d1064 237-249
+src/tests/vte.rs
+  h_20fc4d483d1064 2105-2137
+  h_20fc4d483d1064 2138-2207
+Cargo.lock
+  h_20fc4d483d1064 1753,1833,1848
+src/term/alt.rs
+  h_20fc4d483d1064 370-371,473-476,480-485,745-748,754-758,761-768,771,776-779,785-789,792-797,800
+src/term/vte/csi/keyboard.rs
+  h_20fc4d483d1064 77,83
+crates/vte/src/encode/key.rs
+  h_20fc4d483d1064 557-588
+src/term/grid.rs
+  h_20fc4d483d1064 190,260,356,682,702,792
+  h_20fc4d483d1064 1111-1118,1120-1123
+crates/vte/src/encode/kitty.rs
+  h_20fc4d483d1064 38-53
+Cargo.toml
+  h_20fc4d483d1064 20
+src/term/vte/print.rs
+  h_20fc4d483d1064 371-378,380,386-389,393-396,399,403-407
+crates/settings/Cargo.toml
+  h_20fc4d483d1064 9
+src/term/grid/state.rs
+  h_20fc4d483d1064 169,171-177,247,249-254,337,339-344,572-577,620-623,626-630,645-648,650-652,696-697,712,714,867
+  h_20fc4d483d1064 705-711,852,860-866
+src/term/vte/csi/dispatch.rs
+  h_20fc4d483d1064 26-35,38-42,44,47-53
+crates/settings/src/keymap_editor.rs
+  h_20fc4d483d1064 1270-1315
+crates/vte/Cargo.toml
+  h_20fc4d483d1064 9
+crates/vte/src/parser/context.rs
+  h_20fc4d483d1064 22,39,56,73,194-204,224-236
+crates/vte/src/parser/state.rs
+  h_20fc4d483d1064 32,50
+crates/vte/src/tests/parser.rs
+  h_20fc4d483d1064 112-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4e601568b3b8e03c775388c4b36e07679fb37486",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
