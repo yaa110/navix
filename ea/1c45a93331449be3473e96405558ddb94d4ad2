@@ -1,0 +1,54 @@
+README.md
+  h_20fc4d483d1064 16
+example/config.yaml
+  h_20fc4d483d1064 29
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 1440-1459,1461-1463
+src/gui/render/components/chrome/bindings.rs
+  h_20fc4d483d1064 105-108,112,117-118,135-138,141,145-146,162,216-220,223-224,242-247,250-251,280-281,301-307,309-310,313-315,318-323,327-328
+src/gui/render/components/pane/renderer.rs
+  h_20fc4d483d1064 111-114
+src/gui/render/components/tab/renderer.rs
+  h_20fc4d483d1064 67,71,74
+src/gui/render/components/tab/text.rs
+  h_20fc4d483d1064 12-14,283
+src/gui/render/components/term/overlay.rs
+  h_20fc4d483d1064 234-235,241-242,244-246,251-259,267,270-280,282-283,288-294,296-297
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 651-655,663-664,817-818,1778-1782,1790-1791,1881-1882
+src/gui/shaders/chrome.wgsl
+  h_20fc4d483d1064 119-132,137-144,197,202,223,229-233,263-264,281-284,309,313-316,321-326,330,332,334,336,338,343,352
+src/gui/shaders/tab.wgsl
+  h_20fc4d483d1064 31-32,139-144,146,157-166,168-169,171-172,174,177,183-185,255-256
+src/gui/uniforms/button.rs
+  h_20fc4d483d1064 39-46,48,51-52,68-75,79-82
+src/gui/uniforms/new_tab.rs
+  h_20fc4d483d1064 53-58,60,63,68-74,80
+src/gui/uniforms/overflow.rs
+  h_20fc4d483d1064 67-68
+src/gui/uniforms/tab.rs
+  h_20fc4d483d1064 40-41,71
+src/gui/uniforms/toolbar.rs
+  h_20fc4d483d1064 20,33,41,44-79,83-99
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 146,152,156-157,841,843,847-848,1090-1098,1101,1106-1114
+src/gui/widgets/scrollbar.rs
+  h_20fc4d483d1064 1-7,18,23-25,34-36,57-62,83-95,157,163-165,211-233
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 309,999,1006,1042,1053
+src/manifest/config.rs
+  h_20fc4d483d1064 132,148,150-167
+src/tests/settings_tab.rs
+  h_20fc4d483d1064 102-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ea1c45a93331449be3473e96405558ddb94d4ad2",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
