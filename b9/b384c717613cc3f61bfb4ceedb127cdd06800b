@@ -1,0 +1,18 @@
+Cargo.lock
+  h_20fc4d483d1064 1753,1848
+Cargo.toml
+  h_20fc4d483d1064 20
+crates/vte/Cargo.toml
+  h_20fc4d483d1064 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b9b384c717613cc3f61bfb4ceedb127cdd06800b",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
