@@ -1,9 +1,9 @@
 cask "navix" do
   arch arm: "aarch64", intel: "x86_64"
 
-  version "1.1.2"
-  sha256 arm:   "3b6c46ff8ddf85e54eb397b29063ec7118c65a1e57ee86a9c605b06442c0d6b7",
-         intel: "5d9f95d35c075f22a0ff731c658fc43cc2c7e53743d298f55af25c6455768e15"
+  version "1.2.0"
+  sha256 arm:   "417ad9c6ee04b6b1f16d9a7820a43e814b7e0857466bdb56a835f2e599071cb4",
+         intel: "ced31ab4762c91d9657c89e8695e87db8d7bfe3ed19705347095a5e28f32341b"
 
   url "https://github.com/yaa110/navix/releases/download/v#{version}/navix-v#{version}-#{arch}-apple-darwin.tar.gz"
   name "Navix"
