@@ -1,0 +1,91 @@
+crates/vte/src/parser/context.rs
+  h_20fc4d483d1064 22,39,56,73,194-204,224-236
+src/term/vte/esc.rs
+  h_20fc4d483d1064 54-55,85-87,89-91,105-107,110,144-145,169-198,202-205,208
+  h_20fc4d483d1064 117-143,146-168,199-201,206-207
+src/gui/render/components/term/shaper.rs
+  h_20fc4d483d1064 341-344,839-848
+src/term/grid.rs
+  h_20fc4d483d1064 190,232,262,361,692,712,729,731,748,750,804,840,902,1126-1133,1135-1138
+  h_20fc4d483d1064 199,271,295,319,406-411,414,943
+src/term/vte/csi/keyboard.rs
+  h_20fc4d483d1064 46,50
+  h_20fc4d483d1064 39
+src/term/vte/print.rs
+  h_20fc4d483d1064 371-378,380,386-389,393-396,399,403-407
+src/tests/vte.rs
+  h_20fc4d483d1064 2105-2449
+  h_20fc4d483d1064 2450-2622
+src/term/alt.rs
+  h_20fc4d483d1064 182-188,248,302-304,312-315,354-370,380,403-404,506-509,513-518,726-727,777-778,782-785,791-795,798-805,808,813-816,822-826,829-834,837
+src/term/vte/mode.rs
+  h_20fc4d483d1064 74-75,79,84,86
+  h_20fc4d483d1064 66,184-189
+src/term/vte/handler.rs
+  h_20fc4d483d1064 61-73,82-86
+  h_20fc4d483d1064 15
+crates/vte/Cargo.toml
+  h_20fc4d483d1064 9
+crates/vte/src/encode/key.rs
+  h_20fc4d483d1064 557-588
+src/term/keyboard.rs
+  h_20fc4d483d1064 237-249
+crates/vte/src/tests/parser.rs
+  h_20fc4d483d1064 112-139
+src/term/grid/state.rs
+  h_20fc4d483d1064 109-110,112-114,119,121,148,172,187,189-195,234,267,269-274,323,358,360-365,419,437,480-482,490-493,515,602-607,650-653,656-660,675-678,680-682,726-727,735-742,744,882,890-897
+  h_20fc4d483d1064 97-102,111,115-118,120,133,142,219,228,312,406
+src/gui/render/components/term/dirty.rs
+  h_20fc4d483d1064 252-436
+  h_20fc4d483d1064 143-157,479-526
+.github/workflows/ci.yml
+  h_20fc4d483d1064 5-6
+crates/settings/src/keymap_editor.rs
+  h_20fc4d483d1064 1270-1315
+Cargo.toml
+  h_20fc4d483d1064 20
+crates/vte/src/encode/kitty.rs
+  h_20fc4d483d1064 38-53
+Cargo.lock
+  h_20fc4d483d1064 1753,1833,1848
+crates/vte/src/parser/state.rs
+  h_20fc4d483d1064 32,50
+src/term/vte/csi/cursor.rs
+  s_f4785744b8843d::t_778ce5df51aeba 39
+  h_20fc4d483d1064 41,46-47
+  h_20fc4d483d1064 42-45,50
+src/term/vte/csi/dispatch.rs
+  h_20fc4d483d1064 26-35,42-46,48,51-57
+  h_20fc4d483d1064 36-41
+crates/settings/Cargo.toml
+  h_20fc4d483d1064 9
+src/term/pty/worker.rs
+  h_20fc4d483d1064 293-298,818
+src/term/scrollback/buffer.rs
+  h_20fc4d483d1064 250-252,297,1042-1043
+src/term/vte/osc.rs
+  h_20fc4d483d1064 272
+src/term/vte/reset.rs
+  h_20fc4d483d1064 22,47,55-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "23c96f7c4b070b4a253f9de41c0304c3dedc2df3",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_f4785744b8843d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_da48c0f92ffe7Fl1QDVIEbJF6Q",
+        "model": "minimax-m4"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
