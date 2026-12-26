@@ -1,0 +1,26 @@
+README.md
+  h_20fc4d483d1064 16
+docs/dirty-tracking-and-rendering.md
+  h_20fc4d483d1064 13,19-21
+docs/grid-and-scrollback.md
+  h_20fc4d483d1064 5,7,9,11-13,15-19,23
+docs/pty-and-input.md
+  h_20fc4d483d1064 9-10
+docs/text-shaping-and-atlas.md
+  h_20fc4d483d1064 5,7,9-11
+docs/vte-parser.md
+  h_20fc4d483d1064 14,18-19,26
+example/config.yaml
+  h_20fc4d483d1064 29-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ef7b0cc07bffecf1837a088256c34ec8878cd764",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
