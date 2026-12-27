@@ -1,0 +1,26 @@
+src/gui/shaders/chrome.wgsl
+  s_95b9d6083b27d1::t_6e00e686d04ba9 159-164
+  s_95b9d6083b27d1::t_ee38496580ae8d 37-39
+src/gui/uniforms/overflow.rs
+  s_95b9d6083b27d1::t_37ca131f63b8d2 80-112
+  s_95b9d6083b27d1::t_a0976036a76845 15-17
+  s_95b9d6083b27d1::t_44779082a68f37 29-31
+src/gui/handlers/mouse.rs
+  s_95b9d6083b27d1::t_0730cf36bfb3be 1884,1890,1896
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "639a7c3f7640804edb1fac53b13e2338b8f7e5d2",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
