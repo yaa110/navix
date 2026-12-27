@@ -1,0 +1,69 @@
+src/quick_terminal/controller.rs
+  s_95b9d6083b27d1::t_6bf1c1e2998f83 223
+  s_95b9d6083b27d1::t_b7dd62a88e27f4 1-222,224-258
+src/gui/handlers/keyboard.rs
+  s_95b9d6083b27d1::t_6bf1c1e2998f83 140
+  s_95b9d6083b27d1::t_0a18801af05de7 138
+src/settings_host.rs
+  s_95b9d6083b27d1::t_ea81b9c7031e65 140-143
+src/quick_terminal/autostart.rs
+  s_95b9d6083b27d1::t_6bf1c1e2998f83 2
+  s_95b9d6083b27d1::t_c24b72c6ebe04f 1,3-151,153-180
+  s_95b9d6083b27d1::t_de9cf31936faab 152
+src/gui/widgets/menu.rs
+  s_95b9d6083b27d1::t_b973e133e5aa72 374-375
+src/quick_terminal/ipc.rs
+  s_95b9d6083b27d1::t_2e35cd31263e1e 3
+  s_95b9d6083b27d1::t_2068284b279eba 1-2,4-82,84-196
+  s_95b9d6083b27d1::t_07a568f1c3a264 83
+src/lib.rs
+  s_95b9d6083b27d1::t_8755fe0d450c97 295
+src/quick_terminal/mod.rs
+  s_95b9d6083b27d1::t_7295e632339899 2-4,6
+src/gui/app.rs
+  s_95b9d6083b27d1::t_7741e735d5797c 35
+  s_95b9d6083b27d1::t_ecab8aad53aa43 87,89,106-111,113-128,360-368,374
+  s_95b9d6083b27d1::t_6bf1c1e2998f83 112
+  s_95b9d6083b27d1::t_66462a789781e2 74-78
+  s_95b9d6083b27d1::t_00a3f59a58e2c2 88
+src/gui/render/engine.rs
+  s_95b9d6083b27d1::t_c7d4706463d824 30-34
+src/cmd/terminal.rs
+  s_95b9d6083b27d1::t_acabff1301ee1c 50-57,63-67
+  s_95b9d6083b27d1::t_0ebe0ba28a7ad1 21,24-37
+src/gui/handlers/shortcuts.rs
+  s_95b9d6083b27d1::t_0286da8d5a0493 151,155,159-161,166-167,196-197,199,202,209-211
+  s_95b9d6083b27d1::t_0cb81b5baca476 22,34-35,44,82,101,267-273
+  s_95b9d6083b27d1::t_6bf1c1e2998f83 65
+  s_95b9d6083b27d1::t_6867389cf58e83 117
+  s_95b9d6083b27d1::t_4c41275ae8745c 1-11,13-14,17-21,23-33,36-43,45,50-64,66-81,83-100,102,127,136-137,140
+src/tests/quick_ipc.rs
+  s_95b9d6083b27d1::t_6bf1c1e2998f83 1,10,95-97,104-106
+  s_95b9d6083b27d1::t_ababc1daf208e2 2-9,11-94,98-103,107-267
+src/gui/handlers/hit.rs
+  s_95b9d6083b27d1::t_bad81b58bc73e8 4
+src/quick_terminal/events.rs
+  s_95b9d6083b27d1::t_9c6c3518f50b9c 1-82
+src/gui/context.rs
+  s_95b9d6083b27d1::t_231ad99a938d2d 220-224
+src/gui/handlers/mouse.rs
+  s_95b9d6083b27d1::t_79a4ddb5c9b37a 1859-1865,2016-2022
+src/quick_terminal/process.rs
+  s_95b9d6083b27d1::t_a99c85df22a154 1-10,14-19,24-25,31-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9e4ba319218b0caa325ffd982293d41d49d28ea4",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

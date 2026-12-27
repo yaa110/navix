@@ -1,0 +1,27 @@
+scripts/build-macos-app.sh
+  s_95b9d6083b27d1::t_b6da26665fadb7 75-118
+src/quick_terminal/platform/macos.rs
+  s_95b9d6083b27d1::t_753810122e0715 415-423
+src/quick_terminal/controller.rs
+  s_95b9d6083b27d1::t_eb172e8bfec63e 2,25-26,30,35-40,42-55
+  s_95b9d6083b27d1::t_c4c8ce1ad31f7e 41
+  s_95b9d6083b27d1::t_1e78dcb65d9102 56
+src/tests/quick_ipc.rs
+  s_95b9d6083b27d1::t_eb172e8bfec63e 1-6,307-339
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bc5689c2532fe754d727f21522ebf7b717960a39",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

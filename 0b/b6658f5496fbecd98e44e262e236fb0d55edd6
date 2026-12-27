@@ -1,0 +1,41 @@
+src/cmd/terminal.rs
+  s_95b9d6083b27d1::t_8ce4870302b606 6,16-24,43
+src/main.rs
+  s_95b9d6083b27d1::t_82c7e6ec43ccfd 37-44
+src/gui/app.rs
+  s_95b9d6083b27d1::t_6ea8f3e03ce10e 65,92-94
+  s_95b9d6083b27d1::t_dd0fa464d1433b 62-64
+src/tests/quick_bootstrap.rs
+  s_95b9d6083b27d1::t_1ce2916311ee5f 57-60,100-102
+  s_95b9d6083b27d1::t_d6e6d5ea8aa243 1-56,61-99,103
+src/cmd/args.rs
+  s_95b9d6083b27d1::t_047caba9cc50cd 32-38
+src/lib.rs
+  s_95b9d6083b27d1::t_1ce2916311ee5f 294
+src/quick_terminal/mod.rs
+  s_95b9d6083b27d1::t_86a01e4613c7fb 4
+src/gui/session.rs
+  s_95b9d6083b27d1::t_4b5ecdb526bfd0 671,690
+  s_95b9d6083b27d1::t_1ce2916311ee5f 262-263
+  s_95b9d6083b27d1::t_8557cc10fddde3 18,23,251,253-261,264-265,740
+src/gui/context.rs
+  s_95b9d6083b27d1::t_21b3277bdae69a 66-67,73,75-79,187-188
+src/quick_terminal/process.rs
+  s_95b9d6083b27d1::t_9b05e77ecfa841 1-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0bb6658f5496fbecd98e44e262e236fb0d55edd6",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

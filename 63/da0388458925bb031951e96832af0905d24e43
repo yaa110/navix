@@ -1,0 +1,49 @@
+src/tests/quick_ipc.rs
+  s_95b9d6083b27d1::t_49e4930d4e50c5 223-226
+crates/macros/Cargo.toml
+  s_95b9d6083b27d1::t_0efd981e742055 9
+src/quick_terminal/geometry.rs
+  s_95b9d6083b27d1::t_0b445dbfaa15f5 76
+src/quick_terminal/ipc.rs
+  s_95b9d6083b27d1::t_ec0b638b012ece 147-148,163-164
+crates/schema/Cargo.toml
+  s_95b9d6083b27d1::t_a4cd95267fbc24 9
+src/quick_terminal/platform/linux.rs
+  s_95b9d6083b27d1::t_c2858c50fa86b1 259
+  s_95b9d6083b27d1::t_28d90f7479dd9b 360-363
+README.md
+  s_95b9d6083b27d1::t_bd7ad1b14bee67 18
+crates/settings/Cargo.toml
+  s_95b9d6083b27d1::t_966c06d58fbc6d 9
+src/quick_terminal/platform/macos.rs
+  s_95b9d6083b27d1::t_031352aea29b54 467-469,474
+example/config.yaml
+  s_95b9d6083b27d1::t_6b969f324a1bb2 36-50
+Cargo.toml
+  s_95b9d6083b27d1::t_e9db80515a05e4 50,52-53
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_be5ee98ee8cced 443-450,454,458-460
+  s_95b9d6083b27d1::t_35fff9a52fb562 455-457
+src/quick_terminal/paths.rs
+  s_95b9d6083b27d1::t_ef94b1bf745d58 59
+Cargo.lock
+  s_95b9d6083b27d1::t_7d01c0b6c77b39 1753,1810,1832,1836
+src/tests/quick_profile.rs
+  s_95b9d6083b27d1::t_b0b3eb411b7125 112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "63da0388458925bb031951e96832af0905d24e43",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

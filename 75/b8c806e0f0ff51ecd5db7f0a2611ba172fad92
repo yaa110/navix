@@ -1,0 +1,22 @@
+src/gui/handlers/mouse.rs
+  s_95b9d6083b27d1::t_c9ae6cd146e288 20-21
+  s_95b9d6083b27d1::t_56891d0ae86940 1963-1966,1968-1975,2116-2127,2129-2133,2876-2893
+  s_95b9d6083b27d1::t_a3c117009312bc 2128
+  s_95b9d6083b27d1::t_f1fb900bf37483 2894-2895
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "75b8c806e0f0ff51ecd5db7f0a2611ba172fad92",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
