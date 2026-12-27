@@ -1,9 +1,16 @@
-use std::{cell::RefCell, collections::HashMap, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight};
+use cosmic_text::{
+    Attrs, Buffer, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Weight, fontdb,
+};
 use duration_str::deserialize_duration;
 use navix_macros::ConfigMeta;
 use serde::Deserialize;
+use unicode_script::Script;
 
 use crate::{
     color::Color,
@@ -664,9 +671,8 @@ impl Spec for Config {
     }
 
     fn mutate(&mut self) {
-        let mut font_system = FontSystem::new();
-        let db = font_system.db_mut();
-        db.load_system_fonts();
+        let font_system = FontSystem::new();
+        let (locale, mut db) = font_system.into_locale_and_db();
 
         if self.terminal.font_family.perso_arabic.is_none() {
             db.load_font_data(include_bytes!("../../fonts/vazir-code/normal.ttf").into());
@@ -679,7 +685,85 @@ impl Spec for Config {
             db.load_font_data(include_bytes!("../../fonts/source-code-pro/normal.ttf").into());
         }
 
+        let fallback = NerdFontFallback::from_db(&db);
+        let font_system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
         self.terminal.font_family.font_system = Some(RefCell::new(font_system));
+    }
+}
+
+fn nerd_font_rank(name: &str) -> Option<u8> {
+    let lower = name.to_ascii_lowercase();
+    let (_, variant) = lower.split_once("nerd font")?;
+    if variant.contains("propo") {
+        Some(2)
+    } else if variant.contains("mono") {
+        Some(1)
+    } else {
+        Some(0)
+    }
+}
+
+fn rank_nerd_font_families<'a>(families: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut ranked: Vec<(u8, &'a str)> = families
+        .into_iter()
+        .filter_map(|name| nerd_font_rank(name).map(|rank| (rank, name)))
+        .collect();
+    ranked.sort_by(|(rank_a, name_a), (rank_b, name_b)| {
+        rank_a
+            .cmp(rank_b)
+            .then_with(|| {
+                name_a
+                    .to_ascii_lowercase()
+                    .cmp(&name_b.to_ascii_lowercase())
+            })
+            .then_with(|| name_a.cmp(name_b))
+    });
+
+    let mut seen = HashSet::new();
+    ranked
+        .into_iter()
+        .filter_map(|(_, name)| seen.insert(name.to_ascii_lowercase()).then_some(name))
+        .collect()
+}
+
+static PLATFORM_FALLBACK: PlatformFallback = PlatformFallback;
+
+struct NerdFontFallback {
+    common: Vec<&'static str>,
+}
+
+impl NerdFontFallback {
+    fn from_db(db: &fontdb::Database) -> Self {
+        let discovered = db
+            .faces()
+            .flat_map(|face| face.families.iter().map(|(name, _)| name.as_str()));
+        let mut common: Vec<&'static str> = rank_nerd_font_families(discovered)
+            .into_iter()
+            .map(|name| &*Box::leak(name.to_owned().into_boxed_str()))
+            .collect();
+        for &family in PLATFORM_FALLBACK.common_fallback() {
+            if !common
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(family))
+            {
+                common.push(family);
+            }
+        }
+        Self { common }
+    }
+}
+
+impl Fallback for NerdFontFallback {
+    fn common_fallback(&self) -> &[&'static str] {
+        &self.common
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        PLATFORM_FALLBACK.forbidden_fallback()
+    }
+
+    fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
+        PLATFORM_FALLBACK.script_fallback(script, locale)
     }
 }
 
@@ -771,5 +855,110 @@ impl Default for Cursor {
             thickness: 2.0,
             unfocused: UnfocusedCursorShape::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use cosmic_text::{Buffer, Metrics, Shaping};
+
+    use super::*;
+
+    fn is_plain_nerd_font(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        lower
+            .split_once("nerd font")
+            .is_some_and(|(_, suffix)| !suffix.contains("mono") && !suffix.contains("propo"))
+    }
+
+    #[test]
+    fn mutate_loads_each_system_font_once_and_bundles_defaults() {
+        let baseline_faces = FontSystem::new().db().faces().count();
+        let mut config = Config::default();
+        config.mutate();
+        let font_system = config.terminal.font_family.font_system().borrow();
+        assert_eq!(
+            font_system.db().faces().count(),
+            baseline_faces + 5,
+            "mutate must load system fonts once and add 1 Vazir + 4 Source Code Pro faces"
+        );
+    }
+
+    #[test]
+    fn mutate_shapes_nerd_font_icons_with_preferred_non_mono_face() {
+        let mut config = Config::default();
+        config.mutate();
+        let attrs = config.terminal.font_family.attrs();
+        let mut font_system = config.terminal.font_family.font_system().borrow_mut();
+
+        let nerd_families: HashSet<String> = font_system
+            .db()
+            .faces()
+            .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
+            .filter(|name| name.to_ascii_lowercase().contains("nerd font"))
+            .collect();
+        if nerd_families.is_empty() {
+            return;
+        }
+
+        let has_non_mono = nerd_families.iter().any(|name| is_plain_nerd_font(name));
+        let icon_codepoints = ['\u{f09b}', '\u{e73c}', '\u{e7a8}', '\u{f179}'];
+
+        for ch in icon_codepoints {
+            let text = ch.to_string();
+            let mut buffer = Buffer::new(&mut font_system, Metrics::new(15.0, 18.0));
+            buffer.set_text(&text, &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(&mut font_system, false);
+            let glyph = buffer
+                .layout_runs()
+                .next()
+                .and_then(|run| run.glyphs.first())
+                .expect("Nerd Font icon must shape to a glyph");
+            assert_ne!(
+                glyph.glyph_id, 0,
+                "U+{:04X} must resolve to a real glyph, not .notdef",
+                ch as u32
+            );
+            let face = font_system
+                .db()
+                .face(glyph.font_id)
+                .expect("shaped glyph font id must exist in db");
+            let family = &face.families[0].0;
+            assert!(
+                nerd_families.contains(family),
+                "U+{:04X} resolved to {family:?}, expected a Nerd Font family",
+                ch as u32
+            );
+            if has_non_mono {
+                assert!(
+                    is_plain_nerd_font(family),
+                    "U+{:04X} must prefer the non-Mono Nerd Font face, got {family:?}",
+                    ch as u32
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nerd_font_fallback_ranks_plain_then_mono_then_propo_and_dedups() {
+        let families = [
+            "Hack Nerd Font Propo",
+            "Menlo",
+            "Hack Nerd Font",
+            "Hack Nerd Font Mono",
+            "Hack Nerd Font Mono",
+            "JetBrainsMono Nerd Font",
+        ];
+        assert_eq!(
+            rank_nerd_font_families(families),
+            [
+                "Hack Nerd Font",
+                "JetBrainsMono Nerd Font",
+                "Hack Nerd Font Mono",
+                "Hack Nerd Font Propo",
+            ]
+        );
     }
 }

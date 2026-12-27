@@ -41,29 +41,27 @@ fn vs_main(in: VertexInput, @builtin(vertex_index) vid: u32) -> VertexOutput {
 fn curly_underline_mask(local_uv: vec2<f32>) -> f32 {
     let phase = local_uv.x * 6.28318530718;
     let wave_offset = sin(phase) * 0.20;
-    let wave_center = 0.65 + wave_offset;
+    let wave_center = 0.5 + wave_offset;
     let dist = abs(local_uv.y - wave_center);
     let edge = fwidth(dist);
     return 1.0 - smoothstep(0.10 - edge, 0.10 + edge, dist);
 }
 
-fn dotted_underline_mask(local_uv: vec2<f32>) -> f32 {
-    let period = 0.25;
-    let x_phase = fract(local_uv.x / period);
-    let dist = length(vec2((x_phase - 0.5) * 2.0, (local_uv.y - 0.5) * 2.0));
+fn dotted_underline_mask(local_uv: vec2<f32>, aspect: f32) -> f32 {
+    // A dot fills the full quad height; the aspect ratio (cell width divided
+    // by underline thickness) selects an integer number of round dots per cell.
+    let radius = 0.5;
+    let dot_radius = 0.70710678;
+    let min_dots = ceil(aspect / (4.0 * dot_radius));
+    let max_dots = floor(aspect / (3.0 * dot_radius));
+    let dot_count = max(min(min_dots, max_dots), 1.0);
+    let x_phase = fract(local_uv.x * dot_count);
+    let slot_aspect = aspect / dot_count;
+    let dx = (x_phase - 0.5) * slot_aspect;
+    let dy = local_uv.y - 0.5;
+    let dist = length(vec2(dx, dy));
     let edge = fwidth(dist);
-    let dot = 1.0 - smoothstep(0.4 - edge, 0.4 + edge, dist);
-    let in_dot = step(0.35, x_phase) * step(x_phase, 0.65);
-    let in_line = step(0.35, local_uv.y) * step(local_uv.y, 0.65);
-    return dot * in_dot * in_line;
-}
-
-fn dashed_underline_mask(local_uv: vec2<f32>) -> f32 {
-    let period = 2.0;
-    let x_phase = fract(local_uv.x / period);
-    let in_dash = step(0.1, x_phase) * step(x_phase, 0.9);
-    let in_line = step(0.375, local_uv.y) * step(local_uv.y, 0.625);
-    return in_dash * in_line;
+    return 1.0 - smoothstep(radius - edge, radius + edge, dist);
 }
 
 @fragment
@@ -76,7 +74,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let braille_alpha = 1.0 - smoothstep(0.40, 0.45, braille_dist);
     let braille_rgb = in.color.rgb * braille_alpha * in.color.a;
 
-    let normal_rgb = in.color.rgb * sampled.a;
+    let normal_rgb = in.color.rgb * sampled.a * in.color.a;
     // Color emoji bitmaps are uploaded as straight (non-premultiplied) RGBA
     // into an sRGB texture; multiply by sampled.a in linear light for
     // PREMULTIPLIED_ALPHA_BLENDING to eliminate halo/fringe artifacts.
@@ -91,13 +89,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_solid = step(0.5, decorations) * step(decorations, 1.5);
     let is_curly = step(1.5, decorations) * step(decorations, 2.5);
     let is_dotted = step(2.5, decorations) * step(decorations, 3.5);
-    let is_dashed = step(3.5, decorations) * step(decorations, 4.5);
-    let is_decorations = is_solid + is_curly + is_dotted + is_dashed;
+    let is_decorations = is_solid + is_curly + is_dotted;
 
     let decorations_alpha = is_solid
         + is_curly * curly_underline_mask(in.local_uv)
-        + is_dotted * dotted_underline_mask(in.local_uv)
-        + is_dashed * dashed_underline_mask(in.local_uv);
+        + is_dotted * dotted_underline_mask(in.local_uv, in.flags.w);
     let decorations_rgb = in.color.rgb * decorations_alpha * in.color.a;
 
     let final_rgb = mix(rgb, decorations_rgb, is_decorations);

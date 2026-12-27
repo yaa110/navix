@@ -17,7 +17,7 @@ license.workspace = true
 name = "navix"
 readme = "README.md"
 repository.workspace = true
-version = "1.2.2"
+version = "1.2.3"
 
 [workspace]
 members = [
@@ -64,6 +64,7 @@ directories = "6.0"
 duration-str.workspace = true
 etagere = "0.3"
 flate2 = "1.1"
+fontdb = "0.23"
 image = {version = "0.25", default-features = false, features = ["png"]}
 libc.workspace = true
 lru = {version = "0.19", default-features = false}
@@ -81,6 +82,7 @@ tracing = {version = "0.1", features = ["max_level_debug", "release_max_level_wa
 tracing-appender = "0.2"
 tracing-subscriber = {version = "0.3", features = ["env-filter", "fmt"]}
 unicode-bidi = "0.3"
+unicode-script = "0.5"
 unicode-width = "0.2"
 wgpu = {version = "31.0", default-features = false, features = ["gles", "metal", "std", "vulkan", "wgsl"]}
 winit = "0.31.0-beta.5"

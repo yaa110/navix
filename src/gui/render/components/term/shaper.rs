@@ -35,6 +35,12 @@ use crate::{
 const ASCII_CACHE_START: usize = 0x20;
 const ASCII_CACHE_CHARS: usize = 96; // 0x20..0x80
 const ASCII_CACHE_LEN: usize = ASCII_CACHE_CHARS * 4;
+/// Extra downward nudge for the underline family (about two logical pixels at
+/// the default font size), rounded to physical pixels.
+const UNDERLINE_LOWER_EM: f32 = 0.125;
+/// Fraction of row height that underline strokes may extend into inter-row
+/// padding so they can sit lower without colliding with the next row's glyphs.
+const UNDERLINE_ROW_OVERFLOW: f32 = 0.05;
 const DECORATION_FLAGS: u16 = FLAG_UNDERLINE
     | FLAG_DOUBLE_UNDERLINE
     | FLAG_CURLY_UNDERLINE
@@ -106,6 +112,170 @@ struct CachedFallbackFont {
 struct CachedAscii {
     glyph: Glyph,
     baseline_y: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DecorationFontMetrics {
+    ascent: f32,
+    descent: f32,
+    leading: f32,
+    underline_offset: f32,
+    underline_thickness: f32,
+    strikeout_offset: f32,
+    strikeout_thickness: f32,
+}
+
+impl Default for DecorationFontMetrics {
+    fn default() -> Self {
+        Self {
+            ascent: 0.8,
+            descent: -0.2,
+            leading: 0.0,
+            underline_offset: -0.125,
+            underline_thickness: 1.0 / 14.0,
+            strikeout_offset: 0.3,
+            strikeout_thickness: 1.0 / 14.0,
+        }
+    }
+}
+
+impl DecorationFontMetrics {
+    fn sanitized(self) -> Self {
+        let defaults = Self::default();
+        let finite_or = |value: f32, fallback: f32| {
+            if value.is_finite() { value } else { fallback }
+        };
+        let positive_or = |value: f32, fallback: f32| {
+            if value.is_finite() && value > 0.0 {
+                value.min(4.0)
+            } else {
+                fallback
+            }
+        };
+        Self {
+            ascent: finite_or(self.ascent, defaults.ascent).clamp(0.0, 4.0),
+            descent: finite_or(self.descent, defaults.descent).clamp(-4.0, 0.0),
+            leading: finite_or(self.leading, defaults.leading).clamp(-4.0, 4.0),
+            underline_offset: finite_or(self.underline_offset, defaults.underline_offset)
+                .clamp(-4.0, 4.0),
+            underline_thickness: positive_or(
+                self.underline_thickness,
+                defaults.underline_thickness,
+            ),
+            strikeout_offset: finite_or(self.strikeout_offset, defaults.strikeout_offset)
+                .clamp(-4.0, 4.0),
+            strikeout_thickness: positive_or(
+                self.strikeout_thickness,
+                defaults.strikeout_thickness,
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DecorationLayout {
+    baseline: f32,
+    underline_y: f32,
+    underline_thickness: f32,
+    double_underline_top_y: f32,
+    double_underline_bottom_y: f32,
+    strikeout_y: f32,
+    strikeout_thickness: f32,
+    overline_y: f32,
+    overline_thickness: f32,
+    curly_y: f32,
+    curly_height: f32,
+    dotted_y: f32,
+    dotted_height: f32,
+    dashed_y: f32,
+    dashed_height: f32,
+}
+
+impl DecorationLayout {
+    fn new(font_size: f32, row_height: f32, metrics: DecorationFontMetrics) -> Self {
+        let font_size = if font_size.is_finite() && font_size > 0.0 {
+            font_size
+        } else {
+            0.0
+        };
+        let row_height = if row_height.is_finite() && row_height > 0.0 {
+            row_height
+        } else {
+            0.0
+        };
+        let m = metrics.sanitized();
+        let baseline =
+            (row_height - (m.ascent - m.descent) * font_size) * 0.5 + m.ascent * font_size;
+        let thickness = |ratio: f32| ((ratio * font_size).ceil().max(1.0)).min(row_height);
+        let underline_thickness = thickness(m.underline_thickness);
+        let max_underline_y = (row_height - underline_thickness).max(0.0);
+        let underline_padding = (row_height * UNDERLINE_ROW_OVERFLOW).round().max(0.0);
+        // Match Ghostty's font-metric underline placement: round the font's
+        // line box to whole pixels, round the baseline onto that cell grid,
+        // then apply the font's underline offset. Nudge the underline family
+        // lower (rounded to physical pixels) and allow a small controlled
+        // overflow into inter-row padding so single/colored/dotted/dashed
+        // strokes can sit lower without colliding with the next row's glyphs.
+        let face_height = (m.ascent - m.descent + m.leading) * font_size;
+        let rounded_face_height = face_height.round();
+        let face_baseline = m.leading * font_size * 0.5 - m.descent * font_size;
+        let cell_baseline = (face_baseline - (rounded_face_height - face_height) * 0.5).round();
+        let top_to_baseline = rounded_face_height - cell_baseline;
+        let metric_underline_y = (top_to_baseline - m.underline_offset * font_size).round();
+        let underline_y = (metric_underline_y + (UNDERLINE_LOWER_EM * font_size).round())
+            .clamp(0.0, max_underline_y + underline_padding);
+
+        let strikeout_thickness = thickness(m.strikeout_thickness);
+        let max_strikeout_y = (row_height - strikeout_thickness).max(0.0);
+        let strikeout_y = (baseline - m.strikeout_offset * font_size)
+            .round()
+            .clamp(0.0, max_strikeout_y);
+
+        let overline_thickness = underline_thickness;
+        let max_overline_y = (row_height - overline_thickness).max(0.0);
+        let overline_y = (baseline - m.ascent * font_size)
+            .round()
+            .clamp(0.0, max_overline_y);
+
+        // The lower double bar aligns with the single underline stroke; the
+        // upper bar sits one thickness above it with one thickness of gap.
+        let max_origin = underline_y;
+        let mut double_top = underline_y - underline_thickness;
+        let mut double_bottom = underline_y + underline_thickness;
+        if double_bottom > max_origin {
+            let shift = double_bottom - max_origin;
+            double_bottom = max_origin;
+            double_top -= shift;
+        }
+        if double_top < 0.0 {
+            double_top = 0.0;
+            double_bottom = double_bottom.max(0.0);
+        }
+
+        let curly_height = (row_height * 0.25).round().max(1.0).min(row_height);
+        let max_curly_y = (underline_y + underline_thickness - curly_height).max(0.0);
+        let curly_y = (underline_y - curly_height * 0.5)
+            .round()
+            .clamp(0.0, max_curly_y);
+
+        Self {
+            baseline,
+            underline_y,
+            underline_thickness,
+            double_underline_top_y: double_top,
+            double_underline_bottom_y: double_bottom,
+            strikeout_y,
+            strikeout_thickness,
+            overline_y,
+            overline_thickness,
+            curly_y,
+            curly_height,
+            dotted_y: underline_y,
+            dotted_height: underline_thickness,
+            dashed_y: underline_y,
+            dashed_height: underline_thickness,
+        }
+    }
 }
 
 #[inline]
@@ -186,7 +356,72 @@ struct CachedGlyphs {
     baseline_y: f32,
 }
 
+#[derive(Clone, Copy)]
+struct DashedUnderlineCell {
+    x: f32,
+    width: f32,
+    color: [f32; 4],
+}
+
 impl TermShaper {
+    fn styled_attrs<'a>(base_attrs: &cosmic_text::Attrs<'a>, flags: u16) -> cosmic_text::Attrs<'a> {
+        let mut attrs = base_attrs.clone();
+        if flags & FLAG_BOLD != 0 {
+            attrs = attrs.weight(Weight::BOLD);
+        }
+        if flags & FLAG_ITALIC != 0 {
+            attrs = attrs.style(Style::Italic);
+        }
+        attrs
+    }
+
+    fn decoration_font_metrics(
+        font_system: &mut cosmic_text::FontSystem,
+        attrs: &cosmic_text::Attrs<'_>,
+    ) -> DecorationFontMetrics {
+        let query = fontdb::Query {
+            families: std::slice::from_ref(&attrs.family),
+            weight: Weight::NORMAL,
+            stretch: attrs.stretch,
+            style: Style::Normal,
+        };
+        let id = font_system.db().query(&query);
+        let Some(font) = id.and_then(|id| font_system.get_font(id, Weight::NORMAL)) else {
+            return DecorationFontMetrics::default();
+        };
+        let metrics = font.metrics();
+        let upem = metrics.units_per_em as f32;
+        if !upem.is_finite() || upem <= 0.0 {
+            return DecorationFontMetrics::default();
+        }
+        let defaults = DecorationFontMetrics::default();
+        DecorationFontMetrics {
+            ascent: metrics.ascent / upem,
+            descent: metrics.descent / upem,
+            leading: metrics.leading / upem,
+            underline_offset: metrics
+                .underline
+                .map_or(defaults.underline_offset, |d| d.offset / upem),
+            underline_thickness: metrics
+                .underline
+                .map_or(defaults.underline_thickness, |d| d.thickness / upem),
+            strikeout_offset: metrics
+                .strikeout
+                .map_or(defaults.strikeout_offset, |d| d.offset / upem),
+            strikeout_thickness: metrics
+                .strikeout
+                .map_or(defaults.strikeout_thickness, |d| d.thickness / upem),
+        }
+        .sanitized()
+    }
+
+    fn decoration_layout(ctx: &Context, font_size: f32, row_height: f32) -> DecorationLayout {
+        let attrs = ctx.config.terminal.font_family.attrs();
+        let mut font_system = ctx.config.terminal.font_family.font_system().borrow_mut();
+        let metrics = Self::decoration_font_metrics(&mut font_system, &attrs);
+        DecorationLayout::new(font_size, row_height, metrics)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn shape_row(
         &mut self,
@@ -465,15 +700,7 @@ impl TermShaper {
                 let base_ref = base_attrs
                     .as_ref()
                     .expect("base_attrs initialized for non-fast path");
-                let mut latin_attrs = base_ref.clone();
-                if anchor.flags & FLAG_BOLD != 0 {
-                    latin_attrs = latin_attrs.weight(Weight::BOLD);
-                } else if anchor.flags & FLAG_DIM != 0 {
-                    latin_attrs = latin_attrs.weight(Weight::THIN);
-                }
-                if anchor.flags & FLAG_ITALIC != 0 {
-                    latin_attrs = latin_attrs.style(Style::Italic);
-                }
+                let latin_attrs = Self::styled_attrs(base_ref, anchor.flags);
 
                 // Collect this span for row-level rich-text shaping.
                 let span_start_byte = global_text.len();
@@ -705,6 +932,8 @@ impl TermShaper {
 
                 if let Some((meta, baseline_y)) = resolved {
                     let is_wide = cells.get(col + 1).is_some_and(|next| next.ch == WIDE_CONT);
+                    let narrow_width_limit =
+                        Self::narrow_symbol_width_limit(cells, col, glyph_wh.0);
                     Self::emit_glyph_quad(
                         meta,
                         baseline_y,
@@ -712,6 +941,7 @@ impl TermShaper {
                         row_y,
                         glyph_wh,
                         is_wide,
+                        narrow_width_limit,
                         fg_color,
                         glyph_vertices,
                     );
@@ -833,21 +1063,25 @@ impl TermShaper {
         // Emit text decorations (underline, strikethrough, curly/dotted/dashed,
         // overline, framed) AFTER glyphs so strikethrough draws cleanly on top
         // of characters and underline colors from SGR 58 are respected.
-        for (span_start, span_end, base_fg) in decoration_spans {
-            Self::decorations(
-                bg_vertices,
-                glyph_vertices,
-                &cells[span_start..span_end],
-                extra_table,
-                theme,
-                span_start,
-                &bidi_map,
-                selection,
-                logical_row,
-                (pane_x, row_y),
-                glyph_wh,
-                base_fg,
-            );
+        if !decoration_spans.is_empty() {
+            let decoration_layout = Self::decoration_layout(ctx, scaled_font_size, glyph_wh.1);
+            for (span_start, span_end, base_fg) in decoration_spans {
+                Self::decorations(
+                    bg_vertices,
+                    glyph_vertices,
+                    &cells[span_start..span_end],
+                    extra_table,
+                    theme,
+                    span_start,
+                    &bidi_map,
+                    selection,
+                    logical_row,
+                    (pane_x, row_y),
+                    glyph_wh,
+                    base_fg,
+                    &decoration_layout,
+                );
+            }
         }
     }
 
@@ -1018,15 +1252,7 @@ impl TermShaper {
         queue: &Queue,
         atlas: &mut Atlas,
     ) -> Option<CachedCell> {
-        let mut attrs = base_attrs.clone();
-        if flags & FLAG_BOLD != 0 {
-            attrs = attrs.weight(Weight::BOLD);
-        } else if flags & FLAG_DIM != 0 {
-            attrs = attrs.weight(Weight::THIN);
-        }
-        if flags & FLAG_ITALIC != 0 {
-            attrs = attrs.style(Style::Italic);
-        }
+        let attrs = Self::styled_attrs(base_attrs, flags);
 
         let mut text = String::with_capacity(4);
         text.push(ch);
@@ -1047,12 +1273,54 @@ impl TermShaper {
         })
     }
 
+    /// Returns true for symbol blocks and private-use codepoints that often
+    /// contain over-wide Nerd Font / Powerline icons.
+    #[inline]
+    fn is_symbol_or_pua(ch: char) -> bool {
+        matches!(
+            ch as u32,
+            0x2190..=0x21FF
+                | 0x2460..=0x24FF
+                | 0x2600..=0x26FF
+                | 0x2700..=0x27BF
+                | 0xE000..=0xF8FF
+                | 0xF0000..=0xFFFFD
+                | 0x100000..=0x10FFFD
+                | 0x1F100..=0x1F1FF
+                | 0x1F300..=0x1F5FF
+                | 0x1F600..=0x1F64F
+                | 0x1F680..=0x1F6FF
+        )
+    }
+
+    #[inline]
+    fn is_overflow_whitespace(ch: char) -> bool {
+        ch == '\0' || ch.is_whitespace()
+    }
+
+    /// Symbol/PUA icons may overflow into an adjacent empty/whitespace cell at
+    /// their natural raster size. Only clamp them to a single cell when the
+    /// next cell is non-empty or there is no trailing cell to overflow into.
+    fn narrow_symbol_width_limit(cells: &[Cell], col: usize, cell_w: f32) -> Option<f32> {
+        let cell = cells.get(col)?;
+        if !Self::is_symbol_or_pua(cell.ch) {
+            return None;
+        }
+        let can_overflow = cells
+            .get(col + 1)
+            .is_some_and(|next| Self::is_overflow_whitespace(next.ch));
+        if can_overflow { None } else { Some(cell_w) }
+    }
+
     /// Emit a single glyph quad aligned to the terminal cell grid:
     /// - Color emoji bitmaps: aspect-ratio-preserved fit centered inside the 1- or 2-cell box with
     ///   1px inner margin so borders are never clipped.
     /// - Wide non-color glyphs (CJK): centered horizontally inside `2 * cell_w` (scaled down only
     ///   if oversized) and clamped vertically to the row.
     /// - Narrow non-color glyphs (ASCII/Latin): positioned on the baseline.
+    /// - Narrow symbol/PUA glyphs with `narrow_width_limit`: fit into one cell; without a limit
+    ///   (trailing whitespace) they keep their natural width and may overflow into that whitespace
+    ///   cell while still fitting row height.
     #[allow(clippy::too_many_arguments)]
     fn emit_glyph_quad(
         meta: Glyph,
@@ -1061,6 +1329,7 @@ impl TermShaper {
         row_y: f32,
         glyph_wh: (f32, f32),
         is_wide: bool,
+        narrow_width_limit: Option<f32>,
         fg_color: [f32; 4],
         out: &mut Vec<GlyphVertex>,
     ) {
@@ -1132,11 +1401,25 @@ impl TermShaper {
         // height. Scale them down proportionally so they stay strictly inside
         // the row instead of leaving clipped slivers in the row below (e.g.
         // under the separator between OpenCode's diff box and input box).
-        let scale = (max_h / src_h).min(1.0);
-        let draw_w = (src_w * scale).round().max(1.0);
+        let width_limit = narrow_width_limit.map(|w| w.max(1.0));
+        let mut scale = (max_h / src_h).min(1.0);
+        if let Some(limit) = width_limit {
+            scale = scale.min(limit / src_w);
+        }
+        let mut draw_w = (src_w * scale).round().max(1.0);
+        if let Some(limit) = width_limit {
+            draw_w = draw_w.min(limit);
+        }
         let draw_h = (src_h * scale).min(max_h).max(1.0);
         let gx = (cell_x + meta.offset[0] as f32 * scale).round();
-        let raw_gy = (row_y + baseline_y * scale - meta.offset[1] as f32 * scale).round();
+        let raw_gy = if width_limit.is_some() {
+            // Keep a width-clamped icon centered around its natural raster
+            // position instead of drifting upward with the scaled baseline.
+            let natural_top = row_y + baseline_y - meta.offset[1] as f32;
+            (natural_top + (src_h - draw_h) * 0.5).round()
+        } else {
+            (row_y + baseline_y * scale - meta.offset[1] as f32 * scale).round()
+        };
         // Clamp both top and bottom so tall glyphs (e.g. `|`) never bleed into
         // adjacent rows or box-drawing stems.
         let gy = raw_gy.clamp(top, bottom - draw_h);
@@ -1258,6 +1541,18 @@ impl TermShaper {
         color: [f32; 4],
         bg_vertices: &mut Vec<BgVertex>,
     ) -> bool {
+        if matches!(ch as u32, 0x256d..=0x2570) {
+            return Self::draw_rounded_box_corner(
+                ch,
+                cell_x,
+                row_y,
+                glyph_wh,
+                scale_factor,
+                color,
+                bg_vertices,
+            );
+        }
+
         // Segment weights: 0 = none, 1 = light, 2 = heavy, 3 = double.
         // Order: (left, right, up, down)
         let (l, r, u, d): (u8, u8, u8, u8) = match ch {
@@ -1265,19 +1560,19 @@ impl TermShaper {
             '━' => (2, 2, 0, 0),
             '│' => (0, 0, 1, 1),
             '┃' => (0, 0, 2, 2),
-            '┌' | '╭' => (0, 1, 0, 1),
+            '┌' => (0, 1, 0, 1),
             '┍' => (0, 2, 0, 1),
             '┎' => (0, 1, 0, 2),
             '┏' => (0, 2, 0, 2),
-            '┐' | '╮' => (1, 0, 0, 1),
+            '┐' => (1, 0, 0, 1),
             '┑' => (2, 0, 0, 1),
             '┒' => (1, 0, 0, 2),
             '┓' => (2, 0, 0, 2),
-            '└' | '╰' => (0, 1, 1, 0),
+            '└' => (0, 1, 1, 0),
             '┕' => (0, 2, 1, 0),
             '┖' => (0, 1, 2, 0),
             '┗' => (0, 2, 2, 0),
-            '┘' | '╯' => (1, 0, 1, 0),
+            '┘' => (1, 0, 1, 0),
             '┙' => (2, 0, 1, 0),
             '┚' => (1, 0, 2, 0),
             '┛' => (2, 0, 2, 0),
@@ -1409,6 +1704,135 @@ impl TermShaper {
         true
     }
 
+    /// Draw a light rounded box corner (`U+256D..=U+2570`): truncated
+    /// horizontal/vertical stems joined by an anti-aliased quarter-circle arc
+    /// whose center is inset by the corner radius on both axes.
+    fn draw_rounded_box_corner(
+        ch: char,
+        cell_x: f32,
+        row_y: f32,
+        glyph_wh: (f32, f32),
+        scale_factor: f32,
+        color: [f32; 4],
+        bg_vertices: &mut Vec<BgVertex>,
+    ) -> bool {
+        let bounds = cell_bounds(cell_x, row_y, glyph_wh);
+        let x0 = bounds.x0 as f32;
+        let x1 = bounds.x1 as f32;
+        let y0 = bounds.y0 as f32;
+        let y1 = bounds.y1 as f32;
+        if x1 <= x0 || y1 <= y0 {
+            return false;
+        }
+        let light = scale_factor.round().max(1.0);
+        let cx = ((x0 + x1 - light) * 0.5).round();
+        let cy = (y0 + (glyph_wh.1 * 0.48).round()).min(y1 - light);
+        let vx = cx + light * 0.5;
+        let hy = cy + light * 0.5;
+        let radius = (x1 - x0).min(y1 - y0) * 0.5;
+
+        let (center_x, center_y, quadrant_x, quadrant_y) = match ch {
+            '╭' => (vx + radius, hy + radius, -1.0, -1.0),
+            '╮' => (vx - radius, hy + radius, 1.0, -1.0),
+            '╯' => (vx - radius, hy - radius, 1.0, 1.0),
+            '╰' => (vx + radius, hy - radius, -1.0, 1.0),
+            _ => return false,
+        };
+
+        let mut push_stem = |sx0: f32, sy0: f32, sx1: f32, sy1: f32| {
+            let sx0 = sx0.clamp(x0, x1);
+            let sx1 = sx1.clamp(x0, x1);
+            let sy0 = sy0.clamp(y0, y1);
+            let sy1 = sy1.clamp(y0, y1);
+            if sx1 > sx0 && sy1 > sy0 {
+                bg_vertices.push(BgVertex {
+                    origin: [sx0, sy0],
+                    size: [sx1 - sx0, sy1 - sy0],
+                    color,
+                });
+            }
+        };
+
+        // Horizontal stem starts at the arc's horizontal tangent point and
+        // runs to the cell edge on the corner's open side.
+        if center_x >= vx {
+            push_stem(center_x, cy, x1, cy + light);
+        } else {
+            push_stem(x0, cy, center_x, cy + light);
+        }
+        // Vertical stem starts at the arc's vertical tangent point.
+        if center_y >= hy {
+            push_stem(cx, center_y, cx + light, y1);
+        } else {
+            push_stem(cx, y0, cx + light, center_y);
+        }
+
+        if radius <= 0.0 {
+            return true;
+        }
+
+        let half_stroke = light * 0.5;
+        let inner = (radius - half_stroke).max(0.0);
+        let outer = radius + half_stroke;
+        let inner_sq = inner * inner;
+        let outer_sq = outer * outer;
+
+        let (min_x, max_x) = if quadrant_x < 0.0 {
+            (center_x - outer, center_x)
+        } else {
+            (center_x, center_x + outer)
+        };
+        let (min_y, max_y) = if quadrant_y < 0.0 {
+            (center_y - outer, center_y)
+        } else {
+            (center_y, center_y + outer)
+        };
+        let px0 = (min_x.floor() as i32).max(bounds.x0);
+        let px1 = (max_x.ceil() as i32).min(bounds.x1);
+        let py0 = (min_y.floor() as i32).max(bounds.y0);
+        let py1 = (max_y.ceil() as i32).min(bounds.y1);
+
+        const AA: usize = 8;
+        let inv_aa = 1.0 / AA as f32;
+        let samples = (AA * AA) as f32;
+        for py in py0..py1 {
+            for px in px0..px1 {
+                let mut hits = 0usize;
+                for sy in 0..AA {
+                    let yy = py as f32 + (sy as f32 + 0.5) * inv_aa;
+                    let dy = (yy - center_y) * quadrant_y;
+                    if dy < 0.0 {
+                        continue;
+                    }
+                    let dy_sq = dy * dy;
+                    if dy_sq > outer_sq {
+                        continue;
+                    }
+                    for sx in 0..AA {
+                        let xx = px as f32 + (sx as f32 + 0.5) * inv_aa;
+                        let dx = (xx - center_x) * quadrant_x;
+                        if dx < 0.0 {
+                            continue;
+                        }
+                        let dist_sq = dx * dx + dy_sq;
+                        if dist_sq >= inner_sq && dist_sq <= outer_sq {
+                            hits += 1;
+                        }
+                    }
+                }
+                if hits > 0 {
+                    let coverage = hits as f32 / samples;
+                    bg_vertices.push(BgVertex {
+                        origin: [px as f32, py as f32],
+                        size: [1.0, 1.0],
+                        color: [color[0], color[1], color[2], color[3] * coverage],
+                    });
+                }
+            }
+        }
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_cached_glyphs(
         cached: &CachedGlyphs,
@@ -1469,7 +1893,18 @@ impl TermShaper {
             let is_wide = cells
                 .get(abs_col + 1)
                 .is_some_and(|next| next.ch == WIDE_CONT);
-            Self::emit_glyph_quad(meta, baseline_y, cell_x, row_y, glyph_wh, is_wide, fg, out);
+            let narrow_width_limit = Self::narrow_symbol_width_limit(cells, abs_col, glyph_wh.0);
+            Self::emit_glyph_quad(
+                meta,
+                baseline_y,
+                cell_x,
+                row_y,
+                glyph_wh,
+                is_wide,
+                narrow_width_limit,
+                fg,
+                out,
+            );
         }
     }
 
@@ -1491,6 +1926,104 @@ impl TermShaper {
         hasher.finish()
     }
 
+    /// Returns the pixel-snapped dash length for one physical cell. Ghostty's
+    /// dashed-underline sprite splits a cell into stripes of `width / 3 + 1`;
+    /// at the cell boundary the even stripe and the next cell's even stripe
+    /// join into the longer steady-state run (`width - stripe`). Using that
+    /// same length for every period keeps one normalized duty cycle and gap.
+    fn dashed_underline_dash_width(cell_width: f32) -> f32 {
+        let cell_width = cell_width.round().max(1.0);
+        let stripe = (cell_width / 3.0).floor() + 1.0;
+        stripe.max(cell_width - stripe).clamp(1.0, cell_width)
+    }
+
+    fn push_dashed_quad(
+        glyph_vertices: &mut Vec<GlyphVertex>,
+        start: f32,
+        end: f32,
+        color: [f32; 4],
+        y: f32,
+        height: f32,
+    ) {
+        if end <= start {
+            return;
+        }
+        glyph_vertices.push(GlyphVertex {
+            origin: [start, y],
+            size: [end - start, height],
+            uv: [0.0; 4],
+            color,
+            // Pixel-snapped solid quad; the run-level dashed pattern is laid
+            // out on the CPU.
+            flags: [0.0, 1.0, 0.0, 0.0],
+        });
+    }
+
+    /// Emits a dashed underline run with one continuous phase across cells.
+    /// The phase is offset symmetrically so partial dashes cover both word
+    /// edges while all interior gaps stay uniform. Every cell clips the same
+    /// run-level pattern, so SGR 58 colors can change between cells without
+    /// restarting or drifting dashes.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_dashed_underline_run(
+        glyph_vertices: &mut Vec<GlyphVertex>,
+        cells: &[DashedUnderlineCell],
+        run_start: f32,
+        period: f32,
+        dash_width: f32,
+        y: f32,
+        height: f32,
+    ) {
+        if cells.is_empty() || period <= 0.0 || dash_width <= 0.0 {
+            return;
+        }
+        let pattern_start = run_start - (dash_width * 0.5).round();
+        let mut pending: Option<(f32, f32, [f32; 4])> = None;
+        for cell in cells {
+            let cell_end = cell.x + cell.width;
+            let mut dash_index = ((cell.x - pattern_start) / period).floor() as i64 - 1;
+            loop {
+                let dash_start = pattern_start + dash_index as f32 * period;
+                if dash_start >= cell_end {
+                    break;
+                }
+                let dash_end = dash_start + dash_width;
+                let segment_start = dash_start.max(cell.x);
+                let segment_end = dash_end.min(cell_end);
+                if segment_end > segment_start {
+                    // A dash can cross a cell boundary; keep one continuous
+                    // quad when the SGR 58 color is unchanged and split only
+                    // where the cell color actually changes.
+                    match &mut pending {
+                        Some((_, pending_end, pending_color))
+                            if *pending_color == cell.color
+                                && (segment_start - *pending_end).abs() <= 0.01 =>
+                        {
+                            *pending_end = segment_end;
+                        },
+                        _ => {
+                            if let Some((start, end, color)) = pending.take() {
+                                Self::push_dashed_quad(
+                                    glyph_vertices,
+                                    start,
+                                    end,
+                                    color,
+                                    y,
+                                    height,
+                                );
+                            }
+                            pending = Some((segment_start, segment_end, cell.color));
+                        },
+                    }
+                }
+                dash_index += 1;
+            }
+        }
+        if let Some((start, end, color)) = pending {
+            Self::push_dashed_quad(glyph_vertices, start, end, color, y, height);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn decorations(
         bg_vertices: &mut Vec<BgVertex>,
@@ -1505,10 +2038,12 @@ impl TermShaper {
         pos: (f32, f32),
         glyph_wh: (f32, f32),
         base_color: [f32; 4],
+        layout: &DecorationLayout,
     ) {
         let (pane_x, row_y) = pos;
         let row_y_rounded = row_y.round();
         let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
+        let mut dashed_cells: Vec<DashedUnderlineCell> = Vec::new();
         for (i, cell) in cells.iter().enumerate() {
             if cell.ch == WIDE_CONT {
                 continue;
@@ -1533,11 +2068,9 @@ impl TermShaper {
                 .unwrap_or(color);
 
             if flags & FLAG_UNDERLINE != 0 {
-                let t = (glyph_wh.1 * 0.08).round().max(1.0);
-                let offset_y = (glyph_wh.1 * 0.85).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y],
-                    size: [w, t],
+                    origin: [x, row_y_rounded + layout.underline_y],
+                    size: [w, layout.underline_thickness],
                     uv: [0.0; 4],
                     color: ul_color,
                     flags: [0.0, 1.0, 0.0, 0.0],
@@ -1545,11 +2078,9 @@ impl TermShaper {
             }
 
             if flags & FLAG_STRIKETHROUGH != 0 {
-                let t = (glyph_wh.1 * 0.08).round().max(1.0);
-                let offset_y = (glyph_wh.1 * 0.54).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y],
-                    size: [w, t],
+                    origin: [x, row_y_rounded + layout.strikeout_y],
+                    size: [w, layout.strikeout_thickness],
                     uv: [0.0; 4],
                     color,
                     flags: [0.0, 1.0, 0.0, 0.0],
@@ -1557,19 +2088,16 @@ impl TermShaper {
             }
 
             if flags & FLAG_DOUBLE_UNDERLINE != 0 {
-                let t = (glyph_wh.1 * 0.06).round().max(1.0);
-                let offset_y1 = (glyph_wh.1 * 0.88).round();
-                let offset_y2 = (glyph_wh.1 * 0.78).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y1],
-                    size: [w, t],
+                    origin: [x, row_y_rounded + layout.double_underline_top_y],
+                    size: [w, layout.underline_thickness],
                     uv: [0.0; 4],
                     color: ul_color,
                     flags: [0.0, 1.0, 0.0, 0.0],
                 });
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y2],
-                    size: [w, t],
+                    origin: [x, row_y_rounded + layout.double_underline_bottom_y],
+                    size: [w, layout.underline_thickness],
                     uv: [0.0; 4],
                     color: ul_color,
                     flags: [0.0, 1.0, 0.0, 0.0],
@@ -1577,11 +2105,9 @@ impl TermShaper {
             }
 
             if flags & FLAG_CURLY_UNDERLINE != 0 {
-                let h = (glyph_wh.1 * 0.25).round().max(1.0);
-                let offset_y = (glyph_wh.1 * 0.65).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y],
-                    size: [w, h],
+                    origin: [x, row_y_rounded + layout.curly_y],
+                    size: [w, layout.curly_height],
                     uv: [0.0; 4],
                     color: ul_color,
                     flags: [0.0, 2.0, 0.0, 0.0],
@@ -1589,35 +2115,36 @@ impl TermShaper {
             }
 
             if flags & FLAG_DOTTED_UNDERLINE != 0 {
-                let h = (glyph_wh.1 * 0.12).round().max(1.0);
-                let offset_y = (glyph_wh.1 * 0.88).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y],
-                    size: [w, h],
+                    origin: [x, row_y_rounded + layout.dotted_y],
+                    size: [w, layout.dotted_height],
                     uv: [0.0; 4],
                     color: ul_color,
-                    flags: [0.0, 3.0, 0.0, 0.0],
+                    flags: [
+                        0.0,
+                        3.0,
+                        0.0,
+                        if layout.dotted_height > 0.0 {
+                            w / layout.dotted_height
+                        } else {
+                            1.0
+                        },
+                    ],
                 });
             }
 
             if flags & FLAG_DASHED_UNDERLINE != 0 {
-                let h = (glyph_wh.1 * 0.12).round().max(1.0);
-                let offset_y = (glyph_wh.1 * 0.88).round();
-                glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y],
-                    size: [w, h],
-                    uv: [0.0; 4],
+                dashed_cells.push(DashedUnderlineCell {
+                    x,
+                    width: w,
                     color: ul_color,
-                    flags: [0.0, 4.0, 0.0, 0.0],
                 });
             }
 
             if flags & FLAG_OVERLINED != 0 {
-                let t = (glyph_wh.1 * 0.06).round().max(1.0);
-                let offset_y = (glyph_wh.1 * 0.05).round();
                 glyph_vertices.push(GlyphVertex {
-                    origin: [x, row_y_rounded + offset_y],
-                    size: [w, t],
+                    origin: [x, row_y_rounded + layout.overline_y],
+                    size: [w, layout.overline_thickness],
                     uv: [0.0; 4],
                     color,
                     flags: [0.0, 1.0, 0.0, 0.0],
@@ -1649,6 +2176,33 @@ impl TermShaper {
                         color,
                     },
                 ]);
+            }
+        }
+
+        if !dashed_cells.is_empty() {
+            dashed_cells.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let period = glyph_wh.0.round().max(1.0);
+            let dash_width = Self::dashed_underline_dash_width(period);
+            let dash_y = row_y_rounded + layout.dashed_y;
+            let mut run = 0;
+            while run < dashed_cells.len() {
+                let run_start = dashed_cells[run].x;
+                let mut run_end = run_start + dashed_cells[run].width;
+                let mut next = run + 1;
+                while next < dashed_cells.len() && dashed_cells[next].x <= run_end + 0.01 {
+                    run_end = run_end.max(dashed_cells[next].x + dashed_cells[next].width);
+                    next += 1;
+                }
+                Self::emit_dashed_underline_run(
+                    glyph_vertices,
+                    &dashed_cells[run..next],
+                    run_start,
+                    period,
+                    dash_width,
+                    dash_y,
+                    layout.dashed_height,
+                );
+                run = next;
             }
         }
     }
@@ -1788,6 +2342,756 @@ fn is_perso_arabic_char(ch: char) -> bool {
 mod tests {
     use super::*;
 
+    fn scp_decoration_metrics() -> DecorationFontMetrics {
+        DecorationFontMetrics {
+            ascent: 0.984,
+            descent: -0.273,
+            leading: 0.0,
+            underline_offset: -0.05,
+            underline_thickness: 0.05,
+            strikeout_offset: 0.291,
+            strikeout_thickness: 0.05,
+        }
+    }
+
+    #[test]
+    fn decoration_layout_matches_font_metrics_across_scales() {
+        // Values are derived from Source Code Pro metrics:
+        // baseline = ((row_h - (ascent + |descent|) * font_size) / 2)
+        //          + ascent * font_size
+        // Underline uses Ghostty-style rounded cell metrics:
+        // face_height = (ascent - descent + leading) * font_size
+        // cell_height = round(face_height)
+        // face_baseline = leading * font_size / 2 - descent * font_size
+        // cell_baseline = round(face_baseline - (cell_height - face_height) / 2)
+        // underline y = round((cell_height - cell_baseline) - underline_offset * font_size)
+        //             + round(0.125 * font_size), allowed a small overflow into row padding.
+        let cases = [
+            // font_size, row_h, baseline, underline_y/t, strike_y/t,
+            // overline_y, double(top,bottom), curly(y,h), dotted/dashed y/t
+            (
+                15.0, 18.0, 14.3325, 18.0, 1.0, 10.0, 1.0, 0.0, 16.0, 18.0, 14.0, 5.0,
+            ),
+            (
+                22.5, 27.0, 21.49875, 26.0, 2.0, 15.0, 2.0, 0.0, 22.0, 26.0, 21.0, 7.0,
+            ),
+            (
+                30.0, 36.0, 28.665, 36.0, 2.0, 20.0, 2.0, 0.0, 32.0, 36.0, 29.0, 9.0,
+            ),
+            (
+                45.0, 54.0, 42.9975, 53.0, 3.0, 30.0, 3.0, 0.0, 47.0, 53.0, 42.0, 14.0,
+            ),
+        ];
+        for (
+            font_size,
+            row_h,
+            baseline,
+            ul_y,
+            ul_t,
+            st_y,
+            st_t,
+            over_y,
+            double_top,
+            double_bottom,
+            curly_y,
+            curly_h,
+        ) in cases
+        {
+            let layout = DecorationLayout::new(font_size, row_h, scp_decoration_metrics());
+            assert!(
+                (layout.baseline - baseline).abs() < 0.001,
+                "baseline at {font_size}/{row_h}: {} != {baseline}",
+                layout.baseline
+            );
+            assert_eq!(
+                layout.underline_y, ul_y,
+                "underline y at {font_size}/{row_h}"
+            );
+            assert_eq!(
+                layout.underline_thickness, ul_t,
+                "underline thickness at {font_size}/{row_h}"
+            );
+            assert_eq!(layout.strikeout_y, st_y, "strike y at {font_size}/{row_h}");
+            assert_eq!(
+                layout.strikeout_thickness, st_t,
+                "strike thickness at {font_size}/{row_h}"
+            );
+            assert_eq!(
+                layout.overline_y, over_y,
+                "overline y at {font_size}/{row_h}"
+            );
+            assert_eq!(
+                layout.overline_thickness, ul_t,
+                "overline thickness at {font_size}/{row_h}"
+            );
+            assert_eq!(
+                layout.double_underline_top_y, double_top,
+                "double top at {font_size}/{row_h}"
+            );
+            assert_eq!(
+                layout.double_underline_bottom_y, double_bottom,
+                "double bottom at {font_size}/{row_h}"
+            );
+            assert_eq!(layout.curly_y, curly_y, "curly y at {font_size}/{row_h}");
+            assert_eq!(
+                layout.curly_height, curly_h,
+                "curly h at {font_size}/{row_h}"
+            );
+            assert_eq!(layout.dotted_y, ul_y, "dotted y at {font_size}/{row_h}");
+            assert_eq!(
+                layout.dotted_height, ul_t,
+                "dotted height at {font_size}/{row_h}"
+            );
+            assert_eq!(layout.dashed_y, ul_y, "dashed y at {font_size}/{row_h}");
+            assert_eq!(
+                layout.dashed_height, ul_t,
+                "dashed height at {font_size}/{row_h}"
+            );
+        }
+    }
+
+    #[test]
+    fn decoration_layout_clamps_low_and_extreme_metrics_inside_row() {
+        let low = DecorationFontMetrics {
+            ascent: 1.0,
+            descent: 0.0,
+            leading: 0.0,
+            underline_offset: -0.9,
+            underline_thickness: 0.2,
+            strikeout_offset: -0.9,
+            strikeout_thickness: 0.2,
+        };
+        let layout = DecorationLayout::new(20.0, 20.0, low);
+        assert_eq!(layout.underline_thickness, 4.0);
+        assert_eq!(layout.underline_y, 17.0);
+        assert_eq!(layout.strikeout_thickness, 4.0);
+        assert_eq!(layout.strikeout_y, 16.0);
+        assert_eq!(layout.double_underline_top_y, 9.0);
+        assert_eq!(layout.double_underline_bottom_y, 17.0);
+        assert!(layout.curly_y >= 0.0 && layout.curly_y + layout.curly_height <= 20.0);
+
+        // A tiny row must clamp thickness to the row instead of producing a zero-height quad.
+        let tiny = DecorationLayout::new(14.0, 0.5, scp_decoration_metrics());
+        assert_eq!(tiny.underline_thickness, 0.5);
+        assert!(tiny.underline_y >= 0.0 && tiny.underline_y + tiny.underline_thickness <= 0.5);
+        assert!(tiny.strikeout_y >= 0.0 && tiny.strikeout_y + tiny.strikeout_thickness <= 0.5);
+        assert!(tiny.overline_y >= 0.0 && tiny.overline_y + tiny.overline_thickness <= 0.5);
+        assert!(tiny.double_underline_top_y >= 0.0);
+        assert!(
+            tiny.double_underline_bottom_y + tiny.underline_thickness <= 0.5,
+            "double underline must stay inside tiny row"
+        );
+        assert!(tiny.curly_y >= 0.0 && tiny.curly_y + tiny.curly_height <= 0.5);
+
+        // Defaults match cosmic-text decoration fallbacks and remain finite.
+        let d = DecorationFontMetrics::default();
+        assert_eq!(d.underline_offset, -0.125);
+        assert!((d.underline_thickness - 1.0 / 14.0).abs() < 1e-6);
+        assert_eq!(d.strikeout_offset, 0.3);
+        assert!((d.strikeout_thickness - 1.0 / 14.0).abs() < 1e-6);
+        let fallback = DecorationLayout::new(15.0, 18.0, d);
+        assert!(fallback.underline_y.is_finite() && fallback.curly_height >= 1.0);
+
+        let absurd = DecorationFontMetrics {
+            ascent: f32::NAN,
+            descent: f32::INFINITY,
+            leading: f32::NAN,
+            underline_offset: f32::INFINITY,
+            underline_thickness: f32::NAN,
+            strikeout_offset: f32::NEG_INFINITY,
+            strikeout_thickness: -1.0,
+        };
+        let sane = DecorationLayout::new(15.0, 18.0, absurd);
+        for v in [
+            sane.baseline,
+            sane.underline_y,
+            sane.underline_thickness,
+            sane.double_underline_top_y,
+            sane.double_underline_bottom_y,
+            sane.strikeout_y,
+            sane.strikeout_thickness,
+            sane.overline_y,
+            sane.overline_thickness,
+            sane.curly_y,
+            sane.curly_height,
+            sane.dotted_y,
+            sane.dotted_height,
+            sane.dashed_y,
+            sane.dashed_height,
+        ] {
+            assert!(
+                v.is_finite(),
+                "layout field must stay finite with absurd metrics"
+            );
+        }
+        assert!(sane.underline_y >= 0.0 && sane.underline_y + sane.underline_thickness <= 18.0);
+    }
+
+    #[test]
+    fn decoration_underline_clamps_to_cell_bottom_and_keeps_descender_room() {
+        let metrics = scp_decoration_metrics();
+
+        // Source Code Pro at 30px (15pt @2x): baseline is 28.665px, Ghostty's
+        // font-metric rounding puts the underline at 32px, and Navix lowers
+        // the underline family by two logical pixels to 36px, allowing the 2px
+        // stroke to tuck into the row's lower padding.
+        let layout = DecorationLayout::new(30.0, 36.0, metrics);
+        assert_eq!(layout.underline_y, 36.0);
+        assert_eq!(layout.underline_thickness, 2.0);
+        assert!(
+            layout.underline_y - layout.baseline >= 5.0,
+            "lowered underline must still sit clearly below the glyph baseline"
+        );
+        assert_eq!(layout.underline_y + layout.underline_thickness, 38.0);
+        assert_eq!(layout.dotted_y, layout.underline_y);
+        assert_eq!(layout.dashed_y, layout.underline_y);
+        assert_eq!(layout.double_underline_top_y, 32.0);
+        assert_eq!(layout.double_underline_bottom_y, 36.0);
+        assert!(layout.double_underline_bottom_y + layout.underline_thickness <= 38.0);
+        assert_eq!(layout.curly_y, 29.0);
+        assert_eq!(layout.curly_y + layout.curly_height, 38.0);
+
+        // A row shorter than the font-metric underline position must still
+        // clamp every underline variant to the controlled row padding.
+        let clamped = DecorationLayout::new(30.0, 20.0, metrics);
+        assert_eq!(clamped.underline_thickness, 2.0);
+        assert_eq!(clamped.underline_y, 19.0);
+        assert_eq!(clamped.underline_y + clamped.underline_thickness, 21.0);
+        assert_eq!(clamped.double_underline_top_y, 15.0);
+        assert_eq!(clamped.double_underline_bottom_y, 19.0);
+        assert!(clamped.double_underline_bottom_y + clamped.underline_thickness <= 21.0);
+        assert_eq!(clamped.curly_y, 16.0);
+        assert!(clamped.curly_y + clamped.curly_height <= 21.0);
+    }
+
+    #[test]
+    fn decoration_vertices_use_metric_layout_and_pass_dotted_aspect() {
+        let theme = Theme::default_dark();
+        let layout = DecorationLayout::new(15.0, 18.0, scp_decoration_metrics());
+        let fg = [0.25, 0.5, 0.75, 1.0];
+        let row_y = 100.4_f32;
+        let glyph_wh = (9.0_f32, 18.0_f32);
+
+        let emit = |flags: u16, glyph_wh: (f32, f32)| {
+            let cells = vec![Cell {
+                ch: 'a',
+                fg: 0,
+                bg: 0,
+                flags,
+                extra_index: 0,
+            }];
+            let bidi = bidi::map_row(&cells);
+            let mut bg = Vec::new();
+            let mut glyphs = Vec::new();
+            TermShaper::decorations(
+                &mut bg,
+                &mut glyphs,
+                &cells,
+                &[],
+                &theme,
+                0,
+                &bidi,
+                None,
+                0,
+                (0.0, row_y),
+                glyph_wh,
+                fg,
+                &layout,
+            );
+            (bg, glyphs)
+        };
+
+        let (_, v) = emit(FLAG_UNDERLINE, glyph_wh);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].origin, [0.0, 118.0]);
+        assert_eq!(v[0].size, [9.0, 1.0]);
+        assert_eq!(v[0].flags, [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(v[0].color, fg);
+
+        let (_, v) = emit(FLAG_STRIKETHROUGH, glyph_wh);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].origin, [0.0, 110.0]);
+        assert_eq!(v[0].size, [9.0, 1.0]);
+
+        let (_, v) = emit(FLAG_DOUBLE_UNDERLINE, glyph_wh);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].origin, [0.0, 116.0]);
+        assert_eq!(v[1].origin, [0.0, 118.0]);
+        assert_eq!(v[0].size, [9.0, 1.0]);
+        assert_eq!(v[1].size, [9.0, 1.0]);
+
+        let (_, v) = emit(FLAG_CURLY_UNDERLINE, glyph_wh);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].origin, [0.0, 114.0]);
+        assert_eq!(v[0].size, [9.0, 5.0]);
+        assert_eq!(v[0].flags, [0.0, 2.0, 0.0, 0.0]);
+
+        let (_, v) = emit(FLAG_DOTTED_UNDERLINE, glyph_wh);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].origin, [0.0, 118.0]);
+        assert_eq!(v[0].size, [9.0, 1.0]);
+        assert_eq!(v[0].flags, [0.0, 3.0, 0.0, 9.0]);
+
+        let _ = emit(FLAG_DOTTED_UNDERLINE, (9.0, 36.0));
+        let tall_layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let mut cells = vec![Cell {
+            ch: 'a',
+            fg: 0,
+            bg: 0,
+            flags: FLAG_DOTTED_UNDERLINE,
+            extra_index: 0,
+        }];
+        let bidi = bidi::map_row(&cells);
+        let mut bg = Vec::new();
+        let mut tall = Vec::new();
+        TermShaper::decorations(
+            &mut bg,
+            &mut tall,
+            &cells,
+            &[],
+            &theme,
+            0,
+            &bidi,
+            None,
+            0,
+            (0.0, row_y),
+            (9.0, 36.0),
+            fg,
+            &tall_layout,
+        );
+        assert_eq!(tall.len(), 1);
+        assert_eq!(tall[0].flags[3], 9.0 / 2.0);
+        cells.clear();
+
+        let (_, v) = emit(FLAG_DASHED_UNDERLINE, glyph_wh);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].origin, [0.0, 118.0]);
+        assert_eq!(v[0].size, [2.0, 1.0]);
+        assert_eq!(v[0].flags, [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(v[1].origin, [6.0, 118.0]);
+        assert_eq!(v[1].size, [3.0, 1.0]);
+        assert_eq!(v[1].flags, [0.0, 1.0, 0.0, 0.0]);
+
+        let (_, v) = emit(FLAG_OVERLINED, glyph_wh);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].origin, [0.0, 100.0]);
+        assert_eq!(v[0].size, [9.0, 1.0]);
+
+        // Framed stays unchanged: four opaque background rects covering the row.
+        let (bg, v) = emit(FLAG_FRAMED, glyph_wh);
+        assert!(v.is_empty());
+        assert_eq!(bg.len(), 4);
+        assert_eq!(bg[0].origin, [0.0, 100.0]);
+    }
+
+    #[test]
+    fn dashed_underline_uses_run_normalized_pixel_snapped_dashes() {
+        let theme = Theme::default_dark();
+        let row_y = 100.4_f32;
+        let fg = [0.25, 0.5, 0.75, 0.5];
+
+        let emit = |glyph_wh: (f32, f32),
+                    layout: &DecorationLayout,
+                    cells: &[Cell],
+                    pane_x: f32|
+         -> Vec<GlyphVertex> {
+            let bidi = bidi::map_row(cells);
+            let mut bg = Vec::new();
+            let mut glyphs = Vec::new();
+            TermShaper::decorations(
+                &mut bg,
+                &mut glyphs,
+                cells,
+                &[],
+                &theme,
+                0,
+                &bidi,
+                None,
+                0,
+                (pane_x, row_y),
+                glyph_wh,
+                fg,
+                layout,
+            );
+            glyphs
+        };
+        let make_cells = |flags| {
+            (0..3)
+                .map(|_| Cell {
+                    ch: 'a',
+                    fg: 0,
+                    bg: 0,
+                    flags,
+                    extra_index: 0,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let cases = [
+            // physical cell w/h, layout, underline y/thickness, run segments
+            // (offset from run start, width)
+            (
+                9.0_f32,
+                18.0_f32,
+                DecorationLayout::new(15.0, 18.0, scp_decoration_metrics()),
+                18.0_f32,
+                1.0_f32,
+                &[(0.0, 2.0), (6.0, 5.0), (15.0, 5.0), (24.0, 3.0)][..],
+            ),
+            (
+                18.0,
+                36.0,
+                DecorationLayout::new(30.0, 36.0, scp_decoration_metrics()),
+                36.0,
+                2.0,
+                &[(0.0, 5.0), (12.0, 11.0), (30.0, 11.0), (48.0, 6.0)][..],
+            ),
+            (
+                27.0,
+                54.0,
+                DecorationLayout::new(45.0, 54.0, scp_decoration_metrics()),
+                53.0,
+                3.0,
+                &[(0.0, 8.0), (18.0, 17.0), (45.0, 17.0), (72.0, 9.0)][..],
+            ),
+        ];
+        for (cell_w, cell_h, layout, ul_y, thickness, expected) in cases {
+            let run_width = 3.0 * cell_w;
+            let dashed_cells = make_cells(FLAG_DASHED_UNDERLINE);
+            let dashed = emit((cell_w, cell_h), &layout, &dashed_cells, 16.0);
+            let solid_cells = make_cells(FLAG_UNDERLINE);
+            let solid = emit((cell_w, cell_h), &layout, &solid_cells, 16.0);
+            assert_eq!(
+                dashed.len(),
+                expected.len(),
+                "normalized run segment count at cell width {cell_w}"
+            );
+            assert_eq!(solid.len(), 3);
+            for (dash, &(offset, width)) in dashed.iter().zip(expected) {
+                assert_eq!(
+                    dash.origin,
+                    [16.0 + offset, row_y.round() + ul_y],
+                    "run segment at offset {offset} for cell width {cell_w}"
+                );
+                assert_eq!(
+                    dash.size,
+                    [width, thickness],
+                    "run segment at offset {offset} for cell width {cell_w}"
+                );
+                assert_eq!(dash.flags, [0.0, 1.0, 0.0, 0.0]);
+                assert_eq!(dash.color, fg);
+                assert_eq!(dash.origin[1], solid[0].origin[1]);
+                assert_eq!(dash.size[1], solid[0].size[1]);
+            }
+            assert_eq!(
+                dashed.first().unwrap().origin[0],
+                16.0,
+                "dash run must cover the left edge of the word"
+            );
+            assert_eq!(
+                dashed.last().map(|v| v.origin[0] + v.size[0]),
+                Some(16.0 + run_width),
+                "dash run must cover the right edge of the word"
+            );
+            let full_dash = expected
+                .iter()
+                .map(|&(_, width)| width)
+                .fold(0.0_f32, f32::max);
+            for pair in dashed.windows(2) {
+                let gap = pair[1].origin[0] - (pair[0].origin[0] + pair[0].size[0]);
+                assert_eq!(
+                    gap,
+                    cell_w - full_dash,
+                    "all dashes in a run must keep one normalized gap width"
+                );
+            }
+        }
+
+        // A double-width cell is two grid columns and must keep the same
+        // run-normalized period rather than stretching or stuttering one dash.
+        let wide_cells = vec![
+            Cell {
+                ch: '界',
+                fg: 0,
+                bg: 0,
+                flags: FLAG_DASHED_UNDERLINE,
+                extra_index: 0,
+            },
+            Cell {
+                ch: WIDE_CONT,
+                fg: 0,
+                bg: 0,
+                flags: FLAG_DASHED_UNDERLINE,
+                extra_index: 0,
+            },
+        ];
+        let layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let wide = emit((18.0, 36.0), &layout, &wide_cells, 16.0);
+        assert_eq!(wide.len(), 3);
+        let expected_wide = [(0.0, 5.0), (12.0, 11.0), (30.0, 6.0)];
+        for (dash, &(offset, width)) in wide.iter().zip(expected_wide.iter()) {
+            assert_eq!(dash.origin, [16.0 + offset, row_y.round() + 36.0]);
+            assert_eq!(dash.size, [width, 2.0]);
+        }
+        assert_eq!(
+            wide.last().map(|v| v.origin[0] + v.size[0]),
+            Some(16.0 + 36.0)
+        );
+    }
+
+    #[test]
+    fn dashed_underline_run_normalizes_phase_and_duty_across_colored_cells() {
+        let theme = Theme::default_dark();
+        let layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let red = scrollback::encode_rgb(255, 0, 0);
+        let blue = scrollback::encode_rgb(0, 0, 255);
+        let expected_red = TermShaper::resolve_color(&theme, red, true);
+        let expected_blue = TermShaper::resolve_color(&theme, blue, true);
+        let extra = vec![
+            CellExtra {
+                underline_color: red,
+                ..Default::default()
+            },
+            CellExtra {
+                underline_color: blue,
+                ..Default::default()
+            },
+        ];
+        let cells = (0..6)
+            .map(|i| Cell {
+                ch: 'a',
+                fg: 0,
+                bg: 0,
+                flags: FLAG_DASHED_UNDERLINE,
+                extra_index: if i < 3 { 1 } else { 2 },
+            })
+            .collect::<Vec<_>>();
+        let bidi = bidi::map_row(&cells);
+        let mut bg = Vec::new();
+        let mut glyphs = Vec::new();
+
+        // 9.4px gives rounded cell bounds 16..25, 25..35, 35..44, 44..54,
+        // 54..63, 63..72. A run-level 9px period (dash 5px) must keep one
+        // phase across these cell boundaries, clip cleanly at the SGR 58
+        // color change, and cover both edges of the word.
+        TermShaper::decorations(
+            &mut bg,
+            &mut glyphs,
+            &cells,
+            &extra,
+            &theme,
+            0,
+            &bidi,
+            None,
+            0,
+            (16.0, 100.0),
+            (9.4, 36.0),
+            [1.0; 4],
+            &layout,
+        );
+
+        let actual = glyphs
+            .iter()
+            .map(|v| (v.origin[0], v.size[0], v.origin[1], v.size[1], v.color))
+            .collect::<Vec<_>>();
+        let expected = [
+            (16.0, 2.0, expected_red),
+            (22.0, 5.0, expected_red),
+            (31.0, 5.0, expected_red),
+            (40.0, 4.0, expected_red),
+            (44.0, 1.0, expected_blue),
+            (49.0, 5.0, expected_blue),
+            (58.0, 5.0, expected_blue),
+            (67.0, 5.0, expected_blue),
+        ]
+        .map(|(x, width, color)| (x, width, 136.0, 2.0, color));
+        assert_eq!(
+            actual, expected,
+            "dash phase, duty cycle, and SGR 58 colors must stay normalized across the run"
+        );
+        assert_eq!(
+            glyphs.first().map(|v| v.origin[0]),
+            Some(16.0),
+            "dashed run must start at the left edge of the word"
+        );
+        assert_eq!(
+            glyphs.last().map(|v| v.origin[0] + v.size[0]),
+            Some(72.0),
+            "dashed pattern must continue through the final cell"
+        );
+        assert!(
+            glyphs.iter().all(|v| v.flags == [0.0, 1.0, 0.0, 0.0]),
+            "every normalized dash segment must render as a snapped solid quad"
+        );
+    }
+
+    #[test]
+    fn colored_underlines_use_lowered_layout_for_single_and_dashed() {
+        let theme = Theme::default_dark();
+        let layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let red = scrollback::encode_rgb(255, 0, 0);
+        let expected_color = TermShaper::resolve_color(&theme, red, true);
+
+        for (flags, expected_segments) in [
+            (FLAG_UNDERLINE, &[(0.0, 18.0)][..]),
+            (FLAG_DASHED_UNDERLINE, &[(0.0, 5.0), (12.0, 6.0)][..]),
+        ] {
+            let cells = vec![Cell {
+                ch: 'a',
+                fg: 0,
+                bg: 0,
+                flags,
+                extra_index: 1,
+            }];
+            let extra = vec![CellExtra {
+                underline_color: red,
+                ..Default::default()
+            }];
+            let bidi = bidi::map_row(&cells);
+            let mut bg = Vec::new();
+            let mut glyphs = Vec::new();
+            TermShaper::decorations(
+                &mut bg,
+                &mut glyphs,
+                &cells,
+                &extra,
+                &theme,
+                0,
+                &bidi,
+                None,
+                0,
+                (10.0, 100.0),
+                (18.0, 36.0),
+                [1.0; 4],
+                &layout,
+            );
+            assert_eq!(glyphs.len(), expected_segments.len());
+            for (glyph, &(offset, width)) in glyphs.iter().zip(expected_segments.iter()) {
+                assert_eq!(glyph.origin, [10.0 + offset, 136.0]);
+                assert_eq!(glyph.size, [width, 2.0]);
+                assert_eq!(glyph.color, expected_color);
+                assert_eq!(glyph.flags, [0.0, 1.0, 0.0, 0.0]);
+            }
+        }
+    }
+
+    #[test]
+    fn decoration_shader_matches_layout_geometry() {
+        let src = include_str!("../../../shaders/term/glyph.wgsl");
+        assert!(
+            !src.contains("dashed_underline_mask"),
+            "dashed underline must use pixel-snapped geometry instead of a fragment mask"
+        );
+        assert!(
+            !src.contains("period = 2.0"),
+            "dashed period 2.0 makes dashes nearly solid"
+        );
+        assert!(
+            !src.contains("period = 0.5") && !src.contains("fwidth(x_phase)"),
+            "dashed phase must not use unscaled fragment coordinates or fwidth(fract())"
+        );
+        assert!(
+            src.contains("dotted_underline_mask(in.local_uv, in.flags.w)"),
+            "dotted mask must receive cell aspect from flags.w"
+        );
+        assert!(
+            !src.contains("step(0.375, local_uv.y)") && !src.contains("step(0.35, local_uv.y)"),
+            "vertical masks would shrink decoration quad height"
+        );
+        assert!(
+            src.contains("0.5 + wave_offset"),
+            "curly wave must be centered in its quad"
+        );
+        assert!(
+            !src.contains("0.65 + wave_offset"),
+            "old curly wave center would misalign underline"
+        );
+    }
+
+    #[test]
+    fn styled_attrs_keeps_regular_weight_for_dim_flag() {
+        let base = cosmic_text::Attrs::new().family(Family::Name("Source Code Pro"));
+
+        let dim = TermShaper::styled_attrs(&base, FLAG_DIM);
+        assert_eq!(dim.weight, Weight::NORMAL);
+        assert_eq!(dim.style, Style::Normal);
+
+        let bold_italic_dim = TermShaper::styled_attrs(&base, FLAG_BOLD | FLAG_ITALIC | FLAG_DIM);
+        assert_eq!(bold_italic_dim.weight, Weight::BOLD);
+        assert_eq!(bold_italic_dim.style, Style::Italic);
+    }
+
+    #[test]
+    fn rich_shaping_dim_hint_keeps_primary_regular_monospace_advance() {
+        use crate::manifest::{Config, Spec as _};
+
+        let mut config = Config::default();
+        config.mutate();
+        let base_attrs = config.terminal.font_family.attrs();
+        let regular_attrs = TermShaper::styled_attrs(&base_attrs, 0);
+        let dim_attrs = TermShaper::styled_attrs(&base_attrs, FLAG_DIM);
+        let mut font_system = config.terminal.font_family.font_system().borrow_mut();
+        let metrics = Metrics::new(15.0, 18.0);
+
+        let (primary_font_id, primary_advance) = {
+            let mut measure = Buffer::new(&mut font_system, metrics);
+            measure.set_text("M", &base_attrs, Shaping::Advanced, None);
+            measure.shape_until_scroll(&mut font_system, false);
+            let glyph = &measure
+                .layout_runs()
+                .next()
+                .expect("primary glyph run")
+                .glyphs[0];
+            (glyph.font_id, glyph.w)
+        };
+
+        let cases = [
+            (
+                "->  =>  !=  ===  <=  >=  ::",
+                "joined, if the font has them",
+            ),
+            ("|👍|👍🏽|🇬🇧|👨‍👩‍👧|", "four glyphs, bars on ruler"),
+        ];
+        for (text, hint) in cases {
+            let mut buffer = Buffer::new(&mut font_system, metrics);
+            buffer.set_rich_text(
+                [(text, regular_attrs.clone()), (hint, dim_attrs.clone())],
+                &cosmic_text::Attrs::new(),
+                Shaping::Advanced,
+                None,
+            );
+            buffer.shape_until_scroll(&mut font_system, false);
+            let run = buffer.layout_runs().next().expect("rich text run");
+            let hint_glyphs: Vec<_> = run
+                .glyphs
+                .iter()
+                .filter(|glyph| glyph.start >= text.len())
+                .collect();
+            assert!(!hint_glyphs.is_empty(), "hint must produce glyphs");
+            for glyph in hint_glyphs {
+                assert_eq!(
+                    glyph.font_id,
+                    primary_font_id,
+                    "dim hint {:?} must stay in primary monospace font",
+                    &run.text[glyph.start..glyph.end]
+                );
+                assert_eq!(
+                    glyph.font_weight,
+                    Weight::NORMAL,
+                    "dim must not thin hint glyph {:?}",
+                    &run.text[glyph.start..glyph.end]
+                );
+                assert!(
+                    (glyph.w - primary_advance).abs() < 0.01,
+                    "dim hint glyph {:?} width {} != primary advance {}",
+                    &run.text[glyph.start..glyph.end],
+                    glyph.w,
+                    primary_advance
+                );
+            }
+        }
+    }
+
     #[test]
     fn sgr7_inverse_swaps_resolved_default_fg_and_bg() {
         let theme = Theme::default_dark();
@@ -1857,6 +3161,7 @@ mod tests {
                 row_y,
                 (10.0 * scale, box_h),
                 false,
+                None,
                 fg,
                 &mut out,
             );
@@ -1871,6 +3176,213 @@ mod tests {
                 out[0].origin[1] + out[0].size[1]
             );
         }
+    }
+
+    #[test]
+    fn symbol_width_limit_only_clamps_before_non_empty_cells() {
+        let cell = |ch| Cell { ch, ..Cell::BLANK };
+
+        let trailing_space = [cell('\u{f09b}'), Cell::BLANK];
+        assert_eq!(
+            TermShaper::narrow_symbol_width_limit(&trailing_space, 0, 18.0),
+            None,
+            "symbols followed by whitespace may overflow into the space cell"
+        );
+
+        let trailing_nul = [cell('\u{f09b}'), cell('\0')];
+        assert_eq!(
+            TermShaper::narrow_symbol_width_limit(&trailing_nul, 0, 18.0),
+            None,
+            "symbols followed by an unwritten cell may overflow into it"
+        );
+
+        let non_empty = [cell('\u{f09b}'), cell('x')];
+        assert_eq!(
+            TermShaper::narrow_symbol_width_limit(&non_empty, 0, 18.0),
+            Some(18.0),
+            "symbols followed by a non-empty cell must fit in one cell"
+        );
+
+        let row_end = [cell('\u{f09b}')];
+        assert_eq!(
+            TermShaper::narrow_symbol_width_limit(&row_end, 0, 18.0),
+            Some(18.0),
+            "symbols at the end of a row have no trailing cell to overflow into"
+        );
+
+        let ordinary = [cell('a'), cell('x')];
+        assert_eq!(
+            TermShaper::narrow_symbol_width_limit(&ordinary, 0, 18.0),
+            None,
+            "ordinary narrow glyphs keep the existing height-only fit"
+        );
+    }
+
+    #[test]
+    fn wide_nerd_font_icons_keep_height_before_space_and_clamp_before_text() {
+        let fg = [1.0; 4];
+        let glyph_wh = (18.0, 36.0);
+        let row_y = 100.0;
+        let baseline_y = 28.665;
+
+        // Ink boxes measured from non-Mono Hack Nerd Font at 30px. These
+        // match Ghostty's embedded Symbols Nerd Font geometry for the icons
+        // on terminal-test.sh's nerd font row.
+        let icons = [
+            ("GitHub", 27u32, 27u32),
+            ("Python", 23, 24),
+            ("Rust", 25, 25),
+            ("Apple", 21, 25),
+        ];
+        for (name, width, height) in icons {
+            let meta = Glyph::for_test(
+                [0.0, 0.0, 0.1, 1.0],
+                [0, height as i32],
+                [width, height],
+                false,
+            );
+            let mut overflow = Vec::new();
+            TermShaper::emit_glyph_quad(
+                meta,
+                baseline_y,
+                0.0,
+                row_y,
+                glyph_wh,
+                false,
+                None,
+                fg,
+                &mut overflow,
+            );
+            assert_eq!(overflow.len(), 1);
+            let wide = overflow[0];
+            assert_eq!(
+                wide.size,
+                [width as f32, height as f32],
+                "{name} must render at natural height before a trailing space"
+            );
+            assert!(
+                wide.origin[0] + wide.size[0] > glyph_wh.0,
+                "{name} must be allowed to overflow into the trailing space cell"
+            );
+            assert!(wide.origin[1] >= row_y);
+            assert!(wide.origin[1] + wide.size[1] <= row_y + glyph_wh.1);
+
+            // A same-height narrow glyph (width fits one cell) gives the
+            // reference vertical extent when followed by whitespace.
+            let narrow_meta = Glyph::for_test(
+                [0.0, 0.0, 0.1, 1.0],
+                [0, height as i32],
+                [12, height],
+                false,
+            );
+            let mut narrow = Vec::new();
+            TermShaper::emit_glyph_quad(
+                narrow_meta,
+                baseline_y,
+                0.0,
+                row_y,
+                glyph_wh,
+                false,
+                None,
+                fg,
+                &mut narrow,
+            );
+            assert_eq!(
+                wide.size[1], narrow[0].size[1],
+                "{name} must match the narrow icon vertical height before a space"
+            );
+            assert_eq!(wide.origin[1], narrow[0].origin[1]);
+
+            let mut clamped = Vec::new();
+            TermShaper::emit_glyph_quad(
+                meta,
+                baseline_y,
+                0.0,
+                row_y,
+                glyph_wh,
+                false,
+                Some(glyph_wh.0),
+                fg,
+                &mut clamped,
+            );
+            assert_eq!(clamped.len(), 1);
+            let clamped = clamped[0];
+            assert!(
+                clamped.size[0] <= glyph_wh.0,
+                "{name} width must clamp to one cell before non-empty text"
+            );
+            assert!(
+                clamped.size[0] < wide.size[0],
+                "{name} must shrink when the next cell is non-empty"
+            );
+            let expected_h = clamped.size[0] * height as f32 / width as f32;
+            assert!(
+                (clamped.size[1] - expected_h).abs() <= 1.0,
+                "{name} must keep aspect ratio when width-clamped: {:?}",
+                clamped.size
+            );
+            assert!(clamped.origin[1] >= row_y);
+            assert!(clamped.origin[1] + clamped.size[1] <= row_y + glyph_wh.1);
+        }
+    }
+
+    #[test]
+    fn overflowing_nerd_icon_does_not_shift_subsequent_cell_alignment() {
+        let fg = [1.0; 4];
+        let cell_w = 18.0;
+        let glyph_wh = (cell_w, 36.0);
+        let row_y = 100.0;
+        let baseline_y = 28.665;
+        let cells = [
+            Cell {
+                ch: '\u{f09b}',
+                ..Cell::BLANK
+            },
+            Cell::BLANK,
+            Cell::BLANK,
+            Cell {
+                ch: '|',
+                ..Cell::BLANK
+            },
+        ];
+
+        let mut out = Vec::new();
+        for (col, cell) in cells.iter().enumerate() {
+            if cell.ch == ' ' {
+                continue;
+            }
+            let meta = if col == 0 {
+                Glyph::for_test([0.0; 4], [0, 27], [27, 27], false)
+            } else {
+                Glyph::for_test([0.0; 4], [0, 0], [6, 30], false)
+            };
+            let narrow_width_limit = TermShaper::narrow_symbol_width_limit(&cells, col, glyph_wh.0);
+            TermShaper::emit_glyph_quad(
+                meta,
+                baseline_y,
+                col as f32 * cell_w,
+                row_y,
+                glyph_wh,
+                false,
+                narrow_width_limit,
+                fg,
+                &mut out,
+            );
+        }
+
+        assert_eq!(out.len(), 2);
+        let icon = out[0];
+        let next = out[1];
+        assert!(
+            icon.origin[0] + icon.size[0] > cell_w,
+            "icon must overflow into the trailing space cell"
+        );
+        assert_eq!(next.origin[0], 3.0 * cell_w);
+        assert_eq!(next.size, [6.0, 30.0]);
+        assert!(
+            icon.origin[0] + icon.size[0] <= 3.0 * cell_w,
+            "overflow must not reach the following non-empty cell"
+        );
     }
 
     #[test]
@@ -1966,6 +3478,173 @@ mod tests {
                         bounds
                     );
                 }
+            }
+        }
+    }
+
+    fn pixel_alpha(verts: &[BgVertex], px: i32, py: i32) -> f32 {
+        let x = px as f32 + 0.5;
+        let y = py as f32 + 0.5;
+        verts
+            .iter()
+            .filter(|v| {
+                x >= v.origin[0]
+                    && x < v.origin[0] + v.size[0]
+                    && y >= v.origin[1]
+                    && y < v.origin[1] + v.size[1]
+            })
+            .map(|v| v.color[3])
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn rounded_box_corners_are_distinct_from_square_corners() {
+        let fg = [1.0; 4];
+        for (rounded, square) in [('╭', '┌'), ('╮', '┐'), ('╯', '┘'), ('╰', '└')] {
+            for scale in [1.0f32, 1.5, 2.0, 3.0] {
+                let wh = ((9.0 * scale).round(), (18.0 * scale).round());
+                let mut r_verts = Vec::new();
+                let mut s_verts = Vec::new();
+                assert!(TermShaper::draw_box_char(
+                    rounded,
+                    0.0,
+                    0.0,
+                    wh,
+                    scale,
+                    fg,
+                    &mut r_verts
+                ));
+                assert!(TermShaper::draw_box_char(
+                    square,
+                    0.0,
+                    0.0,
+                    wh,
+                    scale,
+                    fg,
+                    &mut s_verts
+                ));
+                assert!(
+                    !r_verts.is_empty(),
+                    "{rounded} must render at scale {scale}"
+                );
+                let r_sig: Vec<_> = r_verts
+                    .iter()
+                    .map(|v| (v.origin, v.size, v.color))
+                    .collect();
+                let s_sig: Vec<_> = s_verts
+                    .iter()
+                    .map(|v| (v.origin, v.size, v.color))
+                    .collect();
+                assert_ne!(
+                    r_sig, s_sig,
+                    "{rounded} must not render as square {square} at scale {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rounded_corner_arcs_are_antialiased_with_straight_rgb() {
+        let fg = [0.25, 0.5, 0.75, 1.0];
+        let mut verts = Vec::new();
+        assert!(TermShaper::draw_box_char(
+            '╭',
+            0.0,
+            0.0,
+            (9.0, 18.0),
+            1.0,
+            fg,
+            &mut verts
+        ));
+        let unit_pixels: Vec<_> = verts.iter().filter(|v| v.size == [1.0, 1.0]).collect();
+        assert!(
+            !unit_pixels.is_empty(),
+            "rounded arc must be rasterized into unit pixel quads"
+        );
+        assert!(
+            unit_pixels
+                .iter()
+                .any(|v| v.color[3] > 0.0 && v.color[3] < fg[3]),
+            "curved edge must produce partial alpha coverage"
+        );
+        for v in &unit_pixels {
+            assert_eq!(&v.color[..3], &fg[..3], "arc color must stay straight RGB");
+            assert!(v.color[3] > 0.0 && v.color[3] <= fg[3]);
+        }
+
+        let translucent = [0.25, 0.5, 0.75, 0.5];
+        let mut alpha_verts = Vec::new();
+        assert!(TermShaper::draw_box_char(
+            '╭',
+            0.0,
+            0.0,
+            (9.0, 18.0),
+            1.0,
+            translucent,
+            &mut alpha_verts
+        ));
+        let partial_arc = alpha_verts
+            .iter()
+            .filter(|v| v.size == [1.0, 1.0])
+            .any(|v| v.color[3] > 0.0 && v.color[3] < translucent[3]);
+        assert!(
+            partial_arc,
+            "arc coverage must multiply the foreground alpha"
+        );
+        for v in &alpha_verts {
+            assert!(
+                v.color[3] <= translucent[3] + f32::EPSILON,
+                "coverage must never exceed source alpha"
+            );
+        }
+    }
+
+    #[test]
+    fn rounded_corner_arcs_and_stems_follow_hand_derived_geometry() {
+        let fg = [1.0; 4];
+        // Cell 9x18 at scale 1: light=1, centerline intersection (4.5, 9.5),
+        // radius 4.5. Expected coverage at pixel centers is derived from the
+        // quarter-circle centered 4.5 px inside the tangent corner.
+        type RoundCase = (char, &'static [(i32, i32)], &'static [(i32, i32)]);
+        let cases: [RoundCase; 4] = [
+            ('╭', &[(8, 9), (5, 10), (4, 15)], &[(5, 9), (4, 9), (4, 10)]),
+            ('╮', &[(0, 9), (3, 10), (4, 15)], &[(4, 10), (8, 9)]),
+            ('╯', &[(0, 9), (3, 8), (4, 1)], &[(4, 9), (4, 8)]),
+            ('╰', &[(8, 9), (5, 8), (4, 1)], &[(4, 9), (4, 8)]),
+        ];
+        for (ch, covered, empty) in cases {
+            let mut verts = Vec::new();
+            assert!(TermShaper::draw_box_char(
+                ch,
+                0.0,
+                0.0,
+                (9.0, 18.0),
+                1.0,
+                fg,
+                &mut verts
+            ));
+            for &(x, y) in covered {
+                assert!(
+                    pixel_alpha(&verts, x, y) > 0.0,
+                    "{ch} must cover pixel ({x},{y})"
+                );
+            }
+            for &(x, y) in empty {
+                assert_eq!(
+                    pixel_alpha(&verts, x, y),
+                    0.0,
+                    "{ch} must leave rounded-corner pixel ({x},{y}) empty"
+                );
+            }
+            for v in &verts {
+                assert!(
+                    v.origin[0] >= 0.0
+                        && v.origin[1] >= 0.0
+                        && v.origin[0] + v.size[0] <= 9.0
+                        && v.origin[1] + v.size[1] <= 18.0,
+                    "{ch} vertex {:?} escapes cell bounds",
+                    (v.origin, v.size)
+                );
             }
         }
     }
@@ -2082,6 +3761,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sgr2_dim_foreground_attenuates_default_indexed_and_truecolor_cells() {
+        let theme = Theme::default_dark();
+        let cases = [
+            ("default", 0u32),
+            ("indexed", scrollback::encode_palette(1)),
+            ("truecolor", scrollback::encode_rgb(0x8a, 0xc8, 0xfa)),
+        ];
+        for (name, fg_code) in cases {
+            let normal = Cell {
+                ch: 'A',
+                fg: fg_code,
+                bg: 0,
+                flags: 0,
+                extra_index: 0,
+            };
+            let dim = Cell {
+                flags: FLAG_DIM,
+                ..normal
+            };
+            let (normal_fg, normal_bg) = TermShaper::resolve_cell_colors(&theme, &normal);
+            let (dim_fg, dim_bg) = TermShaper::resolve_cell_colors(&theme, &dim);
+            assert_eq!(dim_bg, normal_bg, "{name}: dim must not alter background");
+            assert_eq!(
+                &dim_fg[..3],
+                &normal_fg[..3],
+                "{name}: dim attenuation must be carried by alpha, not RGB"
+            );
+            assert_eq!(normal_fg[3], 1.0, "{name}: normal fg must stay opaque");
+            assert_eq!(dim_fg[3], 0.5, "{name}: SGR 2 must attenuate fg alpha");
+        }
+    }
+
+    #[test]
+    fn glyph_shader_premultiplies_normal_text_alpha() {
+        let src = include_str!("../../../shaders/term/glyph.wgsl");
+        let normal_rgb = src
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("let normal_rgb"))
+            .expect("glyph shader must define normal_rgb");
+        assert!(
+            normal_rgb.contains("sampled.a") && normal_rgb.contains("in.color.a"),
+            "normal glyph RGB must be premultiplied by coverage and vertex alpha: {normal_rgb}"
+        );
     }
 
     #[test]
@@ -2363,6 +4089,7 @@ mod tests {
                     row_y,
                     glyph_wh,
                     false,
+                    None,
                     [1.0; 4],
                     &mut out,
                 );
@@ -2415,6 +4142,7 @@ mod tests {
                         row_y,
                         glyph_wh,
                         false,
+                        None,
                         [1.0; 4],
                         &mut q,
                     );
@@ -2548,6 +4276,7 @@ mod tests {
                             row_y,
                             glyph_wh,
                             false,
+                            None,
                             [1.0; 4],
                             &mut q,
                         );
