@@ -57,10 +57,15 @@ fn ipc_json_round_trip_and_socket_exchange() {
         pid: 1234,
         visible: false,
         error: Some("boom".to_owned()),
+        helper_build_id: Some("test-build".to_owned()),
     };
     let json = serde_json::to_string(&response).unwrap();
     let back: IpcResponse = serde_json::from_str(&json).unwrap();
     assert_eq!(back, response);
+    let legacy: IpcResponse =
+        serde_json::from_str(r#"{"ok":true,"version":1,"pid":1,"visible":false,"error":null}"#)
+            .unwrap();
+    assert_eq!(legacy.helper_build_id, None);
 
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("helper.sock");
@@ -80,6 +85,7 @@ fn ipc_json_round_trip_and_socket_exchange() {
                 pid: std::process::id(),
                 visible: true,
                 error: None,
+                helper_build_id: Some("test-build".to_owned()),
             },
         )
         .unwrap();
@@ -90,7 +96,46 @@ fn ipc_json_round_trip_and_socket_exchange() {
     assert_eq!(response.pid, std::process::id());
     assert!(response.visible);
     assert_eq!(response.error, None);
+    assert_eq!(response.helper_build_id.as_deref(), Some("test-build"));
     server.join().unwrap();
+}
+
+#[test]
+fn helper_compatibility_requires_current_protocol_and_build_id() {
+    let mut response = IpcResponse::ok(false);
+    assert!(controller::helper_response_compatible(&response, None));
+    assert!(!controller::helper_response_compatible(
+        &response,
+        Some("expected")
+    ));
+
+    response.helper_build_id = Some("expected".to_owned());
+    assert!(controller::helper_response_compatible(
+        &response,
+        Some("expected")
+    ));
+    assert!(!controller::helper_response_compatible(
+        &response,
+        Some("other")
+    ));
+
+    response.version = 0;
+    assert!(!controller::helper_response_compatible(
+        &response,
+        Some("expected")
+    ));
+}
+
+#[test]
+fn executable_build_id_changes_with_file_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("helper");
+    fs::write(&exe, "first").unwrap();
+    let first = ipc::executable_build_id(&exe).expect("first build id");
+    fs::write(&exe, "second-version").unwrap();
+    let second = ipc::executable_build_id(&exe).expect("second build id");
+    assert_ne!(first, second);
+    assert!(ipc::executable_build_id(&dir.path().join("missing")).is_none());
 }
 
 #[test]
@@ -156,6 +201,8 @@ fn event_queue_drains_and_tracks_visibility() {
     assert!(!queue.is_visible());
     queue.set_visible(true);
     assert!(queue.is_visible());
+    queue.set_helper_build_id(Some("build-123".to_owned()));
+    assert_eq!(queue.helper_build_id().as_deref(), Some("build-123"));
     queue.push(QuickEvent::ReloadConfig);
     queue.push(QuickEvent::Toggle);
     assert_eq!(
@@ -185,6 +232,84 @@ fn controller_disabled_cleans_without_spawning_and_is_idempotent() {
     assert!(!paths.root.exists());
     controller::sync_config_with(&env, false).unwrap();
     assert!(!paths.root.exists());
+}
+
+#[test]
+fn ipc_ensure_running_reports_helper_build_id() {
+    let queue = QuickEventQueue::new();
+    queue.set_helper_build_id(Some("helper-build".to_owned()));
+    let cleanup = std::sync::atomic::AtomicBool::new(false);
+    let response = controller::handle_ipc_request(IpcRequest::EnsureRunning, &queue, &cleanup);
+    assert!(response.ok);
+    assert_eq!(response.helper_build_id.as_deref(), Some("helper-build"));
+}
+
+#[test]
+fn controller_restarts_helper_with_incompatible_protocol_or_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf = write_config(&dir, true);
+    let paths = QuickPaths::from_data_local(dir.path());
+    paths.ensure_root().unwrap();
+    let socket = paths.socket.clone();
+    let listener = ipc::bind_socket(&socket).unwrap();
+    let exe = dir.path().join("helper.sh");
+    fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    let expected_build_id = ipc::executable_build_id(&exe).expect("helper build id");
+    let server_build_id = expected_build_id.clone();
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+
+        let (mut stream, _) = listener.accept().unwrap();
+        requests.push(ipc::read_request(&mut stream).unwrap());
+        ipc::write_response(
+            &mut stream,
+            &IpcResponse {
+                ok: true,
+                version: PROTOCOL_VERSION.saturating_sub(1),
+                pid: u32::MAX,
+                visible: false,
+                error: None,
+                helper_build_id: None,
+            },
+        )
+        .unwrap();
+
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            requests.push(ipc::read_request(&mut stream).unwrap());
+            ipc::write_response(
+                &mut stream,
+                &IpcResponse {
+                    ok: true,
+                    version: PROTOCOL_VERSION,
+                    pid: std::process::id(),
+                    visible: false,
+                    error: None,
+                    helper_build_id: Some(server_build_id.clone()),
+                },
+            )
+            .unwrap();
+        }
+        requests
+    });
+    let auto = dir.path().join("run.navix.quick-terminal.entry");
+    let env = ControllerEnv {
+        paths,
+        autostart_path: auto,
+        exe,
+        conf_path: Path::new(&conf).to_path_buf(),
+    };
+    controller::sync_config_with(&env, true).unwrap();
+    let requests = server.join().unwrap();
+    assert_eq!(
+        requests,
+        vec![
+            IpcRequest::EnsureRunning,
+            IpcRequest::EnsureRunning,
+            IpcRequest::ReloadConfig
+        ]
+    );
 }
 
 #[test]

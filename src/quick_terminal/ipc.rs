@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
     os::unix::{
-        fs::{OpenOptionsExt as _, PermissionsExt as _},
+        fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
         io::AsRawFd as _,
         net::{UnixListener, UnixStream},
     },
@@ -12,7 +12,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
@@ -33,6 +33,10 @@ pub struct IpcResponse {
     pub pid: u32,
     pub visible: bool,
     pub error: Option<String>,
+    /// Identity of the helper executable captured when the helper started.
+    /// Missing in responses from older helpers, which must be restarted.
+    #[serde(default)]
+    pub helper_build_id: Option<String>,
 }
 
 impl IpcResponse {
@@ -43,6 +47,7 @@ impl IpcResponse {
             pid: std::process::id(),
             visible,
             error: None,
+            helper_build_id: None,
         }
     }
 
@@ -53,8 +58,24 @@ impl IpcResponse {
             pid: std::process::id(),
             visible: false,
             error: Some(message.into()),
+            helper_build_id: None,
         }
     }
+}
+
+/// Captures filesystem metadata identifying the executable loaded by a helper.
+pub(crate) fn executable_build_id(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(format!(
+        "{}:{}:{}:{}:{}:{}:{}",
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
+    ))
 }
 
 /// Acquires the exclusive helper lock for the lifetime of the returned guard.

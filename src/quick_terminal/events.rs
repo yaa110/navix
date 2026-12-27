@@ -29,6 +29,7 @@ pub struct QuickEventQueue {
     inner: Arc<Mutex<EventQueueInner>>,
     visible: Arc<AtomicBool>,
     hotkey_error: Arc<Mutex<Option<String>>>,
+    helper_build_id: Arc<Mutex<Option<String>>>,
     cleanup_requested: Arc<AtomicBool>,
 }
 
@@ -47,6 +48,7 @@ impl QuickEventQueue {
             })),
             visible: Arc::new(AtomicBool::new(false)),
             hotkey_error: Arc::new(Mutex::new(None)),
+            helper_build_id: Arc::new(Mutex::new(None)),
             cleanup_requested: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -91,6 +93,20 @@ impl QuickEventQueue {
 
     pub fn hotkey_error(&self) -> Option<String> {
         self.hotkey_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_helper_build_id(&self, build_id: Option<String>) {
+        *self
+            .helper_build_id
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = build_id;
+    }
+
+    pub fn helper_build_id(&self) -> Option<String> {
+        self.helper_build_id
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()

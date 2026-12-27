@@ -41,6 +41,11 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     crate::quick_terminal::platform::configure_process()?;
     let listener = ipc::bind_socket(&paths.socket)?;
     let events = QuickEventQueue::new();
+    events.set_helper_build_id(
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| ipc::executable_build_id(&exe)),
+    );
     #[cfg(target_os = "linux")]
     if let Some(warning) = crate::quick_terminal::platform::runtime_warning() {
         tracing::warn!("{warning}");

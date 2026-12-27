@@ -136,18 +136,57 @@ pub fn ensure_running(conf_path: &str) -> anyhow::Result<()> {
     ensure_running_with(&env)
 }
 
+/// Returns true when the helper speaks the current protocol and, when its
+/// on-disk executable is available, was started from the same binary.
+pub(crate) fn helper_response_compatible(
+    response: &IpcResponse,
+    expected_build_id: Option<&str>,
+) -> bool {
+    if response.version != ipc::PROTOCOL_VERSION {
+        return false;
+    }
+    match expected_build_id {
+        Some(expected) => response.helper_build_id.as_deref() == Some(expected),
+        None => true,
+    }
+}
+
+fn terminate_stale_helper(env: &ControllerEnv, response: &IpcResponse) {
+    let pid = ipc::read_lock_pid(&env.paths.lock).unwrap_or(response.pid);
+    if pid == std::process::id() {
+        tracing::warn!("refusing to terminate quick terminal helper matching current process");
+        return;
+    }
+    if !pid_alive(pid) {
+        return;
+    }
+    tracing::info!(pid, "terminating stale quick terminal helper");
+    terminate_pid(pid);
+}
+
 pub fn ensure_running_with(env: &ControllerEnv) -> anyhow::Result<()> {
+    let expected_build_id = ipc::executable_build_id(&env.exe);
     match ipc::send_request(
         &env.paths.socket,
         &IpcRequest::EnsureRunning,
         Duration::from_millis(400),
     ) {
-        Ok(response) if response.ok => return Ok(()),
-        Ok(response) => {
+        Ok(response) if !response.ok => {
             return Err(anyhow::anyhow!(
                 "quick terminal helper refused ensure-running: {}",
                 response.error.unwrap_or_else(|| "unknown error".to_owned())
             ));
+        },
+        Ok(response) if helper_response_compatible(&response, expected_build_id.as_deref()) => {
+            return Ok(());
+        },
+        Ok(response) => {
+            tracing::info!(
+                pid = response.pid,
+                version = response.version,
+                "restarting incompatible quick terminal helper"
+            );
+            terminate_stale_helper(env, &response);
         },
         Err(_) => {},
     }
@@ -189,11 +228,20 @@ pub fn ensure_running_with(env: &ControllerEnv) -> anyhow::Result<()> {
             &IpcRequest::EnsureRunning,
             Duration::from_millis(150),
         ) {
-            Ok(response) if response.ok => return Ok(()),
-            Ok(response) => {
+            Ok(response) if !response.ok => {
                 return Err(anyhow::anyhow!(
                     "quick terminal helper reported an error: {}",
                     response.error.unwrap_or_else(|| "unknown error".to_owned())
+                ));
+            },
+            Ok(response) if helper_response_compatible(&response, expected_build_id.as_deref()) => {
+                return Ok(());
+            },
+            Ok(response) => {
+                return Err(anyhow::anyhow!(
+                    "quick terminal helper is running an incompatible build (protocol {}, build {})",
+                    response.version,
+                    response.helper_build_id.as_deref().unwrap_or("unknown")
                 ));
             },
             Err(_) => std::thread::sleep(Duration::from_millis(25)),
@@ -251,26 +299,42 @@ pub fn request_reload(conf_path: &str) -> anyhow::Result<()> {
 }
 
 fn request_with_retry(env: &ControllerEnv, request: IpcRequest) -> anyhow::Result<()> {
+    let expected_build_id = ipc::executable_build_id(&env.exe);
     match ipc::send_request(&env.paths.socket, &request, Duration::from_millis(400)) {
-        Ok(response) if response.ok => return Ok(()),
-        Ok(response) => {
+        Ok(response) if !response.ok => {
             return Err(anyhow::anyhow!(
                 "quick terminal helper rejected request: {}",
                 response.error.unwrap_or_else(|| "unknown error".to_owned())
             ));
+        },
+        Ok(response) if helper_response_compatible(&response, expected_build_id.as_deref()) => {
+            return Ok(());
+        },
+        Ok(response) => {
+            tracing::info!(
+                pid = response.pid,
+                version = response.version,
+                "replacing incompatible quick terminal helper"
+            );
+            terminate_stale_helper(env, &response);
+            ensure_running_with(env)?;
         },
         Err(_) => {
             ensure_running_with(env)?;
         },
     }
     let response = ipc::send_request(&env.paths.socket, &request, Duration::from_millis(800))?;
-    if response.ok {
-        Ok(())
-    } else {
+    if !response.ok {
         Err(anyhow::anyhow!(
             "quick terminal helper rejected request: {}",
             response.error.unwrap_or_else(|| "unknown error".to_owned())
         ))
+    } else if !helper_response_compatible(&response, expected_build_id.as_deref()) {
+        Err(anyhow::anyhow!(
+            "quick terminal helper is still running an incompatible build"
+        ))
+    } else {
+        Ok(())
     }
 }
 
@@ -353,7 +417,8 @@ pub fn handle_ipc_request(
 ) -> IpcResponse {
     use crate::quick_terminal::events::QuickEvent;
     let visible = events.is_visible();
-    match request {
+    let helper_build_id = events.helper_build_id();
+    let mut response = match request {
         IpcRequest::Ping => IpcResponse::ok(visible),
         IpcRequest::EnsureRunning => match events.hotkey_error() {
             Some(error) => IpcResponse {
@@ -362,6 +427,7 @@ pub fn handle_ipc_request(
                 pid: std::process::id(),
                 visible,
                 error: Some(error),
+                helper_build_id: None,
             },
             None => IpcResponse::ok(visible),
         },
@@ -387,5 +453,7 @@ pub fn handle_ipc_request(
             events.push(QuickEvent::ShutdownAndClean);
             IpcResponse::ok(visible)
         },
-    }
+    };
+    response.helper_build_id = helper_build_id;
+    response
 }
