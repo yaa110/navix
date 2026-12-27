@@ -27,6 +27,7 @@ struct EventQueueInner {
 pub struct QuickEventQueue {
     inner: Arc<Mutex<EventQueueInner>>,
     visible: Arc<AtomicBool>,
+    hotkey_error: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for QuickEventQueue {
@@ -43,6 +44,7 @@ impl QuickEventQueue {
                 proxy: None,
             })),
             visible: Arc::new(AtomicBool::new(false)),
+            hotkey_error: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -78,5 +80,16 @@ impl QuickEventQueue {
 
     pub fn is_visible(&self) -> bool {
         self.visible.load(Ordering::Acquire)
+    }
+
+    pub fn set_hotkey_error(&self, error: Option<String>) {
+        *self.hotkey_error.lock().unwrap_or_else(|e| e.into_inner()) = error;
+    }
+
+    pub fn hotkey_error(&self) -> Option<String> {
+        self.hotkey_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }

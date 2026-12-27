@@ -5,7 +5,7 @@ use navix_pty::EventLoopConfig;
 use winit::{
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
-    window::{Theme, Window, WindowAttributes, WindowButtons},
+    window::{Theme, Window, WindowAttributes, WindowButtons, WindowLevel},
 };
 
 use crate::{
@@ -72,6 +72,11 @@ impl Context {
             .with_transparent(true)
             .with_resizable(matches!(mode, AppMode::Main))
             .with_visible(false)
+            .with_window_level(if matches!(mode, AppMode::Quick) {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            })
             .with_enabled_buttons(if profile.show_controls {
                 WindowButtons::all()
             } else {

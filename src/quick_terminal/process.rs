@@ -29,6 +29,9 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    #[cfg(target_os = "macos")]
+    crate::quick_terminal::platform::configure_process()?;
+
     let paths = quick_paths()
         .ok_or_else(|| anyhow::anyhow!("unable to resolve quick terminal data directory"))?;
     paths.ensure_root()?;
@@ -37,6 +40,25 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     };
     let listener = ipc::bind_socket(&paths.socket)?;
     let events = QuickEventQueue::new();
+    #[cfg(target_os = "macos")]
+    let hotkey_registration = if matches!(
+        conf.quick_terminal.shortcut.key,
+        winit::keyboard::KeyCode::Unidentified
+    ) {
+        None
+    } else {
+        match crate::quick_terminal::platform::register_hotkey(
+            conf.quick_terminal.shortcut.clone(),
+            Arc::new(events.clone()),
+        ) {
+            Ok(registration) => Some(registration),
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to register quick terminal global shortcut");
+                events.set_hotkey_error(Some(err.to_string()));
+                None
+            },
+        }
+    };
     let cleanup = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let listener_thread = spawn_listener(
@@ -49,6 +71,8 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     let result = Terminal::run_quick_with_events(config_path, events);
     stop.store(true, Ordering::Release);
     let _ = listener_thread.join();
+    #[cfg(target_os = "macos")]
+    drop(hotkey_registration);
     let _ = fs::remove_file(&paths.socket);
     drop(guard);
     if cleanup.load(Ordering::Acquire) {

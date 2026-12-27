@@ -76,6 +76,13 @@ impl ApplicationHandler for App {
         {
             tracing::warn!(error = %err, path = self.conf_path.as_str(), "failed to sync quick terminal lifecycle");
         }
+        #[cfg(target_os = "macos")]
+        if matches!(self.mode, AppMode::Quick)
+            && let Err(err) =
+                crate::quick_terminal::platform::configure_window(ctx.window.as_ref().as_ref())
+        {
+            tracing::warn!(error = %err, "failed to configure Quick Terminal window");
+        }
 
         let engine = pollster::block_on(Engine::new(&ctx, event_loop.owned_display_handle()))
             .map_err(|err| {

@@ -5,4 +5,5 @@ pub mod events;
 pub mod geometry;
 pub mod ipc;
 pub mod paths;
+pub mod platform;
 pub mod process;

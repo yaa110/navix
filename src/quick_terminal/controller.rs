@@ -232,7 +232,17 @@ pub fn handle_ipc_request(
     use crate::quick_terminal::events::QuickEvent;
     let visible = events.is_visible();
     match request {
-        IpcRequest::Ping | IpcRequest::EnsureRunning => IpcResponse::ok(visible),
+        IpcRequest::Ping => IpcResponse::ok(visible),
+        IpcRequest::EnsureRunning => match events.hotkey_error() {
+            Some(error) => IpcResponse {
+                ok: false,
+                version: crate::quick_terminal::ipc::PROTOCOL_VERSION,
+                pid: std::process::id(),
+                visible,
+                error: Some(error),
+            },
+            None => IpcResponse::ok(visible),
+        },
         IpcRequest::ReloadConfig => {
             events.push(QuickEvent::ReloadConfig);
             IpcResponse::ok(visible)
