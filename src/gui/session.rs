@@ -371,20 +371,27 @@ fn capture_layout_snapshot(
 /// cursor row.
 fn history_end_row(sb: &crate::term::scrollback::ScrollbackBuffer) -> usize {
     let len = sb.len();
-    if len == 0 || sb.is_alt.load(Ordering::Acquire) {
-        return len;
+    if len == 0 {
+        return 0;
     }
     let active_prompt_start = sb.active_prompt_start.load(Ordering::Acquire);
     if active_prompt_start >= 0 {
         return (active_prompt_start as usize).min(len);
     }
-    let cursor_row = (sb.cursor_state.load(Ordering::Acquire) & 0xffff_ffff) as usize;
+    let is_alt = sb.is_alt.load(Ordering::Acquire);
+    let cursor_row = if is_alt {
+        sb.main_cursor_row.load(Ordering::Acquire)
+    } else {
+        (sb.cursor_state.load(Ordering::Acquire) & 0xffff_ffff) as usize
+    };
     if cursor_row < len {
         let mut row_buf = vec![Cell::BLANK; sb.cols()];
-        if sb
-            .read_row(cursor_row, &mut row_buf)
-            .is_some_and(|_| row_buf.iter().any(|cell| !cell.is_blank()))
-        {
+        let row = if is_alt {
+            sb.read_main_row(cursor_row, &mut row_buf)
+        } else {
+            sb.read_row(cursor_row, &mut row_buf)
+        };
+        if row.is_some_and(|_| row_buf.iter().any(|cell| !cell.is_blank())) {
             return cursor_row;
         }
     }
@@ -398,11 +405,17 @@ fn history_lines(sb: &crate::term::scrollback::ScrollbackBuffer, start: usize) -
     let cols = sb.cols();
     let mut row_buf = vec![Cell::BLANK; cols];
     let end = history_end_row(sb);
+    let read_main = sb.is_alt.load(Ordering::Acquire);
     let mut lines: Vec<String> = Vec::with_capacity(end.saturating_sub(start));
 
     for r in start..end {
         row_buf.fill(Cell::BLANK);
-        let Some((wrapped, _)) = sb.read_row(r, &mut row_buf) else {
+        let row = if read_main {
+            sb.read_main_row(r, &mut row_buf)
+        } else {
+            sb.read_row(r, &mut row_buf)
+        };
+        let Some((wrapped, _)) = row else {
             continue;
         };
         let mut last_content = 0usize;
@@ -1121,6 +1134,40 @@ mod tests {
         assert_eq!(
             history_lines(&sb, 0),
             vec![sgr("cmd"), sgr("out"), sgr("prompt>"), sgr("cont")]
+        );
+    }
+
+    #[test]
+    fn test_saved_history_uses_main_scrollback_while_in_alt_screen() {
+        use std::sync::atomic::Ordering;
+
+        let cols = 20;
+        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let row = |text: &str| {
+            let mut cells = vec![Cell::BLANK; cols];
+            for (i, ch) in text.chars().enumerate() {
+                cells[i] = Cell { ch, ..Cell::BLANK };
+            }
+            cells
+        };
+        sb.push_row(&row("main-history"), false);
+        sb.push_row(&row("main-prompt>"), false);
+        sb.is_alt.store(true, Ordering::Release);
+        sb.active_prompt_start.store(1, Ordering::Release);
+        sb.main_cursor_row.store(1, Ordering::Release);
+
+        // Alt screen rows hidden the main viewport from read_row; history must
+        // still read the main rows and exclude the saved main prompt.
+        assert_eq!(
+            history_lines(&sb, 0),
+            vec!["\x1b[39;49mmain-history".to_owned()]
+        );
+
+        // Fallback without OSC 133 uses the saved main cursor row.
+        sb.active_prompt_start.store(-1, Ordering::Release);
+        assert_eq!(
+            history_lines(&sb, 0),
+            vec!["\x1b[39;49mmain-history".to_owned()]
         );
     }
 

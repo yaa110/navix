@@ -279,6 +279,8 @@ pub struct ScrollbackBuffer {
     /// Logical row where the active OSC 133 prompt starts, or `-1` when the
     /// shell is not currently sitting at a prompt.
     pub active_prompt_start: AtomicI64,
+    /// Main-screen cursor row, retained while the alternate screen is active.
+    pub main_cursor_row: AtomicUsize,
     /// Incremented whenever the PTY emits BEL (`\x07`) for inactive-tab indicators.
     pub bell_gen: AtomicU64,
     /// OSC 22 requested mouse pointer shape (`0` = default, `1..` = encoded `CursorIcon`).
@@ -319,6 +321,7 @@ impl ScrollbackBuffer {
             hyperlinks: RwLock::new(rustc_hash::FxHashMap::default()),
             prompt_rows: RwLock::new(Vec::new()),
             active_prompt_start: AtomicI64::new(-1),
+            main_cursor_row: AtomicUsize::new(0),
             bell_gen: AtomicU64::new(0),
             pointer_shape: std::sync::atomic::AtomicU8::new(0),
             cursor_gen: AtomicU64::new(0),
@@ -752,7 +755,16 @@ impl ScrollbackBuffer {
             }
         }
 
-        // Main screen path
+        self.read_main_row(logical, out)
+    }
+
+    /// Reads a row from the main scrollback even while the alternate screen is
+    /// active (unlike [`Self::read_row`], which overlays alt rows on the last
+    /// viewport rows).
+    pub fn read_main_row(&self, logical: usize, out: &mut [Cell]) -> Option<(bool, u8)> {
+        if out.len() < self.cols {
+            return None;
+        }
         let (page, row_in_page) = {
             let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
             let (_, p, r) = inner.locate(logical)?;

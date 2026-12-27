@@ -793,7 +793,7 @@ impl Runner {
             ctx.published_prompt_len = zone_len;
         }
         let active_prompt = if ctx.handler.grid.is_alt {
-            -1
+            sb.active_prompt_start.load(Ordering::Acquire)
         } else {
             ctx.handler
                 .grid
@@ -802,6 +802,12 @@ impl Runner {
         };
         sb.active_prompt_start
             .store(active_prompt, Ordering::Release);
+        let main_cursor_row = if ctx.handler.grid.is_alt {
+            ctx.handler.grid.saved_main_row
+        } else {
+            ctx.handler.grid.cursor.row
+        };
+        sb.main_cursor_row.store(main_cursor_row, Ordering::Release);
         let progress_packed: u16 = match ctx.handler.shell.progress {
             Some((state, pct)) => ((state as u16) << 8) | ((pct.min(100) as u16) & 0x7f),
             None => 0,
