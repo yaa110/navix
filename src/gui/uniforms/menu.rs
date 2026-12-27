@@ -61,7 +61,25 @@ impl MenuUniform {
             MenuCacheKey::CloseConfirm => 34.0,
             _ => 16.0,
         };
-        let is_dark = self.rgba[0] < 0.5;
+        let is_dark = self.text_rgba[0] > 0.5;
+        self.rgba = match cache_key {
+            MenuCacheKey::CloseConfirm => if is_dark {
+                Color::new(30, 30, 32, 1.0)
+            } else {
+                Color::new(250, 250, 252, 1.0)
+            }
+            .into(),
+            _ => Self::color(is_dark),
+        };
+        self.border_rgba = match cache_key {
+            MenuCacheKey::CloseConfirm => if is_dark {
+                Color::new(255, 255, 255, 0.12)
+            } else {
+                Color::new(0, 0, 0, 0.12)
+            }
+            .into(),
+            _ => Self::border_color(is_dark),
+        };
         self.backdrop_rgba = match cache_key {
             MenuCacheKey::Shortcuts => {
                 if is_dark {
@@ -72,9 +90,9 @@ impl MenuUniform {
             },
             MenuCacheKey::CloseConfirm => {
                 if is_dark {
-                    [0.0, 0.0, 0.0, 0.56]
+                    [0.0, 0.0, 0.0, 0.46]
                 } else {
-                    [0.0, 0.0, 0.0, 0.28]
+                    [0.0, 0.0, 0.0, 0.24]
                 }
             },
             _ => [0.0; 4],
@@ -145,7 +163,7 @@ pub fn corner_radii_for(cache_key: MenuCacheKey, radius: f32) -> [f32; 4] {
     match cache_key {
         MenuCacheKey::Toast => [radius, 0.0, 0.0, 0.0],
         MenuCacheKey::Shortcuts => [12.0; 4],
-        MenuCacheKey::CloseConfirm => [14.0; 4],
+        MenuCacheKey::CloseConfirm => [24.0; 4],
         _ => [radius; 4],
     }
 }

@@ -28,6 +28,12 @@ impl TextRenderer {
         db.load_font_data(include_bytes!("../../../fonts/inter/normal.ttf").into());
         db.load_font_data(include_bytes!("../../../fonts/lucide/lucide.ttf").into());
 
+        // Warm the UI font match and shaper cache once at startup so the first
+        // overlay/dialog with UI text does not pay the fallback scan on open.
+        let mut prewarm = TextBuffer::new(&mut font_system, Metrics::new(13.0, 15.6));
+        prewarm.set_text(" ", &FONT_UI, Shaping::Advanced, None);
+        prewarm.shape_until_scroll(&mut font_system, false);
+
         let atlas_size = 2048.min(device.limits().max_texture_dimension_2d);
         let atlas = Atlas::new(device, atlas_size);
 

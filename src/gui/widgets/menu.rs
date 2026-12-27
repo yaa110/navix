@@ -28,37 +28,32 @@ pub const MENU_STEPPER_RIGHT_PADDING: f32 = 10.0;
 
 /// Close-confirmation dialog geometry (logical pixels).
 pub const CLOSE_DIALOG_WIDTH: f32 = 440.0;
-pub const CLOSE_DIALOG_HEIGHT: f32 = 192.0;
+pub const CLOSE_DIALOG_HEIGHT: f32 = 222.0;
+pub const CLOSE_DIALOG_BODY_LINE_HEIGHT: f32 = 20.0;
 const CLOSE_DIALOG_SIDE_PADDING: f32 = 24.0;
-const CLOSE_DIALOG_TOP_PADDING: f32 = 24.0;
-const CLOSE_DIALOG_ICON_BOX: f32 = 38.0;
-const CLOSE_DIALOG_ICON_GAP: f32 = 14.0;
-const CLOSE_DIALOG_DIVIDER_Y: f32 = 72.0;
-const CLOSE_DIALOG_CHECKBOX_ROW_TOP: f32 = 84.0;
-const CLOSE_DIALOG_CHECKBOX_ROW_HEIGHT: f32 = 34.0;
-const CLOSE_DIALOG_CHECKBOX_SIZE: f32 = 20.0;
-const CLOSE_DIALOG_BUTTON_TOP: f32 = 136.0;
-const CLOSE_DIALOG_BUTTON_HEIGHT: f32 = 32.0;
-const CLOSE_DIALOG_BUTTON_GAP: f32 = 10.0;
-const CLOSE_DIALOG_CANCEL_WIDTH: f32 = 88.0;
-const CLOSE_DIALOG_CONFIRM_WIDTH: f32 = 96.0;
+const CLOSE_DIALOG_TITLE_BASELINE: f32 = 38.0;
+const CLOSE_DIALOG_BODY_BASELINE: f32 = 66.0;
+const CLOSE_DIALOG_CHECKBOX_ROW_TOP: f32 = 102.0;
+const CLOSE_DIALOG_CHECKBOX_ROW_HEIGHT: f32 = 30.0;
+const CLOSE_DIALOG_CHECKBOX_ROW_WIDTH: f32 = 160.0;
+const CLOSE_DIALOG_CHECKBOX_SIZE: f32 = 16.0;
+const CLOSE_DIALOG_CHECKBOX_GAP: f32 = 8.0;
+const CLOSE_DIALOG_CHECKBOX_LABEL_WIDTH: f32 = 98.0;
+const CLOSE_DIALOG_BUTTON_TOP: f32 = 156.0;
+const CLOSE_DIALOG_BUTTON_HEIGHT: f32 = 42.0;
+const CLOSE_DIALOG_BUTTON_GAP: f32 = 12.0;
 
 /// Computed geometry for the close-confirmation dialog, shared by hit testing
 /// and custom rendering.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CloseConfirmLayout {
-    pub icon_box: [f32; 4],
-    pub icon_origin: [f32; 2],
-    pub title_origin: [f32; 2],
-    pub body_origin: [f32; 2],
-    pub divider: [f32; 4],
+    pub title_baseline: f32,
+    pub body_baseline: f32,
     pub checkbox_row: [f32; 4],
     pub checkbox_box: [f32; 4],
-    pub checkbox_check_origin: [f32; 2],
     pub checkbox_label_origin: [f32; 2],
     pub cancel: [f32; 4],
     pub confirm: [f32; 4],
-    pub cancel_disabled: bool,
 }
 
 /// Scale-factor stepper bounds and increment in the overflow menu.
@@ -171,7 +166,7 @@ pub enum MenuItem {
         icon: &'static str,
     },
     /// Title row of a modal dialog.
-    DialogTitle { icon: &'static str, text: String },
+    DialogTitle { text: String },
     /// Supporting message text of a modal dialog.
     DialogMessage { text: String },
     /// A button belonging to a modal dialog.
@@ -368,66 +363,42 @@ impl Menu {
         let x = self.x;
         let y = self.y;
         let width = self.width;
-        let text_x = x + CLOSE_DIALOG_SIDE_PADDING + CLOSE_DIALOG_ICON_BOX + CLOSE_DIALOG_ICON_GAP;
-        let icon_box = [
-            x + CLOSE_DIALOG_SIDE_PADDING,
-            y + CLOSE_DIALOG_TOP_PADDING,
-            CLOSE_DIALOG_ICON_BOX,
-            CLOSE_DIALOG_ICON_BOX,
-        ];
-        let icon_origin = [
-            icon_box[0] + (CLOSE_DIALOG_ICON_BOX - 20.0) * 0.5,
-            icon_box[1] + (CLOSE_DIALOG_ICON_BOX + 20.0) * 0.5,
-        ];
         let checkbox_row = [
-            x + 16.0,
+            x + (width - CLOSE_DIALOG_CHECKBOX_ROW_WIDTH) * 0.5,
             y + CLOSE_DIALOG_CHECKBOX_ROW_TOP,
-            width - 32.0,
+            CLOSE_DIALOG_CHECKBOX_ROW_WIDTH,
             CLOSE_DIALOG_CHECKBOX_ROW_HEIGHT,
         ];
+        let checkbox_content_width = CLOSE_DIALOG_CHECKBOX_SIZE
+            + CLOSE_DIALOG_CHECKBOX_GAP
+            + CLOSE_DIALOG_CHECKBOX_LABEL_WIDTH;
         let checkbox_box = [
-            checkbox_row[0] + 8.0,
+            checkbox_row[0] + (CLOSE_DIALOG_CHECKBOX_ROW_WIDTH - checkbox_content_width) * 0.5,
             checkbox_row[1] + (CLOSE_DIALOG_CHECKBOX_ROW_HEIGHT - CLOSE_DIALOG_CHECKBOX_SIZE) * 0.5,
             CLOSE_DIALOG_CHECKBOX_SIZE,
             CLOSE_DIALOG_CHECKBOX_SIZE,
         ];
-        let confirm_x = x + width - CLOSE_DIALOG_SIDE_PADDING - CLOSE_DIALOG_CONFIRM_WIDTH;
-        let cancel_x = confirm_x - CLOSE_DIALOG_BUTTON_GAP - CLOSE_DIALOG_CANCEL_WIDTH;
-        let cancel_disabled = self
-            .items
-            .iter()
-            .any(|item| matches!(item, MenuItem::Checkbox { checked: true, .. }));
+        let button_width =
+            (width - CLOSE_DIALOG_SIDE_PADDING * 2.0 - CLOSE_DIALOG_BUTTON_GAP) * 0.5;
+        let cancel_x = x + CLOSE_DIALOG_SIDE_PADDING;
+        let confirm_x = cancel_x + button_width + CLOSE_DIALOG_BUTTON_GAP;
+        let button_y = y + CLOSE_DIALOG_BUTTON_TOP;
         Some(CloseConfirmLayout {
-            icon_box,
-            icon_origin,
-            title_origin: [text_x, y + 40.0],
-            body_origin: [text_x, y + 59.0],
-            divider: [
-                x + CLOSE_DIALOG_SIDE_PADDING,
-                y + CLOSE_DIALOG_DIVIDER_Y,
-                width - CLOSE_DIALOG_SIDE_PADDING * 2.0,
-                1.0,
-            ],
+            title_baseline: y + CLOSE_DIALOG_TITLE_BASELINE,
+            body_baseline: y + CLOSE_DIALOG_BODY_BASELINE,
             checkbox_row,
             checkbox_box,
-            checkbox_check_origin: [checkbox_box[0] + 3.0, checkbox_box[1] + 16.0],
             checkbox_label_origin: [
-                checkbox_box[0] + CLOSE_DIALOG_CHECKBOX_SIZE + 12.0,
+                checkbox_box[0] + CLOSE_DIALOG_CHECKBOX_SIZE + CLOSE_DIALOG_CHECKBOX_GAP,
                 checkbox_row[1] + (CLOSE_DIALOG_CHECKBOX_ROW_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5,
             ],
-            cancel: [
-                cancel_x,
-                y + CLOSE_DIALOG_BUTTON_TOP,
-                CLOSE_DIALOG_CANCEL_WIDTH,
-                CLOSE_DIALOG_BUTTON_HEIGHT,
-            ],
+            cancel: [cancel_x, button_y, button_width, CLOSE_DIALOG_BUTTON_HEIGHT],
             confirm: [
                 confirm_x,
-                y + CLOSE_DIALOG_BUTTON_TOP,
-                CLOSE_DIALOG_CONFIRM_WIDTH,
+                button_y,
+                button_width,
                 CLOSE_DIALOG_BUTTON_HEIGHT,
             ],
-            cancel_disabled,
         })
     }
 
@@ -438,9 +409,7 @@ impl Menu {
             self.hover_bounds = self.close_confirm_layout().and_then(|layout| {
                 if point_in_rect(layout.checkbox_row, logical_mouse_x, logical_mouse_y) {
                     Some(layout.checkbox_row)
-                } else if !layout.cancel_disabled
-                    && point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y)
-                {
+                } else if point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y) {
                     Some(layout.cancel)
                 } else if point_in_rect(layout.confirm, logical_mouse_x, logical_mouse_y) {
                     Some(layout.confirm)
@@ -516,11 +485,7 @@ impl Menu {
                     return HitObject::MenuCheckbox;
                 }
                 if point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y) {
-                    return if layout.cancel_disabled {
-                        HitObject::MenuSplitter
-                    } else {
-                        HitObject::MenuDialogButton(DialogButton::Cancel)
-                    };
+                    return HitObject::MenuDialogButton(DialogButton::Cancel);
                 }
                 if point_in_rect(layout.confirm, logical_mouse_x, logical_mouse_y) {
                     return HitObject::MenuDialogButton(DialogButton::Confirm);
@@ -828,13 +793,26 @@ impl MenuItem {
 
     /// Generates the busy-close confirmation dialog items.
     pub fn close_confirm_items(noun: &str, never_ask_again: bool) -> Vec<Self> {
+        let (title, message) = match noun {
+            "window" => (
+                "Close Window?",
+                "All terminal sessions in this\nwindow will be terminated.",
+            ),
+            "tab" => (
+                "Close Tab?",
+                "All terminal sessions in this tab\nwill be terminated.",
+            ),
+            _ => (
+                "Close Pane?",
+                "The terminal session in this pane\nwill be terminated.",
+            ),
+        };
         vec![
             MenuItem::DialogTitle {
-                icon: "\u{e193}",
-                text: format!("Close busy {noun}?"),
+                text: title.to_owned(),
             },
             MenuItem::DialogMessage {
-                text: "A process or full-screen application is still running.".to_owned(),
+                text: message.to_owned(),
             },
             MenuItem::Checkbox {
                 label: "Never ask again",
@@ -1011,12 +989,12 @@ mod tests {
         let items = MenuItem::close_confirm_items("tab", false);
         assert!(matches!(
             items.first(),
-            Some(MenuItem::DialogTitle { text, .. }) if text == "Close busy tab?"
+            Some(MenuItem::DialogTitle { text }) if text == "Close Tab?"
         ));
         assert!(items.iter().any(|item| matches!(
             item,
             MenuItem::DialogMessage { text }
-                if text == "A process or full-screen application is still running."
+                if text == "All terminal sessions in this tab\nwill be terminated."
         )));
         assert!(items.iter().any(|item| matches!(
             item,
@@ -1058,11 +1036,10 @@ mod tests {
         menu.visible_height = menu.height();
         menu.is_visible = true;
         let layout = menu.close_confirm_layout().expect("close dialog layout");
-        assert!(!layout.cancel_disabled);
+        assert!((layout.cancel[2] - layout.confirm[2]).abs() < f32::EPSILON);
         assert!(layout.cancel[0] + layout.cancel[2] < layout.confirm[0]);
         assert!(layout.confirm[0] + layout.confirm[2] <= menu.x + menu.width - 20.0 + f32::EPSILON);
         assert!((layout.cancel[1] - layout.confirm[1]).abs() < f32::EPSILON);
-        assert!(menu.x + menu.width - (layout.confirm[0] + layout.confirm[2]) >= 20.0);
         let center = |rect: [f32; 4]| (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
         let (cx, cy) = center(layout.checkbox_row);
         assert!(matches!(menu.hit_test(cx, cy), HitObject::MenuCheckbox));
@@ -1077,7 +1054,7 @@ mod tests {
             HitObject::MenuDialogButton(DialogButton::Confirm)
         ));
 
-        // Checking "Never ask again" disables Cancel (and keeps its hit inert).
+        // Checking "Never ask again" keeps both buttons active.
         menu.set_items(
             MenuCacheKey::CloseConfirm,
             MenuItem::close_confirm_items("tab", true),
@@ -1090,11 +1067,13 @@ mod tests {
         let layout = menu
             .close_confirm_layout()
             .expect("checked close dialog layout");
-        assert!(layout.cancel_disabled);
         let (cx, cy) = center(layout.cancel);
-        assert!(matches!(menu.hit_test(cx, cy), HitObject::MenuSplitter));
-        assert!(!menu.update_hover(cx, cy));
-        assert_eq!(menu.hover_bounds(), None);
+        assert!(matches!(
+            menu.hit_test(cx, cy),
+            HitObject::MenuDialogButton(DialogButton::Cancel)
+        ));
+        assert!(menu.update_hover(cx, cy));
+        assert_eq!(menu.hover_bounds(), Some(layout.cancel));
         let (cx, cy) = center(layout.confirm);
         assert!(matches!(
             menu.hit_test(cx, cy),

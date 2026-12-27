@@ -3,7 +3,7 @@ use std::{
     mem,
 };
 
-use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping, Weight};
+use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use rustc_hash::FxHashMap;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
@@ -13,10 +13,10 @@ use crate::{
         FONT_ICON, FONT_UI,
         text::{Atlas, TextVertex},
         widgets::{
-            DialogButton, MENU_FONT_SIZE, MENU_GUTTER_WIDTH, MENU_HEADER_HEIGHT, MENU_ICON_SIZE,
-            MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT, MENU_PADDING, MENU_SHORTCUTS_BODY_PADDING,
-            MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X, Menu,
-            MenuCacheKey, MenuItem,
+            CLOSE_DIALOG_BODY_LINE_HEIGHT, DialogButton, MENU_FONT_SIZE, MENU_GUTTER_WIDTH,
+            MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT,
+            MENU_PADDING, MENU_SHORTCUTS_BODY_PADDING, MENU_SPLITTER_HEIGHT,
+            MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem,
         },
     },
 };
@@ -31,10 +31,10 @@ pub struct MenuText {
 
 enum CachedShape {
     Action(Box<CachedAction>),
-    DialogTitle(Box<CachedDialogTitle>),
-    DialogMessage(TextBuffer),
+    DialogTitle(TextBuffer),
+    DialogMessage(Vec<TextBuffer>),
     DialogButton(TextBuffer),
-    Checkbox(Box<CachedCheckbox>),
+    Checkbox(TextBuffer),
     Stepper(Box<CachedStepper>),
     Header(TextBuffer),
     SectionHeader(TextBuffer),
@@ -58,16 +58,6 @@ struct CachedSearchInput {
 
 struct CachedAction {
     icon: TextBuffer,
-    label: TextBuffer,
-}
-
-struct CachedDialogTitle {
-    icon: TextBuffer,
-    text: TextBuffer,
-}
-
-struct CachedCheckbox {
-    check: TextBuffer,
     label: TextBuffer,
 }
 
@@ -348,22 +338,11 @@ impl MenuText {
                             menu.uniform.text_rgba,
                         ));
                     },
-                    (MenuItem::Checkbox { .. }, CachedShape::Checkbox(checkbox)) => {
-                        let icon_baseline =
-                            item_top + (MENU_ITEM_HEIGHT + MENU_ICON_SIZE) * 0.5 * scale_factor;
+                    (MenuItem::Checkbox { .. }, CachedShape::Checkbox(label)) => {
                         let label_baseline = item_top
                             + (MENU_ITEM_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
-
                         vertices.extend(TextVertex::new(
-                            &checkbox.check,
-                            atlas,
-                            queue,
-                            font_system,
-                            (icon_x, icon_baseline),
-                            menu.uniform.text_rgba,
-                        ));
-                        vertices.extend(TextVertex::new(
-                            &checkbox.label,
+                            label,
                             atlas,
                             queue,
                             font_system,
@@ -529,12 +508,12 @@ impl MenuText {
                 (MenuItem::DialogTitle { .. }, CachedShape::DialogTitle(value)) => {
                     title = Some(value);
                 },
-                (MenuItem::DialogMessage { .. }, CachedShape::DialogMessage(value)) => {
-                    body = Some(value);
+                (MenuItem::DialogMessage { .. }, CachedShape::DialogMessage(lines)) => {
+                    body = Some(lines.as_slice());
                 },
-                (MenuItem::Checkbox { checked: value, .. }, CachedShape::Checkbox(value_shape)) => {
+                (MenuItem::Checkbox { checked: value, .. }, CachedShape::Checkbox(label)) => {
                     checked = *value;
-                    checkbox = Some(value_shape);
+                    checkbox = Some(label);
                 },
                 (
                     MenuItem::DialogButton {
@@ -566,156 +545,119 @@ impl MenuText {
                     && (h[3] - rect[3]).abs() < 0.01
             })
         };
+        let center_x = (menu.x + menu.width * 0.5) * sf;
 
-        // Warning badge: tinted circle with an amber alert glyph.
-        let [bx, by, bw, bh] = layout.icon_box;
-        let (badge_bg, badge_fg) = if is_dark {
-            (
-                dialog_color(245, 158, 11, 0.16),
-                dialog_color(251, 191, 36, 1.0),
-            )
-        } else {
-            (
-                dialog_color(245, 158, 11, 0.14),
-                dialog_color(217, 119, 6, 1.0),
-            )
-        };
-        Self::push_rounded_rect(
-            vertices,
-            bx * sf,
-            by * sf,
-            bw * sf,
-            bh * sf,
-            bw * 0.5 * sf,
-            badge_bg,
-        );
         if let Some(title) = title {
-            let icon_w = Self::measure_width(&title.icon);
-            let icon_x = (bx + bw * 0.5) * sf - icon_w * 0.5;
-            vertices.extend(TextVertex::new(
-                &title.icon,
+            let x = center_x - Self::measure_width(title) * 0.5;
+            Self::push_dialog_text(
+                vertices,
+                title,
                 atlas,
                 queue,
                 font_system,
-                (icon_x, layout.icon_origin[1] * sf),
-                badge_fg,
-            ));
-            vertices.extend(TextVertex::new(
-                &title.text,
-                atlas,
-                queue,
-                font_system,
-                (layout.title_origin[0] * sf, layout.title_origin[1] * sf),
+                (x, layout.title_baseline * sf),
                 menu.uniform.text_rgba,
-            ));
+                sf,
+                true,
+            );
         }
-        if let Some(body) = body {
+        if let Some(lines) = body {
             let mut body_color = menu.uniform.text_rgba;
-            body_color[3] *= 0.68;
-            vertices.extend(TextVertex::new(
-                body,
-                atlas,
-                queue,
-                font_system,
-                (layout.body_origin[0] * sf, layout.body_origin[1] * sf),
-                body_color,
-            ));
+            body_color[3] *= 0.72;
+            for (index, line) in lines.iter().enumerate() {
+                let x = center_x - Self::measure_width(line) * 0.5;
+                let y = (layout.body_baseline + index as f32 * CLOSE_DIALOG_BODY_LINE_HEIGHT) * sf;
+                vertices.extend(TextVertex::new(
+                    line,
+                    atlas,
+                    queue,
+                    font_system,
+                    (x, y),
+                    body_color,
+                ));
+            }
         }
 
-        let [dx, dy, dw, dh] = layout.divider;
-        Self::push_quad(
-            vertices,
-            dx * sf,
-            dy * sf,
-            dw * sf,
-            (dh * sf).max(1.0),
-            menu.uniform.border_rgba,
-        );
-
-        // Remember preference row: checkbox + label, with a subtle row hover.
-        if hovered(layout.checkbox_row) {
+        let row_hovered = hovered(layout.checkbox_row);
+        if row_hovered {
             let [rx, ry, rw, rh] = layout.checkbox_row;
+            let mut row_color = menu.uniform.hover_rgba;
+            row_color[3] *= 0.65;
             Self::push_rounded_rect(
                 vertices,
                 rx * sf,
                 ry * sf,
                 rw * sf,
                 rh * sf,
-                7.0 * sf,
-                menu.uniform.hover_rgba,
+                8.0 * sf,
+                row_color,
             );
         }
         let [cb_x, cb_y, cb_w, cb_h] = layout.checkbox_box;
-        let (box_border, box_fill) = if checked {
-            let accent = if hovered(layout.checkbox_row) {
-                dialog_color(96, 165, 250, 1.0)
+        let radius = 4.5 * sf;
+        if checked {
+            let checked_fill = if is_dark {
+                dialog_color(236, 236, 240, 0.96)
             } else {
-                dialog_color(59, 130, 246, 1.0)
+                dialog_color(28, 28, 32, 0.92)
             };
-            (accent, accent)
-        } else if is_dark {
-            (
-                dialog_color(
-                    255,
-                    255,
-                    255,
-                    if hovered(layout.checkbox_row) {
-                        0.42
-                    } else {
-                        0.28
-                    },
-                ),
-                dialog_color(255, 255, 255, 0.04),
-            )
+            Self::push_rounded_rect(
+                vertices,
+                cb_x * sf,
+                cb_y * sf,
+                cb_w * sf,
+                cb_h * sf,
+                radius,
+                checked_fill,
+            );
+            let check_color = if is_dark {
+                dialog_color(30, 30, 34, 1.0)
+            } else {
+                dialog_color(255, 255, 255, 1.0)
+            };
+            Self::push_checkmark(
+                vertices,
+                [cb_x * sf, cb_y * sf, cb_w * sf, cb_h * sf],
+                check_color,
+                sf,
+            );
         } else {
-            (
-                dialog_color(
-                    0,
-                    0,
-                    0,
-                    if hovered(layout.checkbox_row) {
-                        0.34
-                    } else {
-                        0.20
-                    },
-                ),
-                dialog_color(0, 0, 0, 0.03),
-            )
-        };
-        let border_w = 1.5 * sf;
-        Self::push_rounded_rect(
-            vertices,
-            cb_x * sf,
-            cb_y * sf,
-            cb_w * sf,
-            cb_h * sf,
-            5.0 * sf,
-            box_border,
-        );
-        Self::push_rounded_rect(
-            vertices,
-            cb_x * sf + border_w,
-            cb_y * sf + border_w,
-            (cb_w * sf - border_w * 2.0).max(1.0),
-            (cb_h * sf - border_w * 2.0).max(1.0),
-            (5.0 * sf - border_w).max(1.0),
-            box_fill,
-        );
-        if let Some(checkbox) = checkbox {
-            if checked {
-                let check_w = Self::measure_width(&checkbox.check);
-                let check_x = (cb_x + cb_w * 0.5) * sf - check_w * 0.5;
-                vertices.extend(TextVertex::new(
-                    &checkbox.check,
-                    atlas,
-                    queue,
-                    font_system,
-                    (check_x, layout.checkbox_check_origin[1] * sf),
-                    dialog_color(255, 255, 255, 1.0),
-                ));
-            }
+            let (border, fill) = if is_dark {
+                (
+                    dialog_color(255, 255, 255, if row_hovered { 0.40 } else { 0.26 }),
+                    dialog_color(255, 255, 255, 0.035),
+                )
+            } else {
+                (
+                    dialog_color(0, 0, 0, if row_hovered { 0.34 } else { 0.20 }),
+                    dialog_color(0, 0, 0, 0.025),
+                )
+            };
+            let border_w = 1.25 * sf;
+            Self::push_rounded_rect(
+                vertices,
+                cb_x * sf,
+                cb_y * sf,
+                cb_w * sf,
+                cb_h * sf,
+                radius,
+                border,
+            );
+            Self::push_rounded_rect(
+                vertices,
+                cb_x * sf + border_w,
+                cb_y * sf + border_w,
+                (cb_w * sf - border_w * 2.0).max(1.0),
+                (cb_h * sf - border_w * 2.0).max(1.0),
+                (radius - border_w).max(1.0),
+                fill,
+            );
+        }
+        if let Some(label) = checkbox {
+            let mut label_color = menu.uniform.text_rgba;
+            label_color[3] *= 0.84;
             vertices.extend(TextVertex::new(
-                &checkbox.label,
+                label,
                 atlas,
                 queue,
                 font_system,
@@ -723,39 +665,21 @@ impl MenuText {
                     layout.checkbox_label_origin[0] * sf,
                     layout.checkbox_label_origin[1] * sf,
                 ),
-                menu.uniform.text_rgba,
+                label_color,
             ));
         }
 
-        // Footer: secondary Cancel + destructive Close, right-aligned.
-        let cancel_disabled = layout.cancel_disabled;
-        let cancel_hover = !cancel_disabled && hovered(layout.cancel);
-        let (cancel_border, cancel_fill, cancel_text) = if cancel_disabled {
-            let mut text_color = menu.uniform.text_rgba;
-            text_color[3] *= 0.34;
-            let border = if is_dark {
-                dialog_color(255, 255, 255, 0.07)
-            } else {
-                dialog_color(0, 0, 0, 0.07)
-            };
-            let fill = if is_dark {
-                dialog_color(255, 255, 255, 0.025)
-            } else {
-                dialog_color(0, 0, 0, 0.02)
-            };
-            (border, fill, text_color)
-        } else if is_dark {
-            (
-                dialog_color(255, 255, 255, if cancel_hover { 0.24 } else { 0.14 }),
-                dialog_color(255, 255, 255, if cancel_hover { 0.14 } else { 0.07 }),
-                menu.uniform.text_rgba,
-            )
+        let cancel_hover = hovered(layout.cancel);
+        let confirm_hover = hovered(layout.confirm);
+        let cancel_fill = if is_dark {
+            dialog_color(255, 255, 255, if cancel_hover { 0.12 } else { 0.07 })
         } else {
-            (
-                dialog_color(0, 0, 0, if cancel_hover { 0.20 } else { 0.12 }),
-                dialog_color(0, 0, 0, if cancel_hover { 0.09 } else { 0.04 }),
-                menu.uniform.text_rgba,
-            )
+            dialog_color(0, 0, 0, if cancel_hover { 0.09 } else { 0.055 })
+        };
+        let confirm_fill = if is_dark {
+            dialog_color(255, 255, 255, if confirm_hover { 0.48 } else { 0.39 })
+        } else {
+            dialog_color(0, 0, 0, if confirm_hover { 0.66 } else { 0.78 })
         };
         Self::render_dialog_button(
             vertices,
@@ -763,26 +687,18 @@ impl MenuText {
             queue,
             font_system,
             layout.cancel,
-            cancel_border,
             cancel_fill,
             cancel_label,
-            cancel_text,
+            menu.uniform.text_rgba,
             sf,
         );
-
-        let confirm_hover = hovered(layout.confirm);
         Self::render_dialog_button(
             vertices,
             atlas,
             queue,
             font_system,
             layout.confirm,
-            dialog_color(248, 113, 113, if confirm_hover { 0.65 } else { 0.35 }),
-            if confirm_hover {
-                dialog_color(239, 68, 68, 1.0)
-            } else {
-                dialog_color(220, 38, 38, 1.0)
-            },
+            confirm_fill,
             confirm_label,
             dialog_color(255, 255, 255, 1.0),
             sf,
@@ -796,45 +712,119 @@ impl MenuText {
         queue: &Queue,
         font_system: &mut FontSystem,
         rect: [f32; 4],
-        border_color: [f32; 4],
         fill_color: [f32; 4],
         label: Option<&TextBuffer>,
         text_color: [f32; 4],
         sf: f32,
     ) {
         let [x, y, w, h] = rect;
-        let border = 1.0 * sf;
         Self::push_rounded_rect(
             vertices,
             x * sf,
             y * sf,
             w * sf,
             h * sf,
-            7.0 * sf,
-            border_color,
-        );
-        Self::push_rounded_rect(
-            vertices,
-            x * sf + border,
-            y * sf + border,
-            (w * sf - border * 2.0).max(1.0),
-            (h * sf - border * 2.0).max(1.0),
-            (7.0 * sf - border).max(1.0),
+            h * 0.5 * sf,
             fill_color,
         );
         if let Some(label) = label {
             let label_w = Self::measure_width(label);
             let tx = (x + w * 0.5) * sf - label_w * 0.5;
             let ty = (y + (h + MENU_LABEL_CAP_HEIGHT) * 0.5) * sf;
-            vertices.extend(TextVertex::new(
+            Self::push_dialog_text(
+                vertices,
                 label,
                 atlas,
                 queue,
                 font_system,
                 (tx, ty),
                 text_color,
+                sf,
+                false,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_dialog_text(
+        vertices: &mut Vec<TextVertex>,
+        buffer: &TextBuffer,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        origin: (f32, f32),
+        color: [f32; 4],
+        sf: f32,
+        bold: bool,
+    ) {
+        vertices.extend(TextVertex::new(
+            buffer,
+            atlas,
+            queue,
+            font_system,
+            origin,
+            color,
+        ));
+        if bold {
+            let dx = (0.45 * sf).max(1.0);
+            vertices.extend(TextVertex::new(
+                buffer,
+                atlas,
+                queue,
+                font_system,
+                (origin.0 + dx, origin.1),
+                color,
             ));
         }
+    }
+
+    fn push_checkmark(out: &mut Vec<TextVertex>, rect: [f32; 4], color: [f32; 4], sf: f32) {
+        let [x, y, w, h] = rect;
+        let p0 = (x + w * 0.22, y + h * 0.52);
+        let p1 = (x + w * 0.42, y + h * 0.72);
+        let p2 = (x + w * 0.78, y + h * 0.30);
+        let thickness = (1.8 * sf).max(1.5);
+        Self::push_line_segment(out, p0.0, p0.1, p1.0, p1.1, thickness, color);
+        Self::push_line_segment(out, p1.0, p1.1, p2.0, p2.1, thickness, color);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_line_segment(
+        out: &mut Vec<TextVertex>,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        thickness: f32,
+        color: [f32; 4],
+    ) {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len = (dx * dx + dy * dy).sqrt().max(f32::EPSILON);
+        let px = -dy / len * thickness * 0.5;
+        let py = dx / len * thickness * 0.5;
+        let solid = [-1.0, -1.0];
+        let a = TextVertex {
+            position: [x0 + px, y0 + py],
+            uv: solid,
+            color,
+        };
+        let b = TextVertex {
+            position: [x0 - px, y0 - py],
+            uv: solid,
+            color,
+        };
+        let c = TextVertex {
+            position: [x1 - px, y1 - py],
+            uv: solid,
+            color,
+        };
+        let d = TextVertex {
+            position: [x1 + px, y1 + py],
+            uv: solid,
+            color,
+        };
+        out.extend_from_slice(&[a, b, c, a, c, d]);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1525,44 +1515,29 @@ impl MenuText {
                         ),
                     }))
                 },
-                MenuItem::DialogTitle { icon, text } => {
-                    let title_attrs = FONT_UI.clone().weight(Weight::SEMIBOLD);
-                    CachedShape::DialogTitle(Box::new(CachedDialogTitle {
-                        icon: Self::shape(font_system, icon, &FONT_ICON, 20.0 * scale_factor),
-                        text: Self::shape(font_system, text, &title_attrs, 15.0 * scale_factor),
-                    }))
-                },
-                MenuItem::DialogMessage { text } => CachedShape::DialogMessage(Self::shape(
+                MenuItem::DialogTitle { text } => CachedShape::DialogTitle(Self::shape(
                     font_system,
                     text,
                     &FONT_UI,
-                    12.5 * scale_factor,
+                    16.0 * scale_factor,
                 )),
-                MenuItem::DialogButton { label, .. } => {
-                    let button_attrs = FONT_UI.clone().weight(Weight::MEDIUM);
-                    CachedShape::DialogButton(Self::shape(
-                        font_system,
-                        label,
-                        &button_attrs,
-                        MENU_FONT_SIZE * scale_factor,
-                    ))
-                },
-                MenuItem::Checkbox { label, .. } => {
-                    CachedShape::Checkbox(Box::new(CachedCheckbox {
-                        check: Self::shape(
-                            font_system,
-                            "\u{e06c}",
-                            &FONT_ICON,
-                            13.0 * scale_factor,
-                        ),
-                        label: Self::shape(
-                            font_system,
-                            label,
-                            &FONT_UI,
-                            MENU_FONT_SIZE * scale_factor,
-                        ),
-                    }))
-                },
+                MenuItem::DialogMessage { text } => CachedShape::DialogMessage(
+                    text.lines()
+                        .map(|line| Self::shape(font_system, line, &FONT_UI, 14.0 * scale_factor))
+                        .collect(),
+                ),
+                MenuItem::DialogButton { label, .. } => CachedShape::DialogButton(Self::shape(
+                    font_system,
+                    label,
+                    &FONT_UI,
+                    MENU_FONT_SIZE * scale_factor,
+                )),
+                MenuItem::Checkbox { label, .. } => CachedShape::Checkbox(Self::shape(
+                    font_system,
+                    label,
+                    &FONT_UI,
+                    MENU_FONT_SIZE * scale_factor,
+                )),
                 MenuItem::Stepper { label, value, .. } => {
                     let font_size = MENU_FONT_SIZE * scale_factor;
                     let label = Self::shape(font_system, label, &FONT_UI, font_size);
