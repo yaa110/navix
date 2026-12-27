@@ -31,6 +31,11 @@ pub const SCALE_FACTOR_MIN: f64 = 1.0;
 pub const SCALE_FACTOR_MAX: f64 = 3.0;
 pub const SCALE_FACTOR_STEP: f64 = 0.1;
 
+/// Terminal font-size stepper bounds and increment in the overflow menu.
+pub const FONT_SIZE_MIN: f32 = 6.0;
+pub const FONT_SIZE_MAX: f32 = 72.0;
+pub const FONT_SIZE_STEP: f32 = 1.0;
+
 /// Editable numeric field shown as a `−  value  +` menu row.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum MenuStepperKind {
@@ -51,6 +56,21 @@ pub fn format_scale_factor(value: f64) -> String {
         format!("{rounded:.1}x")
     } else {
         format!("{value:.2}x")
+    }
+}
+
+/// Clamps a `delta` step of the terminal font size to `[6.0, 72.0]`.
+pub fn stepped_font_size(current: f32, delta: i8) -> f32 {
+    (current + f32::from(delta) * FONT_SIZE_STEP).clamp(FONT_SIZE_MIN, FONT_SIZE_MAX)
+}
+
+/// Compact display label for the terminal font size (e.g. `15`, `15.5`).
+pub fn format_font_size(value: f32) -> String {
+    let rounded = value.round();
+    if (value - rounded).abs() < 0.05 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{value:.1}")
     }
 }
 
@@ -560,7 +580,7 @@ impl MenuItem {
     }
 
     /// Generates items for the toolbar overflow menu.
-    pub fn overflow_items(scale_factor: f64) -> Vec<Self> {
+    pub fn overflow_items(scale_factor: f64, font_size: f32) -> Vec<Self> {
         vec![
             MenuItem::Action {
                 action: Action::WindowFullscreen,
@@ -579,6 +599,13 @@ impl MenuItem {
                 value: format_scale_factor(scale_factor),
                 can_dec: scale_factor > SCALE_FACTOR_MIN + f64::EPSILON,
                 can_inc: scale_factor < SCALE_FACTOR_MAX - f64::EPSILON,
+            },
+            MenuItem::Stepper {
+                kind: MenuStepperKind::FontSize,
+                label: "Font Size",
+                value: format_font_size(font_size),
+                can_dec: font_size > FONT_SIZE_MIN + f32::EPSILON,
+                can_inc: font_size < FONT_SIZE_MAX - f32::EPSILON,
             },
             MenuItem::Splitter,
             MenuItem::Action {
@@ -735,8 +762,17 @@ mod tests {
     }
 
     #[test]
+    fn font_size_stepper_clamps_and_formats_values() {
+        assert_eq!(stepped_font_size(6.0, -1), FONT_SIZE_MIN);
+        assert_eq!(stepped_font_size(15.0, 1), 16.0);
+        assert_eq!(stepped_font_size(72.0, 1), FONT_SIZE_MAX);
+        assert_eq!(format_font_size(15.0), "15");
+        assert_eq!(format_font_size(15.5), "15.5");
+    }
+
+    #[test]
     fn overflow_menu_contains_scale_factor_stepper() {
-        let items = MenuItem::overflow_items(1.0);
+        let items = MenuItem::overflow_items(1.0, 15.0);
         let stepper = items
             .iter()
             .find_map(|item| match item {
@@ -751,6 +787,20 @@ mod tests {
             })
             .expect("Scale Factor stepper");
         assert_eq!(stepper, (&"Scale Factor", &"1.0x".to_owned(), false, true));
+        let font = items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Stepper {
+                    kind: MenuStepperKind::FontSize,
+                    label,
+                    value,
+                    can_dec,
+                    can_inc,
+                } => Some((label, value, *can_dec, *can_inc)),
+                _ => None,
+            })
+            .expect("Font Size stepper");
+        assert_eq!(font, (&"Font Size", &"15".to_owned(), true, true));
 
         let menu = Menu {
             x: 0.0,
@@ -764,7 +814,10 @@ mod tests {
         assert!(value[0] + value[2] < inc[0]);
 
         let mut menu = Menu::new(true);
-        menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items(1.1));
+        menu.set_items(
+            MenuCacheKey::OverflowMenu,
+            MenuItem::overflow_items(1.1, 15.0),
+        );
         menu.x = 20.0;
         menu.y = 40.0;
         menu.visible_height = menu.height();
@@ -791,7 +844,10 @@ mod tests {
         ));
 
         // At the lower bound the minus button is disabled.
-        menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items(1.0));
+        menu.set_items(
+            MenuCacheKey::OverflowMenu,
+            MenuItem::overflow_items(1.0, 15.0),
+        );
         menu.visible_height = menu.height();
         let (dec, _, _) = menu.stepper_button_rects(top);
         assert!(matches!(

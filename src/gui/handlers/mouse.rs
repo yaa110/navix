@@ -18,7 +18,8 @@ use crate::{
         uniforms::TOOLBAR_HEIGHT,
         widgets::{
             FLOATING_PANE_TOP_BAR_HEIGHT, MenuCacheKey, MenuItem, MenuStepperKind,
-            PANE_BORDER_HIT_AREA, TABS_LEFT_INSET_SHOW_BUTTONS, stepped_scale_factor,
+            PANE_BORDER_HIT_AREA, TABS_LEFT_INSET_SHOW_BUTTONS, stepped_font_size,
+            stepped_scale_factor,
         },
     },
     term::pty::PtyHandle,
@@ -2094,7 +2095,7 @@ fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         menu.set_items(
             MenuCacheKey::OverflowMenu,
-            MenuItem::overflow_items(ctx.config.scale_factor),
+            MenuItem::overflow_items(ctx.config.scale_factor, ctx.config.terminal.font_size),
         );
         (menu.width, menu.height())
     };
@@ -2163,7 +2164,33 @@ fn handle_menu_stepper(
                 },
             }
         },
-        MenuStepperKind::FontSize => false,
+        MenuStepperKind::FontSize => {
+            let current = ctx.config.terminal.font_size;
+            let next = stepped_font_size(current, delta);
+            if (next - current).abs() <= f32::EPSILON {
+                return false;
+            }
+            let edits = BTreeMap::from([("terminal.font_size".to_owned(), format!("{next:.1}"))]);
+            if let Err(err) = navix_settings::save_config(conf_path, &edits) {
+                tracing::error!(
+                    error = %err,
+                    path = conf_path,
+                    "failed to save font size"
+                );
+                return false;
+            }
+            match ctx.reload_config(engine, conf_path) {
+                Ok(_) => true,
+                Err(err) => {
+                    tracing::error!(
+                        error = %err,
+                        path = conf_path,
+                        "failed to reload config after changing font size"
+                    );
+                    false
+                },
+            }
+        },
     }
 }
 
