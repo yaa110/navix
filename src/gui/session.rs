@@ -1762,6 +1762,33 @@ mod tests {
     }
 
     #[test]
+    fn test_prepend_history_into_empty_grid_leaves_row_for_live_prompt() {
+        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+        assert_eq!(grid.scrollback().len(), 0);
+
+        grid.prepend_history(&[
+            "old line 1".into(),
+            "old line 2".into(),
+            "last output".into(),
+        ]);
+
+        // Restored history must not put the cursor on the last history row:
+        // the restored shell prompt writes at the cursor and would overwrite it.
+        assert_eq!(grid.scrollback().len(), 4);
+        assert_eq!(grid.cursor.row, 3);
+        grid.write_ascii_slice(b"live> ", 0, 0, 0);
+        assert_eq!(grid.get_cell(0, 2).ch, 'l');
+        assert_eq!(
+            grid.scrollback().selected_text(2, 0, 2, 19).trim_end(),
+            "last output"
+        );
+        assert_eq!(
+            grid.scrollback().selected_text(3, 0, 3, 19).trim_end(),
+            "live>"
+        );
+    }
+
+    #[test]
     fn test_prepend_history_preserves_live_prompt_and_cursor() {
         let mut grid = crate::term::TerminalGrid::new(20, 6, 8.0, 16.0, 100);
         grid.write_ascii_slice(b"live> ", 0, 0, 0);

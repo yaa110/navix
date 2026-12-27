@@ -1568,8 +1568,16 @@ impl TerminalGrid {
                 }
             }
         }
+        // If the restored shell has not written anything yet, the old
+        // scrollback is empty. Materialize a blank cursor row below the
+        // restored history so the first prompt writes there instead of
+        // overwriting the last restored non-prompt line.
+        let appended_cursor_row = copy_end == 0;
+        if appended_cursor_row {
+            new_sb.push_blank(self.erase_cell());
+        }
 
-        let total_pushed = added_rows + copy_end;
+        let total_pushed = added_rows + copy_end + usize::from(appended_cursor_row);
         let final_len = new_sb.len();
         let evicted = total_pushed.saturating_sub(final_len);
 
