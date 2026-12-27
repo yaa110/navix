@@ -83,6 +83,7 @@ enum Mode {
     Filter,
     Edit,
     EnumPopup,
+    FontPicker,
     ColorPopup,
     ListEdit,
     MapEdit,
@@ -124,6 +125,10 @@ struct App<H: Host> {
     scratch_map: Vec<(String, String)>,
     /// Whether the scratch item editor is active inside list/map popups.
     scratch_edit: bool,
+    /// System monospace font choices (first entry is `default`).
+    font_options: Vec<String>,
+    /// Verbatim system-font loading error, shown in the picker when present.
+    font_error: Option<String>,
     /// Fuzzy search query and selection state for the Theme Picker sub-page.
     theme_query: String,
     theme_sel: usize,
@@ -182,6 +187,8 @@ impl<H: Host> App<H> {
             scratch: Vec::new(),
             scratch_map: Vec::new(),
             scratch_edit: false,
+            font_options: Vec::new(),
+            font_error: None,
             theme_query: String::new(),
             theme_sel: 0,
             theme_scroll: 0,
@@ -364,6 +371,24 @@ impl<H: Host> App<H> {
         }
     }
 
+    fn start_font_picker(&mut self, current: &str) {
+        self.font_options.clear();
+        self.font_error = None;
+        match H::monospace_fonts() {
+            Ok(fonts) => self.font_options = font_picker_options(&fonts),
+            Err(err) => self.font_error = Some(err),
+        }
+        self.popup_sel = if self.font_error.is_some() {
+            0
+        } else {
+            self.font_options
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(current))
+                .unwrap_or(0)
+        };
+        self.mode = Mode::FontPicker;
+    }
+
     fn start_edit(&mut self) {
         let Some(meta) = self.field_at_sel().cloned() else {
             return;
@@ -399,6 +424,9 @@ impl<H: Host> App<H> {
                 self.scratch_edit = false;
                 self.buffer.clear();
                 self.mode = Mode::MapEdit;
+            },
+            _ if is_font_family_path(meta.path) => {
+                self.start_font_picker(&cur);
             },
             _ if meta.path == "theme.dark" || meta.path == "theme.light" => {
                 self.theme_query.clear();
@@ -610,6 +638,46 @@ impl<H: Host> App<H> {
                             self.popup_sel =
                                 self.popup_sel.saturating_add(1).min(n.saturating_sub(1));
                         },
+                        _ => {},
+                    }
+                },
+                Mode::FontPicker => {
+                    let n = self.font_options.len();
+                    match k.code {
+                        KeyCode::Esc | KeyCode::Char('q') => {
+                            self.mode = Mode::Browse;
+                            self.font_error = None;
+                        },
+                        KeyCode::Enter => {
+                            if self.font_error.is_none()
+                                && let Some(choice) = self.font_options.get(self.popup_sel).cloned()
+                                && let Some(meta) = self.field_at_sel()
+                            {
+                                let path = meta.path.to_owned();
+                                let value = font_edit_value(&choice).to_owned();
+                                self.edited.insert(path.clone(), value);
+                                self.errors.remove(path.as_str());
+                                self.status = format!("selected font '{choice}' for {path}");
+                            }
+                            self.mode = Mode::Browse;
+                            self.font_error = None;
+                        },
+                        KeyCode::Up | KeyCode::Char('k') => {
+                            self.popup_sel = self.popup_sel.saturating_sub(1);
+                        },
+                        KeyCode::Down | KeyCode::Char('j') => {
+                            self.popup_sel =
+                                self.popup_sel.saturating_add(1).min(n.saturating_sub(1));
+                        },
+                        KeyCode::PageUp => {
+                            self.popup_sel = self.popup_sel.saturating_sub(10);
+                        },
+                        KeyCode::PageDown => {
+                            self.popup_sel =
+                                self.popup_sel.saturating_add(10).min(n.saturating_sub(1));
+                        },
+                        KeyCode::Home => self.popup_sel = 0,
+                        KeyCode::End => self.popup_sel = n.saturating_sub(1),
                         _ => {},
                     }
                 },
@@ -1130,6 +1198,8 @@ impl<H: Host> App<H> {
             self.render_list_popup(f, area, &p);
         } else if self.mode == Mode::MapEdit {
             self.render_map_popup(f, area, &p);
+        } else if self.mode == Mode::FontPicker {
+            self.render_font_popup(f, area, &p);
         }
 
         // Modern keycap footer bar.
@@ -1357,6 +1427,13 @@ impl<H: Host> App<H> {
                     if is_def {
                         spans.push(Span::styled("  default", Style::default().fg(p.text_muted)));
                     }
+                } else if is_font_family_path(field.path) {
+                    spans.push(Span::styled(" [ ▾ ", Style::default().fg(p.text_muted)));
+                    spans.push(Span::styled(
+                        val.clone(),
+                        Style::default().fg(if is_edit { p.warn } else { p.text }),
+                    ));
+                    spans.push(Span::styled(" ]", Style::default().fg(p.text_muted)));
                 } else {
                     spans.extend(format_modern_control(&field.kind, &val, is_edit, p));
                     if self.is_using_default(field.path) {
@@ -1404,7 +1481,9 @@ impl<H: Host> App<H> {
 
     fn render_inspector(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
         let lines = if let Some(field) = self.field_at_sel() {
-            let constraint = if field.path == "keymap" {
+            let constraint = if is_font_family_path(field.path) {
+                "font family  (Enter to choose a system monospace font)".to_owned()
+            } else if field.path == "keymap" {
                 "keymap  (Enter to open interactive shortcut editor)".to_owned()
             } else if field.path == "theme.dark" || field.path == "theme.light" {
                 "theme  (Enter to open theme picker with live preview)".to_owned()
@@ -1674,6 +1753,80 @@ impl<H: Host> App<H> {
         );
     }
 
+    fn render_font_popup(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
+        if let Some(err) = &self.font_error {
+            let popup = centered(area, 64, 8);
+            f.render_widget(Clear, popup);
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .title(Span::styled(
+                    " Fonts unavailable (Esc) ",
+                    Style::default().fg(p.error).add_modifier(Modifier::BOLD),
+                ))
+                .border_style(Style::default().fg(p.error));
+            f.render_widget(
+                Paragraph::new(err.clone())
+                    .style(Style::default().fg(p.text))
+                    .block(block)
+                    .wrap(Wrap { trim: false }),
+                popup,
+            );
+            return;
+        }
+
+        let cur_val = self
+            .field_at_sel()
+            .map(|m| self.shown(m.path).0)
+            .unwrap_or_default();
+        let items: Vec<ListItem> = self
+            .font_options
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let active = name.eq_ignore_ascii_case(&cur_val);
+                let selected = i == self.popup_sel;
+                let line = Line::from(vec![
+                    Span::styled(
+                        if active { " ✓ " } else { "   " },
+                        Style::default().fg(p.accent),
+                    ),
+                    Span::styled(
+                        name.clone(),
+                        Style::default()
+                            .fg(if selected { p.text } else { p.text_secondary })
+                            .add_modifier(if selected {
+                                Modifier::BOLD
+                            } else {
+                                Modifier::empty()
+                            }),
+                    ),
+                ]);
+                ListItem::new(line)
+            })
+            .collect();
+        let mut state = ListState::default();
+        state.select(Some(self.popup_sel.min(items.len().saturating_sub(1))));
+        let popup = centered(area, 56, (items.len() as u16 + 2).min(22));
+        f.render_widget(Clear, popup);
+        f.render_stateful_widget(
+            List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .title(Span::styled(
+                            " Select monospace font (Enter · Esc) ",
+                            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
+                        ))
+                        .border_style(Style::default().fg(p.accent)),
+                )
+                .highlight_style(Style::default().bg(p.sel_bg)),
+            popup,
+            &mut state,
+        );
+    }
+
     fn render_theme_picker(&mut self, f: &mut ratatui::Frame, p: &Palette) {
         let target_path = self.field_at_sel().map(|m| m.path).unwrap_or("theme");
         let active_theme = self.shown(target_path).0;
@@ -1686,6 +1839,39 @@ impl<H: Host> App<H> {
             &mut self.theme_scroll,
             p,
         );
+    }
+}
+
+fn is_font_family_path(path: &str) -> bool {
+    path.starts_with("terminal.font_family.")
+}
+
+fn font_picker_options(fonts: &[String]) -> Vec<String> {
+    let mut out = vec!["default".to_owned()];
+    let mut seen = std::collections::HashSet::from(["default".to_owned()]);
+    let mut sorted: Vec<&str> = fonts
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    sorted.sort_by(|a, b| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    for name in sorted {
+        if seen.insert(name.to_ascii_lowercase()) {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+
+fn font_edit_value(choice: &str) -> &str {
+    if choice.eq_ignore_ascii_case("default") {
+        "null"
+    } else {
+        choice
     }
 }
 
@@ -1754,7 +1940,25 @@ pub fn startup_status(conf_path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod palette_tests {
-    use super::is_dark_rgb;
+    use super::{font_edit_value, font_picker_options, is_dark_rgb};
+
+    #[test]
+    fn test_font_picker_options_puts_default_first_and_dedups() {
+        let options = font_picker_options(&[
+            "Menlo".to_owned(),
+            "Fira Code".to_owned(),
+            "menlo".to_owned(),
+            "default".to_owned(),
+            " ".to_owned(),
+        ]);
+        assert_eq!(options, vec!["default", "Fira Code", "Menlo"]);
+    }
+
+    #[test]
+    fn test_font_default_selection_routes_to_default() {
+        assert_eq!(font_edit_value("default"), "null");
+        assert_eq!(font_edit_value("Menlo"), "Menlo");
+    }
 
     #[test]
     fn test_is_dark_rgb_distinguishes_dark_and_light_theme_backgrounds() {

@@ -101,6 +101,9 @@ impl Host for NavixHost {
             "pane.equalize_mode" => "axis",
             "terminal.scrollback_size" => "2097152",
             "terminal.scroll_speed" => "1.0",
+            "terminal.font_family.perso_arabic"
+            | "terminal.font_family.latin"
+            | "terminal.font_family.cjk" => "default",
             "terminal.font_size" => "15.0",
             "terminal.ligatures" => "true",
             "terminal.copy_on_select" => "false",
@@ -116,6 +119,19 @@ impl Host for NavixHost {
             _ => return None,
         };
         Some(val.to_owned())
+    }
+
+    fn monospace_fonts() -> Result<Vec<String>, String> {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        if db.faces().next().is_none() {
+            return Err("No system fonts were found".to_owned());
+        }
+        Ok(collect_monospace_families(db.faces().filter_map(|face| {
+            face.families
+                .first()
+                .map(|(name, _)| (name.as_str(), face.monospaced))
+        })))
     }
 
     fn load_keymap(
@@ -251,6 +267,30 @@ impl Host for NavixHost {
     }
 }
 
+/// Filters/dedups/sorts system font families down to usable monospace names.
+fn collect_monospace_families<'a>(faces: impl IntoIterator<Item = (&'a str, bool)>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut fonts = Vec::new();
+    for (name, monospaced) in faces {
+        if !monospaced {
+            continue;
+        }
+        let name = name.trim();
+        if name.is_empty() || name.eq_ignore_ascii_case("default") {
+            continue;
+        }
+        if seen.insert(name.to_ascii_lowercase()) {
+            fonts.push(name.to_owned());
+        }
+    }
+    fonts.sort_by(|a, b| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    fonts
+}
+
 fn is_default_keymap_sentinel(p: &str) -> bool {
     p.eq_ignore_ascii_case("default") || p == "data/keymap.yaml"
 }
@@ -262,4 +302,22 @@ fn to_rgb(c: &Color) -> [u8; 3] {
         (c.green.clamp(0.0, 1.0) * 255.0).round() as u8,
         (c.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_monospace_families;
+
+    #[test]
+    fn test_collect_monospace_families_filters_dedups_and_sorts() {
+        let fonts = collect_monospace_families([
+            ("Menlo", true),
+            ("Arial", false),
+            ("Fira Code", true),
+            ("menlo", true),
+            ("  ", true),
+            ("default", true),
+        ]);
+        assert_eq!(fonts, vec!["Fira Code", "Menlo"]);
+    }
 }

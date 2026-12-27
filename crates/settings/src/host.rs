@@ -74,6 +74,13 @@ pub trait Host {
         None
     }
 
+    /// Returns monospace font family names installed on the system.
+    ///
+    /// The error string is shown verbatim in the picker when loading fails.
+    fn monospace_fonts() -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
     /// Loads the active keymap (or built-in defaults) for the keymap editor.
     /// When `mapping_override` is `Some`, recomputes default bindings for that
     /// mode (`"direct"`, `"prefix"`, or `"none"`).

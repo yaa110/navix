@@ -58,6 +58,24 @@ fn test_save_adds_keys_missing_from_original_file() {
 }
 
 #[test]
+fn test_save_null_clears_font_family_override_for_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("navix.yaml");
+    std::fs::write(
+        &path,
+        "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_family:\n      latin: Menlo\n",
+    )
+    .unwrap();
+    save_config(
+        path.to_str().unwrap(),
+        &BTreeMap::from([("terminal.font_family.latin".to_owned(), "null".to_owned())]),
+    )
+    .unwrap();
+    let cfg = Config::new(&path).unwrap();
+    assert_eq!(cfg.terminal.font_family.latin, None);
+}
+
+#[test]
 fn test_editing_buffer_is_shown_for_selected_row() {
     let shown = render_value(
         "terminal.font_size",
@@ -138,6 +156,32 @@ fn test_host_bridges_manifest_registry_and_categories() {
 }
 
 #[test]
+fn test_host_monospace_fonts_are_sorted_unique_and_exclude_default() {
+    match NavixHost::monospace_fonts() {
+        Ok(fonts) => {
+            assert!(
+                font_list_is_sorted_unique(&fonts),
+                "font list must be case-insensitively sorted and unique: {fonts:?}"
+            );
+            assert!(
+                !fonts.iter().any(|f| f.eq_ignore_ascii_case("default")),
+                "default is prepended by the TUI and must not duplicate from host"
+            );
+        },
+        Err(err) => assert!(
+            !err.trim().is_empty(),
+            "font loading errors must be non-empty"
+        ),
+    }
+}
+
+fn font_list_is_sorted_unique(fonts: &[String]) -> bool {
+    fonts
+        .windows(2)
+        .all(|w| w[0].to_ascii_lowercase() < w[1].to_ascii_lowercase())
+}
+
+#[test]
 fn test_host_theme_preview_matches_loaded_theme() {
     let names = NavixHost::theme_names();
     assert!(!names.is_empty(), "host must expose the builtin themes");
@@ -183,6 +227,17 @@ fn test_host_defaults_and_keymap_round_trip() {
         NavixHost::default_value("tab.restore_history").as_deref(),
         Some("pinned")
     );
+    for path in [
+        "terminal.font_family.latin",
+        "terminal.font_family.perso_arabic",
+        "terminal.font_family.cjk",
+    ] {
+        assert_eq!(
+            NavixHost::default_value(path).as_deref(),
+            Some("default"),
+            "font family default for {path}"
+        );
+    }
 
     let dir = tempfile::tempdir().unwrap();
     let conf_path = dir.path().join("config.yaml");
