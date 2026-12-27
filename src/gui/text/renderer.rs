@@ -34,7 +34,12 @@ impl TextRenderer {
         prewarm.set_text(" ", &FONT_UI, Shaping::Advanced, None);
         prewarm.shape_until_scroll(&mut font_system, false);
         let mut prewarm_icons = TextBuffer::new(&mut font_system, Metrics::new(15.0, 18.0));
-        prewarm_icons.set_text("\u{e167}\u{e16a}", &FONT_ICON, Shaping::Advanced, None);
+        prewarm_icons.set_text(
+            "\u{e167}\u{e16a}\u{e727}\u{e720}",
+            &FONT_ICON,
+            Shaping::Advanced,
+            None,
+        );
         prewarm_icons.shape_until_scroll(&mut font_system, false);
 
         let atlas_size = 2048.min(device.limits().max_texture_dimension_2d);

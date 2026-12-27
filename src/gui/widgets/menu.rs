@@ -44,7 +44,7 @@ const CLOSE_DIALOG_BUTTON_HEIGHT: f32 = 28.0;
 const CLOSE_DIALOG_BUTTON_GAP: f32 = 10.0;
 
 /// Capture-choice dialog geometry (logical pixels).
-pub const CAPTURE_DIALOG_WIDTH: f32 = 260.0;
+pub const CAPTURE_DIALOG_WIDTH: f32 = 300.0;
 pub const CAPTURE_DIALOG_HEIGHT: f32 = 64.0;
 const CAPTURE_DIALOG_SIDE_PADDING: f32 = 18.0;
 const CAPTURE_DIALOG_BUTTON_TOP: f32 = 18.0;
@@ -904,12 +904,12 @@ impl MenuItem {
             MenuItem::DialogButton {
                 button: DialogButton::CapturePane,
                 label: "Capture Pane",
-                icon: "",
+                icon: "\u{e727}",
             },
             MenuItem::DialogButton {
                 button: DialogButton::CaptureTab,
                 label: "Capture Tab",
-                icon: "",
+                icon: "\u{e720}",
             },
         ]
     }
@@ -1178,15 +1178,20 @@ mod tests {
         let buttons: Vec<_> = items
             .iter()
             .filter_map(|item| match item {
-                MenuItem::DialogButton { button, label, .. } => Some((*button, *label)),
+                MenuItem::DialogButton {
+                    button,
+                    label,
+                    icon,
+                    ..
+                } => Some((*button, *label, *icon)),
                 _ => None,
             })
             .collect();
         assert_eq!(
             buttons,
             vec![
-                (DialogButton::CapturePane, "Capture Pane"),
-                (DialogButton::CaptureTab, "Capture Tab"),
+                (DialogButton::CapturePane, "Capture Pane", "\u{e727}"),
+                (DialogButton::CaptureTab, "Capture Tab", "\u{e720}"),
             ]
         );
 

@@ -29,11 +29,14 @@ pub struct MenuText {
     cache: FxHashMap<(MenuCacheKey, u64), Vec<CachedShape>>,
 }
 
+const DIALOG_BUTTON_ICON_SIZE: f32 = 14.0;
+const DIALOG_BUTTON_ICON_GAP: f32 = 6.0;
+
 enum CachedShape {
     Action(Box<CachedAction>),
     DialogTitle(TextBuffer),
     DialogMessage(Vec<TextBuffer>),
-    DialogButton(TextBuffer),
+    DialogButton(Box<CachedDialogButton>),
     Checkbox(Box<CachedCheckbox>),
     Stepper(Box<CachedStepper>),
     Header(TextBuffer),
@@ -59,6 +62,12 @@ struct CachedSearchInput {
 struct CachedAction {
     icon: TextBuffer,
     label: TextBuffer,
+}
+
+struct CachedDialogButton {
+    icon: Option<TextBuffer>,
+    label: TextBuffer,
+    icon_width: f32,
 }
 
 struct CachedCheckbox {
@@ -538,7 +547,7 @@ impl MenuText {
                     },
                     CachedShape::DialogButton(value),
                 ) => {
-                    cancel_label = Some(value);
+                    cancel_label = Some(value.as_ref());
                 },
                 (
                     MenuItem::DialogButton {
@@ -547,7 +556,7 @@ impl MenuText {
                     },
                     CachedShape::DialogButton(value),
                 ) => {
-                    confirm_label = Some(value);
+                    confirm_label = Some(value.as_ref());
                 },
                 _ => {},
             }
@@ -667,7 +676,7 @@ impl MenuText {
                 CachedShape::DialogButton(value),
             ) = (item, shape)
             {
-                pane_label = Some(value);
+                pane_label = Some(value.as_ref());
             }
             if let (
                 MenuItem::DialogButton {
@@ -677,7 +686,7 @@ impl MenuText {
                 CachedShape::DialogButton(value),
             ) = (item, shape)
             {
-                tab_label = Some(value);
+                tab_label = Some(value.as_ref());
             }
         }
         Self::render_dialog_button(
@@ -709,27 +718,46 @@ impl MenuText {
         queue: &Queue,
         font_system: &mut FontSystem,
         rect: [f32; 4],
-        label: Option<&TextBuffer>,
+        button: Option<&CachedDialogButton>,
         text_color: [f32; 4],
         sf: f32,
     ) {
         let [x, y, w, h] = rect;
-        if let Some(label) = label {
-            let label_w = Self::measure_width(label);
-            let tx = (x + w * 0.5) * sf - label_w * 0.5;
-            let ty = (y + (h + MENU_LABEL_CAP_HEIGHT) * 0.5) * sf;
-            Self::push_dialog_text(
-                vertices,
-                label,
+        let Some(button) = button else {
+            return;
+        };
+        let label_w = Self::measure_width(&button.label);
+        let gap = if button.icon.is_some() {
+            DIALOG_BUTTON_ICON_GAP * sf
+        } else {
+            0.0
+        };
+        let total_w = button.icon_width + gap + label_w;
+        let group_x = (x + w * 0.5) * sf - total_w * 0.5;
+        if let Some(icon) = &button.icon {
+            let icon_baseline = (y + (h + DIALOG_BUTTON_ICON_SIZE) * 0.5) * sf;
+            vertices.extend(TextVertex::new(
+                icon,
                 atlas,
                 queue,
                 font_system,
-                (tx, ty),
+                (group_x, icon_baseline),
                 text_color,
-                sf,
-                false,
-            );
+            ));
         }
+        let label_x = group_x + button.icon_width + gap;
+        let ty = (y + (h + MENU_LABEL_CAP_HEIGHT) * 0.5) * sf;
+        Self::push_dialog_text(
+            vertices,
+            &button.label,
+            atlas,
+            queue,
+            font_system,
+            (label_x, ty),
+            text_color,
+            sf,
+            false,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1464,12 +1492,24 @@ impl MenuText {
                         .map(|line| Self::shape(font_system, line, &FONT_UI, 13.0 * scale_factor))
                         .collect(),
                 ),
-                MenuItem::DialogButton { label, .. } => CachedShape::DialogButton(Self::shape(
-                    font_system,
-                    label,
-                    &FONT_UI,
-                    MENU_FONT_SIZE * scale_factor,
-                )),
+                MenuItem::DialogButton { label, icon, .. } => {
+                    let label =
+                        Self::shape(font_system, label, &FONT_UI, MENU_FONT_SIZE * scale_factor);
+                    let icon = (!icon.is_empty()).then(|| {
+                        Self::shape(
+                            font_system,
+                            icon,
+                            &FONT_ICON,
+                            DIALOG_BUTTON_ICON_SIZE * scale_factor,
+                        )
+                    });
+                    let icon_width = icon.as_ref().map_or(0.0, Self::measure_width);
+                    CachedShape::DialogButton(Box::new(CachedDialogButton {
+                        icon,
+                        label,
+                        icon_width,
+                    }))
+                },
                 MenuItem::Checkbox { label, .. } => {
                     let icon_size = 15.0 * scale_factor;
                     CachedShape::Checkbox(Box::new(CachedCheckbox {
