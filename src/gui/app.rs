@@ -33,6 +33,7 @@ pub struct App {
     conf_path: String,
     mode: AppMode,
     quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
+    quick_runtime: Option<crate::quick_terminal::runtime::QuickRuntime>,
 }
 
 impl ApplicationHandler for App {
@@ -91,6 +92,11 @@ impl ApplicationHandler for App {
             })
             .unwrap();
 
+        if matches!(self.mode, AppMode::Quick) && self.quick_events.is_none() {
+            let queue = crate::quick_terminal::events::QuickEventQueue::new();
+            queue.bind_proxy(ctx.event_loop_proxy.clone());
+            self.quick_events = Some(queue);
+        }
         if let Some(events) = self.quick_events.clone() {
             events.bind_proxy(ctx.event_loop_proxy.clone());
         }
@@ -104,6 +110,38 @@ impl ApplicationHandler for App {
             engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
         }
 
+        if matches!(self.mode, AppMode::Quick) {
+            let Some(paths) = crate::quick_terminal::paths::quick_paths() else {
+                tracing::error!("unable to resolve quick terminal data directory");
+                event_loop.exit();
+                return;
+            };
+            let events = self.quick_events.clone().unwrap_or_default();
+            match crate::quick_terminal::runtime::QuickRuntime::new(
+                self.ctx.as_ref().expect("context not initialized"),
+                self.engine.as_mut().expect("engine not initialized"),
+                paths,
+                events,
+                self.conf_path.clone(),
+            ) {
+                Ok(runtime) => self.quick_runtime = Some(runtime),
+                Err(err) => {
+                    tracing::error!(error = %err, "failed to initialize quick terminal runtime");
+                    event_loop.exit();
+                    return;
+                },
+            }
+            let ctx = self.ctx.as_mut().expect("context not initialized");
+            let engine = self.engine.as_mut().expect("engine not initialized");
+            if let Some(runtime) = self.quick_runtime.as_mut()
+                && runtime.drain_events(ctx, engine, event_loop)
+            {
+                return;
+            }
+        }
+
+        let engine = self.engine.as_mut().expect("engine not initialized");
+        let ctx = self.ctx.as_ref().expect("context not initialized");
         RedrawRequestedHandler::handle(ctx, engine);
         if matches!(self.mode, AppMode::Main) {
             ctx.window.set_visible(true);
@@ -111,27 +149,13 @@ impl ApplicationHandler for App {
     }
 
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
-        if let Some(events) = self.quick_events.clone() {
-            for event in events.drain() {
-                match event {
-                    crate::quick_terminal::events::QuickEvent::ReloadConfig => {
-                        let conf_path = self.conf_path.clone();
-                        if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut())
-                            && let Err(err) = ctx.reload_config(engine, &conf_path)
-                        {
-                            tracing::warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
-                        }
-                    },
-                    crate::quick_terminal::events::QuickEvent::Shutdown
-                    | crate::quick_terminal::events::QuickEvent::ShutdownAndClean => {
-                        event_loop.exit();
-                        return;
-                    },
-                    crate::quick_terminal::events::QuickEvent::Show
-                    | crate::quick_terminal::events::QuickEvent::Hide
-                    | crate::quick_terminal::events::QuickEvent::Toggle => {},
-                }
-            }
+        if let (Some(runtime), Some(ctx), Some(engine)) = (
+            self.quick_runtime.as_mut(),
+            self.ctx.as_mut(),
+            self.engine.as_mut(),
+        ) && runtime.drain_events(ctx, engine, event_loop)
+        {
+            return;
         }
         if let Some(ctx) = self.ctx.as_ref() {
             ctx.window.request_redraw();
@@ -144,6 +168,14 @@ impl ApplicationHandler for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let (Some(runtime), Some(ctx), Some(engine)) = (
+            self.quick_runtime.as_mut(),
+            self.ctx.as_mut(),
+            self.engine.as_mut(),
+        ) && runtime.on_window_event(ctx, engine, event_loop, &event)
+        {
+            return;
+        }
         match event {
             WindowEvent::MouseWheel { delta, .. } => {
                 let ctx = self.ctx.as_ref().expect("context not initialized");
@@ -212,6 +244,7 @@ impl ApplicationHandler for App {
                 let conf_path = self.conf_path.clone();
                 let ctx = self.ctx.as_mut().expect("context not initialized");
                 let engine = self.engine.as_mut().expect("engine not initialized");
+                let mut config_reloaded = false;
 
                 use crate::gui::render::operators::PaneOperator;
                 engine.close_exited_panes(ctx, event_loop);
@@ -241,12 +274,17 @@ impl ApplicationHandler for App {
                             engine.settings_config_mtime = Some(mtime);
                             if let Err(err) = ctx.reload_config(engine, &conf_path) {
                                 tracing::error!(error = %err, path = conf_path.as_str(), "failed to reload config after settings save");
+                            } else {
+                                config_reloaded = true;
                             }
                         },
                         _ => {},
                     }
                 } else {
                     engine.settings_config_mtime = None;
+                }
+                if config_reloaded && let Some(runtime) = self.quick_runtime.as_mut() {
+                    runtime.on_config_reloaded(ctx, engine);
                 }
 
                 if engine.renderer.chrome.pipeline.bindings.tab_bar.is_empty() {
@@ -338,20 +376,37 @@ impl ApplicationHandler for App {
         if event_loop.exiting() {
             return;
         }
-        let (Some(ctx), Some(engine)) = (self.ctx.as_ref(), self.engine.as_mut()) else {
-            return;
-        };
-        if let Some(deadline) = engine.next_redraw_at {
-            let now = std::time::Instant::now();
-            if now >= deadline {
-                engine.next_redraw_at = None;
-                ctx.window.request_redraw();
-                event_loop.set_control_flow(ControlFlow::Wait);
-            } else {
-                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
-            }
+        let now = std::time::Instant::now();
+        let runtime_deadline = if let (Some(runtime), Some(ctx), Some(engine)) = (
+            self.quick_runtime.as_mut(),
+            self.ctx.as_ref(),
+            self.engine.as_mut(),
+        ) {
+            runtime.on_about_to_wait(ctx, engine, event_loop, now)
         } else {
-            event_loop.set_control_flow(ControlFlow::Wait);
+            None
+        };
+        if let Some(engine) = self.engine.as_mut()
+            && engine
+                .next_redraw_at
+                .is_some_and(|deadline| now >= deadline)
+        {
+            engine.next_redraw_at = None;
+            if let Some(ctx) = self.ctx.as_ref() {
+                ctx.window.request_redraw();
+            }
+        }
+        let engine_deadline = self
+            .engine
+            .as_ref()
+            .and_then(|engine| engine.next_redraw_at);
+        let next = match (engine_deadline, runtime_deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        match next {
+            Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }
 }
@@ -379,6 +434,7 @@ impl App {
             conf_path,
             mode,
             quick_events,
+            quick_runtime: None,
         }
     }
 }

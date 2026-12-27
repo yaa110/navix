@@ -19,8 +19,22 @@ use crate::{
     quick_terminal::{
         events::{QuickEvent, QuickEventQueue},
         geometry::RectF64,
+        platform::PlatformCapabilities,
     },
 };
+
+pub fn capabilities() -> PlatformCapabilities {
+    PlatformCapabilities {
+        supports_anchor: true,
+        supports_animation: true,
+        supports_global_shortcut: true,
+        warning: None,
+    }
+}
+
+pub fn runtime_warning() -> Option<String> {
+    None
+}
 
 // Carbon virtual key codes (Events.h / HIToolbox).
 const KEY_A: u32 = 0;

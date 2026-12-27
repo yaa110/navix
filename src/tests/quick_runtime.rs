@@ -1,0 +1,191 @@
+use std::time::{Duration, Instant};
+
+use winit::keyboard::{KeyCode, ModifiersState};
+
+use crate::{
+    manifest::{
+        Config, KeyBinding, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition,
+    },
+    quick_terminal::{
+        animation::SLIDE_DURATION,
+        geometry::{NormalizedSize, QuickResizeHandle, RectF64, WidthEdge, load_geometry},
+        runtime::{ResizeSession, RuntimeSettings, VisibilityModel, VisibilityState},
+    },
+};
+
+fn work() -> RectF64 {
+    RectF64 {
+        x: 0.0,
+        y: 0.0,
+        width: 1000.0,
+        height: 800.0,
+    }
+}
+
+#[test]
+fn visibility_show_tick_hide_and_toggle_reversal() {
+    let t0 = Instant::now();
+    let geometry = NormalizedSize {
+        width: 1.0,
+        height: 0.45,
+    };
+    let min = (100.0, 70.0);
+    let mut model = VisibilityModel::new();
+    model.animation_enabled = true;
+
+    let rect = model.begin_show(t0, work(), geometry, QuickTerminalPosition::Top, min, true);
+    assert_eq!(rect.y, 0.0);
+    assert_eq!(rect.height, 360.0);
+    assert_eq!(model.state, VisibilityState::Showing);
+    assert_eq!(model.current_y(t0), -360.0);
+
+    let mid = t0 + SLIDE_DURATION / 2;
+    let y_mid = model.current_y(mid);
+    assert!(y_mid < 0.0 && y_mid > -360.0);
+
+    // Toggling during the show animation reverses from the current Y.
+    let reversed_target =
+        model.toggle(mid, work(), geometry, QuickTerminalPosition::Top, min, true);
+    assert_eq!(reversed_target, VisibilityState::Hiding);
+    let animation = model.animation.expect("reverse animation");
+    assert!((animation.start_y - y_mid).abs() < 1e-6);
+    assert_eq!(animation.target_y, -360.0);
+
+    let reversed_hide_mid = mid + SLIDE_DURATION / 3;
+    let y_before_reverse = model.current_y(reversed_hide_mid);
+    assert_eq!(
+        model.toggle(
+            reversed_hide_mid,
+            work(),
+            geometry,
+            QuickTerminalPosition::Top,
+            min,
+            true
+        ),
+        VisibilityState::Showing
+    );
+    let animation = model.animation.expect("reshow animation");
+    assert!((animation.start_y - y_before_reverse).abs() < 1e-6);
+    assert_eq!(animation.target_y, model.target_rect.y);
+
+    let done = reversed_hide_mid + SLIDE_DURATION;
+    model.tick(done);
+    assert_eq!(model.state, VisibilityState::Visible);
+    assert!((model.current_y(done) - 0.0).abs() < 1e-6);
+
+    model.begin_hide(done, true);
+    assert_eq!(model.state, VisibilityState::Hiding);
+    assert_eq!(model.current_y(done), 0.0);
+    assert_eq!(model.current_y(done + SLIDE_DURATION), -360.0);
+    model.tick(done + SLIDE_DURATION);
+    assert_eq!(model.state, VisibilityState::Hidden);
+}
+
+#[test]
+fn visibility_instant_and_focus_loss_guard() {
+    let t0 = Instant::now();
+    let geometry = NormalizedSize::default();
+    let min = (100.0, 70.0);
+    let mut model = VisibilityModel::new();
+    model.animation_enabled = true;
+
+    model.begin_show(
+        t0,
+        work(),
+        geometry,
+        QuickTerminalPosition::Bottom,
+        min,
+        false,
+    );
+    assert_eq!(model.state, VisibilityState::Visible);
+    assert_eq!(model.target_rect.y, 800.0 - 360.0);
+
+    // Focus loss during the programmatic focus guard is ignored.
+    assert!(!model.on_focus_lost(t0 + Duration::from_millis(50)));
+    assert_eq!(model.state, VisibilityState::Visible);
+
+    // After the guard expires, focus loss starts hiding.
+    assert!(model.on_focus_lost(t0 + Duration::from_millis(300)));
+    assert_eq!(model.state, VisibilityState::Hiding);
+    assert_eq!(model.current_y(t0 + Duration::from_millis(300)), 440.0);
+    model.tick(t0 + Duration::from_millis(300) + SLIDE_DURATION);
+    assert_eq!(model.state, VisibilityState::Hidden);
+
+    // Animation disabled hides immediately.
+    model.begin_show(
+        t0 + Duration::from_secs(1),
+        work(),
+        geometry,
+        QuickTerminalPosition::Top,
+        min,
+        false,
+    );
+    assert_eq!(model.state, VisibilityState::Visible);
+    model.begin_hide(t0 + Duration::from_secs(1), false);
+    assert_eq!(model.state, VisibilityState::Hidden);
+}
+
+#[test]
+fn resize_session_updates_symmetric_geometry_and_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("quick_terminal").join("geometry.yaml");
+    let start = NormalizedSize {
+        width: 0.6,
+        height: 0.45,
+    };
+    let mut session = ResizeSession::new(
+        path.clone(),
+        QuickResizeHandle {
+            width_edge: Some(WidthEdge::Left),
+            height: true,
+        },
+        start,
+        work(),
+        QuickTerminalPosition::Top,
+        (100.0, 70.0),
+        (0.0, 360.0),
+    );
+    let (size, rect) = session.update((-50.0, 380.0));
+    assert!((size.width - 0.7).abs() < 1e-9);
+    assert!((size.height - 0.475).abs() < 1e-9);
+    assert_eq!(rect.x + rect.width / 2.0, 500.0);
+    assert_eq!(rect.y, 0.0);
+    session.finish(size).unwrap();
+    assert_eq!(load_geometry(&path), size);
+    assert_eq!(NormalizedSize::default().width, 1.0);
+}
+
+#[test]
+fn runtime_settings_reflect_config_and_disable() {
+    let mut config = Config::default();
+    config.quick_terminal.enabled = true;
+    config.quick_terminal.position = QuickTerminalPosition::Bottom;
+    config.quick_terminal.tab_position = QuickTerminalTabPosition::Left;
+    config.quick_terminal.screen = QuickTerminalScreen::Primary;
+    config.quick_terminal.animation = false;
+    config.quick_terminal.shortcut = KeyBinding {
+        key: KeyCode::F12,
+        modifiers: ModifiersState::META | ModifiersState::SHIFT,
+    };
+    let expected = RuntimeSettings {
+        enabled: true,
+        shortcut: KeyBinding {
+            key: KeyCode::F12,
+            modifiers: ModifiersState::META | ModifiersState::SHIFT,
+        },
+        position: QuickTerminalPosition::Bottom,
+        tab_position: QuickTerminalTabPosition::Left,
+        screen: QuickTerminalScreen::Primary,
+        animation: false,
+    };
+    assert_eq!(RuntimeSettings::from_config(&config), expected);
+
+    let mut model = VisibilityModel::new();
+    assert!(!model.apply_config(&config));
+    assert_eq!(model.settings, expected);
+    assert!(!model.animation_enabled);
+
+    config.quick_terminal.enabled = false;
+    assert!(model.apply_config(&config));
+    assert!(!model.settings.enabled);
+}

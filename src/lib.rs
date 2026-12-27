@@ -296,6 +296,7 @@ mod tests {
     mod quick_platform;
     mod quick_primitives;
     mod quick_profile;
+    mod quick_runtime;
     mod ring;
     mod settings_reload;
     mod settings_schema;

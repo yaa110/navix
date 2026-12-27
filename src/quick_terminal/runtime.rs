@@ -1,0 +1,758 @@
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use anyhow::Result;
+use cursor_icon::CursorIcon;
+use winit::{
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
+    event::{ButtonSource, ElementState, MouseButton, WindowEvent},
+    event_loop::ActiveEventLoop,
+};
+
+use crate::{
+    gui::{AppMode, Context, WindowProfile, render::Engine},
+    manifest::{
+        Config, KeyBinding, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition,
+    },
+    quick_terminal::{
+        animation::{SLIDE_DURATION, SlideAnimation},
+        events::{QuickEvent, QuickEventQueue},
+        geometry::{
+            NormalizedSize, QuickResizeHandle, RectF64, WidthEdge, anchor_rect, hit_test_resize,
+            load_geometry, resize_geometry, save_geometry,
+        },
+        ipc::{self, IpcRequest},
+        paths::QuickPaths,
+        platform::{self, PlatformCapabilities},
+    },
+};
+
+const FOCUS_GUARD: Duration = Duration::from_millis(250);
+const ANIMATION_FRAME: Duration = Duration::from_millis(16);
+const RESIZE_EDGE_ZONE: f64 = 8.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeSettings {
+    pub enabled: bool,
+    pub shortcut: KeyBinding,
+    pub position: QuickTerminalPosition,
+    pub tab_position: QuickTerminalTabPosition,
+    pub screen: QuickTerminalScreen,
+    pub animation: bool,
+}
+
+impl RuntimeSettings {
+    pub fn from_config(config: &Config) -> Self {
+        let quick = &config.quick_terminal;
+        Self {
+            enabled: quick.enabled,
+            shortcut: quick.shortcut.clone(),
+            position: quick.position,
+            tab_position: quick.tab_position,
+            screen: quick.screen,
+            animation: quick.animation,
+        }
+    }
+}
+
+impl Default for RuntimeSettings {
+    fn default() -> Self {
+        Self::from_config(&Config::default())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisibilityState {
+    Hidden,
+    Showing,
+    Visible,
+    Hiding,
+}
+
+/// Pure visibility/animation/focus state machine for Quick Terminal.
+#[derive(Clone, Debug)]
+pub struct VisibilityModel {
+    pub state: VisibilityState,
+    pub target_rect: RectF64,
+    pub offscreen_y: f64,
+    pub animation: Option<SlideAnimation>,
+    pub animation_enabled: bool,
+    pub focus_guard_until: Option<Instant>,
+    pub settings: RuntimeSettings,
+}
+
+impl Default for VisibilityModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VisibilityModel {
+    pub fn new() -> Self {
+        let settings = RuntimeSettings::default();
+        Self {
+            state: VisibilityState::Hidden,
+            target_rect: RectF64 {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+            offscreen_y: 0.0,
+            animation: None,
+            animation_enabled: settings.animation,
+            focus_guard_until: None,
+            settings,
+        }
+    }
+
+    pub fn apply_config(&mut self, config: &Config) -> bool {
+        self.settings = RuntimeSettings::from_config(config);
+        self.animation_enabled = self.settings.animation;
+        !self.settings.enabled
+    }
+
+    pub fn begin_show(
+        &mut self,
+        now: Instant,
+        work: RectF64,
+        geometry: NormalizedSize,
+        anchor: QuickTerminalPosition,
+        min_size: (f64, f64),
+        animate: bool,
+    ) -> RectF64 {
+        let target_rect = anchor_rect(work, geometry, anchor, min_size);
+        let offscreen_y = match anchor {
+            QuickTerminalPosition::Top => work.y - target_rect.height,
+            QuickTerminalPosition::Bottom => work.y + work.height,
+        };
+        let target_y = target_rect.y;
+        let animate = animate && self.animation_enabled;
+        self.target_rect = target_rect;
+        self.offscreen_y = offscreen_y;
+        self.focus_guard_until = Some(now + FOCUS_GUARD);
+
+        if self.state == VisibilityState::Hiding
+            && animate
+            && let Some(current) = self.animation
+        {
+            let current_y = current.sample(now);
+            self.animation = Some(SlideAnimation::new(current_y, target_y, now));
+            self.state = VisibilityState::Showing;
+        } else if animate {
+            self.animation = Some(SlideAnimation::new(offscreen_y, target_y, now));
+            self.state = VisibilityState::Showing;
+        } else {
+            self.animation = None;
+            self.state = VisibilityState::Visible;
+        }
+        target_rect
+    }
+
+    pub fn begin_hide(&mut self, now: Instant, animate: bool) {
+        if matches!(
+            self.state,
+            VisibilityState::Hidden | VisibilityState::Hiding
+        ) {
+            return;
+        }
+        if animate && self.animation_enabled {
+            let current_y = self.current_y(now);
+            self.animation = Some(SlideAnimation::new(current_y, self.offscreen_y, now));
+            self.state = VisibilityState::Hiding;
+        } else {
+            self.animation = None;
+            self.state = VisibilityState::Hidden;
+        }
+    }
+
+    pub fn toggle(
+        &mut self,
+        now: Instant,
+        work: RectF64,
+        geometry: NormalizedSize,
+        anchor: QuickTerminalPosition,
+        min_size: (f64, f64),
+        animate: bool,
+    ) -> VisibilityState {
+        match self.state {
+            VisibilityState::Hidden | VisibilityState::Hiding => {
+                self.begin_show(now, work, geometry, anchor, min_size, animate);
+            },
+            VisibilityState::Showing | VisibilityState::Visible => {
+                self.begin_hide(now, animate);
+            },
+        }
+        self.state
+    }
+
+    pub fn current_y(&self, now: Instant) -> f64 {
+        self.animation
+            .map(|animation| animation.sample(now))
+            .unwrap_or(self.target_rect.y)
+    }
+
+    /// Advances an active animation. Returns true when the state transitioned
+    /// to `Visible` or `Hidden`.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        if let Some(animation) = self.animation {
+            if !animation.is_done(now) {
+                return false;
+            }
+            let next = match self.state {
+                VisibilityState::Showing => VisibilityState::Visible,
+                VisibilityState::Hiding => VisibilityState::Hidden,
+                other => other,
+            };
+            self.animation = None;
+            if next != self.state {
+                self.state = next;
+                return true;
+            }
+        } else if self.state == VisibilityState::Showing {
+            self.state = VisibilityState::Visible;
+            return true;
+        } else if self.state == VisibilityState::Hiding {
+            self.state = VisibilityState::Hidden;
+            return true;
+        }
+        false
+    }
+
+    pub fn on_focus_lost(&mut self, now: Instant) -> bool {
+        if self.state != VisibilityState::Visible {
+            return false;
+        }
+        if self.focus_guard_until.is_some_and(|until| now < until) {
+            return false;
+        }
+        self.begin_hide(now, self.animation_enabled);
+        true
+    }
+
+    pub fn animation_deadline(&self) -> Option<Instant> {
+        self.animation
+            .map(|animation| animation.started_at + animation.duration)
+    }
+}
+
+/// Live resize session used for both testing and window integration.
+pub struct ResizeSession {
+    path: PathBuf,
+    handle: QuickResizeHandle,
+    start: NormalizedSize,
+    work: RectF64,
+    anchor: QuickTerminalPosition,
+    min_size: (f64, f64),
+    start_pointer: (f64, f64),
+}
+
+impl ResizeSession {
+    pub fn new(
+        path: PathBuf,
+        handle: QuickResizeHandle,
+        start: NormalizedSize,
+        work: RectF64,
+        anchor: QuickTerminalPosition,
+        min_size: (f64, f64),
+        start_pointer: (f64, f64),
+    ) -> Self {
+        Self {
+            path,
+            handle,
+            start,
+            work,
+            anchor,
+            min_size,
+            start_pointer,
+        }
+    }
+
+    pub fn update(&mut self, pointer: (f64, f64)) -> (NormalizedSize, RectF64) {
+        let delta = (
+            pointer.0 - self.start_pointer.0,
+            pointer.1 - self.start_pointer.1,
+        );
+        resize_geometry(
+            self.work,
+            self.start,
+            self.anchor,
+            self.handle,
+            delta,
+            self.min_size,
+        )
+    }
+
+    pub fn finish(&mut self, geometry: NormalizedSize) -> std::io::Result<()> {
+        save_geometry(&self.path, geometry)
+    }
+}
+
+struct ResizeDrag {
+    session: ResizeSession,
+}
+
+pub struct QuickRuntime {
+    paths: QuickPaths,
+    events: QuickEventQueue,
+    conf_path: String,
+    model: VisibilityModel,
+    geometry: NormalizedSize,
+    settings: RuntimeSettings,
+    caps: PlatformCapabilities,
+    saved_focus: Option<platform::FocusToken>,
+    work_area: Option<RectF64>,
+    resize: Option<ResizeDrag>,
+    last_pointer_logical: Option<(f64, f64)>,
+    hotkey: Option<platform::HotkeyRegistration>,
+    hotkey_shortcut: Option<KeyBinding>,
+}
+
+impl QuickRuntime {
+    pub fn new(
+        ctx: &Context,
+        _engine: &mut Engine,
+        paths: QuickPaths,
+        events: QuickEventQueue,
+        conf_path: String,
+    ) -> Result<Self> {
+        let geometry = load_geometry(&paths.geometry);
+        let caps = platform::capabilities();
+        if let Some(warning) = &caps.warning {
+            tracing::warn!("{warning}");
+            events.set_hotkey_error(Some(warning.clone()));
+        }
+        let settings = RuntimeSettings::from_config(&ctx.config);
+        let mut model = VisibilityModel::new();
+        let _disabled = model.apply_config(&ctx.config);
+        model.animation_enabled = settings.animation && caps.supports_animation;
+        let mut runtime = Self {
+            paths,
+            events,
+            conf_path,
+            model,
+            geometry,
+            settings,
+            caps,
+            saved_focus: None,
+            work_area: None,
+            resize: None,
+            last_pointer_logical: None,
+            hotkey: None,
+            hotkey_shortcut: None,
+        };
+        runtime.sync_hotkey(ctx);
+        Ok(runtime)
+    }
+
+    fn sync_hotkey(&mut self, ctx: &Context) {
+        let shortcut = ctx.config.quick_terminal.shortcut.clone();
+        if matches!(shortcut.key, winit::keyboard::KeyCode::Unidentified)
+            || !self.caps.supports_global_shortcut
+        {
+            self.hotkey = None;
+            self.hotkey_shortcut = None;
+            if self.caps.supports_global_shortcut {
+                self.events.set_hotkey_error(None);
+            }
+            return;
+        }
+        if self.hotkey.is_some() && self.hotkey_shortcut.as_ref() == Some(&shortcut) {
+            return;
+        }
+        self.hotkey = None;
+        self.hotkey_shortcut = None;
+        match platform::register_hotkey(shortcut.clone(), Arc::new(self.events.clone())) {
+            Ok(registration) => {
+                self.hotkey = Some(registration);
+                self.hotkey_shortcut = Some(shortcut);
+                self.events.set_hotkey_error(None);
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to register quick terminal global shortcut");
+                self.events.set_hotkey_error(Some(err.to_string()));
+            },
+        }
+    }
+
+    pub fn drain_events(
+        &mut self,
+        ctx: &mut Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+    ) -> bool {
+        let events = self.events.drain();
+        for event in events {
+            match event {
+                QuickEvent::Show => self.show(ctx, engine, Instant::now()),
+                QuickEvent::Hide => self.hide(ctx, Instant::now()),
+                QuickEvent::Toggle => self.toggle(ctx, engine, Instant::now()),
+                QuickEvent::ReloadConfig => {
+                    let conf_path = self.conf_path.clone();
+                    match ctx.reload_config(engine, &conf_path) {
+                        Ok(_) => self.on_config_reloaded(ctx, engine),
+                        Err(err) => {
+                            tracing::warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
+                        },
+                    }
+                },
+                QuickEvent::Shutdown | QuickEvent::ShutdownAndClean => {
+                    event_loop.exit();
+                    return true;
+                },
+            }
+        }
+        false
+    }
+
+    pub fn on_config_reloaded(&mut self, ctx: &Context, _engine: &mut Engine) {
+        let disabled = self.model.apply_config(&ctx.config);
+        self.settings = RuntimeSettings::from_config(&ctx.config);
+        self.caps = platform::capabilities();
+        self.model.animation_enabled = self.settings.animation && self.caps.supports_animation;
+        if let Some(warning) = &self.caps.warning {
+            tracing::warn!("{warning}");
+        }
+        self.sync_hotkey(ctx);
+        if disabled {
+            self.request_self_cleanup();
+            return;
+        }
+        if matches!(
+            self.model.state,
+            VisibilityState::Visible | VisibilityState::Showing
+        ) {
+            let work = self.resolve_work_area(ctx);
+            let rect = anchor_rect(
+                work,
+                self.geometry,
+                self.settings.position,
+                self.min_size(ctx),
+            );
+            self.work_area = Some(work);
+            self.model.target_rect = rect;
+            self.model.offscreen_y = match self.settings.position {
+                QuickTerminalPosition::Top => work.y - rect.height,
+                QuickTerminalPosition::Bottom => work.y + work.height,
+            };
+            self.apply_live_rect(ctx, rect);
+            ctx.window.request_redraw();
+        }
+    }
+
+    pub fn apply_tab_position(&mut self, ctx: &mut Context) {
+        ctx.profile = WindowProfile::for_mode(AppMode::Quick, &ctx.config);
+        ctx.config.tab.position = ctx.profile.tab_bar_position;
+    }
+
+    fn request_self_cleanup(&self) {
+        let sent = ipc::send_request(
+            &self.paths.socket,
+            &IpcRequest::ShutdownAndClean,
+            Duration::from_millis(500),
+        )
+        .is_ok();
+        if !sent {
+            self.events.push(QuickEvent::ShutdownAndClean);
+        }
+    }
+
+    pub fn show(&mut self, ctx: &mut Context, _engine: &mut Engine, now: Instant) {
+        let work = self.resolve_work_area(ctx);
+        let min = self.min_size(ctx);
+        let animate =
+            self.settings.animation && self.caps.supports_anchor && self.caps.supports_animation;
+        if self.saved_focus.is_none() {
+            self.saved_focus = platform::save_focus();
+        }
+        let rect = self.model.begin_show(
+            now,
+            work,
+            self.geometry,
+            self.settings.position,
+            min,
+            animate,
+        );
+        self.work_area = Some(work);
+        let _ = ctx
+            .window
+            .request_surface_size(LogicalSize::new(rect.width, rect.height).into());
+        let y = self.model.current_y(now);
+        ctx.window
+            .set_outer_position(LogicalPosition::new(rect.x, y).into());
+        ctx.window.set_visible(true);
+        ctx.window.focus_window();
+        self.events.set_visible(true);
+        ctx.window.request_redraw();
+    }
+
+    pub fn hide(&mut self, ctx: &mut Context, now: Instant) {
+        if matches!(self.model.state, VisibilityState::Hidden) {
+            return;
+        }
+        self.persist_geometry();
+        let animate =
+            self.settings.animation && self.caps.supports_anchor && self.caps.supports_animation;
+        self.model.begin_hide(now, animate);
+        if self.model.state == VisibilityState::Hidden {
+            self.finish_hidden(ctx);
+        } else {
+            ctx.window.request_redraw();
+        }
+    }
+
+    pub fn toggle(&mut self, ctx: &mut Context, engine: &mut Engine, now: Instant) {
+        match self.model.state {
+            VisibilityState::Hidden | VisibilityState::Hiding => self.show(ctx, engine, now),
+            VisibilityState::Showing | VisibilityState::Visible => self.hide(ctx, now),
+        }
+    }
+
+    fn finish_hidden(&mut self, ctx: &Context) {
+        self.persist_geometry();
+        ctx.window.set_visible(false);
+        self.events.set_visible(false);
+        if let Some(token) = self.saved_focus.take() {
+            platform::restore_focus(token);
+        }
+    }
+
+    fn persist_geometry(&self) {
+        if let Err(err) = save_geometry(&self.paths.geometry, self.geometry) {
+            tracing::warn!(error = %err, path = %self.paths.geometry.display(), "failed to persist quick terminal geometry");
+        }
+    }
+
+    pub fn on_focus_changed(&mut self, ctx: &Context, focused: bool, now: Instant) {
+        if focused {
+            self.model.focus_guard_until = None;
+            return;
+        }
+        if self.resize.is_some() {
+            return;
+        }
+        if self.model.on_focus_lost(now) {
+            ctx.window.request_redraw();
+        }
+    }
+
+    pub fn on_about_to_wait(
+        &mut self,
+        ctx: &Context,
+        _engine: &mut Engine,
+        _event_loop: &dyn ActiveEventLoop,
+        now: Instant,
+    ) -> Option<Instant> {
+        if self.model.animation.is_none()
+            && !matches!(
+                self.model.state,
+                VisibilityState::Showing | VisibilityState::Hiding
+            )
+        {
+            return None;
+        }
+        let y = self.model.current_y(now);
+        ctx.window
+            .set_outer_position(LogicalPosition::new(self.model.target_rect.x, y).into());
+        let transitioned = self.model.tick(now);
+        match self.model.state {
+            VisibilityState::Hidden => {
+                self.finish_hidden(ctx);
+                None
+            },
+            VisibilityState::Visible => {
+                ctx.window.set_outer_position(
+                    LogicalPosition::new(self.model.target_rect.x, self.model.target_rect.y).into(),
+                );
+                ctx.window.request_redraw();
+                None
+            },
+            VisibilityState::Showing | VisibilityState::Hiding => {
+                ctx.window.request_redraw();
+                let _ = transitioned;
+                let end = self
+                    .model
+                    .animation_deadline()
+                    .unwrap_or(now + SLIDE_DURATION);
+                Some((now + ANIMATION_FRAME).min(end))
+            },
+        }
+    }
+
+    pub fn on_window_event(
+        &mut self,
+        ctx: &mut Context,
+        engine: &mut Engine,
+        _event_loop: &dyn ActiveEventLoop,
+        event: &WindowEvent,
+    ) -> bool {
+        match event {
+            WindowEvent::Focused(focused) => {
+                self.on_focus_changed(ctx, *focused, Instant::now());
+                false
+            },
+            WindowEvent::PointerMoved { position, .. } => {
+                let scale = ctx.screen.scale_factor.max(1.0) as f64;
+                let logical = (position.x / scale, position.y / scale);
+                self.last_pointer_logical = Some(logical);
+                if self.resize.is_some() {
+                    let Some(drag) = self.resize.as_mut() else {
+                        return false;
+                    };
+                    let (size, rect) = drag.session.update(logical);
+                    self.geometry = size;
+                    self.model.target_rect = rect;
+                    if let Some(work) = self.work_area {
+                        self.model.offscreen_y = match self.settings.position {
+                            QuickTerminalPosition::Top => work.y - rect.height,
+                            QuickTerminalPosition::Bottom => work.y + work.height,
+                        };
+                    }
+                    self.apply_live_rect(ctx, rect);
+                    ctx.window.request_redraw();
+                    return true;
+                }
+                if self.model.state == VisibilityState::Visible
+                    && let Some(handle) = self.hit_test(ctx, logical)
+                {
+                    engine.set_cursor_icon(ctx, resize_cursor(handle));
+                    return true;
+                }
+                false
+            },
+            WindowEvent::PointerButton {
+                state,
+                button: ButtonSource::Mouse(MouseButton::Left),
+                position,
+                ..
+            } => {
+                let scale = ctx.screen.scale_factor.max(1.0) as f64;
+                let logical = (position.x / scale, position.y / scale);
+                match state {
+                    ElementState::Pressed => {
+                        if self.resize.is_some() {
+                            return true;
+                        }
+                        if self.model.state != VisibilityState::Visible {
+                            return false;
+                        }
+                        let Some(handle) = self.hit_test(ctx, logical) else {
+                            return false;
+                        };
+                        let work = self.resolve_work_area(ctx);
+                        let session = ResizeSession::new(
+                            self.paths.geometry.clone(),
+                            handle,
+                            self.geometry,
+                            work,
+                            self.settings.position,
+                            self.min_size(ctx),
+                            logical,
+                        );
+                        self.resize = Some(ResizeDrag { session });
+                        self.work_area = Some(work);
+                        engine.set_cursor_icon(ctx, resize_cursor(handle));
+                        true
+                    },
+                    ElementState::Released => {
+                        if let Some(mut drag) = self.resize.take() {
+                            if let Err(err) = drag.session.finish(self.geometry) {
+                                tracing::warn!(error = %err, "failed to save quick terminal geometry");
+                            }
+                            engine.set_cursor_icon(ctx, CursorIcon::Default);
+                            return true;
+                        }
+                        false
+                    },
+                }
+            },
+            _ => false,
+        }
+    }
+
+    fn hit_test(&self, ctx: &Context, local: (f64, f64)) -> Option<QuickResizeHandle> {
+        let width = self.model.target_rect.width;
+        let height = self.model.target_rect.height;
+        hit_test_resize(
+            local.0,
+            local.1,
+            width,
+            height,
+            self.settings.position,
+            RESIZE_EDGE_ZONE,
+        )
+        .filter(|_| width > 0.0 && height > 0.0 && ctx.screen.width > 0)
+    }
+
+    fn apply_live_rect(&self, ctx: &Context, rect: RectF64) {
+        let _ = ctx
+            .window
+            .request_surface_size(LogicalSize::new(rect.width, rect.height).into());
+        ctx.window
+            .set_outer_position(LogicalPosition::new(rect.x, rect.y).into());
+    }
+
+    fn min_size(&self, ctx: &Context) -> (f64, f64) {
+        let padding = f64::from(ctx.config.pane.padding);
+        let glyph_w = f64::from(ctx.glyph_size.0.max(1.0));
+        let glyph_h = f64::from(ctx.glyph_size.1.max(1.0));
+        (
+            30.0 * glyph_w + 2.0 * padding,
+            4.0 * glyph_h + 2.0 * padding,
+        )
+    }
+
+    fn resolve_work_area(&self, ctx: &Context) -> RectF64 {
+        if self.caps.supports_anchor
+            && let Some(work) =
+                platform::display_work_area(self.settings.screen, platform::pointer_location())
+        {
+            return work;
+        }
+        fallback_work_area(ctx)
+    }
+}
+
+impl Drop for QuickRuntime {
+    fn drop(&mut self) {
+        self.persist_geometry();
+    }
+}
+
+fn fallback_work_area(ctx: &Context) -> RectF64 {
+    let scale = ctx.window.scale_factor().max(1.0);
+    if let Some(monitor) = ctx.window.current_monitor() {
+        let position = monitor.position().unwrap_or(PhysicalPosition::new(0, 0));
+        if let Some(size) = monitor.current_video_mode().map(|mode| mode.size()) {
+            let width = f64::from(size.width) / scale;
+            let height = f64::from(size.height) / scale;
+            if width > 0.0 && height > 0.0 {
+                return RectF64 {
+                    x: f64::from(position.x) / scale,
+                    y: f64::from(position.y) / scale,
+                    width,
+                    height,
+                };
+            }
+        }
+    }
+    let scale = ctx.screen.scale_factor.max(1.0) as f64;
+    RectF64 {
+        x: 0.0,
+        y: 0.0,
+        width: f64::from(ctx.screen.width) / scale,
+        height: f64::from(ctx.screen.height) / scale,
+    }
+}
+
+fn resize_cursor(handle: QuickResizeHandle) -> CursorIcon {
+    match (handle.width_edge, handle.height) {
+        (Some(WidthEdge::Left), true) | (Some(WidthEdge::Right), true) => CursorIcon::NwseResize,
+        (Some(_), false) => CursorIcon::EwResize,
+        (None, true) => CursorIcon::NsResize,
+        (None, false) => CursorIcon::Default,
+    }
+}
