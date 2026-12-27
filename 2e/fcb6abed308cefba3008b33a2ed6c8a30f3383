@@ -1,0 +1,87 @@
+src/quick_terminal/geometry.rs
+  s_95b9d6083b27d1::t_128f4e5ea10d21 79-83
+src/gui/session.rs
+  s_95b9d6083b27d1::t_70c3cee734ec2a 1106
+  s_95b9d6083b27d1::t_0096cc824c3d85 1125-1128
+src/quick_terminal/process.rs
+  s_95b9d6083b27d1::t_424704532db1c9 86-93
+  s_95b9d6083b27d1::t_2307f34cbac52d 57,62-64
+src/quick_terminal/platform/mod.rs
+  s_95b9d6083b27d1::t_e011a5b7d9fcd6 170
+src/gui/profile.rs
+  s_95b9d6083b27d1::t_7b7e9036da17ef 82
+  s_95b9d6083b27d1::t_3f489a6055ce97 100-108
+  s_95b9d6083b27d1::t_de846dc4c3dba9 32,53
+README.md
+  s_95b9d6083b27d1::t_71b4d31fa0f94e 18
+src/gui/handlers/action.rs
+  s_95b9d6083b27d1::t_3f489a6055ce97 1061-1064,1161-1166
+  s_95b9d6083b27d1::t_19327148588dd8 268-275
+  s_95b9d6083b27d1::t_ab7bd61ed955b1 420-432,1059-1060,1167
+src/tests/quick_platform.rs
+  s_95b9d6083b27d1::t_8ae5851e31a2d5 178-188
+src/tests/quick_profile.rs
+  s_95b9d6083b27d1::t_32e7aee63e8502 32-37
+  s_95b9d6083b27d1::t_7a4e4bb626cd35 109
+src/gui/app.rs
+  s_95b9d6083b27d1::t_89073cc1e7dd62 410
+src/quick_terminal/platform/linux.rs
+  s_95b9d6083b27d1::t_b2b76b6bc6c558 144-146,152-179,183-191,195-231,359,362-373
+src/tests/quick_bootstrap.rs
+  s_95b9d6083b27d1::t_7cd718235ecdf9 46-54
+  s_95b9d6083b27d1::t_9bafc3a1dbca27 4
+src/gui/render/operators/tab.rs
+  s_95b9d6083b27d1::t_3f489a6055ce97 193,230
+  s_95b9d6083b27d1::t_56ca2ddfb5af2d 142,319,322,336,339
+  s_95b9d6083b27d1::t_f23b7a3e83f291 637
+src/quick_terminal/ipc.rs
+  s_95b9d6083b27d1::t_33fe02b08d76f3 3
+src/tests/quick_ipc.rs
+  s_95b9d6083b27d1::t_9e4bd38a1137e8 186-216
+  s_95b9d6083b27d1::t_1ff001d4f2c7c9 185
+src/quick_terminal/runtime.rs
+  s_95b9d6083b27d1::t_3f489a6055ce97 728,925-927
+  s_95b9d6083b27d1::t_5d550b8e74db51 178-179
+  s_95b9d6083b27d1::t_2db1bcda4e0bea 199-202,209-210,221-224,251-252,254-261,263-273,277,280,282-289,293-307,309-317
+  s_95b9d6083b27d1::t_20f910ee9ceb3f 4,162,164-165,167,396-397,409,433-434,502,550,555-561,587-588,619-623,626,646-647,662-663,674,687-688,692-694,697-701,705,708,714,716-720,722-727,729-759,774-792,794,828,906-910,924
+  s_95b9d6083b27d1::t_8a5843649d527f 721
+  s_95b9d6083b27d1::t_c74d8191a50f82 163
+  s_95b9d6083b27d1::t_10c2e598b09109 166
+  s_95b9d6083b27d1::t_c0105f5c5bb043 928-929
+src/main.rs
+  s_95b9d6083b27d1::t_cfdaf36e367d3f 45-46,48-59
+  s_95b9d6083b27d1::t_3f489a6055ce97 47
+src/cmd/args.rs
+  s_95b9d6083b27d1::t_2934fec9d915c8 39-55
+src/cmd/terminal.rs
+  s_95b9d6083b27d1::t_a435a30f828105 61-69
+src/quick_terminal/controller.rs
+  s_95b9d6083b27d1::t_48f42e7f5092e5 68-89,93,95-101,119,149,155-159,161,163,165-175,178-184,191-193,201-221,230,242,261,264,267,269-272,284,286-289,292,306-323,362
+  s_95b9d6083b27d1::t_f33f43e6c6771b 273-278
+src/quick_terminal/platform/macos.rs
+  s_95b9d6083b27d1::t_1ad971cc4ea8ee 489-495,497-503,513
+Cargo.toml
+  s_95b9d6083b27d1::t_78509556c91f58 97
+src/tests/quick_runtime.rs
+  s_95b9d6083b27d1::t_8d0fcf1671b654 107-108,111-112,116,118,130-141,143-151,153-157,159-169,171-184,186-196
+  s_95b9d6083b27d1::t_6381ee384c1ce4 12,142,158,170,185
+  s_95b9d6083b27d1::t_f6f0e6dd8da8ca 152
+src/quick_terminal/events.rs
+  s_95b9d6083b27d1::t_210e1fe6827af7 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2efcb6abed308cefba3008b33a2ed6c8a30f3383",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
