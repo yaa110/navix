@@ -1,5 +1,3 @@
-use unicode_width::UnicodeWidthChar;
-
 pub const FLAG_BOLD: u16 = 0x0001;
 pub const FLAG_DIM: u16 = 0x0002;
 pub const FLAG_ITALIC: u16 = 0x0004;
@@ -44,136 +42,71 @@ pub fn color_palette_index(c: u32) -> u8 {
 const CHAR_CLASS_LUT_LIMIT: u32 = 0x30000;
 
 #[inline]
-fn is_ext_slow(c: char) -> bool {
-    matches!(c as u32,
-        0x200b
-        | 0x200c
-        | 0x200d
-        | 0xfeff
-        | 0x0300..=0x036f
-        | 0x1ab0..=0x1aff
-        | 0x1dc0..=0x1dff
-        | 0x20d0..=0x20ff
-        | 0x0483..=0x0489
-        | 0x0610..=0x061a
-        | 0x064b..=0x065f
-        | 0x0670
-        | 0x06d6..=0x06dc
-        | 0x06df..=0x06e8
-        | 0x06ea..=0x06ed
-        | 0x0711
-        | 0x0730..=0x074a
-        | 0x07a6..=0x07b0
-        | 0x0901..=0x0903
-        | 0x093a..=0x094d
-        | 0x0951..=0x0957
-        | 0x0962..=0x0963
-        | 0x0981..=0x0983
-        | 0x09bc
-        | 0x09be..=0x09c4
-        | 0x09c7..=0x09c8
-        | 0x09cb..=0x09cd
-        | 0x09d7
-        | 0x09e2..=0x09e3
-        | 0x0a01..=0x0a03
-        | 0x0a3c
-        | 0x0a3e..=0x0a42
-        | 0x0a47..=0x0a48
-        | 0x0a4b..=0x0a4d
-        | 0x0a70..=0x0a71
-        | 0x0a81..=0x0a83
-        | 0x0abc
-        | 0x0abe..=0x0ac5
-        | 0x0ac7..=0x0ac9
-        | 0x0acb..=0x0acd
-        | 0x0ae2..=0x0ae3
-        | 0x0b01..=0x0b03
-        | 0x0b3c
-        | 0x0b3e..=0x0b43
-        | 0x0b47..=0x0b48
-        | 0x0b4b..=0x0b4d
-        | 0x0b56..=0x0b57
-        | 0x0b62..=0x0b63
-        | 0x0b82
-        | 0x0bbe..=0x0bc2
-        | 0x0bc6..=0x0bc8
-        | 0x0bca..=0x0bcd
-        | 0x0bd7
-        | 0x0c00..=0x0c03
-        | 0x0c3e..=0x0c44
-        | 0x0c46..=0x0c48
-        | 0x0c4a..=0x0c4d
-        | 0x0c55..=0x0c56
-        | 0x0c62..=0x0c63
-        | 0x0c81..=0x0c83
-        | 0x0cbc
-        | 0x0cbe..=0x0cc4
-        | 0x0cc6..=0x0cc8
-        | 0x0cca..=0x0ccd
-        | 0x0cd5..=0x0cd6
-        | 0x0ce2..=0x0ce3
-        | 0x0d00..=0x0d03
-        | 0x0d3b..=0x0d3c
-        | 0x0d3e..=0x0d44
-        | 0x0d46..=0x0d48
-        | 0x0d4a..=0x0d4d
-        | 0x0d57
-        | 0x0d62..=0x0d63
-        | 0x0d82..=0x0d83
-        | 0x0dca
-        | 0x0dcf..=0x0dd4
-        | 0x0dd6
-        | 0x0dd8..=0x0ddf
-        | 0x0df2..=0x0df3
-        | 0x0e31
-        | 0x0e33..=0x0e3a
-        | 0x0e47..=0x0e4e
-        | 0x0eb1
-        | 0x0eb3..=0x0eb9
-        | 0x0ebb..=0x0ebc
-        | 0x0ec8..=0x0ecd
-        | 0x0f18..=0x0f19
-        | 0x0f35
-        | 0x0f37
-        | 0x0f39
-        | 0x0f3e..=0x0f3f
-        | 0x0f71..=0x0f84
-        | 0x0f86..=0x0f87
-        | 0x0f8d..=0x0fbc
-        | 0x0fc6
-        | 0x102b..=0x103e
-        | 0x1056..=0x1059
-        | 0x105e..=0x1060
-        | 0x1062..=0x1064
-        | 0x1067..=0x106d
-        | 0x1071..=0x1074
-        | 0x1082..=0x108d
-        | 0x108f
-        | 0x109a..=0x109d
-        | 0x302a..=0x302f
-        | 0x3099..=0x309c
-        | 0x1f3fb..=0x1f3ff
-        | 0xe0020..=0xe007f
-        | 0xfe00..=0xfe0f
-        | 0xfe20..=0xfe2f
-    )
+fn in_ranges(cp: u32, ranges: &[(u32, u32)]) -> bool {
+    let idx = ranges.partition_point(|&(start, _)| start <= cp);
+    idx > 0 && cp <= ranges[idx - 1].1
+}
+
+#[inline]
+pub fn is_regional_indicator(c: char) -> bool {
+    matches!(c as u32, 0x1f1e6..=0x1f1ff)
+}
+
+#[inline]
+pub fn is_skin_tone(c: char) -> bool {
+    matches!(c as u32, 0x1f3fb..=0x1f3ff)
+}
+
+#[inline]
+pub fn is_spacing_mark(c: char) -> bool {
+    in_ranges(c as u32, super::width_tables::SPACING_MARK_RANGES)
+}
+
+#[inline]
+pub fn is_virama(c: char) -> bool {
+    in_ranges(c as u32, super::width_tables::VIRAMA_RANGES)
+}
+
+#[inline]
+pub fn vs15_narrows(c: char) -> bool {
+    in_ranges(c as u32, super::width_tables::VS15_RANGES)
+}
+
+#[inline]
+pub fn vs16_widens(c: char) -> bool {
+    in_ranges(c as u32, super::width_tables::VS16_RANGES)
+}
+
+#[inline]
+pub fn is_extended_pictographic(c: char) -> bool {
+    in_ranges(c as u32, super::width_tables::EXTENDED_PICTOGRAPHIC_RANGES)
 }
 
 #[inline]
 fn char_width_class_slow(c: char) -> u8 {
-    if is_ext_slow(c) {
+    let cp = c as u32;
+    // ASCII and C1 controls keep the fast narrow path. C1 code points are
+    // printed as single-cell placeholders when encountered in UTF-8 text.
+    if cp < 0xa0 {
+        return 1;
+    }
+    // Skin tone modifiers attach to a preceding emoji but report width 2
+    // when they appear standalone (handled by `char_col_width`).
+    if is_skin_tone(c) {
         return 0;
     }
-    if matches!(c as u32, 0x1f1e6..=0x1f1ff) {
-        // Regional Indicator (flag emoji halves): width 1, but pauses
-        // `write_str_fast` so Mode 2027 grapheme clustering can pair them.
+    if is_regional_indicator(c) {
+        // Standalone RI width is 2; a following RI joins the same 2-cell
+        // cluster instead of widening it further.
         return 3;
     }
-    match c.width() {
-        Some(0) => 0,
-        Some(2) => 2,
-        _ => 1,
+    if in_ranges(cp, super::width_tables::ZERO_WIDTH_RANGES) {
+        return 0;
     }
+    if in_ranges(cp, super::width_tables::WIDE_RANGES) {
+        return 2;
+    }
+    1
 }
 
 #[inline]
@@ -200,10 +133,10 @@ pub fn prewarm_char_width_lut() {
 
 /// Unified O(1) 2-bit-per-codepoint lookup table (48 KiB for `0..0x30000`)
 /// classifying a `char` as:
-/// - `0`: zero-width / combining mark / extender / ZWSP / BOM
+/// - `0`: zero-width / combining mark / extender / spacing mark / skin tone
 /// - `1`: narrow (1 cell)
 /// - `2`: wide (2 cells)
-/// - `3`: Regional Indicator (`0x1F1E6..=0x1F1FF`, 1 cell, pairs under Mode 2027)
+/// - `3`: Regional Indicator (`0x1F1E6..=0x1F1FF`, 2 cells standalone, pairs under Mode 2027)
 #[inline]
 pub fn char_width_class(ch: char) -> u8 {
     let cp = ch as u32;
@@ -219,7 +152,12 @@ pub fn char_width_class(ch: char) -> u8 {
 
 #[inline]
 pub fn char_col_width(ch: char) -> usize {
-    if char_width_class(ch) == 2 { 2 } else { 1 }
+    let cls = char_width_class(ch);
+    if cls == 2 || cls == 3 || is_skin_tone(ch) {
+        2
+    } else {
+        1
+    }
 }
 
 pub fn is_rtl_char(ch: char) -> bool {

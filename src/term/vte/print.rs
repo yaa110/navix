@@ -7,11 +7,6 @@ use crate::term::{
 };
 
 #[inline]
-fn is_regional_indicator(c: char) -> bool {
-    matches!(c as u32, 0x1f1e6..=0x1f1ff)
-}
-
-#[inline]
 fn can_join_prev_cell(
     base_cell: &Cell,
     extra_table: &[scrollback::CellExtra],
@@ -20,11 +15,29 @@ fn can_join_prev_cell(
     grapheme_cluster: bool,
 ) -> (bool, bool) {
     if is_ext {
+        // A skin tone modifier only joins an actual emoji base. Otherwise it is a
+        // standalone 2-cell character and must not widen preceding text/prompts.
+        if scrollback::is_skin_tone(c) && !scrollback::is_extended_pictographic(base_cell.ch) {
+            return (false, false);
+        }
+        // Do not attach spacing marks or virama-like joiners to preceding
+        // whitespace (such as a prompt trailing space): they begin a new
+        // grapheme cluster and anchor their own base cell.
+        if (scrollback::is_spacing_mark(c) || scrollback::is_virama(c))
+            && base_cell.ch.is_whitespace()
+        {
+            return (false, false);
+        }
         // Under Mode 2027 (grapheme clustering), VS16 (U+FE0F), Fitzpatrick
-        // skin tone modifiers (U+1F3FB..=U+1F3FF), and Combining Enclosing
-        // Keycap (U+20E3) promote a narrow emoji base to 2-cell presentation.
+        // skin tone modifiers (U+1F3FB..=U+1F3FF), Combining Enclosing
+        // Keycap (U+20E3), and spacing combining marks (Mc) promote a narrow
+        // base to a 2-cell cluster. Virama-like joiners (some are also Mc)
+        // remain 1 cell until a following consonant makes the conjunct wide.
         let widens = grapheme_cluster
-            && (c == '\u{FE0F}' || c == '\u{20E3}' || matches!(c as u32, 0x1f3fb..=0x1f3ff));
+            && ((c == '\u{FE0F}' && scrollback::vs16_widens(base_cell.ch))
+                || c == '\u{20E3}'
+                || scrollback::is_skin_tone(c)
+                || (scrollback::is_spacing_mark(c) && !scrollback::is_virama(c)));
         return (true, widens);
     }
     if !grapheme_cluster || (c as u32) < 0x80 {
@@ -41,12 +54,25 @@ fn can_join_prev_cell(
     {
         return (true, true);
     }
-    // Regional Indicator pair (flag emojis like 🇺🇸): join second RI onto first.
-    if is_regional_indicator(c)
-        && is_regional_indicator(base_cell.ch)
-        && extra.is_none_or(|ex| ex.suffix_len == 0)
+    // Virama/coeng conjuncts: the consonant following a virama belongs to the
+    // same grapheme cluster and caps the cluster at 2 cells.
+    if scrollback::char_col_width(c) == 1
+        && (scrollback::is_virama(base_cell.ch)
+            || extra.is_some_and(|ex| {
+                ex.suffix_len > 0
+                    && (ex.suffix_len as usize) < MAX_CELL_SUFFIX
+                    && scrollback::is_virama(ex.suffix[ex.suffix_len as usize - 1])
+            }))
     {
         return (true, true);
+    }
+    // Regional Indicator pairs (flag emojis like 🇺🇸): join the second RI onto
+    // the first 2-cell RI cluster.
+    if scrollback::is_regional_indicator(c)
+        && scrollback::is_regional_indicator(base_cell.ch)
+        && extra.is_none_or(|ex| ex.suffix_len == 0)
+    {
+        return (true, false);
     }
     (false, false)
 }
@@ -83,6 +109,7 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                     return false;
                 }
                 let was_narrow = base_col == prev_col;
+                let base_ch = row[base_col].ch;
                 let cell = &mut row[base_col];
                 let extra = Cell::extra_mut(&mut handler.grid.extra_table, cell);
                 let idx = extra.suffix_len as usize;
@@ -91,8 +118,23 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                     extra.suffix_len = idx as u8 + 1;
                     handler.grid.extra_dirty = true;
                 }
-                // VS16 (U+FE0F), ZWJ, or RI flag pairs promote a narrow base to
-                // 2-cell emoji presentation: insert WIDE_CONT and advance cursor.
+                // VS15 (U+FE0E) requests narrow text presentation for wide
+                // emoji bases.
+                let narrows_base = grapheme_cluster
+                    && c == '\u{FE0E}'
+                    && scrollback::vs15_narrows(base_ch)
+                    && !was_narrow;
+                if narrows_base {
+                    row[base_col + 1] = Cell::BLANK;
+                    handler.grid.alt.state.cursor_col = base_col + 1;
+                    handler.grid.alt.state.pending_wrap = false;
+                    handler.grid.cursor.col = base_col + 1;
+                    handler.grid.cursor.pending_wrap = false;
+                    return true;
+                }
+                // VS16 (U+FE0F), spacing marks, ZWJ, or RI/skin-tone joins promote
+                // a narrow base to 2-cell presentation: insert WIDE_CONT and
+                // advance the cursor.
                 if should_widen && was_narrow && base_col + 1 < cols {
                     let base_cell = row[base_col];
                     row[base_col + 1] = Cell {
@@ -121,6 +163,7 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
             let state = &handler.grid.state;
             let extra_table = &mut handler.grid.extra_table;
             let mut widened_base: Option<usize> = None;
+            let mut narrowed_base: Option<usize> = None;
             let mut attached = false;
             let mut mutated_extra = false;
             state.with_row_mut_cached(row_idx, prev_col.saturating_sub(1), cols, |row| {
@@ -141,6 +184,7 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                         return;
                     }
                     let was_narrow = base_col == prev_col;
+                    let base_ch = row[base_col].ch;
                     let cell = &mut row[base_col];
                     let extra = Cell::extra_mut(extra_table, cell);
                     let idx = extra.suffix_len as usize;
@@ -149,7 +193,15 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
                         extra.suffix_len = idx as u8 + 1;
                         mutated_extra = true;
                     }
-                    if should_widen && was_narrow && base_col + 1 < cols {
+                    if grapheme_cluster
+                        && c == '\u{FE0E}'
+                        && scrollback::vs15_narrows(base_ch)
+                        && !was_narrow
+                        && base_col + 1 < cols
+                    {
+                        row[base_col + 1] = Cell::BLANK;
+                        narrowed_base = Some(base_col);
+                    } else if should_widen && was_narrow && base_col + 1 < cols {
                         let base_cell = row[base_col];
                         row[base_col + 1] = Cell {
                             ch: WIDE_CONT,
@@ -166,7 +218,10 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
             if mutated_extra {
                 handler.grid.extra_dirty = true;
             }
-            if let Some(base_col) = widened_base {
+            if let Some(base_col) = narrowed_base {
+                handler.grid.cursor.col = base_col + 1;
+                handler.grid.cursor.pending_wrap = false;
+            } else if let Some(base_col) = widened_base {
                 handler.grid.cursor.col = base_col + 2;
                 if handler.grid.cursor.col >= cols {
                     if handler.grid.auto_wrap {
@@ -181,7 +236,12 @@ fn attach_extender(handler: &mut TermHandler, c: char) -> bool {
             }
         }
     }
-    is_ext
+    if is_ext {
+        !scrollback::is_skin_tone(c)
+            && !(grapheme_cluster && (scrollback::is_spacing_mark(c) || scrollback::is_virama(c)))
+    } else {
+        false
+    }
 }
 
 fn translate_char(handler: &mut TermHandler, c: char) -> char {

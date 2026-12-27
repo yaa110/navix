@@ -2960,3 +2960,91 @@ fn test_less_mouse_two_chunk_esc_echo_clears_back_to_colon_prompt() {
         text.trim_end()
     );
 }
+
+#[test]
+fn test_grapheme_spacing_marks_and_conjunct_cluster_widths() {
+    let cases: &[(&str, usize)] = &[
+        ("क\u{093E}", 2),                // Devanagari KA + AA spacing mark
+        ("क\u{094D}ष", 2),               // Devanagari virama conjunct
+        ("क\u{094D}ष\u{093E}", 2),       // conjunct + spacing mark stays 2
+        ("ក\u{17D2}ដៅ", 2),              // Khmer coeng + vowel
+        ("𑄇\u{11133}𑄠𑄬", 2),             // Chakma conjunct + spacing mark
+        ("\u{1A63}\u{1A60}\u{1A20}", 2), // Khün leading spacing mark + join
+        ("\u{1A63}\u{1A60}\u{1A32}\u{1A71}", 2),
+        ("ก\u{0E33}", 2), // Thai base + SARA AM
+        ("ำ", 1),         // standalone SARA AM
+    ];
+    for &(input, expected) in cases {
+        let grid = TerminalGrid::new(40, 4, 8.0, 16.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let parser = ParserState::default();
+        let _ = navix_vte::parse(&parser, input.as_bytes(), &mut handler);
+        assert_eq!(
+            handler.grid.cursor.col, expected,
+            "width mismatch for {input:?}"
+        );
+    }
+    // A leading spacing mark after prompt whitespace must start its own cluster.
+    let grid = TerminalGrid::new(40, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let _ = navix_vte::parse(
+        &parser,
+        " \u{1A63}\u{1A60}\u{1A20}".as_bytes(),
+        &mut handler,
+    );
+    assert_eq!(handler.grid.cursor.col, 3);
+}
+
+#[test]
+fn test_vs15_narrows_and_standalone_emoji_widths() {
+    use crate::term::scrollback::Cell;
+
+    let grid = TerminalGrid::new(40, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let _ = navix_vte::parse(&parser, "⌚\u{FE0E}X".as_bytes(), &mut handler);
+    assert_eq!(handler.grid.cursor.col, 2);
+    let mut row = vec![Cell::BLANK; 40];
+    handler.grid.scrollback().read_row(0, &mut row);
+    assert_eq!(row[0].ch, '⌚');
+    assert_eq!(row[1].ch, 'X');
+
+    for (input, expected_first) in [("\u{1F1E6}", '\u{1F1E6}'), ("\u{1F3FB}", '\u{1F3FB}')] {
+        let grid = TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let parser = ParserState::default();
+        let _ = navix_vte::parse(&parser, input.as_bytes(), &mut handler);
+        assert_eq!(handler.grid.cursor.col, 2, "standalone width for {input:?}");
+        let mut row = vec![Cell::BLANK; 10];
+        handler.grid.scrollback().read_row(0, &mut row);
+        assert_eq!(row[0].ch, expected_first);
+        assert_eq!(row[1].ch, crate::term::scrollback::WIDE_CONT);
+    }
+
+    // A standalone skin tone modifier after prompt whitespace stays 2 cells.
+    let grid = TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let _ = navix_vte::parse(&parser, " \u{1F3FB}".as_bytes(), &mut handler);
+    assert_eq!(handler.grid.cursor.col, 3);
+
+    assert_eq!(crate::term::scrollback::char_col_width('\u{00AD}'), 1);
+    assert_eq!(crate::term::scrollback::char_col_width('\u{093D}'), 1);
+    assert_eq!(crate::term::scrollback::char_col_width('\u{309B}'), 2);
+}
+
+#[test]
+fn test_sixel_removed_from_da1_and_dcs_ignored() {
+    let grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let parser = navix_vte::parse(&parser, b"\x1b[c", &mut handler);
+    let resps = handler.flush_responses();
+    assert_eq!(resps, vec![b"\x1b[?62;22c".to_vec()]);
+
+    // Unsupported Sixel DCS payloads are ignored without affecting the grid.
+    let _ = navix_vte::parse(&parser, b"\x1bPq#0;2;0;0;0#1~-\x1b\\", &mut handler);
+    assert_eq!(handler.grid.cursor.col, 0);
+    assert!(handler.flush_responses().is_empty());
+}

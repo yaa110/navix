@@ -231,6 +231,7 @@ pub mod term {
         mod iterator;
         mod page;
         mod reflow;
+        mod width_tables;
 
         pub use self::{buffer::*, cell::*, iterator::*, page::*, reflow::*};
     }

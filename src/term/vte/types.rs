@@ -75,14 +75,6 @@ pub enum KittyAction {
     Query,
 }
 
-/// Parsed Sixel graphics payload (DCS q).
-#[derive(Clone, Debug)]
-pub struct SixelData {
-    pub width: u16,
-    pub height: u16,
-    pub pixel_data: Vec<u8>,
-}
-
 /// Metadata for an inline image placed on the terminal grid.
 #[derive(Clone, Debug)]
 pub struct InlineImage {

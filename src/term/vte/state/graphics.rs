@@ -2,8 +2,6 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use super::super::types::SixelData;
-
 /// Maximum total RGBA bytes stored per PTY (64 MiB).
 pub const KITTY_MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum number of active placements per PTY.
@@ -123,7 +121,6 @@ pub struct GraphicsState {
     pub chunk: Option<KittyChunkState>,
     /// Monotonic counter bumped whenever `images` or `placements` change.
     pub generation: u64,
-    pub sixel_data: Option<SixelData>,
 }
 
 impl Default for GraphicsState {
@@ -136,7 +133,6 @@ impl Default for GraphicsState {
             total_bytes: 0,
             chunk: None,
             generation: 0,
-            sixel_data: None,
         }
     }
 }
@@ -220,7 +216,6 @@ impl GraphicsState {
         self.placements.clear();
         self.total_bytes = 0;
         self.chunk = None;
-        self.sixel_data = None;
         if had_any {
             self.generation = self.generation.wrapping_add(1);
         }

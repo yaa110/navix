@@ -1,4 +1,4 @@
-use crate::term::vte::{handler::TermHandler, types::SixelData};
+use crate::term::vte::handler::TermHandler;
 
 const DCS_BUFFER_MAX: usize = 8 * 1024 * 1024;
 
@@ -53,24 +53,12 @@ pub fn dispatch_unhook(handler: &mut TermHandler) {
 
     match dcs_type {
         'q' => {
-            // Sixel Graphics or DECRQSS
+            // DECRQSS and XTGETTCAP share the final 'q' byte; unsupported
+            // DCS payloads (including Sixel) are intentionally ignored.
             if has_intermediate && intermediate0 == b'$' {
-                // DECRQSS — Request Status String
                 handle_decrqss(handler, &payload);
             } else if has_intermediate && intermediate0 == b'+' {
-                // XTGETTCAP — Query terminfo capabilities
                 handle_xtgettcap(handler, &payload);
-            } else {
-                // Sixel Graphics — parse dimensions and store raw payload in
-                // `handler.graphics.sixel_data` for downstream graphics consumers.
-                if !payload.is_empty() {
-                    let (width, height) = parse_sixel_dimensions(&payload);
-                    handler.graphics.sixel_data = Some(SixelData {
-                        width,
-                        height,
-                        pixel_data: payload.to_vec(),
-                    });
-                }
             }
         },
         '+' => {
@@ -154,32 +142,4 @@ fn handle_xtgettcap(handler: &mut TermHandler, payload: &[u8]) {
             handler.queue_response_always(resp.as_bytes());
         }
     }
-}
-
-/// Parses sixel dimensions from the DCS header.
-/// Sixel format starts with "#" followed by parameters separated by ';'.
-/// Common format: "#<width>;<height>q" or "#0;0;q" (default size).
-fn parse_sixel_dimensions(payload: &[u8]) -> (u16, u16) {
-    if payload.is_empty() || payload[0] != b'#' {
-        return (0, 0);
-    }
-    let params = &payload[1..];
-    let mut width = 0u16;
-    let mut height = 0u16;
-    let mut param_idx = 0;
-    for &b in params {
-        if b == b';' || b == b'q' {
-            param_idx += 1;
-            continue;
-        }
-        if b.is_ascii_digit() {
-            let val = (b - b'0') as u16;
-            match param_idx {
-                0 => width = width.saturating_mul(10).saturating_add(val),
-                1 => height = height.saturating_mul(10).saturating_add(val),
-                _ => break,
-            }
-        }
-    }
-    (width, height)
 }

@@ -38,7 +38,7 @@ pub fn flush(handler: &mut TermHandler) -> Vec<Vec<u8>> {
 
 pub fn respond_da(handler: &mut TermHandler, full: bool) {
     if full {
-        queue(handler, b"\x1b[?62;22;4c");
+        queue(handler, b"\x1b[?62;22c");
     } else {
         queue(handler, b"\x1b[?1;0c");
     }
