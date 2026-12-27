@@ -1881,19 +1881,19 @@ impl PointerButtonHandler {
                             + bindings.overflow.size;
                         (
                             (overflow_right - menu.width).max(8.0),
-                            bindings.toolbar.height - bindings.overflow.line_gap,
+                            bindings.toolbar.height - bindings.overflow.dot_gap,
                         )
                     },
                     crate::manifest::TabBarPosition::Bottom => (
                         ctx.screen.logical_width(),
                         (ctx.screen.logical_height() - bindings.toolbar.height - menu.height()
-                            + bindings.overflow.line_gap)
+                            + bindings.overflow.dot_gap)
                             .max(8.0),
                     ),
                     crate::manifest::TabBarPosition::Top
                     | crate::manifest::TabBarPosition::Right => (
                         ctx.screen.logical_width(),
-                        bindings.toolbar.height - bindings.overflow.line_gap,
+                        bindings.toolbar.height - bindings.overflow.dot_gap,
                     ),
                 };
                 menu.show(ctx, anchor_x, anchor_y);

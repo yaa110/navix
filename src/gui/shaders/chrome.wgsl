@@ -34,9 +34,9 @@ struct OverflowUniform {
     _padding: vec2<f32>,
     size: f32,
     margin_right: f32,
-    line_thickness: f32,
-    line_width: f32,
-    line_gap: f32,
+    dot_radius: f32,
+    _dot_padding: f32,
+    dot_gap: f32,
     hover_radius: f32,
 };
 
@@ -156,13 +156,12 @@ fn apply_overflow(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) 
     let hover_a = hover_mask * overflow.hover_rgba.a;
     var result = composite(color, overflow.hover_rgba.rgb, hover_a);
 
-    let th = overflow.line_thickness * scale;
-    let w = overflow.line_width * scale;
-    let gap = overflow.line_gap * scale;
-    let d1 = sd_segment(local_pos - vec2<f32>(0.0, -gap), vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
-    let d2 = sd_segment(local_pos, vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
-    let d3 = sd_segment(local_pos - vec2<f32>(0.0, gap), vec2<f32>(-w, 0.0), vec2<f32>(w, 0.0));
-    let icon_dist = min(d1, min(d2, d3)) - th;
+    let r = overflow.dot_radius * scale;
+    let gap = overflow.dot_gap * scale;
+    let d1 = sd_circle(local_pos - vec2<f32>(0.0, -gap), r);
+    let d2 = sd_circle(local_pos, r);
+    let d3 = sd_circle(local_pos - vec2<f32>(0.0, gap), r);
+    let icon_dist = min(d1, min(d2, d3));
     let icon_mask = coverage(icon_dist, aa) * visibility;
     let icon_a = icon_mask * overflow.icon_rgba.a;
     return composite(result, overflow.icon_rgba.rgb, icon_a);
