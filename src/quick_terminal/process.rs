@@ -29,7 +29,7 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     crate::quick_terminal::platform::configure_process()?;
 
     let paths = quick_paths()
@@ -40,7 +40,12 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     };
     let listener = ipc::bind_socket(&paths.socket)?;
     let events = QuickEventQueue::new();
-    #[cfg(target_os = "macos")]
+    #[cfg(target_os = "linux")]
+    if let Some(warning) = crate::quick_terminal::platform::runtime_warning() {
+        tracing::warn!("{warning}");
+        events.set_hotkey_error(Some(warning));
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let hotkey_registration = if matches!(
         conf.quick_terminal.shortcut.key,
         winit::keyboard::KeyCode::Unidentified
@@ -71,7 +76,7 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     let result = Terminal::run_quick_with_events(config_path, events);
     stop.store(true, Ordering::Release);
     let _ = listener_thread.join();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     drop(hotkey_registration);
     let _ = fs::remove_file(&paths.socket);
     drop(guard);

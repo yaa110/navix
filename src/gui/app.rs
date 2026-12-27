@@ -76,7 +76,7 @@ impl ApplicationHandler for App {
         {
             tracing::warn!(error = %err, path = self.conf_path.as_str(), "failed to sync quick terminal lifecycle");
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if matches!(self.mode, AppMode::Quick)
             && let Err(err) =
                 crate::quick_terminal::platform::configure_window(ctx.window.as_ref().as_ref())
