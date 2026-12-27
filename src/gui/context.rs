@@ -165,9 +165,11 @@ impl Context {
         let is_pane_changed = self.config.pane.border != conf.pane.border
             || self.config.pane.focused_color != conf.pane.focused_color
             || (self.config.pane.padding - conf.pane.padding).abs() > f32::EPSILON;
+        let scale_factor_changed =
+            (self.config.scale_factor - conf.scale_factor).abs() > f64::EPSILON;
         let is_font_changed = (self.config.terminal.font_size - conf.terminal.font_size).abs()
             > f32::EPSILON
-            || (self.config.scale_factor - conf.scale_factor).abs() > f64::EPSILON;
+            || scale_factor_changed;
 
         self.is_dark = is_dark;
         self.shell = Self::create_shell(&conf);
@@ -185,6 +187,13 @@ impl Context {
         self.publish_theme_colors();
 
         engine.update_config(self);
+        if scale_factor_changed {
+            // Screen uniforms drive shader-side scaling/positioning for chrome,
+            // menus, tabs, panes and floating surfaces. Refresh them (and the
+            // surface config) immediately so live scale-factor changes keep
+            // backgrounds, text, and hitboxes aligned.
+            engine.configure(self);
+        }
         if decorations_style_changed {
             engine.show_toast(
                 self,

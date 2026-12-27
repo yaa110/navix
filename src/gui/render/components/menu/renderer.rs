@@ -52,6 +52,7 @@ impl MenuRenderer {
 
 impl EventListener for MenuRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        self.update_screen(queue, &ctx.screen);
         self.update_appearance(queue, ctx.is_dark);
         self.update_menu(queue);
     }
