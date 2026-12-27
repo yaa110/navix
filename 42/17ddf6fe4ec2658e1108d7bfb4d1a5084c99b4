@@ -1,0 +1,19 @@
+src/gui/shaders/chrome.wgsl
+  s_95b9d6083b27d1::t_e3f82f9cc6c20d 387,399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4217ddf6fe4ec2658e1108d7bfb4d1a5084c99b4",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
