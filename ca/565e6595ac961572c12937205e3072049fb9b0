@@ -1,0 +1,52 @@
+src/manifest/keymap.rs
+  s_95b9d6083b27d1::t_14f03b7a1c13e1 208
+  s_95b9d6083b27d1::t_0259eff7763933 252-261,264-289
+  s_95b9d6083b27d1::t_304368084a676a 262-263
+crates/settings/src/host.rs
+  s_95b9d6083b27d1::t_cba3572feb9fc8 77-86
+src/tests/settings_tui.rs
+  s_95b9d6083b27d1::t_6df707b92617e6 154
+src/lib.rs
+  s_95b9d6083b27d1::t_b183bb20d86f56 17
+  s_95b9d6083b27d1::t_4e3eb169edfda6 12
+crates/macros/src/config_meta.rs
+  s_95b9d6083b27d1::t_ab63718f7c48ae 160
+  s_95b9d6083b27d1::t_ba7f8ba5b449aa 247
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_1899c32b349290 601
+  s_95b9d6083b27d1::t_b183bb20d86f56 15
+  s_95b9d6083b27d1::t_c17c0b7e3ef087 51-55,637-639,668-678
+src/manifest/quick_terminal.rs
+  s_95b9d6083b27d1::t_4cfd155cab02fd 1-89
+crates/settings/src/validate.rs
+  s_95b9d6083b27d1::t_b9b67fc34f6561 70
+src/settings_host.rs
+  s_95b9d6083b27d1::t_612c6208f56a62 97-102
+  s_95b9d6083b27d1::t_471f0c0196e514 21,130-139
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_b91d48266ca1e1 8-9,74-104,106-120,122,124-141,146-194,196-200
+  s_95b9d6083b27d1::t_c02bcc67be2a8f 105
+  s_95b9d6083b27d1::t_b183bb20d86f56 121,123,142-145
+  s_95b9d6083b27d1::t_cad25d922198dc 195,201
+crates/schema/src/lib.rs
+  s_95b9d6083b27d1::t_618ba4e2925303 40-41
+src/tests/settings_schema.rs
+  s_95b9d6083b27d1::t_cc88b266303657 16
+  s_95b9d6083b27d1::t_be91d666ca1673 50-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ca565e6595ac961572c12937205e3072049fb9b0",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
