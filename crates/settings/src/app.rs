@@ -35,8 +35,8 @@ use crate::{
     Host,
     filter::rank_fields,
     format::{
-        category_icon, centered, default_help, format_modern_control, is_legacy_default_path,
-        keycap, load_values, parse_map, parse_seq, parse_swatch_color,
+        category_icon, centered, format_modern_control, is_legacy_default_path, keycap,
+        load_values, parse_map, parse_seq, parse_swatch_color,
     },
     keymap_editor::{KeymapEditor, KeymapOutcome, crossterm_key_to_config},
     palette::Palette,
@@ -148,7 +148,6 @@ struct App<H: Host> {
     system_is_dark: bool,
     /// Cached UI color palette derived from the active saved theme's background luminance.
     palette: Palette,
-    status: String,
     saved: bool,
     /// Host lookups are associated functions, so only the type is carried.
     _host: PhantomData<H>,
@@ -203,12 +202,10 @@ impl<H: Host> App<H> {
             recording_kitty_pushed: false,
             system_is_dark: detect_system_is_dark(),
             palette: Palette::dark(),
-            status: String::new(),
             saved: false,
             _host: PhantomData,
         };
         app.palette = app.compute_palette();
-        app.status = startup_status(&app.conf_path).unwrap_or_else(|| default_help().to_owned());
         app.rebuild();
         app
     }
@@ -341,38 +338,23 @@ impl<H: Host> App<H> {
             for (p, e) in &problems {
                 self.errors.insert(p.clone(), e.clone());
             }
-            self.status = format!("{} field(s) invalid — fix the red rows", problems.len());
             return;
         }
-        match save_config(&self.conf_path, &self.edited) {
-            Ok(()) => {
-                self.saved = true;
-                self.errors.clear();
-                self.file_values = load_values(&self.conf_path);
-                // Drop edits now identical to the file (e.g. reset-to-same).
-                self.edited
-                    .retain(|p, v| Some(&*v) != self.file_values.get(p));
-                self.palette = self.compute_palette();
-                match H::on_config_saved(&self.conf_path) {
-                    Ok(()) => {
-                        self.status = format!("saved {} — live reload triggered", self.conf_path);
-                    },
-                    Err(err) => {
-                        self.status =
-                            format!("saved {} — background sync failed: {err:#}", self.conf_path);
-                    },
-                }
-            },
-            Err(e) => {
-                self.status = format!("save failed: {e:#}");
-            },
+        if save_config(&self.conf_path, &self.edited).is_ok() {
+            self.saved = true;
+            self.errors.clear();
+            self.file_values = load_values(&self.conf_path);
+            // Drop edits now identical to the file (e.g. reset-to-same).
+            self.edited
+                .retain(|p, v| Some(&*v) != self.file_values.get(p));
+            self.palette = self.compute_palette();
+            let _ = H::on_config_saved(&self.conf_path);
         }
     }
 
     fn reset_field(&mut self, path: &str) {
         self.edited.remove(path);
         self.errors.remove(path);
-        self.status = format!("reset {path} to file value");
     }
 
     fn reset_category(&mut self, ci: usize) {
@@ -382,7 +364,6 @@ impl<H: Host> App<H> {
                 self.edited.remove(p);
                 self.errors.remove(p);
             }
-            self.status = format!("reset category {}", self.cats[ci].title);
         }
     }
 
@@ -442,10 +423,6 @@ impl<H: Host> App<H> {
             },
             FieldKind::KeyBinding => {
                 self.errors.remove(meta.path);
-                self.status = format!(
-                    "capturing shortcut for {} — press keys (Esc cancel · Backspace clear)",
-                    meta.path
-                );
                 self.mode = Mode::KeyBindingCapture;
             },
             _ if is_font_family_path(meta.path) => {
@@ -681,7 +658,6 @@ impl<H: Host> App<H> {
                                 let value = font_edit_value(&choice).to_owned();
                                 self.edited.insert(path.clone(), value);
                                 self.errors.remove(path.as_str());
-                                self.status = format!("selected font '{choice}' for {path}");
                             }
                             self.mode = Mode::Browse;
                             self.font_error = None;
@@ -973,7 +949,6 @@ impl<H: Host> App<H> {
                     let path = meta.path.to_owned();
                     self.edited.insert(path.clone(), chosen.to_owned());
                     self.errors.remove(path.as_str());
-                    self.status = format!("selected theme '{chosen}' for {path}");
                 }
                 self.mode = Mode::Browse;
             },
@@ -1021,20 +996,17 @@ impl<H: Host> App<H> {
         if code == KeyCode::Esc {
             self.errors.remove(&path);
             self.mode = Mode::Browse;
-            self.status = "Cancelled shortcut capture".to_owned();
             return;
         }
         if matches!(code, KeyCode::Backspace | KeyCode::Delete) && mods.is_empty() {
             self.edited.insert(path.clone(), "None".to_owned());
             self.errors.remove(&path);
             self.mode = Mode::Browse;
-            self.status = format!("cleared shortcut for {path}");
             return;
         }
         let Some(raw) = crossterm_key_to_config(code, mods) else {
             self.errors
                 .insert(path.clone(), "unsupported shortcut key".to_owned());
-            self.status = format!("invalid shortcut for {path}");
             return;
         };
         match H::validate_key_binding(&raw) {
@@ -1042,11 +1014,9 @@ impl<H: Host> App<H> {
                 self.edited.insert(path.clone(), canonical.clone());
                 self.errors.remove(&path);
                 self.mode = Mode::Browse;
-                self.status = format!("shortcut for {path} set to {canonical}");
             },
             Err(err) => {
                 self.errors.insert(path.clone(), err);
-                self.status = format!("invalid shortcut for {path}");
             },
         }
     }
@@ -1141,7 +1111,7 @@ impl<H: Host> App<H> {
             .constraints([
                 Constraint::Length(3),
                 Constraint::Min(8),
-                Constraint::Length(2),
+                Constraint::Length(1),
             ])
             .split(area);
 
@@ -1308,15 +1278,7 @@ impl<H: Host> App<H> {
                 Span::styled(" quit", Style::default().fg(p.text_muted)),
             ])
         };
-        let status_line = Line::from(Span::styled(
-            format!(" {}", self.status),
-            Style::default().fg(if self.errors.is_empty() {
-                p.text_muted
-            } else {
-                p.error
-            }),
-        ));
-        f.render_widget(Paragraph::new(vec![footer, status_line]), chunks[2]);
+        f.render_widget(Paragraph::new(footer), chunks[2]);
     }
 
     fn render_sidebar(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {

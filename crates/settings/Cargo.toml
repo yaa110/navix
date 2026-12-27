@@ -6,7 +6,7 @@ license.workspace = true
 name = "navix-settings"
 readme = "README.md"
 repository.workspace = true
-version = "1.2.0"
+version = "1.2.1"
 
 [dependencies]
 anyhow.workspace = true

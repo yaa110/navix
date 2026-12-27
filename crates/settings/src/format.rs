@@ -182,10 +182,6 @@ pub(crate) fn is_legacy_default_path(path: &str, val: &str) -> bool {
     }
 }
 
-pub(crate) fn default_help() -> &'static str {
-    "↑↓/jk move · Enter edit · Space toggle · / filter · Ctrl+S save · R reset field · ⇧R reset category · q quit"
-}
-
 pub(crate) fn load_values(conf_path: &str) -> BTreeMap<String, String> {
     let Ok(raw) = fs::read_to_string(conf_path) else {
         return BTreeMap::new();
