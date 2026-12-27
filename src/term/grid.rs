@@ -1370,7 +1370,7 @@ impl TerminalGrid {
             row_buf.clear();
             let mut col = 0usize;
             let mut wrapped = false;
-            let (mut fg, mut bg, mut flags) = (0u32, 0u32, 0u16);
+            let (mut fg, mut bg, mut ul, mut flags) = (0u32, 0u32, 0u32, 0u16);
             let mut chars = line.chars().peekable();
             while let Some(ch) = chars.next() {
                 if ch == '\x1b' {
@@ -1393,7 +1393,7 @@ impl TerminalGrid {
                             }
                         }
                         if valid {
-                            apply_sgr(&seq, &mut fg, &mut bg, &mut flags);
+                            apply_sgr(&seq, &mut fg, &mut bg, &mut ul, &mut flags);
                         }
                     }
                     continue;
@@ -1409,13 +1409,17 @@ impl TerminalGrid {
                     col = 0;
                     wrapped = true;
                 }
-                let cell = Cell {
+                let mut cell = Cell {
                     ch,
                     fg,
                     bg,
                     flags,
                     extra_index: 0,
                 };
+                if ul != 0 {
+                    let extra = Cell::extra_mut(&mut self.extra_table, &mut cell);
+                    extra.underline_color = ul;
+                }
                 row_buf.push(cell);
                 if w == 2 && col + 1 < cols {
                     row_buf.push(Cell {
@@ -1546,9 +1550,15 @@ impl TerminalGrid {
     }
 }
 
-/// Applies a subset of SGR parameters (the ones emitted by session history
-/// serialization) to the given style state.
-fn apply_sgr(seq: &str, fg: &mut u32, bg: &mut u32, flags: &mut u16) {
+/// Applies one SGR style snapshot emitted by session history serialization
+/// to the given style state.
+fn apply_sgr(seq: &str, fg: &mut u32, bg: &mut u32, ul: &mut u32, flags: &mut u16) {
+    // Saved history writes each SGR sequence as a complete style snapshot
+    // (colors plus all active attributes). Clear attributes first so older
+    // saved histories that omitted explicit disable codes do not leak
+    // underlines/other flags into later text.
+    *ul = 0;
+    *flags = 0;
     let params: Vec<&str> = seq.split(';').collect();
     let mut i = 0;
     while i < params.len() {
@@ -1565,6 +1575,7 @@ fn apply_sgr(seq: &str, fg: &mut u32, bg: &mut u32, flags: &mut u16) {
             0 => {
                 *fg = 0;
                 *bg = 0;
+                *ul = 0;
                 *flags = 0;
             },
             1 => *flags |= scrollback::FLAG_BOLD,
@@ -1623,6 +1634,12 @@ fn apply_sgr(seq: &str, fg: &mut u32, bg: &mut u32, flags: &mut u16) {
             39 => *fg = 0,
             40..=47 => *bg = scrollback::encode_palette((p - 40) as u8),
             49 => *bg = 0,
+            58 => {
+                if let Some(color) = parse_extended_color(&params, &mut i) {
+                    *ul = color;
+                }
+            },
+            59 => *ul = 0,
             51 => *flags |= scrollback::FLAG_FRAMED,
             52 => *flags |= scrollback::FLAG_ENCIRCLED,
             53 => *flags |= scrollback::FLAG_OVERLINED,
