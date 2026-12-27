@@ -55,6 +55,18 @@ impl KeyboardInputHandler {
             ctx.window.request_redraw();
         }
 
+        let capture_dialog_open = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.is_visible && menu.cache_key == MenuCacheKey::CaptureDialog
+        };
+        if capture_dialog_open {
+            if is_pressed && !event.repeat && !Self::is_modifier(key) && key == KeyCode::Escape {
+                engine.escape(ctx);
+                ctx.window.request_redraw();
+            }
+            return;
+        }
+
         // Busy-close confirmation dialog is modal for keyboard input.
         let close_confirm_open = {
             let menu = &engine.renderer.menu.pipeline.bindings.menu;

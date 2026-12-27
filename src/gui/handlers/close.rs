@@ -330,6 +330,7 @@ impl CloseHandler {
         match button {
             DialogButton::Cancel => Self::cancel(ctx, engine),
             DialogButton::Confirm => Self::confirm(ctx, engine, event_loop, conf_path),
+            DialogButton::CapturePane | DialogButton::CaptureTab => false,
         }
     }
 

@@ -173,6 +173,16 @@ impl MenuText {
                 scale_factor,
                 is_dark,
             );
+        } else if menu.cache_key == MenuCacheKey::CaptureDialog {
+            Self::render_capture_dialog(
+                &mut vertices,
+                atlas,
+                queue,
+                font_system,
+                menu,
+                shapes,
+                scale_factor,
+            );
         } else if is_shortcuts {
             let start_idx = usize::from(pinned_top_h > 0.0);
             let end_idx = menu
@@ -629,6 +639,65 @@ impl MenuText {
             layout.confirm,
             confirm_label,
             dialog_color(255, 255, 255, 1.0),
+            sf,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_capture_dialog(
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        menu: &Menu,
+        shapes: &[CachedShape],
+        sf: f32,
+    ) {
+        let Some(layout) = menu.capture_dialog_layout() else {
+            return;
+        };
+        let mut pane_label = None;
+        let mut tab_label = None;
+        for (item, shape) in menu.items.iter().zip(shapes.iter()) {
+            if let (
+                MenuItem::DialogButton {
+                    button: DialogButton::CapturePane,
+                    ..
+                },
+                CachedShape::DialogButton(value),
+            ) = (item, shape)
+            {
+                pane_label = Some(value);
+            }
+            if let (
+                MenuItem::DialogButton {
+                    button: DialogButton::CaptureTab,
+                    ..
+                },
+                CachedShape::DialogButton(value),
+            ) = (item, shape)
+            {
+                tab_label = Some(value);
+            }
+        }
+        Self::render_dialog_button(
+            vertices,
+            atlas,
+            queue,
+            font_system,
+            layout.pane,
+            pane_label,
+            menu.uniform.text_rgba,
+            sf,
+        );
+        Self::render_dialog_button(
+            vertices,
+            atlas,
+            queue,
+            font_system,
+            layout.tab,
+            tab_label,
+            menu.uniform.text_rgba,
             sf,
         );
     }

@@ -43,6 +43,14 @@ const CLOSE_DIALOG_BUTTON_TOP: f32 = 112.0;
 const CLOSE_DIALOG_BUTTON_HEIGHT: f32 = 28.0;
 const CLOSE_DIALOG_BUTTON_GAP: f32 = 10.0;
 
+/// Capture-choice dialog geometry (logical pixels).
+pub const CAPTURE_DIALOG_WIDTH: f32 = 260.0;
+pub const CAPTURE_DIALOG_HEIGHT: f32 = 64.0;
+const CAPTURE_DIALOG_SIDE_PADDING: f32 = 18.0;
+const CAPTURE_DIALOG_BUTTON_TOP: f32 = 18.0;
+const CAPTURE_DIALOG_BUTTON_HEIGHT: f32 = 28.0;
+const CAPTURE_DIALOG_BUTTON_GAP: f32 = 10.0;
+
 /// Computed geometry for the close-confirmation dialog, shared by hit testing
 /// and custom rendering.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +62,14 @@ pub(crate) struct CloseConfirmLayout {
     pub checkbox_label_origin: [f32; 2],
     pub cancel: [f32; 4],
     pub confirm: [f32; 4],
+}
+
+/// Computed geometry for the capture-choice dialog, shared by hit testing and
+/// custom rendering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CaptureDialogLayout {
+    pub pane: [f32; 4],
+    pub tab: [f32; 4],
 }
 
 /// Scale-factor stepper bounds and increment in the overflow menu.
@@ -120,11 +136,20 @@ pub enum MenuCacheKey {
     Shortcuts,
     /// Busy-close confirmation dialog.
     CloseConfirm,
+    /// Capture pane/tab choice dialog.
+    CaptureDialog,
     /// Floating per-pane search input bar.
     Search,
     /// Single-line auto-hiding toast bar (screenshots, ...).
     Toast,
     None,
+}
+
+impl MenuCacheKey {
+    /// Whether this menu is a modal dialog with button hit testing.
+    pub fn is_dialog(self) -> bool {
+        matches!(self, Self::CloseConfirm | Self::CaptureDialog)
+    }
 }
 
 /// Logical state and layout manager for UI menus.
@@ -154,6 +179,8 @@ pub struct Menu {
 pub enum DialogButton {
     Cancel,
     Confirm,
+    CapturePane,
+    CaptureTab,
 }
 
 /// Enumerates possible menu items.
@@ -236,18 +263,17 @@ impl Menu {
     /// Sets the current menu items and recomputes the menu height.
     pub fn set_items(&mut self, cache_key: MenuCacheKey, items: Vec<MenuItem>) -> &mut Self {
         self.cache_key = cache_key;
-        self.height = if cache_key == MenuCacheKey::CloseConfirm {
-            CLOSE_DIALOG_HEIGHT
-        } else if cache_key == MenuCacheKey::Shortcuts {
-            items
+        self.height = match cache_key {
+            MenuCacheKey::CloseConfirm => CLOSE_DIALOG_HEIGHT,
+            MenuCacheKey::CaptureDialog => CAPTURE_DIALOG_HEIGHT,
+            MenuCacheKey::Shortcuts => items
                 .iter()
                 .fold(MENU_SHORTCUTS_BODY_PADDING * 2.0, |acc, item| {
                     acc + item.height_for(cache_key)
-                })
-        } else {
-            items.iter().fold(MENU_PADDING * 2.0, |acc, item| {
+                }),
+            _ => items.iter().fold(MENU_PADDING * 2.0, |acc, item| {
                 acc + item.height_for(cache_key)
-            })
+            }),
         };
         self.items = items;
         self.width = MENU_WIDTH;
@@ -402,6 +428,25 @@ impl Menu {
         })
     }
 
+    /// Computes the geometry of the capture-choice dialog.
+    pub(crate) fn capture_dialog_layout(&self) -> Option<CaptureDialogLayout> {
+        if self.cache_key != MenuCacheKey::CaptureDialog {
+            return None;
+        }
+        let x = self.x;
+        let y = self.y;
+        let width = self.width;
+        let button_width =
+            (width - CAPTURE_DIALOG_SIDE_PADDING * 2.0 - CAPTURE_DIALOG_BUTTON_GAP) * 0.5;
+        let button_y = y + CAPTURE_DIALOG_BUTTON_TOP;
+        let pane_x = x + CAPTURE_DIALOG_SIDE_PADDING;
+        let tab_x = pane_x + button_width + CAPTURE_DIALOG_BUTTON_GAP;
+        Some(CaptureDialogLayout {
+            pane: [pane_x, button_y, button_width, CAPTURE_DIALOG_BUTTON_HEIGHT],
+            tab: [tab_x, button_y, button_width, CAPTURE_DIALOG_BUTTON_HEIGHT],
+        })
+    }
+
     /// Updates the hover state based on mouse coordinates.
     pub fn update_hover(&mut self, logical_mouse_x: f32, logical_mouse_y: f32) -> bool {
         let old = self.hover_bounds;
@@ -411,6 +456,19 @@ impl Menu {
                     Some(layout.cancel)
                 } else if point_in_rect(layout.confirm, logical_mouse_x, logical_mouse_y) {
                     Some(layout.confirm)
+                } else {
+                    None
+                }
+            });
+            self.uniform.hover_bounds = [0.0; 4];
+            return self.hover_bounds != old;
+        }
+        if self.cache_key == MenuCacheKey::CaptureDialog {
+            self.hover_bounds = self.capture_dialog_layout().and_then(|layout| {
+                if point_in_rect(layout.pane, logical_mouse_x, logical_mouse_y) {
+                    Some(layout.pane)
+                } else if point_in_rect(layout.tab, logical_mouse_x, logical_mouse_y) {
+                    Some(layout.tab)
                 } else {
                     None
                 }
@@ -487,6 +545,17 @@ impl Menu {
                 }
                 if point_in_rect(layout.confirm, logical_mouse_x, logical_mouse_y) {
                     return HitObject::MenuDialogButton(DialogButton::Confirm);
+                }
+            }
+            return HitObject::MenuOutside;
+        }
+        if self.cache_key == MenuCacheKey::CaptureDialog {
+            if let Some(layout) = self.capture_dialog_layout() {
+                if point_in_rect(layout.pane, logical_mouse_x, logical_mouse_y) {
+                    return HitObject::MenuDialogButton(DialogButton::CapturePane);
+                }
+                if point_in_rect(layout.tab, logical_mouse_x, logical_mouse_y) {
+                    return HitObject::MenuDialogButton(DialogButton::CaptureTab);
                 }
             }
             return HitObject::MenuOutside;
@@ -829,6 +898,22 @@ impl MenuItem {
         ]
     }
 
+    /// Generates the capture pane/tab choice dialog items.
+    pub fn capture_dialog_items() -> Vec<Self> {
+        vec![
+            MenuItem::DialogButton {
+                button: DialogButton::CapturePane,
+                label: "Capture Pane",
+                icon: "",
+            },
+            MenuItem::DialogButton {
+                button: DialogButton::CaptureTab,
+                label: "Capture Tab",
+                icon: "",
+            },
+        ]
+    }
+
     /// Generates the restricted overflow menu for Quick Terminal.
     pub fn quick_overflow_items() -> Vec<Self> {
         vec![
@@ -1085,6 +1170,56 @@ mod tests {
         assert!(matches!(menu.hit_test(bx, by), HitObject::MenuCheckbox));
         assert!(menu.update_hover(bx, by));
         assert_eq!(menu.hover_bounds(), None);
+    }
+
+    #[test]
+    fn capture_dialog_exposes_two_buttons_and_hits_them() {
+        let items = MenuItem::capture_dialog_items();
+        let buttons: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::DialogButton { button, label, .. } => Some((*button, *label)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            buttons,
+            vec![
+                (DialogButton::CapturePane, "Capture Pane"),
+                (DialogButton::CaptureTab, "Capture Tab"),
+            ]
+        );
+
+        let mut menu = Menu::new(true);
+        menu.set_items(MenuCacheKey::CaptureDialog, items);
+        menu.set_width(CAPTURE_DIALOG_WIDTH);
+        menu.x = 20.0;
+        menu.y = 30.0;
+        menu.visible_height = menu.height();
+        menu.is_visible = true;
+        assert_eq!(menu.height(), CAPTURE_DIALOG_HEIGHT);
+        let layout = menu.capture_dialog_layout().expect("capture dialog layout");
+        assert!((layout.pane[2] - layout.tab[2]).abs() < f32::EPSILON);
+        assert!(layout.pane[0] + layout.pane[2] < layout.tab[0]);
+        let center = |rect: [f32; 4]| (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        let (px, py) = center(layout.pane);
+        assert!(matches!(
+            menu.hit_test(px, py),
+            HitObject::MenuDialogButton(DialogButton::CapturePane)
+        ));
+        assert!(menu.update_hover(px, py));
+        assert_eq!(menu.hover_bounds(), Some(layout.pane));
+        let (tx, ty) = center(layout.tab);
+        assert!(matches!(
+            menu.hit_test(tx, ty),
+            HitObject::MenuDialogButton(DialogButton::CaptureTab)
+        ));
+        assert!(menu.update_hover(tx, ty));
+        assert_eq!(menu.hover_bounds(), Some(layout.tab));
+        assert!(matches!(
+            menu.hit_test(menu.x + 2.0, menu.y + 2.0),
+            HitObject::MenuOutside
+        ));
     }
 
     #[test]

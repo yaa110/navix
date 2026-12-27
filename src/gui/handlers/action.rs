@@ -8,7 +8,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use directories::UserDirs;
 use navix_bsp_tree::{Direction, Split};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use strum::IntoEnumIterator as _;
@@ -19,7 +18,10 @@ use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 use crate::{
     gui::{
         AppMode, Context,
-        handlers::{CloseHandler, RedrawRequestedHandler, SearchHandler, ShortcutsHandler},
+        handlers::{
+            CloseHandler, RedrawRequestedHandler, ScreenshotHandler, SearchHandler,
+            ShortcutsHandler,
+        },
         render::{
             Engine, EventListener,
             operators::{FloatingPaneOperator, PaneOperator, TabOperator},
@@ -443,30 +445,7 @@ impl ActionHandler {
                 Self::notify_quick_reload(ctx);
                 reloaded
             },
-            Action::CaptureScreenshot => {
-                let dir = UserDirs::new()
-                    .and_then(|dirs| dirs.desktop_dir().map(Path::to_path_buf))
-                    .or_else(|| {
-                        env::var_os("HOME")
-                            .map(PathBuf::from)
-                            .map(|home| home.join("Desktop"))
-                    })
-                    .unwrap_or_else(env::temp_dir);
-                if let Err(err) = fs::create_dir_all(&dir) {
-                    error!(error = %err, path = %dir.display(), "failed to create screenshot directory");
-                    return false;
-                }
-                let ts = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default();
-                engine.pending_screenshot = Some(dir.join(format!(
-                    "navix-screenshot-{}-{}.png",
-                    ts.as_secs(),
-                    ts.subsec_nanos()
-                )));
-                ctx.window.request_redraw();
-                true
-            },
+            Action::CaptureScreenshot => ScreenshotHandler::request_capture(ctx, engine),
             Action::Copy => {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 let ptys = tab_bar.active_ptys();

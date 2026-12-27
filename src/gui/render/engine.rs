@@ -23,7 +23,7 @@ use crate::{
     color::{Color, SRGB_SUPPORTED},
     gui::{
         AppMode, Context,
-        handlers::{CloseConfirmState, ShortcutEntry, ShortcutTarget},
+        handlers::{CloseConfirmState, PendingScreenshot, ShortcutEntry, ShortcutTarget},
         render::{
             EventListener, Renderer, ThreadSafeDisplayHandle,
             operators::{FloatingResizeThrottle, PaneBorderDrag},
@@ -66,8 +66,8 @@ pub struct Engine {
     /// PTY for the floating pane. Created on first open, persisted across all
     /// tab switches and open/close cycles until the application exits.
     pub floating_pane_pty: Option<PtyHandle>,
-    /// When set, the next presented frame is captured to this path (best-effort).
-    pub pending_screenshot: Option<PathBuf>,
+    /// When set, the next presented frame is captured to this path/scope (best-effort).
+    pub pending_screenshot: Option<PendingScreenshot>,
     /// Latest mouse position (logical) while a selection drag is in progress.
     /// Used to continue auto-scrolling when the pointer is held at the
     /// top/bottom edge without moving.
@@ -631,6 +631,12 @@ impl Engine {
 
     /// Dispatches an escape command to the renderer components.
     pub fn escape(&mut self, ctx: &Context) -> bool {
+        let menu = &self.renderer.menu.pipeline.bindings.menu;
+        if menu.is_visible && menu.cache_key == MenuCacheKey::CaptureDialog {
+            self.renderer.menu.pipeline.bindings.menu.hide();
+            self.renderer.render_menu(ctx, &self.queue);
+            return true;
+        }
         let mut dirty = false;
         if self.toast.take().is_some() || self.close_confirm.take().is_some() {
             // Toasts and dialogs render through the menu overlay, hidden below.

@@ -18,7 +18,8 @@ use wgpu::{
 
 use crate::{
     gui::{
-        Context, handlers,
+        Context,
+        handlers::{self, screenshot::capture_rect},
         render::{
             Engine, ToastAction,
             components::{
@@ -29,7 +30,7 @@ use crate::{
             toast_error_message, toast_success_message,
         },
         text::TextDrawer,
-        widgets::{MenuCacheKey, PaneState},
+        widgets::MenuCacheKey,
     },
     term::pty::PtyHandle,
 };
@@ -443,12 +444,11 @@ impl RedrawRequestedHandler {
             pass.draw_quick_border(&engine.renderer.chrome.pipeline);
         }
 
-        let screenshot_path = engine.pending_screenshot.take();
-        if let Some(path) = screenshot_path {
-            // Capture the final composed surface (minus the toolbar/tab strip)
-            // so screenshots include pane borders, pane titles and floating
-            // pane chrome. Falls back to the terminal accumulation texture
-            // on adapters without surface COPY_SRC support.
+        let screenshot = engine.pending_screenshot.take();
+        if let Some(request) = screenshot {
+            // Capture from the composed surface (tab scope includes pane chrome
+            // and the floating window); fall back to the accumulation texture on
+            // adapters without surface COPY_SRC support.
             let (src_texture, full_w, full_h, format) =
                 if engine.config.usage.contains(TextureUsages::COPY_SRC) {
                     let t = frame.texture.clone();
@@ -462,15 +462,19 @@ impl RedrawRequestedHandler {
                     (t, w, h, f)
                 };
             let scale = ctx.screen.scale_factor;
-            let decorations = ctx.config.window.decorations_state();
-            let top_logical = PaneState::top(
-                decorations.toolbar,
-                decorations.custom_buttons,
-                ctx.config.tab.position,
-            );
-            let top = ((top_logical * scale).round() as u32).min(full_h.saturating_sub(1));
-            let width = full_w;
-            let height = full_h.saturating_sub(top);
+            let crop = capture_rect(ctx, engine, request.scope).and_then(|rect| {
+                let x0 = (rect[0] * scale).round().clamp(0.0, full_w as f32) as u32;
+                let y0 = (rect[1] * scale).round().clamp(0.0, full_h as f32) as u32;
+                let x1 = ((rect[0] + rect[2]) * scale)
+                    .round()
+                    .clamp(0.0, full_w as f32) as u32;
+                let y1 = ((rect[1] + rect[3]) * scale)
+                    .round()
+                    .clamp(0.0, full_h as f32) as u32;
+                let width = x1.saturating_sub(x0);
+                let height = y1.saturating_sub(y0);
+                (width > 0 && height > 0).then_some((x0, y0, width, height))
+            });
             let bg = &ctx.config.theme(ctx.is_dark).surface.primary.background;
             let bg_rgb = [
                 (bg.red * 255.0).round().clamp(0.0, 255.0) as u8,
@@ -478,7 +482,7 @@ impl RedrawRequestedHandler {
                 (bg.blue * 255.0).round().clamp(0.0, 255.0) as u8,
             ];
 
-            if width > 0 && height > 0 {
+            if let Some((crop_x, crop_y, width, height)) = crop {
                 let bytes_per_pixel = 4u32;
                 let unpadded_bytes_per_row = bytes_per_pixel * width;
                 let align = COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -494,7 +498,11 @@ impl RedrawRequestedHandler {
                     TexelCopyTextureInfo {
                         texture: &src_texture,
                         mip_level: 0,
-                        origin: Origin3d { x: 0, y: top, z: 0 },
+                        origin: Origin3d {
+                            x: crop_x,
+                            y: crop_y,
+                            z: 0,
+                        },
                         aspect: TextureAspect::All,
                     },
                     TexelCopyBufferInfo {
@@ -554,23 +562,23 @@ impl RedrawRequestedHandler {
                     }
                     drop(data);
                     buffer.unmap();
-                    match write_png_rgb(&path, width, height, &rgb) {
+                    match write_png_rgb(&request.path, width, height, &rgb) {
                         Ok(()) => {
-                            info!(?path, "screenshot saved");
+                            info!(path = ?request.path, "screenshot saved");
                             engine.show_toast(
                                 ctx,
-                                toast_success_message(&path),
-                                Some(ToastAction::OpenPath(path)),
+                                toast_success_message(&request.path),
+                                Some(ToastAction::OpenPath(request.path)),
                             );
                         },
                         Err(err) => {
-                            warn!(error = %err, ?path, "screenshot save failed");
+                            warn!(error = %err, path = ?request.path, "screenshot save failed");
                             engine.show_toast(ctx, toast_error_message(), None);
                         },
                     }
                 } else {
                     buffer.unmap();
-                    warn!(?path, "screenshot: map_async failed");
+                    warn!(path = ?request.path, "screenshot: map_async failed");
                     engine.show_toast(ctx, toast_error_message(), None);
                 }
             } else {

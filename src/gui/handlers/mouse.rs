@@ -27,8 +27,8 @@ use crate::{
     gui::{
         Context, OverflowProfile,
         handlers::{
-            Action, ActionHandler, CloseHandler, HitObject, SearchHandler, ShortcutsHandler,
-            close_window,
+            Action, ActionHandler, CloseHandler, HitObject, ScreenshotHandler, SearchHandler,
+            ShortcutsHandler, close_window,
         },
         render::{
             Engine, ToastAction,
@@ -1344,7 +1344,7 @@ impl PointerMovedHandler {
                     | HitObject::MenuDialogButton(_)
             );
             if dirty {
-                if menu.cache_key == MenuCacheKey::CloseConfirm {
+                if menu.cache_key.is_dialog() {
                     engine.menu_render(ctx);
                 } else {
                     engine.menu_update();
@@ -1388,8 +1388,7 @@ impl PointerButtonHandler {
         let menu_blocks_pty = {
             let menu = &engine.renderer.menu.pipeline.bindings.menu;
             menu.is_visible
-                && (menu.contains(logical_mouse_x, logical_mouse_y)
-                    || menu.cache_key == MenuCacheKey::CloseConfirm)
+                && (menu.contains(logical_mouse_x, logical_mouse_y) || menu.cache_key.is_dialog())
         };
         let mut pty_consumed_button = false;
         if menu_blocks_pty {
@@ -1856,6 +1855,13 @@ impl PointerButtonHandler {
                 return CloseHandler::toggle_never_ask_again(ctx, engine);
             },
             HitObject::MenuDialogButton(button) => {
+                let is_capture = {
+                    let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                    menu.cache_key == MenuCacheKey::CaptureDialog
+                };
+                if is_capture {
+                    return ScreenshotHandler::dialog_button(ctx, engine, button);
+                }
                 return CloseHandler::dialog_button(ctx, engine, event_loop, conf_path, button);
             },
             HitObject::ToastAction => {
@@ -2020,16 +2026,19 @@ impl PointerButtonHandler {
             let menu = &engine.renderer.menu.pipeline.bindings.menu;
             menu.hit_test(logical_mouse_x, logical_mouse_y)
         };
-        let close_confirm_open = {
+        let dialog_key = {
             let menu = &engine.renderer.menu.pipeline.bindings.menu;
-            menu.is_visible && menu.cache_key == MenuCacheKey::CloseConfirm
+            (menu.is_visible && menu.cache_key.is_dialog()).then_some(menu.cache_key)
         };
-        if close_confirm_open {
+        if let Some(dialog_key) = dialog_key {
             match menu_hit {
-                HitObject::MenuCheckbox => {
+                HitObject::MenuCheckbox if dialog_key == MenuCacheKey::CloseConfirm => {
                     return CloseHandler::toggle_never_ask_again(ctx, engine);
                 },
                 HitObject::MenuDialogButton(button) => {
+                    if dialog_key == MenuCacheKey::CaptureDialog {
+                        return ScreenshotHandler::dialog_button(ctx, engine, button);
+                    }
                     return CloseHandler::dialog_button(ctx, engine, event_loop, conf_path, button);
                 },
                 _ => return engine.escape(ctx),

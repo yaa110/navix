@@ -34,6 +34,9 @@ impl MouseWheelHandler {
         // while the pointer is over them.
         {
             let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+            if menu.is_visible && menu.cache_key.is_dialog() {
+                return;
+            }
             if menu.is_visible && menu.contains(x, y) {
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, dy) => dy * MENU_ITEM_HEIGHT,

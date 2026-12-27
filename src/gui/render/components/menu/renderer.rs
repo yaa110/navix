@@ -45,31 +45,39 @@ impl MenuRenderer {
         menu.uniform.sync_corner_radii(cache_key);
         let hover = menu.hover_bounds();
         let is_dark = menu.uniform.text_rgba[0] > 0.5;
+        let mut secondary_bounds = [0.0; 4];
+        let mut secondary_rgba = [0.0; 4];
+        let mut primary_bounds = [0.0; 4];
+        let mut primary_rgba = [0.0; 4];
         if cache_key == MenuCacheKey::CloseConfirm
             && let Some(layout) = menu.close_confirm_layout()
         {
             let cancel_hover = hover == Some(layout.cancel);
             let confirm_hover = hover == Some(layout.confirm);
-            let cancel_fill = if is_dark {
+            secondary_bounds = layout.cancel;
+            secondary_rgba = if is_dark {
                 dialog_color(255, 255, 255, if cancel_hover { 0.12 } else { 0.07 })
             } else {
                 dialog_color(0, 0, 0, if cancel_hover { 0.09 } else { 0.055 })
             };
-            let confirm_fill = if is_dark {
+            primary_bounds = layout.confirm;
+            primary_rgba = if is_dark {
                 dialog_color(255, 255, 255, if confirm_hover { 0.48 } else { 0.39 })
             } else {
                 dialog_color(0, 0, 0, if confirm_hover { 0.66 } else { 0.78 })
             };
-            menu.uniform.secondary_button_bounds = layout.cancel;
-            menu.uniform.secondary_button_rgba = cancel_fill;
-            menu.uniform.primary_button_bounds = layout.confirm;
-            menu.uniform.primary_button_rgba = confirm_fill;
-        } else {
-            menu.uniform.secondary_button_bounds = [0.0; 4];
-            menu.uniform.secondary_button_rgba = [0.0; 4];
-            menu.uniform.primary_button_bounds = [0.0; 4];
-            menu.uniform.primary_button_rgba = [0.0; 4];
+        } else if cache_key == MenuCacheKey::CaptureDialog
+            && let Some(layout) = menu.capture_dialog_layout()
+        {
+            secondary_bounds = layout.pane;
+            primary_bounds = layout.tab;
+            secondary_rgba = capture_fill(is_dark, hover == Some(layout.pane));
+            primary_rgba = capture_fill(is_dark, hover == Some(layout.tab));
         }
+        menu.uniform.secondary_button_bounds = secondary_bounds;
+        menu.uniform.secondary_button_rgba = secondary_rgba;
+        menu.uniform.primary_button_bounds = primary_bounds;
+        menu.uniform.primary_button_rgba = primary_rgba;
         queue.write_buffer(
             &self.pipeline.buffers.menu,
             0,
@@ -80,6 +88,14 @@ impl MenuRenderer {
 
 fn dialog_color(red: u8, green: u8, blue: u8, alpha: f32) -> [f32; 4] {
     Color::new(red, green, blue, alpha).into()
+}
+
+fn capture_fill(is_dark: bool, hovered: bool) -> [f32; 4] {
+    if is_dark {
+        dialog_color(255, 255, 255, if hovered { 0.14 } else { 0.08 })
+    } else {
+        dialog_color(0, 0, 0, if hovered { 0.10 } else { 0.06 })
+    }
 }
 
 impl EventListener for MenuRenderer {
