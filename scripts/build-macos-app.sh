@@ -72,3 +72,47 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# Quick Terminal helper lives in its own LSUIElement app bundle so
+# LaunchServices never confuses the background helper with the main app.
+# With a shared bundle identifier, closing the main window would leave
+# LaunchServices routing Dock clicks to the hidden helper instead.
+HELPER_APP="${APP_BUNDLE}/Contents/Library/LoginItems/NavixQuick.app"
+HELPER_MACOS_DIR="${HELPER_APP}/Contents/MacOS"
+HELPER_RESOURCES_DIR="${HELPER_APP}/Contents/Resources"
+mkdir -p "${HELPER_MACOS_DIR}" "${HELPER_RESOURCES_DIR}"
+cp "${BIN_PATH}" "${HELPER_MACOS_DIR}/navix"
+chmod 755 "${HELPER_MACOS_DIR}/navix"
+
+cat > "${HELPER_APP}/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Navix Quick Terminal</string>
+  <key>CFBundleExecutable</key>
+  <string>navix</string>
+  <key>CFBundleIdentifier</key>
+  <string>run.navix.quick-terminal</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>NavixQuick</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${PKG_VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${PKG_VERSION}</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+</dict>
+</plist>
+EOF

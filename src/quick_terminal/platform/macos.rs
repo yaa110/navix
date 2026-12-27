@@ -412,8 +412,15 @@ pub fn configure_process() -> Result<()> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| anyhow!("macOS activation policy must be configured on the main thread"))?;
     let app = NSApplication::sharedApplication(mtm);
-    if !app.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
-        return Err(anyhow!("failed to set accessory activation policy"));
+    // A helper bundled with LSUIElement already starts as an accessory app;
+    // AppKit rejects a redundant setActivationPolicy in that case.
+    if app.activationPolicy() != NSApplicationActivationPolicy::Accessory
+        && !app.setActivationPolicy(NSApplicationActivationPolicy::Accessory)
+    {
+        return Err(anyhow!(
+            "failed to set accessory activation policy (current: {:?})",
+            app.activationPolicy()
+        ));
     }
     Ok(())
 }

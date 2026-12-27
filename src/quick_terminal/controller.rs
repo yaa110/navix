@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -22,12 +22,36 @@ pub struct ControllerEnv {
 }
 
 fn production_env(conf_path: &str) -> Option<ControllerEnv> {
+    let main_exe = std::env::current_exe().ok()?;
+    let main_exe = std::fs::canonicalize(&main_exe).unwrap_or(main_exe);
     Some(ControllerEnv {
         paths: quick_paths()?,
         autostart_path: autostart::autostart_path()?,
-        exe: std::env::current_exe().ok()?,
+        exe: resolve_helper_exe(&main_exe),
         conf_path: PathBuf::from(conf_path),
     })
+}
+
+/// Returns the bundled helper executable nested inside `Navix.app`.
+///
+/// The helper must run from its own `.app` bundle (with its own bundle ID)
+/// rather than from `Contents/MacOS/navix`, otherwise LaunchServices treats
+/// it as the same `run.navix` application and routes Dock reopen events to
+/// the background helper after the main window closes.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn macos_helper_bundle_exe(main_exe: &Path) -> Option<PathBuf> {
+    let contents = main_exe.parent()?.parent()?;
+    Some(contents.join("Library/LoginItems/NavixQuick.app/Contents/MacOS/navix"))
+}
+
+pub(crate) fn resolve_helper_exe(main_exe: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(helper) = macos_helper_bundle_exe(main_exe)
+        && helper.is_file()
+    {
+        return helper;
+    }
+    main_exe.to_path_buf()
 }
 
 #[cfg(test)]

@@ -1,4 +1,9 @@
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, time::Duration};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use navix_settings::Host as _;
 
@@ -298,4 +303,37 @@ fn shortcuts_dialog_contains_independent_quick_row_and_toggle_hook() {
 
     let quick_items = MenuItem::quick_overflow_items();
     assert_eq!(quick_items.len(), 3);
+}
+
+#[test]
+fn quick_helper_bundle_path_is_nested_inside_main_app() {
+    let main_exe = Path::new("/Applications/Navix.app/Contents/MacOS/navix");
+    assert_eq!(
+        crate::quick_terminal::controller::macos_helper_bundle_exe(main_exe),
+        Some(PathBuf::from(
+            "/Applications/Navix.app/Contents/Library/LoginItems/NavixQuick.app/Contents/MacOS/navix"
+        ))
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn quick_helper_prefers_nested_bundle_when_present() {
+    let dir = tempfile::tempdir().unwrap();
+    let main_exe = dir.path().join("Navix.app/Contents/MacOS/navix");
+    let helper = dir
+        .path()
+        .join("Navix.app/Contents/Library/LoginItems/NavixQuick.app/Contents/MacOS/navix");
+    fs::create_dir_all(main_exe.parent().unwrap()).unwrap();
+    fs::write(&main_exe, "main").unwrap();
+    assert_eq!(
+        crate::quick_terminal::controller::resolve_helper_exe(&main_exe),
+        main_exe
+    );
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::write(&helper, "helper").unwrap();
+    assert_eq!(
+        crate::quick_terminal::controller::resolve_helper_exe(&main_exe),
+        helper
+    );
 }
