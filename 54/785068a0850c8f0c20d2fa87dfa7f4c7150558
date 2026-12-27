@@ -1,0 +1,32 @@
+src/tests/settings_tui.rs
+  s_95b9d6083b27d1::t_308b08c611e70b 257-258
+src/gui/handlers/close.rs
+  s_95b9d6083b27d1::t_f9ae414232a7c7 247,338-339
+  s_95b9d6083b27d1::t_acae8a3e666c7b 337
+  s_95b9d6083b27d1::t_56f97259aaad0e 90,94,546-549
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_e8626cb8767db2 206,210,212-213,217-218,223
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_30769d37e3df85 626
+  s_95b9d6083b27d1::t_2a6f0e6367acbf 716
+src/settings_host.rs
+  s_95b9d6083b27d1::t_68b4a90976ae80 126
+example/config.yaml
+  s_95b9d6083b27d1::t_b39cc22466e7e5 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "54785068a0850c8f0c20d2fa87dfa7f4c7150558",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
