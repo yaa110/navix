@@ -225,15 +225,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     color = composite(color, stack_color.rgb, compact_stack * stack_color.a);
 
     // Broadcast icon (SDF)
-    if has_bcast > 0.0 {
-        let icon_center_x = bcast_center.x;
-        let icon_center_y = -half_ext.y + max(th, 2.0 * scale) * 0.5;
-        let icon_size = bcast_w * 0.45;
-        let icon_sdf = sd_broadcast_icon(local_pos, icon_center_x, icon_center_y, icon_size);
-        let icon_cov = coverage(icon_sdf, aa);
-        let broadcast_color = pane.broadcast_rgba;
-        color = composite(color, broadcast_color.rgb, icon_cov * broadcast_color.a);
-    }
+    let icon_center_x = bcast_center.x;
+    let icon_center_y = -half_ext.y + max(th, 2.0 * scale) * 0.5;
+    let icon_size = bcast_w * 0.45;
+    let icon_sdf = sd_broadcast_icon(local_pos, icon_center_x, icon_center_y, icon_size);
+    let icon_cov = coverage(icon_sdf, aa) * has_bcast;
+    let broadcast_color = pane.broadcast_rgba;
+    color = composite(color, broadcast_color.rgb, icon_cov * broadcast_color.a);
 
     return color;
 }

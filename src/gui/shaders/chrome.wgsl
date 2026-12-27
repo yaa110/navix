@@ -116,19 +116,25 @@ fn apply_window_mask(color: vec4<f32>, local_pos: vec2<f32>, half_res: vec2<f32>
     return vec4<f32>(color.rgb, alpha);
 }
 
+fn toolbar_orientation_masks() -> vec4<f32> {
+    // x = top, y = left, z = bottom, w = right
+    let o = toolbar.orientation;
+    return vec4<f32>(
+        1.0 - step(0.5, o),
+        step(0.5, o) * (1.0 - step(1.5, o)),
+        step(1.5, o) * (1.0 - step(2.5, o)),
+        step(2.5, o),
+    );
+}
+
 fn apply_toolbar(color: vec4<f32>, local_pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
     let h = toolbar.height * scale;
     let sw = toolbar.sidebar_width * scale;
-    var in_bar = 0.0;
-    if toolbar.orientation < 0.5 {
-        in_bar = 1.0 - step(h, local_pos.y);
-    } else if toolbar.orientation < 1.5 {
-        in_bar = 1.0 - step(sw, local_pos.x);
-    } else if toolbar.orientation < 2.5 {
-        in_bar = step(res.y - h, local_pos.y);
-    } else {
-        in_bar = step(res.x - sw, local_pos.x);
-    }
+    let masks = toolbar_orientation_masks();
+    let in_bar = masks.x * (1.0 - step(h, local_pos.y))
+        + masks.y * (1.0 - step(sw, local_pos.x))
+        + masks.z * step(res.y - h, local_pos.y)
+        + masks.w * step(res.x - sw, local_pos.x);
     let mask = in_bar * state.show_toolbar;
     return composite(color, toolbar.rgba.rgb, mask * toolbar.rgba.a);
 }
@@ -136,12 +142,12 @@ fn apply_toolbar(color: vec4<f32>, local_pos: vec2<f32>, res: vec2<f32>, scale: 
 fn apply_overflow(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
     let h = toolbar.height * scale;
     let mr = overflow.margin_right * scale;
-    var center = vec2<f32>(res.x - mr, h * 0.5);
-    if toolbar.orientation >= 0.5 && toolbar.orientation < 1.5 {
-        center = vec2<f32>(toolbar.sidebar_width * scale - mr, h * 0.5);
-    } else if toolbar.orientation >= 1.5 && toolbar.orientation < 2.5 {
-        center = vec2<f32>(res.x - mr, res.y - h * 0.5);
-    }
+    let masks = toolbar_orientation_masks();
+    let top_right_center = vec2<f32>(res.x - mr, h * 0.5);
+    let left_center = vec2<f32>(toolbar.sidebar_width * scale - mr, h * 0.5);
+    let bottom_center = vec2<f32>(res.x - mr, res.y - h * 0.5);
+    let side_center = select(top_right_center, left_center, masks.y >= 0.5);
+    let center = select(side_center, bottom_center, masks.z >= 0.5);
     let local_pos = pos - center;
     let mouse_local = state.mouse_position - center;
     let half_ext = vec2<f32>(overflow.size * scale);
@@ -219,45 +225,56 @@ fn apply_button(color: vec4<f32>, pos: vec2<f32>, btn_origin: vec2<f32>, scale: 
     return composite(color, btn_rgb, btn_a);
 }
 
-fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
+fn apply_scrollbar_vertical(
+    color: vec4<f32>,
+    pos: vec2<f32>,
+    res: vec2<f32>,
+    scale: f32,
+) -> vec4<f32> {
     let aa = AA * scale;
     let visibility = state.show_toolbar * tabs_scrollbar.is_visible;
+    let thickness = tabs_scrollbar.height * scale;
+    let right = select(
+        (toolbar.sidebar_width - 1.0) * scale,
+        res.x - 1.0 * scale,
+        toolbar.orientation >= 2.5,
+    );
+    let left = right - thickness;
+    let track_top = tabs_scrollbar.track_x * scale;
+    let track_bottom = (tabs_scrollbar.track_x + tabs_scrollbar.track_width) * scale;
+    let in_zone = step(left, pos.x) * (1.0 - step(right, pos.x))
+        * step(track_top, pos.y) * (1.0 - step(track_bottom, pos.y));
 
-    if tabs_scrollbar.is_vertical >= 0.5 {
-        let thickness = tabs_scrollbar.height * scale;
-        let right = select(
-            (toolbar.sidebar_width - 1.0) * scale,
-            res.x - 1.0 * scale,
-            toolbar.orientation >= 2.5,
-        );
-        let left = right - thickness;
-        let track_top = tabs_scrollbar.track_x * scale;
-        let track_bottom = (tabs_scrollbar.track_x + tabs_scrollbar.track_width) * scale;
-        let in_zone = step(left, pos.x) * (1.0 - step(right, pos.x))
-            * step(track_top, pos.y) * (1.0 - step(track_bottom, pos.y));
+    let bg_a = in_zone * visibility * tabs_scrollbar.rgba.a;
+    let result = composite(color, tabs_scrollbar.rgba.rgb, bg_a);
 
-        let bg_a = in_zone * visibility * tabs_scrollbar.rgba.a;
-        var result = composite(color, tabs_scrollbar.rgba.rgb, bg_a);
+    let thumb_y = (tabs_scrollbar.track_x + tabs_scrollbar.thumb_x) * scale;
+    let thumb_h = max(tabs_scrollbar.thumb_width * scale - 4.0 * scale, 8.0 * scale);
+    let cx = left + thickness * 0.5;
+    let cy = thumb_y + tabs_scrollbar.thumb_width * scale * 0.5;
+    let local_pos = pos - vec2<f32>(cx, cy);
+    let half_ext = vec2<f32>(thickness * 0.5, thumb_h * 0.5);
+    let r = min(tabs_scrollbar.thumb_radius * scale, min(half_ext.x, half_ext.y));
+    let dist = sd_rounded_box(local_pos, half_ext, r);
+    let mouse_in_x = step(left - 12.0 * scale, state.mouse_position.x)
+        * (1.0 - step(right + 3.0 * scale, state.mouse_position.x));
+    let mouse_in_y = step(thumb_y - 6.0 * scale, state.mouse_position.y)
+        * (1.0 - step(thumb_y + tabs_scrollbar.thumb_width * scale + 6.0 * scale, state.mouse_position.y));
+    let thumb_hover = mouse_in_x * mouse_in_y;
+    let hover_boost = mix(1.0, 1.65, thumb_hover);
+    let thumb_a = coverage(dist, aa) * visibility * min(tabs_scrollbar.thumb_rgba.a * hover_boost, 0.35);
 
-        let thumb_y = (tabs_scrollbar.track_x + tabs_scrollbar.thumb_x) * scale;
-        let thumb_h = max(tabs_scrollbar.thumb_width * scale - 4.0 * scale, 8.0 * scale);
-        let cx = left + thickness * 0.5;
-        let cy = thumb_y + tabs_scrollbar.thumb_width * scale * 0.5;
-        let local_pos = pos - vec2<f32>(cx, cy);
-        let half_ext = vec2<f32>(thickness * 0.5, thumb_h * 0.5);
-        let r = min(tabs_scrollbar.thumb_radius * scale, min(half_ext.x, half_ext.y));
-        let dist = sd_rounded_box(local_pos, half_ext, r);
-        let mouse_in_x = step(left - 12.0 * scale, state.mouse_position.x)
-            * (1.0 - step(right + 3.0 * scale, state.mouse_position.x));
-        let mouse_in_y = step(thumb_y - 6.0 * scale, state.mouse_position.y)
-            * (1.0 - step(thumb_y + tabs_scrollbar.thumb_width * scale + 6.0 * scale, state.mouse_position.y));
-        let thumb_hover = mouse_in_x * mouse_in_y;
-        let hover_boost = mix(1.0, 1.65, thumb_hover);
-        let thumb_a = coverage(dist, aa) * visibility * min(tabs_scrollbar.thumb_rgba.a * hover_boost, 0.35);
+    return composite(result, tabs_scrollbar.thumb_rgba.rgb, thumb_a);
+}
 
-        return composite(result, tabs_scrollbar.thumb_rgba.rgb, thumb_a);
-    }
-
+fn apply_scrollbar_horizontal(
+    color: vec4<f32>,
+    pos: vec2<f32>,
+    res: vec2<f32>,
+    scale: f32,
+) -> vec4<f32> {
+    let aa = AA * scale;
+    let visibility = state.show_toolbar * tabs_scrollbar.is_visible;
     let height = tabs_scrollbar.height * scale;
     let is_bottom = toolbar.orientation >= 1.5 && toolbar.orientation < 2.5;
     let top = select(toolbar.height * scale, res.y - toolbar.height * scale - height, is_bottom);
@@ -265,7 +282,7 @@ fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32)
     let in_zone = step(top, pos.y) * (1.0 - step(bottom, pos.y));
 
     let bg_a = in_zone * visibility * tabs_scrollbar.rgba.a;
-    var result = composite(color, tabs_scrollbar.rgba.rgb, bg_a);
+    let result = composite(color, tabs_scrollbar.rgba.rgb, bg_a);
 
     let thumb_x = (tabs_scrollbar.track_x + tabs_scrollbar.thumb_x) * scale;
     let thumb_w = max(tabs_scrollbar.thumb_width * scale - 4.0 * scale, 8.0 * scale);
@@ -286,6 +303,12 @@ fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32)
     let thumb_a = coverage(dist, aa) * visibility * min(tabs_scrollbar.thumb_rgba.a * hover_boost, 0.35);
 
     return composite(result, tabs_scrollbar.thumb_rgba.rgb, thumb_a);
+}
+
+fn apply_scrollbar(color: vec4<f32>, pos: vec2<f32>, res: vec2<f32>, scale: f32) -> vec4<f32> {
+    let horizontal = apply_scrollbar_horizontal(color, pos, res, scale);
+    let vertical = apply_scrollbar_vertical(color, pos, res, scale);
+    return select(horizontal, vertical, tabs_scrollbar.is_vertical >= 0.5);
 }
 
 @vertex

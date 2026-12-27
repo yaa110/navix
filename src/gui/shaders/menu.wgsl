@@ -83,11 +83,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fill_mask = coverage(dist, aa);
 
     // Optional full-viewport modal backdrop behind the dialog (e.g. Shortcuts).
-    var color = vec4<f32>(0.0);
     let backdrop_a = menu.backdrop_rgba.a * visibility;
-    if backdrop_a > 0.001 {
-        color = composite(color, menu.backdrop_rgba.rgb, backdrop_a);
-    }
+    var color = composite(vec4<f32>(0.0), menu.backdrop_rgba.rgb, backdrop_a);
 
     // Shadow (strictly outside the fill, rendered above the backdrop)
     let shadow_softness = menu.shadow_softness * scale;

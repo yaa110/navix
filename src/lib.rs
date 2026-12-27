@@ -292,5 +292,6 @@ mod tests {
     mod settings_schema;
     mod settings_tab;
     mod settings_tui;
+    mod shader;
     mod vte;
 }

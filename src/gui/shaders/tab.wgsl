@@ -151,45 +151,43 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let bottom_radius = top_radius * 0.5;
 
     // Body
-    var body_mask_sel: f32;
-    var body_mask_hov: f32;
     let hover_only = is_hovered * (1.0 - is_selected);
-    if is_vertical {
-        // Left sidebar: inset 8px on left (rounded left corners), flush right to content.
-        // Right sidebar: inset 8px on right (rounded right corners), flush left to content.
-        let side_inset = 8.0 * scale;
-        let sel_center_x = select(
-            (in.size.x - side_inset) * 0.5,
-            side_inset + (in.size.x - side_inset) * 0.5,
-            is_left,
-        );
-        let sel_half_w = max((in.size.x - side_inset) * 0.5, 0.0);
-        let sel_local = vec2<f32>(in.local.x - sel_center_x, local_pos.y);
-        let r_side = min(8.0 * scale, min(sel_half_w, half_ext.y));
-        let is_rounded_side = select(step(0.0, sel_local.x), step(sel_local.x, 0.0), is_left);
-        let q = vec2<f32>(abs(sel_local.x), abs(sel_local.y)) - vec2<f32>(sel_half_w, half_ext.y);
-        let q_r = q + vec2<f32>(r_side);
-        let d_round = min(max(q_r.x, q_r.y), 0.0) + length(max(q_r, vec2<f32>(0.0))) - r_side;
-        let d_plain = min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
-        let dist_sel = mix(d_plain, d_round, is_rounded_side);
-        body_mask_sel = coverage(dist_sel, aa) * is_selected;
 
-        // Hovered tab: clean rounded pill inset on all sides.
-        let hov_inset = vec2<f32>(8.0 * scale, 2.0 * scale);
-        let hov_half = max(half_ext - hov_inset, vec2<f32>(0.0));
-        let dist_hov = sd_rounded_box(local_pos, hov_half, tab.hover_radius * scale);
-        body_mask_hov = coverage(dist_hov, aa) * hover_only;
-    } else {
-        // Bottom bar mirrors Top vertically so curves connect UP to content area.
-        let tab_pos = select(local_pos, vec2<f32>(local_pos.x, -local_pos.y), is_bottom);
-        let dist = sd_tab(tab_pos, half_ext, top_radius, bottom_radius, 1.0);
-        body_mask_sel = coverage(dist, aa) * is_selected;
+    // Vertical tab body.
+    // Left sidebar: inset 8px on left (rounded left corners), flush right to content.
+    // Right sidebar: inset 8px on right (rounded right corners), flush left to content.
+    let side_inset = 8.0 * scale;
+    let sel_center_x = select(
+        (in.size.x - side_inset) * 0.5,
+        side_inset + (in.size.x - side_inset) * 0.5,
+        is_left,
+    );
+    let sel_half_w = max((in.size.x - side_inset) * 0.5, 0.0);
+    let sel_local = vec2<f32>(in.local.x - sel_center_x, local_pos.y);
+    let r_side = min(8.0 * scale, min(sel_half_w, half_ext.y));
+    let is_rounded_side = select(step(0.0, sel_local.x), step(sel_local.x, 0.0), is_left);
+    let q = vec2<f32>(abs(sel_local.x), abs(sel_local.y)) - vec2<f32>(sel_half_w, half_ext.y);
+    let q_r = q + vec2<f32>(r_side);
+    let d_round = min(max(q_r.x, q_r.y), 0.0) + length(max(q_r, vec2<f32>(0.0))) - r_side;
+    let d_plain = min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0)));
+    let dist_sel_v = mix(d_plain, d_round, is_rounded_side);
+    let body_mask_sel_v = coverage(dist_sel_v, aa) * is_selected;
+    let hov_inset_v = vec2<f32>(8.0 * scale, 2.0 * scale);
+    let hov_half_v = max(half_ext - hov_inset_v, vec2<f32>(0.0));
+    let dist_hov_v = sd_rounded_box(local_pos, hov_half_v, tab.hover_radius * scale);
+    let body_mask_hov_v = coverage(dist_hov_v, aa) * hover_only;
 
-        let inset = tab.hover_inset * scale;
-        let hover_half = max(half_ext - vec2<f32>(inset), vec2<f32>(0.0));
-        let dist_hov = sd_rounded_box(local_pos, hover_half, tab.hover_radius * scale);
-        body_mask_hov = coverage(dist_hov, aa) * hover_only;
-    }
+    // Horizontal tab body. Bottom bar mirrors Top vertically so curves connect UP to content area.
+    let tab_pos = select(local_pos, vec2<f32>(local_pos.x, -local_pos.y), is_bottom);
+    let dist_h = sd_tab(tab_pos, half_ext, top_radius, bottom_radius, 1.0);
+    let body_mask_sel_h = coverage(dist_h, aa) * is_selected;
+    let inset = tab.hover_inset * scale;
+    let hover_half_h = max(half_ext - vec2<f32>(inset), vec2<f32>(0.0));
+    let dist_hov_h = sd_rounded_box(local_pos, hover_half_h, tab.hover_radius * scale);
+    let body_mask_hov_h = coverage(dist_hov_h, aa) * hover_only;
+
+    let body_mask_sel = select(body_mask_sel_h, body_mask_sel_v, is_vertical);
+    let body_mask_hov = select(body_mask_hov_h, body_mask_hov_v, is_vertical);
 
     let body_rgb = mix(mix(tab.normal_rgba.rgb, tab.hover_rgba.rgb, hover_only), tab.selected_rgba.rgb, is_selected);
     let body_a = max(body_mask_sel, body_mask_hov) * mix(mix(tab.normal_rgba.a, tab.hover_rgba.a, hover_only), tab.selected_rgba.a, is_selected);
