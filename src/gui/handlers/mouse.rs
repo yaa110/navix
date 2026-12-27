@@ -1331,7 +1331,11 @@ impl PointerMovedHandler {
                     | HitObject::MenuDialogButton(_)
             );
             if dirty {
-                engine.menu_update();
+                if menu.cache_key == MenuCacheKey::CloseConfirm {
+                    engine.menu_render(ctx);
+                } else {
+                    engine.menu_update();
+                }
             }
             if is_toggle {
                 engine.set_cursor_icon(ctx, CursorIcon::Pointer);

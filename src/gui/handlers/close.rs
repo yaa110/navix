@@ -12,8 +12,8 @@ use crate::{
             operators::{MenuOperator, PaneOperator, TabOperator},
         },
         widgets::{
-            DialogButton, MENU_PADDING, MENU_WIDTH, MenuCacheKey, MenuItem, PaneCloseResult,
-            PaneCloseScope, PaneCloseTarget, TabId,
+            CLOSE_DIALOG_WIDTH, DialogButton, MENU_PADDING, MENU_WIDTH, MenuCacheKey, MenuItem,
+            PaneCloseResult, PaneCloseScope, PaneCloseTarget, TabId,
         },
     },
     term::pty::PtyHandle,
@@ -266,7 +266,7 @@ impl CloseHandler {
         };
         let items = MenuItem::close_confirm_items(state.target.noun(), state.never_ask_again);
         let max_width = (ctx.screen.logical_width() - 2.0 * MENU_PADDING).max(MENU_WIDTH);
-        let width = 420.0_f32.min(max_width).max(MENU_WIDTH);
+        let width = CLOSE_DIALOG_WIDTH.min(max_width).max(MENU_WIDTH);
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         menu.set_items(MenuCacheKey::CloseConfirm, items);
         menu.set_width(width);

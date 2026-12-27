@@ -56,26 +56,28 @@ impl MenuUniform {
     /// Refreshes per-corner radii and modal styling from the active menu type.
     pub fn sync_corner_radii(&mut self, cache_key: MenuCacheKey) {
         self.corner_radii = corner_radii_for(cache_key, self.radius);
-        self.shadow_softness = if matches!(
-            cache_key,
-            MenuCacheKey::Shortcuts | MenuCacheKey::CloseConfirm
-        ) {
-            28.0
-        } else {
-            16.0
+        self.shadow_softness = match cache_key {
+            MenuCacheKey::Shortcuts => 28.0,
+            MenuCacheKey::CloseConfirm => 34.0,
+            _ => 16.0,
         };
         let is_dark = self.rgba[0] < 0.5;
-        self.backdrop_rgba = if matches!(
-            cache_key,
-            MenuCacheKey::Shortcuts | MenuCacheKey::CloseConfirm
-        ) {
-            if is_dark {
-                [0.0, 0.0, 0.0, 0.38]
-            } else {
-                [0.0, 0.0, 0.0, 0.16]
-            }
-        } else {
-            [0.0; 4]
+        self.backdrop_rgba = match cache_key {
+            MenuCacheKey::Shortcuts => {
+                if is_dark {
+                    [0.0, 0.0, 0.0, 0.38]
+                } else {
+                    [0.0, 0.0, 0.0, 0.16]
+                }
+            },
+            MenuCacheKey::CloseConfirm => {
+                if is_dark {
+                    [0.0, 0.0, 0.0, 0.56]
+                } else {
+                    [0.0, 0.0, 0.0, 0.28]
+                }
+            },
+            _ => [0.0; 4],
         };
     }
 
@@ -142,7 +144,8 @@ impl MenuUniform {
 pub fn corner_radii_for(cache_key: MenuCacheKey, radius: f32) -> [f32; 4] {
     match cache_key {
         MenuCacheKey::Toast => [radius, 0.0, 0.0, 0.0],
-        MenuCacheKey::Shortcuts | MenuCacheKey::CloseConfirm => [12.0; 4],
+        MenuCacheKey::Shortcuts => [12.0; 4],
+        MenuCacheKey::CloseConfirm => [14.0; 4],
         _ => [radius; 4],
     }
 }
