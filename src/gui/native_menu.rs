@@ -264,6 +264,7 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
         Action::PaneClose(_) | Action::TabClose(_) => "xmark",
         Action::PaneCloseOthers(_) | Action::TabCloseOthers(_) => "xmark.rectangle",
         Action::Reset => "arrow.counterclockwise",
+        Action::SetDefaultTerminal => "terminal",
         Action::TabNew(_) => "plus.square",
         Action::TabPin(_) => {
             if label == "Unpin" {

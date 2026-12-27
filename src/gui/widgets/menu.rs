@@ -617,6 +617,11 @@ impl MenuItem {
                 label: "Settings",
                 icon: "\u{e245}",
             },
+            MenuItem::Action {
+                action: Action::SetDefaultTerminal,
+                label: "Set as Default Terminal",
+                icon: "\u{e181}",
+            },
             MenuItem::Splitter,
             MenuItem::Action {
                 action: Action::KeyboardShortcuts,
@@ -788,6 +793,32 @@ mod tests {
         assert_eq!(stepped_font_size(72.0, 1), FONT_SIZE_MAX);
         assert_eq!(format_font_size(15.0), "15");
         assert_eq!(format_font_size(15.5), "15.5");
+    }
+
+    #[test]
+    fn normal_overflow_menu_contains_set_as_default_terminal() {
+        let items = MenuItem::overflow_items(1.0, 15.0);
+        let item = items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Action { action, label, .. } if *action == Action::SetDefaultTerminal => {
+                    Some(*label)
+                },
+                _ => None,
+            })
+            .expect("Set as Default Terminal action");
+        assert_eq!(item, "Set as Default Terminal");
+
+        assert!(
+            !MenuItem::quick_overflow_items().iter().any(|item| matches!(
+                item,
+                MenuItem::Action {
+                    action: Action::SetDefaultTerminal,
+                    ..
+                }
+            )),
+            "Quick Terminal overflow menu must not expose set-default-terminal"
+        );
     }
 
     #[test]

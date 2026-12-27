@@ -108,6 +108,7 @@ impl WindowProfile {
                 action,
                 Action::PaneOpenFloating
                     | Action::KeyboardShortcuts
+                    | Action::SetDefaultTerminal
                     | Action::Quit
                     | Action::WindowFullscreen
                     | Action::WindowMaximize

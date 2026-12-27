@@ -325,6 +325,14 @@ fn test_keymap_defaults_have_no_collisions_and_cover_all_actions() {
                 );
                 continue;
             }
+            if matches!(action, Action::SetDefaultTerminal) {
+                assert_eq!(
+                    binding.key,
+                    KeyCode::Unidentified,
+                    "{name}: menu-only action {action:?} should be unbound"
+                );
+                continue;
+            }
             assert_ne!(
                 binding.key,
                 KeyCode::Unidentified,

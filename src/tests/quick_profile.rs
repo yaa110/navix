@@ -44,6 +44,16 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
 }
 
 #[test]
+fn set_default_terminal_is_normal_mode_only() {
+    let config = Config::default();
+    let main = WindowProfile::for_mode(AppMode::Main, &config);
+    let quick = WindowProfile::for_mode(AppMode::Quick, &config);
+
+    assert!(main.allows_action(Action::SetDefaultTerminal));
+    assert!(!quick.allows_action(Action::SetDefaultTerminal));
+}
+
+#[test]
 fn quick_profile_resolves_all_tab_bar_positions() {
     let mut config = Config::default();
     config.tab.position = TabBarPosition::Left;

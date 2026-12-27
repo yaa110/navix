@@ -1,13 +1,13 @@
-use std::{ffi::c_void, sync::Arc};
+use std::{ffi::c_void, path::Path, sync::Arc};
 
 use anyhow::{Result, anyhow};
-use objc2::rc::Retained;
+use objc2::{msg_send, rc::Retained, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
     NSFloatingWindowLevel, NSRunningApplication, NSScreen, NSView, NSWindow,
     NSWindowCollectionBehavior, NSWorkspace,
 };
-use objc2_foundation::{MainThreadMarker, NSString};
+use objc2_foundation::{MainThreadMarker, NSBundle, NSString, NSURL};
 use winit::{
     keyboard::{KeyCode, ModifiersState},
     raw_window_handle::{HasWindowHandle as _, RawWindowHandle},
@@ -585,5 +585,87 @@ pub fn restore_focus(token: FocusToken) {
     if let Some(app) = app {
         let _ = app.unhide();
         let _ = app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+}
+
+const DEFAULT_TERMINAL_PROBE_PATH: &str = "/usr/bin/true";
+
+/// Sets Navix as the default handler for executable files (`public.unix-executable`),
+/// matching how macOS selects the default terminal. Returns an error instead of
+/// panicking when running outside a `.app` bundle or on an unsupported OS version.
+pub fn set_default_terminal() -> Result<()> {
+    let outcome =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(set_default_terminal_inner));
+    match outcome {
+        Ok(result) => result,
+        Err(_) => Err(anyhow!(
+            "failed to set Navix as the default terminal: platform call panicked"
+        )),
+    }
+}
+
+fn set_default_terminal_inner() -> Result<()> {
+    if MainThreadMarker::new().is_none() {
+        return Err(anyhow!(
+            "setting the default terminal must run on the main thread"
+        ));
+    }
+    let bundle = NSBundle::mainBundle();
+    let app_url = bundle.bundleURL();
+    let app_path = app_url
+        .path()
+        .ok_or_else(|| anyhow!("could not resolve the Navix app bundle path"))?;
+    validate_app_bundle_path(Path::new(&app_path.to_string()))?;
+
+    let workspace = NSWorkspace::sharedWorkspace();
+    let selector = sel!(setDefaultApplicationAtURL:toOpenContentTypeOfFileAtURL:completionHandler:);
+    let responds: bool = unsafe { msg_send![&*workspace, respondsToSelector: selector] };
+    if !responds {
+        return Err(anyhow!(
+            "setting the default terminal requires macOS 12 or newer"
+        ));
+    }
+
+    let probe_path = NSString::from_str(DEFAULT_TERMINAL_PROBE_PATH);
+    let probe_url = NSURL::fileURLWithPath(&probe_path);
+    workspace.setDefaultApplicationAtURL_toOpenContentTypeOfFileAtURL_completionHandler(
+        &app_url, &probe_url, None,
+    );
+    Ok(())
+}
+
+fn validate_app_bundle_path(path: &Path) -> Result<()> {
+    if path.is_dir() && path.extension().and_then(|ext| ext.to_str()) == Some("app") {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "Navix must run from a .app bundle to become the default terminal (bundle path: {})",
+            path.display()
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_terminal_requires_an_app_bundle_directory() {
+        let app = tempfile::Builder::new()
+            .suffix(".app")
+            .tempdir()
+            .expect("temp app bundle");
+        assert!(validate_app_bundle_path(app.path()).is_ok());
+
+        let not_app = tempfile::tempdir().expect("temp directory");
+        assert!(validate_app_bundle_path(not_app.path()).is_err());
+
+        let app_file = tempfile::Builder::new()
+            .suffix(".app")
+            .tempfile()
+            .expect("temp app file");
+        assert!(validate_app_bundle_path(app_file.path()).is_err());
+
+        assert!(validate_app_bundle_path(Path::new("/usr/local/bin/navix")).is_err());
     }
 }

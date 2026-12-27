@@ -114,6 +114,7 @@ pub enum Action {
 
     ConfigReload,
     SettingsOpen,
+    SetDefaultTerminal,
 
     PrefixMode,
     PrefixInvalidCombination,
@@ -1021,6 +1022,23 @@ impl ActionHandler {
                     &args,
                     &envs,
                 )
+            },
+            Action::SetDefaultTerminal => {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::quick_terminal::platform::set_default_terminal()
+                }));
+                match result {
+                    Ok(Ok(())) => {
+                        tracing::info!("set Navix as the default terminal");
+                    },
+                    Ok(Err(err)) => {
+                        tracing::error!(error = %err, "failed to set Navix as the default terminal");
+                    },
+                    Err(_) => {
+                        tracing::error!("panicked while setting Navix as the default terminal");
+                    },
+                }
+                false
             },
             Action::TabClose(id) => Self::close_tab_guarded(
                 ctx,

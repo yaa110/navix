@@ -1,4 +1,5 @@
 use std::{
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -450,4 +451,123 @@ fn send_root_message(
 fn send_root_event(conn: &RustConnection, root: XWindow, event: ClientMessageEvent) -> Option<()> {
     send_root_message(conn, root, event)?;
     conn.flush().ok()
+}
+
+const DESKTOP_ENTRY_ID: &str = "navix.desktop";
+
+/// Registers Navix as the preferred terminal in the XDG terminal list
+/// (`$XDG_CONFIG_HOME/xdg-terminals.list`). Returns an error instead of
+/// panicking when the configuration directory cannot be resolved or written.
+pub fn set_default_terminal() -> Result<()> {
+    let outcome =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(set_default_terminal_inner));
+    match outcome {
+        Ok(result) => result,
+        Err(_) => Err(anyhow!(
+            "failed to set Navix as the default terminal: platform call panicked"
+        )),
+    }
+}
+
+fn set_default_terminal_inner() -> Result<()> {
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".config"))
+        })
+        .ok_or_else(|| anyhow!("unable to resolve XDG_CONFIG_HOME or HOME"))?;
+    update_xdg_terminals_list(&config_home)
+}
+
+fn update_xdg_terminals_list(config_home: &Path) -> Result<()> {
+    std::fs::create_dir_all(config_home).map_err(|err| {
+        anyhow!(
+            "failed to create config directory {}: {err}",
+            config_home.display()
+        )
+    })?;
+    let list_path = config_home.join("xdg-terminals.list");
+    let existing = match std::fs::read_to_string(&list_path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => {
+            return Err(anyhow!("failed to read {}: {err}", list_path.display()));
+        },
+    };
+
+    let mut lines = Vec::new();
+    lines.push(DESKTOP_ENTRY_ID.to_owned());
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        let entry_id = trimmed.split(':').next().map(str::trim).unwrap_or("");
+        if entry_id == DESKTOP_ENTRY_ID {
+            continue;
+        }
+        lines.push(line.to_owned());
+    }
+    while lines.len() > 1 && lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+
+    let mut content = lines.join("\n");
+    content.push('\n');
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let tmp_path = config_home.join(format!(
+        ".xdg-terminals.list.{}.{}.tmp",
+        std::process::id(),
+        nonce
+    ));
+    if let Err(err) = std::fs::write(&tmp_path, content) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(anyhow!("failed to write {}: {err}", tmp_path.display()));
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, &list_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(anyhow!("failed to replace {}: {err}", list_path.display()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xdg_terminals_list_prepends_navix_and_is_idempotent() {
+        let config = tempfile::tempdir().expect("temp config dir");
+        let list = config.path().join("xdg-terminals.list");
+        std::fs::write(
+            &list,
+            "# existing entries\nalacritty.desktop\nnavix.desktop:new-window\nfoot.desktop\n",
+        )
+        .expect("seed xdg-terminals.list");
+
+        update_xdg_terminals_list(config.path()).expect("first update");
+        let first = std::fs::read_to_string(&list).expect("read xdg-terminals.list");
+        assert_eq!(
+            first,
+            "navix.desktop\n# existing entries\nalacritty.desktop\nfoot.desktop\n"
+        );
+
+        update_xdg_terminals_list(config.path()).expect("second update");
+        let second = std::fs::read_to_string(&list).expect("read xdg-terminals.list");
+        assert_eq!(second, first);
+    }
+
+    #[test]
+    fn xdg_terminals_list_is_created_when_missing() {
+        let config = tempfile::tempdir().expect("temp config dir");
+        update_xdg_terminals_list(config.path()).expect("create list");
+        assert_eq!(
+            std::fs::read_to_string(config.path().join("xdg-terminals.list"))
+                .expect("read xdg-terminals.list"),
+            "navix.desktop\n"
+        );
+    }
 }
