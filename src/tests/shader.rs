@@ -2,6 +2,15 @@ use std::{fs, path::Path};
 
 fn scan_wgsl(path: &Path) {
     let source = fs::read_to_string(path).expect("read shader source");
+    let module = wgpu::naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|err| panic!("WGSL parse error in {}: {err:?}", path.display()));
+    let mut validator = wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::all(),
+    );
+    if let Err(err) = validator.validate(&module) {
+        panic!("WGSL validation error in {}: {err:?}", path.display());
+    }
     for (line_idx, line) in source.lines().enumerate() {
         for token in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
             assert!(

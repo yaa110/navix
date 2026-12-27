@@ -384,7 +384,7 @@ fn fs_quick_border(in: VertexOutput) -> @location(0) vec4<f32> {
     let edge = state.quick_border_edge;
     let thickness = max(1.0, state.scale_factor);
     let half_thickness = thickness * 0.5;
-    let active = step(0.5, edge);
+    let edge_active = step(0.5, edge);
 
     let left_dist = abs(in.position.x - half_thickness) - half_thickness;
     let right_dist = abs(in.position.x - (state.resolution.x - half_thickness)) - half_thickness;
@@ -396,7 +396,7 @@ fn fs_quick_border(in: VertexOutput) -> @location(0) vec4<f32> {
     let horizontal_dist = abs(in.position.y - center_y) - half_thickness;
     let horizontal_mask = coverage(horizontal_dist, 0.5);
 
-    let mask = max(vertical_mask, horizontal_mask) * active;
+    let mask = max(vertical_mask, horizontal_mask) * edge_active;
     let rgba = state.quick_border_rgba;
     return vec4<f32>(rgba.rgb * rgba.a * mask, rgba.a * mask);
 }
