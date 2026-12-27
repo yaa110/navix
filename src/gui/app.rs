@@ -32,6 +32,7 @@ pub struct App {
     ctx: Option<Context>,
     conf_path: String,
     mode: AppMode,
+    quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
 }
 
 impl ApplicationHandler for App {
@@ -70,6 +71,11 @@ impl ApplicationHandler for App {
                 process::exit(1);
             })
             .unwrap();
+        if matches!(self.mode, AppMode::Main)
+            && let Err(err) = crate::quick_terminal::controller::sync_from_config(&self.conf_path)
+        {
+            tracing::warn!(error = %err, path = self.conf_path.as_str(), "failed to sync quick terminal lifecycle");
+        }
 
         let engine = pollster::block_on(Engine::new(&ctx, event_loop.owned_display_handle()))
             .map_err(|err| {
@@ -78,6 +84,9 @@ impl ApplicationHandler for App {
             })
             .unwrap();
 
+        if let Some(events) = self.quick_events.clone() {
+            events.bind_proxy(ctx.event_loop_proxy.clone());
+        }
         self.ctx = Some(ctx);
         self.engine = Some(engine);
 
@@ -94,7 +103,29 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
+    fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if let Some(events) = self.quick_events.clone() {
+            for event in events.drain() {
+                match event {
+                    crate::quick_terminal::events::QuickEvent::ReloadConfig => {
+                        let conf_path = self.conf_path.clone();
+                        if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut())
+                            && let Err(err) = ctx.reload_config(engine, &conf_path)
+                        {
+                            tracing::warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
+                        }
+                    },
+                    crate::quick_terminal::events::QuickEvent::Shutdown
+                    | crate::quick_terminal::events::QuickEvent::ShutdownAndClean => {
+                        event_loop.exit();
+                        return;
+                    },
+                    crate::quick_terminal::events::QuickEvent::Show
+                    | crate::quick_terminal::events::QuickEvent::Hide
+                    | crate::quick_terminal::events::QuickEvent::Toggle => {},
+                }
+            }
+        }
         if let Some(ctx) = self.ctx.as_ref() {
             ctx.window.request_redraw();
         }
@@ -326,11 +357,21 @@ impl App {
 
     /// Creates an application instance for the requested window mode.
     pub fn new_with_mode(conf_path: String, mode: AppMode) -> Self {
+        Self::new_with_mode_and_events(conf_path, mode, None)
+    }
+
+    /// Creates an application instance with an optional Quick IPC queue.
+    pub fn new_with_mode_and_events(
+        conf_path: String,
+        mode: AppMode,
+        quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
+    ) -> Self {
         Self {
             ctx: None,
             engine: None,
             conf_path,
             mode,
+            quick_events,
         }
     }
 }

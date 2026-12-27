@@ -1,7 +1,7 @@
 use navix_bsp_tree::{NodeId, Split};
 
 use crate::gui::{
-    handlers::Action,
+    handlers::{Action, ShortcutTarget},
     widgets::{MenuStepperKind, TabId},
 };
 
@@ -12,6 +12,7 @@ pub enum HitObject {
     MaximizeButton,
     MinimizeButton,
     MenuAction(Action),
+    MenuShortcut(ShortcutTarget),
     MenuStep(MenuStepperKind, i8),
     MenuOutside,
     MenuSplitter,

@@ -137,6 +137,10 @@ impl Host for NavixHost {
         })
     }
 
+    fn on_config_saved(conf_path: &str) -> anyhow::Result<()> {
+        crate::quick_terminal::controller::sync_from_config(conf_path)
+    }
+
     fn monospace_fonts() -> Result<Vec<String>, String> {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();

@@ -1856,6 +1856,13 @@ impl PointerButtonHandler {
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
             },
+            HitObject::MenuShortcut(target) => {
+                let mut dirty = engine.escape(ctx);
+                dirty |= crate::gui::handlers::ShortcutsHandler::activate(
+                    ctx, engine, event_loop, conf_path, target,
+                );
+                return dirty;
+            },
             HitObject::MenuStep(kind, delta) => {
                 if handle_menu_stepper(ctx, engine, conf_path, kind, delta) {
                     open_overflow_menu(ctx, engine);
@@ -2004,6 +2011,13 @@ impl PointerButtonHandler {
             HitObject::MenuAction(action) => {
                 let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                return dirty;
+            },
+            HitObject::MenuShortcut(target) => {
+                let mut dirty = engine.escape(ctx);
+                dirty |= crate::gui::handlers::ShortcutsHandler::activate(
+                    ctx, engine, event_loop, conf_path, target,
+                );
                 return dirty;
             },
             HitObject::SearchToggleCase => {

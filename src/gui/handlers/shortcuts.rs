@@ -1,17 +1,105 @@
-use crate::gui::{
-    Context,
-    handlers::Action,
-    render::{Engine, operators::MenuOperator},
-    widgets::{
-        MENU_SECTION_HEADER_HEIGHT, MENU_SHORTCUT_HEIGHT, MENU_SHORTCUTS_BODY_PADDING,
-        MenuCacheKey, MenuItem,
+use winit::{event_loop::ActiveEventLoop, keyboard::KeyCode};
+
+use crate::{
+    gui::{
+        Context,
+        handlers::{Action, ActionHandler},
+        render::{Engine, operators::MenuOperator},
+        widgets::{
+            MENU_SECTION_HEADER_HEIGHT, MENU_SHORTCUT_HEIGHT, MENU_SHORTCUTS_BODY_PADDING,
+            MenuCacheKey, MenuItem,
+        },
     },
+    manifest::Config,
+    quick_terminal::controller,
 };
+
+/// Selectable row in the keyboard-shortcuts / command palette modal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutTarget {
+    Action(Action),
+    QuickTerminal,
+}
+
+impl ShortcutTarget {
+    pub fn activate(
+        self,
+        on_action: impl FnOnce(Action) -> bool,
+        on_quick: impl FnOnce() -> bool,
+    ) -> bool {
+        match self {
+            Self::Action(action) => on_action(action),
+            Self::QuickTerminal => on_quick(),
+        }
+    }
+}
+
+/// One entry in the keyboard-shortcuts browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutEntry {
+    pub target: ShortcutTarget,
+    pub category: String,
+    pub label: String,
+    pub keys: String,
+}
 
 /// Handles the searchable keyboard-shortcuts / command palette modal.
 pub struct ShortcutsHandler;
 
 impl ShortcutsHandler {
+    /// Builds the browser entries from the active keymap plus the independent
+    /// Quick Terminal shortcut row.
+    pub fn build_entries(config: &Config) -> Vec<ShortcutEntry> {
+        let mut entries: Vec<ShortcutEntry> = config
+            .keymap
+            .shortcuts()
+            .into_iter()
+            .filter(|(action, _)| !matches!(action, Action::KeyboardShortcuts | Action::Escape))
+            .map(|(action, keys)| ShortcutEntry {
+                target: ShortcutTarget::Action(action),
+                category: action.category().to_owned(),
+                label: action.label(),
+                keys,
+            })
+            .collect();
+        let quick_keys = if matches!(config.quick_terminal.shortcut.key, KeyCode::Unidentified) {
+            "None".to_owned()
+        } else {
+            config.quick_terminal.shortcut.display()
+        };
+        entries.push(ShortcutEntry {
+            target: ShortcutTarget::QuickTerminal,
+            category: "Quick Terminal".to_owned(),
+            label: "Show/Hide Quick Terminal".to_owned(),
+            keys: quick_keys,
+        });
+        entries.sort_by(|a, b| {
+            target_rank(a.target)
+                .cmp(&target_rank(b.target))
+                .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+        });
+        entries
+    }
+
+    /// Executes the selected target from the shortcuts modal.
+    pub(crate) fn activate(
+        ctx: &mut Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
+        target: ShortcutTarget,
+    ) -> bool {
+        target.activate(
+            |action| ActionHandler::handle(ctx, engine, event_loop, conf_path, action),
+            || {
+                if let Err(err) = controller::request_toggle(conf_path) {
+                    tracing::warn!(error = %err, "failed to toggle quick terminal from shortcuts dialog");
+                }
+                false
+            },
+        )
+    }
+
     /// Toggles the keyboard-shortcuts modal, populating it from the active keymap.
     pub(crate) fn open_or_toggle(ctx: &Context, engine: &mut Engine) -> bool {
         if !ctx.profile.allows_shortcuts_dialog() {
@@ -26,15 +114,7 @@ impl ShortcutsHandler {
             return true;
         }
 
-        let mut shortcuts = ctx.config.keymap.shortcuts();
-        shortcuts
-            .sort_by_key(|(action, _)| (action.category_rank(), action.label().to_lowercase()));
-        let entries: Vec<(Action, String, String, String)> = shortcuts
-            .into_iter()
-            .filter(|(action, _)| !matches!(action, Action::KeyboardShortcuts | Action::Escape))
-            .map(|(action, keys)| (action, action.category().to_string(), action.label(), keys))
-            .collect();
-        engine.shortcuts.entries = entries;
+        engine.shortcuts.entries = Self::build_entries(&ctx.config);
         engine.shortcuts.selected = 0;
         engine.shortcuts.input.clear();
         Self::refresh_menu(ctx, engine, false);
@@ -44,7 +124,7 @@ impl ShortcutsHandler {
     /// Moves the keyboard selection by `delta` (`+1` down, `-1` up), wrapping
     /// around, and keeps the selected row scrolled into view.
     pub(crate) fn move_selection(ctx: &Context, engine: &mut Engine, delta: isize) {
-        let len = engine.shortcuts.filtered_actions.len();
+        let len = engine.shortcuts.filtered_targets.len();
         if len == 0 {
             return;
         }
@@ -53,11 +133,11 @@ impl ShortcutsHandler {
         Self::refresh_menu(ctx, engine, true);
     }
 
-    /// Returns the currently highlighted action, if any.
-    pub(crate) fn selected_action(engine: &Engine) -> Option<Action> {
+    /// Returns the currently highlighted target, if any.
+    pub(crate) fn selected_target(engine: &Engine) -> Option<ShortcutTarget> {
         engine
             .shortcuts
-            .filtered_actions
+            .filtered_targets
             .get(engine.shortcuts.selected)
             .copied()
     }
@@ -68,22 +148,23 @@ impl ShortcutsHandler {
         let query = engine.shortcuts.input.text().trim().to_lowercase();
         let total = engine.shortcuts.entries.len();
 
-        let matched_entries: Vec<&(Action, String, String, String)> = engine
+        let matched_entries: Vec<&ShortcutEntry> = engine
             .shortcuts
             .entries
             .iter()
-            .filter(|(_, category, label, keys)| {
+            .filter(|entry| {
                 if query.is_empty() {
                     return true;
                 }
-                fuzzy_contains(&label.to_lowercase(), &query)
-                    || fuzzy_contains(&keys.to_lowercase(), &query)
-                    || fuzzy_contains(&category.to_lowercase(), &query)
+                fuzzy_contains(&entry.label.to_lowercase(), &query)
+                    || fuzzy_contains(&entry.keys.to_lowercase(), &query)
+                    || fuzzy_contains(&entry.category.to_lowercase(), &query)
             })
             .collect();
 
         let matched = matched_entries.len();
-        engine.shortcuts.filtered_actions = matched_entries.iter().map(|e| e.0).collect();
+        engine.shortcuts.filtered_targets =
+            matched_entries.iter().map(|entry| entry.target).collect();
         if matched == 0 || engine.shortcuts.selected >= matched {
             engine.shortcuts.selected = 0;
         }
@@ -112,22 +193,22 @@ impl ShortcutsHandler {
             let mut current_group = String::new();
             let mut rendered = 0usize;
             let mut y_acc = MENU_SHORTCUTS_BODY_PADDING;
-            for (action, category, label, keys) in matched_entries {
-                if *category != current_group {
+            for entry in matched_entries {
+                if entry.category != current_group {
                     items.push(MenuItem::SectionHeader {
-                        text: category.to_uppercase(),
+                        text: entry.category.to_uppercase(),
                     });
                     y_acc += MENU_SECTION_HEADER_HEIGHT;
-                    current_group = category.clone();
+                    current_group = entry.category.clone();
                 }
                 let is_selected = rendered == selected_idx;
                 if is_selected {
                     selected_row_top = y_acc;
                 }
                 items.push(MenuItem::Shortcut {
-                    action: *action,
-                    label: label.clone(),
-                    keys: keys.clone(),
+                    target: entry.target,
+                    label: entry.label.clone(),
+                    keys: entry.keys.clone(),
                     selected: is_selected,
                 });
                 y_acc += MENU_SHORTCUT_HEIGHT;
@@ -180,6 +261,13 @@ impl ShortcutsHandler {
         }
         engine.menu_render(ctx);
         ctx.window.request_redraw();
+    }
+}
+
+fn target_rank(target: ShortcutTarget) -> u8 {
+    match target {
+        ShortcutTarget::Action(action) => action.category_rank(),
+        ShortcutTarget::QuickTerminal => u8::MAX,
     }
 }
 

@@ -135,9 +135,9 @@ impl KeyboardInputHandler {
                         return;
                     },
                     KeyCode::Enter | KeyCode::NumpadEnter => {
-                        if let Some(action) = ShortcutsHandler::selected_action(engine) {
+                        if let Some(target) = ShortcutsHandler::selected_target(engine) {
                             engine.escape(ctx);
-                            ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                            ShortcutsHandler::activate(ctx, engine, event_loop, conf_path, target);
                             ctx.window.request_redraw();
                         }
                         return;

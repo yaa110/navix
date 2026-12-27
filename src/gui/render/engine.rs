@@ -27,11 +27,11 @@ pub type PaneMultiClick = (u64, usize, usize, u8, std::time::Instant);
 /// Keyboard shortcuts / command palette modal state.
 #[derive(Debug, Clone, Default)]
 pub struct ShortcutsState {
-    /// `(action, category, label, shortcut)`
-    pub entries: Vec<(crate::gui::handlers::Action, String, String, String)>,
-    /// Filtered actions matching the current query (in display order).
-    pub filtered_actions: Vec<crate::gui::handlers::Action>,
-    /// Currently highlighted index inside `filtered_actions`.
+    /// Entries shown in the keyboard shortcuts browser.
+    pub entries: Vec<crate::gui::handlers::ShortcutEntry>,
+    /// Filtered targets matching the current query (in display order).
+    pub filtered_targets: Vec<crate::gui::handlers::ShortcutTarget>,
+    /// Currently highlighted index inside `filtered_targets`.
     pub selected: usize,
     pub input: crate::gui::widgets::TextInput,
 }

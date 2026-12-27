@@ -1,0 +1,267 @@
+use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, time::Duration};
+
+use navix_settings::Host as _;
+
+use crate::{
+    gui::{
+        handlers::{Action, ShortcutTarget, ShortcutsHandler},
+        widgets::MenuItem,
+    },
+    manifest::{Config, KeyMapping, Keymap},
+    quick_terminal::{
+        autostart,
+        controller::{self, ControllerEnv},
+        events::{QuickEvent, QuickEventQueue},
+        ipc::{self, IpcRequest, IpcResponse, PROTOCOL_VERSION, SingleInstanceGuard},
+        paths::QuickPaths,
+    },
+    settings_host::NavixHost,
+};
+
+fn write_config(dir: &tempfile::TempDir, enabled: bool) -> String {
+    let path = dir.path().join("navix.yaml");
+    fs::write(
+        &path,
+        format!(
+            "version: \"1.0\"\nkind: Config\nspec:\n  quick_terminal:\n    enabled: {enabled}\n"
+        ),
+    )
+    .unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+#[test]
+fn ipc_json_round_trip_and_socket_exchange() {
+    let requests = [
+        IpcRequest::Ping,
+        IpcRequest::EnsureRunning,
+        IpcRequest::ReloadConfig,
+        IpcRequest::Show,
+        IpcRequest::Hide,
+        IpcRequest::Toggle,
+        IpcRequest::ShutdownAndClean,
+    ];
+    for request in &requests {
+        let json = serde_json::to_string(request).unwrap();
+        let back: IpcRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(&back, request);
+    }
+    let response = IpcResponse {
+        ok: false,
+        version: PROTOCOL_VERSION,
+        pid: 1234,
+        visible: false,
+        error: Some("boom".to_owned()),
+    };
+    let json = serde_json::to_string(&response).unwrap();
+    let back: IpcResponse = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, response);
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("helper.sock");
+    let listener = ipc::bind_socket(&socket).unwrap();
+    let metadata = fs::metadata(&socket).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = ipc::read_request(&mut stream).unwrap();
+        assert_eq!(request, IpcRequest::Toggle);
+        ipc::write_response(
+            &mut stream,
+            &IpcResponse {
+                ok: true,
+                version: PROTOCOL_VERSION,
+                pid: std::process::id(),
+                visible: true,
+                error: None,
+            },
+        )
+        .unwrap();
+    });
+    let response = ipc::send_request(&socket, &IpcRequest::Toggle, Duration::from_secs(2)).unwrap();
+    assert!(response.ok);
+    assert_eq!(response.version, PROTOCOL_VERSION);
+    assert_eq!(response.pid, std::process::id());
+    assert!(response.visible);
+    assert_eq!(response.error, None);
+    server.join().unwrap();
+}
+
+#[test]
+fn single_instance_lock_and_stale_socket_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("helper.lock");
+    let first = SingleInstanceGuard::acquire(&lock)
+        .unwrap()
+        .expect("first lock");
+    assert!(SingleInstanceGuard::acquire(&lock).unwrap().is_none());
+    assert_eq!(
+        fs::read_to_string(&lock).unwrap(),
+        std::process::id().to_string()
+    );
+    drop(first);
+    let second = SingleInstanceGuard::acquire(&lock)
+        .unwrap()
+        .expect("reacquired lock");
+    drop(second);
+
+    let socket = dir.path().join("helper.sock");
+    fs::write(&socket, "stale socket placeholder").unwrap();
+    let listener = ipc::bind_socket(&socket).unwrap();
+    assert!(socket.exists());
+    assert_eq!(
+        fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    drop(listener);
+}
+
+#[test]
+fn autostart_renders_and_installs_in_temp_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = Path::new("/Applications/Navix & Co/navix");
+    let conf = Path::new("/tmp/navix & co/navix.yaml");
+    let plist = autostart::render_launch_agent_plist(exe, conf);
+    assert!(plist.contains("run.navix.quick-terminal"));
+    assert!(plist.contains("quick-terminal"));
+    assert!(plist.contains("Navix &amp; Co"));
+    assert!(plist.contains("--config"));
+
+    let desktop = autostart::render_desktop_entry(exe, conf);
+    assert!(desktop.starts_with("[Desktop Entry]"));
+    assert!(desktop.contains("Type=Application"));
+    assert!(desktop.contains("quick-terminal"));
+    assert!(desktop.contains("X-GNOME-Autostart-enabled=true"));
+    assert!(desktop.contains("Navix & Co"));
+
+    let auto = dir.path().join("autostart/run.navix.quick-terminal.entry");
+    autostart::install_at(&auto, exe, conf).unwrap();
+    let installed = fs::read_to_string(&auto).unwrap();
+    assert!(installed.contains("quick-terminal"));
+    assert!(installed.contains("--config"));
+    autostart::uninstall_at(&auto).unwrap();
+    assert!(!auto.exists());
+    autostart::uninstall_at(&auto).unwrap();
+}
+
+#[test]
+fn event_queue_drains_and_tracks_visibility() {
+    let queue = QuickEventQueue::default();
+    assert!(!queue.is_visible());
+    queue.set_visible(true);
+    assert!(queue.is_visible());
+    queue.push(QuickEvent::ReloadConfig);
+    queue.push(QuickEvent::Toggle);
+    assert_eq!(
+        queue.drain(),
+        vec![QuickEvent::ReloadConfig, QuickEvent::Toggle]
+    );
+    assert!(queue.drain().is_empty());
+}
+
+#[test]
+fn controller_disabled_cleans_without_spawning_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = QuickPaths::from_data_local(dir.path());
+    paths.ensure_root().unwrap();
+    fs::write(&paths.session, "layout").unwrap();
+    let auto = dir.path().join("run.navix.quick-terminal.plist");
+    fs::write(&auto, "autostart").unwrap();
+    let env = ControllerEnv {
+        paths: paths.clone(),
+        autostart_path: auto.clone(),
+        exe: dir.path().join("nonexistent-navix-binary"),
+        conf_path: dir.path().join("navix.yaml"),
+    };
+
+    controller::sync_config_with(&env, false).unwrap();
+    assert!(!auto.exists());
+    assert!(!paths.root.exists());
+    controller::sync_config_with(&env, false).unwrap();
+    assert!(!paths.root.exists());
+}
+
+#[test]
+fn settings_save_hook_syncs_controller() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf = write_config(&dir, false);
+    let paths = QuickPaths::from_data_local(dir.path());
+    paths.ensure_root().unwrap();
+    fs::write(&paths.session, "layout").unwrap();
+    let auto = dir.path().join("run.navix.quick-terminal.plist");
+    fs::write(&auto, "autostart").unwrap();
+    let env = ControllerEnv {
+        paths: paths.clone(),
+        autostart_path: auto.clone(),
+        exe: dir.path().join("nonexistent-navix-binary"),
+        conf_path: Path::new(&conf).to_path_buf(),
+    };
+
+    controller::with_test_env(env, || NavixHost::on_config_saved(&conf)).unwrap();
+    assert!(!paths.root.exists());
+    assert!(!auto.exists());
+}
+
+#[test]
+fn shortcuts_dialog_contains_independent_quick_row_and_toggle_hook() {
+    let entries = ShortcutsHandler::build_entries(&Config::default());
+    let quick = entries
+        .iter()
+        .find(|entry| entry.target == ShortcutTarget::QuickTerminal)
+        .expect("quick terminal row");
+    assert_eq!(quick.category, "Quick Terminal");
+    assert_eq!(quick.label, "Show/Hide Quick Terminal");
+    assert_eq!(quick.keys, "F12");
+    assert!(
+        entries
+            .iter()
+            .any(|entry| matches!(entry.target, ShortcutTarget::Action(_)))
+    );
+
+    for mapping in [KeyMapping::Direct, KeyMapping::Prefix, KeyMapping::None] {
+        let mut config = Config::default();
+        config.keymap = Keymap::with_mapping(mapping);
+        let entries = ShortcutsHandler::build_entries(&config);
+        let quick = entries
+            .iter()
+            .find(|entry| entry.target == ShortcutTarget::QuickTerminal)
+            .expect("quick row independent of keymap mode");
+        assert_eq!(quick.keys, "F12");
+    }
+
+    let mut action_called = None;
+    let mut quick_called = false;
+    let handled = ShortcutTarget::QuickTerminal.activate(
+        |action| {
+            action_called = Some(action);
+            true
+        },
+        || {
+            quick_called = true;
+            true
+        },
+    );
+    assert!(handled);
+    assert!(quick_called);
+    assert_eq!(action_called, None);
+
+    let mut action_called = None;
+    let mut quick_called = false;
+    let handled = ShortcutTarget::Action(Action::SettingsOpen).activate(
+        |action| {
+            action_called = Some(action);
+            true
+        },
+        || {
+            quick_called = true;
+            true
+        },
+    );
+    assert!(handled);
+    assert_eq!(action_called, Some(Action::SettingsOpen));
+    assert!(!quick_called);
+
+    let quick_items = MenuItem::quick_overflow_items();
+    assert_eq!(quick_items.len(), 3);
+}

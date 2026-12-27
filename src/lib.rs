@@ -292,6 +292,7 @@ mod tests {
     mod pty;
     mod queue;
     mod quick_bootstrap;
+    mod quick_ipc;
     mod quick_primitives;
     mod quick_profile;
     mod ring;

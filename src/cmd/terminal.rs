@@ -13,15 +13,28 @@ pub struct Terminal;
 impl Terminal {
     /// Initializes the terminal environment and starts the application event loop.
     pub fn run(conf_path: String) -> anyhow::Result<()> {
-        Self::run_with_mode(conf_path, AppMode::Main)
+        Self::run_with_mode(conf_path, AppMode::Main, None)
     }
 
     /// Starts the detached Quick Terminal helper event loop.
     pub fn run_quick(conf_path: String) -> anyhow::Result<()> {
-        Self::run_with_mode(conf_path, AppMode::Quick)
+        Self::run_with_mode(conf_path, AppMode::Quick, None)
     }
 
-    fn run_with_mode(conf_path: String, mode: AppMode) -> anyhow::Result<()> {
+    /// Starts the Quick Terminal helper with an IPC event queue bound to its
+    /// winit event loop.
+    pub(crate) fn run_quick_with_events(
+        conf_path: String,
+        events: crate::quick_terminal::events::QuickEventQueue,
+    ) -> anyhow::Result<()> {
+        Self::run_with_mode(conf_path, AppMode::Quick, Some(events))
+    }
+
+    fn run_with_mode(
+        conf_path: String,
+        mode: AppMode,
+        quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
+    ) -> anyhow::Result<()> {
         // When launched from a desktop launcher (macOS Finder/Spotlight/Dock),
         // the process inherits `/` as its working directory. Switch to `$HOME`
         // so the initial shell tab starts in the user's home directory.
@@ -34,13 +47,24 @@ impl Terminal {
         let _log_guard = Log::init(if cfg!(debug_assertions) {
             LogOutput::Stderr
         } else {
-            LogOutput::File(Box::new(Log::path()))
+            let path = if matches!(mode, AppMode::Quick) {
+                crate::quick_terminal::paths::quick_paths()
+                    .map(|paths| paths.log.to_string_lossy().into_owned())
+                    .unwrap_or_else(Log::path)
+            } else {
+                Log::path()
+            };
+            LogOutput::File(Box::new(path))
         })
         .or_else(|_| Log::init(LogOutput::Stderr));
         let res = (|| -> anyhow::Result<()> {
             let event_loop = EventLoop::new()?;
             event_loop.set_control_flow(ControlFlow::Wait);
-            Ok(event_loop.run_app(Box::new(App::new_with_mode(conf_path, mode)))?)
+            Ok(event_loop.run_app(Box::new(App::new_with_mode_and_events(
+                conf_path,
+                mode,
+                quick_events,
+            )))?)
         })();
         if let Err(ref err) = res {
             tracing::error!(error = %err, "failed to run the terminal");

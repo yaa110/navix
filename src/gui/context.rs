@@ -217,6 +217,11 @@ impl Context {
         self.config = conf;
         self.profile = profile;
         self.publish_theme_colors();
+        if matches!(self.mode, AppMode::Main)
+            && let Err(err) = crate::quick_terminal::controller::sync_from_config(conf_path)
+        {
+            tracing::warn!(error = %err, path = conf_path, "failed to sync quick terminal lifecycle on reload");
+        }
 
         engine.update_config(self);
         if scale_factor_changed {

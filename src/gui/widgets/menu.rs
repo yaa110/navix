@@ -150,7 +150,7 @@ pub enum MenuItem {
     },
     /// An executable row in the keyboard shortcuts / command palette modal.
     Shortcut {
-        action: Action,
+        target: crate::gui::handlers::ShortcutTarget,
         label: String,
         keys: String,
         selected: bool,
@@ -371,9 +371,8 @@ impl Menu {
 
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
             .map(|(item, (top, bottom))| match item {
-                MenuItem::Action { action, .. } | MenuItem::Shortcut { action, .. } => {
-                    HitObject::MenuAction(*action)
-                },
+                MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
+                MenuItem::Shortcut { target, .. } => HitObject::MenuShortcut(*target),
                 MenuItem::Stepper {
                     kind,
                     can_dec,
