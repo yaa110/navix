@@ -21,6 +21,38 @@ pub const MENU_SPLITTER_LINE_THICKNESS: f32 = 1.0;
 pub const MENU_FONT_SIZE: f32 = 13.0;
 pub const MENU_ICON_SIZE: f32 = 14.0;
 pub const MENU_LABEL_CAP_HEIGHT: f32 = MENU_FONT_SIZE * 0.73;
+pub const MENU_STEPPER_BUTTON_SIZE: f32 = 18.0;
+pub const MENU_STEPPER_VALUE_WIDTH: f32 = 42.0;
+pub const MENU_STEPPER_GAP: f32 = 4.0;
+pub const MENU_STEPPER_RIGHT_PADDING: f32 = 10.0;
+
+/// Scale-factor stepper bounds and increment in the overflow menu.
+pub const SCALE_FACTOR_MIN: f64 = 1.0;
+pub const SCALE_FACTOR_MAX: f64 = 3.0;
+pub const SCALE_FACTOR_STEP: f64 = 0.1;
+
+/// Editable numeric field shown as a `−  value  +` menu row.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+pub enum MenuStepperKind {
+    ScaleFactor,
+    FontSize,
+}
+
+/// Clamps a `delta` step of the scale factor to `[1.0, 3.0]`.
+pub fn stepped_scale_factor(current: f64, delta: i8) -> f64 {
+    let next = ((current + f64::from(delta) * SCALE_FACTOR_STEP) * 10.0).round() / 10.0;
+    next.clamp(SCALE_FACTOR_MIN, SCALE_FACTOR_MAX)
+}
+
+/// Compact display label for a scale factor (e.g. `1.0x`, `1.25x`).
+pub fn format_scale_factor(value: f64) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if (value - rounded).abs() < 0.005 {
+        format!("{rounded:.1}x")
+    } else {
+        format!("{value:.2}x")
+    }
+}
 
 /// Label of the toast bar's default trailing action button.
 pub const TOAST_ACTION_LABEL: &str = "Open";
@@ -73,6 +105,14 @@ pub enum MenuItem {
         action: Action,
         label: &'static str,
         icon: &'static str,
+    },
+    /// Inline numeric stepper with `−` / `+` buttons and current value.
+    Stepper {
+        kind: MenuStepperKind,
+        label: &'static str,
+        value: String,
+        can_dec: bool,
+        can_inc: bool,
     },
     /// A read-only section header (used by toasts and compact headers).
     Header { text: String },
@@ -248,6 +288,18 @@ impl Menu {
                     self.width - MENU_PADDING * 2.0,
                     bottom - top,
                 ]),
+                MenuItem::Stepper {
+                    can_dec, can_inc, ..
+                } => {
+                    let (dec, _, inc) = self.stepper_button_rects(top);
+                    if *can_dec && point_in_rect(dec, logical_mouse_x, logical_mouse_y) {
+                        Some(dec)
+                    } else if *can_inc && point_in_rect(inc, logical_mouse_x, logical_mouse_y) {
+                        Some(inc)
+                    } else {
+                        None
+                    }
+                },
                 MenuItem::SearchInput {
                     case_sensitive: Some(_),
                     ..
@@ -302,6 +354,21 @@ impl Menu {
                 MenuItem::Action { action, .. } | MenuItem::Shortcut { action, .. } => {
                     HitObject::MenuAction(*action)
                 },
+                MenuItem::Stepper {
+                    kind,
+                    can_dec,
+                    can_inc,
+                    ..
+                } => {
+                    let (dec, _, inc) = self.stepper_button_rects(top);
+                    if *can_dec && point_in_rect(dec, logical_mouse_x, logical_mouse_y) {
+                        HitObject::MenuStep(*kind, -1)
+                    } else if *can_inc && point_in_rect(inc, logical_mouse_x, logical_mouse_y) {
+                        HitObject::MenuStep(*kind, 1)
+                    } else {
+                        HitObject::MenuSplitter
+                    }
+                },
                 MenuItem::SearchInput {
                     case_sensitive: Some(_),
                     ..
@@ -324,6 +391,22 @@ impl Menu {
                 MenuItem::Splitter => HitObject::MenuSplitter,
             })
             .unwrap_or(HitObject::MenuOutside)
+    }
+
+    /// Logical `[x, y, w, h]` rectangles for a stepper's `−`, value, and `+`
+    /// controls. Shared by text rendering and hit testing.
+    pub fn stepper_button_rects(&self, item_top: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        let size = MENU_STEPPER_BUTTON_SIZE;
+        let right = self.x + self.width - MENU_STEPPER_RIGHT_PADDING;
+        let plus_x = right - size;
+        let value_x = plus_x - MENU_STEPPER_GAP - MENU_STEPPER_VALUE_WIDTH;
+        let minus_x = value_x - MENU_STEPPER_GAP - size;
+        let y = item_top + (MENU_ITEM_HEIGHT - size) * 0.5;
+        (
+            [minus_x, y, size, size],
+            [value_x, y, MENU_STEPPER_VALUE_WIDTH, size],
+            [plus_x, y, size, size],
+        )
     }
 
     /// Logical `[x, y, w, h]` rectangle for the `Aa` case-sensitivity toggle
@@ -427,7 +510,7 @@ impl MenuItem {
     /// Returns the logical height of the menu item for a given menu type.
     pub fn height_for(&self, cache_key: MenuCacheKey) -> f32 {
         match self {
-            MenuItem::Action { .. } => MENU_ITEM_HEIGHT,
+            MenuItem::Action { .. } | MenuItem::Stepper { .. } => MENU_ITEM_HEIGHT,
             MenuItem::Shortcut { .. } => MENU_SHORTCUT_HEIGHT,
             MenuItem::Header { .. } => MENU_HEADER_HEIGHT,
             MenuItem::SectionHeader { .. } => MENU_SECTION_HEADER_HEIGHT,
@@ -477,7 +560,7 @@ impl MenuItem {
     }
 
     /// Generates items for the toolbar overflow menu.
-    pub fn overflow_items() -> Vec<Self> {
+    pub fn overflow_items(scale_factor: f64) -> Vec<Self> {
         vec![
             MenuItem::Action {
                 action: Action::WindowFullscreen,
@@ -488,6 +571,14 @@ impl MenuItem {
                 action: Action::CaptureScreenshot,
                 label: "Capture Screen",
                 icon: "\u{e064}",
+            },
+            MenuItem::Splitter,
+            MenuItem::Stepper {
+                kind: MenuStepperKind::ScaleFactor,
+                label: "Scale Factor",
+                value: format_scale_factor(scale_factor),
+                can_dec: scale_factor > SCALE_FACTOR_MIN + f64::EPSILON,
+                can_inc: scale_factor < SCALE_FACTOR_MAX - f64::EPSILON,
             },
             MenuItem::Splitter,
             MenuItem::Action {
@@ -622,5 +713,90 @@ impl MenuItem {
                 icon: "\u{e175}",
             },
         ]
+    }
+}
+
+fn point_in_rect(rect: [f32; 4], x: f32, y: f32) -> bool {
+    x >= rect[0] && x <= rect[0] + rect[2] && y >= rect[1] && y <= rect[1] + rect[3]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale_factor_stepper_clamps_and_formats_values() {
+        assert_eq!(stepped_scale_factor(1.0, -1), SCALE_FACTOR_MIN);
+        assert!((stepped_scale_factor(1.0, 1) - 1.1).abs() < 1e-9);
+        assert!((stepped_scale_factor(2.94, 1) - 3.0).abs() < 1e-9);
+        assert_eq!(stepped_scale_factor(3.0, 1), SCALE_FACTOR_MAX);
+        assert_eq!(format_scale_factor(1.0), "1.0x");
+        assert_eq!(format_scale_factor(1.25), "1.25x");
+    }
+
+    #[test]
+    fn overflow_menu_contains_scale_factor_stepper() {
+        let items = MenuItem::overflow_items(1.0);
+        let stepper = items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Stepper {
+                    kind: MenuStepperKind::ScaleFactor,
+                    label,
+                    value,
+                    can_dec,
+                    can_inc,
+                } => Some((label, value, *can_dec, *can_inc)),
+                _ => None,
+            })
+            .expect("Scale Factor stepper");
+        assert_eq!(stepper, (&"Scale Factor", &"1.0x".to_owned(), false, true));
+
+        let menu = Menu {
+            x: 0.0,
+            y: 0.0,
+            width: MENU_WIDTH,
+            ..Menu::new(true)
+        };
+        let (dec, value, inc) = menu.stepper_button_rects(0.0);
+        assert!(dec[0] + dec[2] < inc[0], "- must sit left of +");
+        assert!(dec[0] + dec[2] < value[0]);
+        assert!(value[0] + value[2] < inc[0]);
+
+        let mut menu = Menu::new(true);
+        menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items(1.1));
+        menu.x = 20.0;
+        menu.y = 40.0;
+        menu.visible_height = menu.height();
+        menu.is_visible = true;
+        let idx = menu
+            .items
+            .iter()
+            .position(|item| matches!(item, MenuItem::Stepper { .. }))
+            .unwrap();
+        let top = menu.y
+            + MENU_PADDING
+            + menu.items[..idx]
+                .iter()
+                .map(|item| item.height_for(menu.cache_key))
+                .sum::<f32>();
+        let (dec, _, inc) = menu.stepper_button_rects(top);
+        assert!(matches!(
+            menu.hit_test(dec[0] + dec[2] * 0.5, dec[1] + dec[3] * 0.5),
+            HitObject::MenuStep(MenuStepperKind::ScaleFactor, -1)
+        ));
+        assert!(matches!(
+            menu.hit_test(inc[0] + inc[2] * 0.5, inc[1] + inc[3] * 0.5),
+            HitObject::MenuStep(MenuStepperKind::ScaleFactor, 1)
+        ));
+
+        // At the lower bound the minus button is disabled.
+        menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items(1.0));
+        menu.visible_height = menu.height();
+        let (dec, _, _) = menu.stepper_button_rects(top);
+        assert!(matches!(
+            menu.hit_test(dec[0] + dec[2] * 0.5, dec[1] + dec[3] * 0.5),
+            HitObject::MenuSplitter
+        ));
     }
 }

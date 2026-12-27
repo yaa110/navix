@@ -24,6 +24,7 @@ pub struct MenuText {
 
 enum CachedShape {
     Action(Box<CachedAction>),
+    Stepper(Box<CachedStepper>),
     Header(TextBuffer),
     SectionHeader(TextBuffer),
     SearchInput(Box<CachedSearchInput>),
@@ -47,6 +48,16 @@ struct CachedSearchInput {
 struct CachedAction {
     icon: TextBuffer,
     label: TextBuffer,
+}
+
+struct CachedStepper {
+    label: TextBuffer,
+    value: TextBuffer,
+    value_width: f32,
+    minus: TextBuffer,
+    minus_width: f32,
+    plus: TextBuffer,
+    plus_width: f32,
 }
 
 struct CachedShortcut {
@@ -304,6 +315,26 @@ impl MenuText {
                             (label_x, label_baseline),
                             menu.uniform.text_rgba,
                         ));
+                    },
+                    (
+                        MenuItem::Stepper {
+                            can_dec, can_inc, ..
+                        },
+                        CachedShape::Stepper(stepper),
+                    ) => {
+                        Self::render_stepper_row(
+                            &mut vertices,
+                            atlas,
+                            queue,
+                            font_system,
+                            menu,
+                            stepper,
+                            item_top,
+                            scale_factor,
+                            is_dark,
+                            *can_dec,
+                            *can_inc,
+                        );
                     },
                     (MenuItem::SearchInput { .. }, CachedShape::SearchInput(search)) => {
                         Self::render_inline_search_input(
@@ -808,6 +839,89 @@ impl MenuText {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn render_stepper_row(
+        vertices: &mut Vec<TextVertex>,
+        atlas: &mut Atlas,
+        queue: &Queue,
+        font_system: &mut FontSystem,
+        menu: &Menu,
+        stepper: &CachedStepper,
+        item_top: f32,
+        sf: f32,
+        is_dark: bool,
+        can_dec: bool,
+        can_inc: bool,
+    ) {
+        let (dec, value, inc) = menu.stepper_button_rects(item_top / sf);
+        let scale_rect = |r: [f32; 4]| [r[0] * sf, r[1] * sf, r[2] * sf, r[3] * sf];
+        let dec = scale_rect(dec);
+        let value = scale_rect(value);
+        let inc = scale_rect(inc);
+        let baseline = item_top + (MENU_ITEM_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * sf;
+        let label_x = menu.x * sf + MENU_TEXT_PADDING_X * sf;
+
+        vertices.extend(TextVertex::new(
+            &stepper.label,
+            atlas,
+            queue,
+            font_system,
+            (label_x, baseline),
+            menu.uniform.text_rgba,
+        ));
+
+        let value_x = value[0] + (value[2] - stepper.value_width) * 0.5;
+        vertices.extend(TextVertex::new(
+            &stepper.value,
+            atlas,
+            queue,
+            font_system,
+            (value_x, baseline),
+            menu.uniform.text_rgba,
+        ));
+
+        let fill = if is_dark {
+            [1.0, 1.0, 1.0, 0.08]
+        } else {
+            [0.0, 0.0, 0.0, 0.06]
+        };
+        let disabled_fill = if is_dark {
+            [1.0, 1.0, 1.0, 0.03]
+        } else {
+            [0.0, 0.0, 0.0, 0.025]
+        };
+        let mut disabled_color = menu.uniform.text_rgba;
+        disabled_color[3] *= 0.32;
+
+        let mut draw_button = |rect: [f32; 4], glyph: &TextBuffer, glyph_w: f32, enabled: bool| {
+            Self::push_rounded_rect(
+                vertices,
+                rect[0],
+                rect[1],
+                rect[2],
+                rect[3],
+                4.0 * sf,
+                if enabled { fill } else { disabled_fill },
+            );
+            let gx = rect[0] + (rect[2] - glyph_w) * 0.5;
+            let gy = rect[1] + (rect[3] + MENU_LABEL_CAP_HEIGHT * sf) * 0.5;
+            vertices.extend(TextVertex::new(
+                glyph,
+                atlas,
+                queue,
+                font_system,
+                (gx, gy),
+                if enabled {
+                    menu.uniform.text_rgba
+                } else {
+                    disabled_color
+                },
+            ));
+        };
+        draw_button(dec, &stepper.minus, stepper.minus_width, can_dec);
+        draw_button(inc, &stepper.plus, stepper.plus_width, can_inc);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_inline_search_input(
         vertices: &mut Vec<TextVertex>,
         atlas: &mut Atlas,
@@ -1021,6 +1135,25 @@ impl MenuText {
                             &FONT_UI,
                             MENU_FONT_SIZE * scale_factor,
                         ),
+                    }))
+                },
+                MenuItem::Stepper { label, value, .. } => {
+                    let font_size = MENU_FONT_SIZE * scale_factor;
+                    let label = Self::shape(font_system, label, &FONT_UI, font_size);
+                    let value = Self::shape(font_system, value, &FONT_UI, font_size);
+                    let value_width = Self::measure_width(&value);
+                    let minus = Self::shape(font_system, "-", &FONT_UI, font_size);
+                    let minus_width = Self::measure_width(&minus);
+                    let plus = Self::shape(font_system, "+", &FONT_UI, font_size);
+                    let plus_width = Self::measure_width(&plus);
+                    CachedShape::Stepper(Box::new(CachedStepper {
+                        label,
+                        value,
+                        value_width,
+                        minus,
+                        minus_width,
+                        plus,
+                        plus_width,
                     }))
                 },
                 MenuItem::SearchInput {

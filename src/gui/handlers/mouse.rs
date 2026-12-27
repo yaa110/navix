@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use cursor_icon::CursorIcon;
 use winit::{
     dpi::PhysicalPosition,
@@ -15,8 +17,8 @@ use crate::{
         },
         uniforms::TOOLBAR_HEIGHT,
         widgets::{
-            FLOATING_PANE_TOP_BAR_HEIGHT, MenuCacheKey, MenuItem, PANE_BORDER_HIT_AREA,
-            TABS_LEFT_INSET_SHOW_BUTTONS,
+            FLOATING_PANE_TOP_BAR_HEIGHT, MenuCacheKey, MenuItem, MenuStepperKind,
+            PANE_BORDER_HIT_AREA, TABS_LEFT_INSET_SHOW_BUTTONS, stepped_scale_factor,
         },
     },
     term::pty::PtyHandle,
@@ -1853,6 +1855,13 @@ impl PointerButtonHandler {
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
                 return dirty;
             },
+            HitObject::MenuStep(kind, delta) => {
+                if handle_menu_stepper(ctx, engine, conf_path, kind, delta) {
+                    open_overflow_menu(ctx, engine);
+                    return true;
+                }
+                return false;
+            },
             HitObject::SearchToggleCase => {
                 return crate::gui::handlers::SearchHandler::toggle_case(ctx, engine);
             },
@@ -1873,31 +1882,7 @@ impl PointerButtonHandler {
                 ActionHandler::handle(ctx, engine, event_loop, conf_path, Action::WindowMaximize)
             },
             HitObject::Overflow => {
-                menu.set_items(MenuCacheKey::OverflowMenu, MenuItem::overflow_items());
-                let (anchor_x, anchor_y) = match bindings.toolbar.position() {
-                    crate::manifest::TabBarPosition::Left => {
-                        let overflow_right = bindings.toolbar.sidebar_width
-                            - bindings.overflow.margin_right
-                            + bindings.overflow.size;
-                        (
-                            (overflow_right - menu.width).max(8.0),
-                            bindings.toolbar.height - bindings.overflow.dot_gap,
-                        )
-                    },
-                    crate::manifest::TabBarPosition::Bottom => (
-                        ctx.screen.logical_width(),
-                        (ctx.screen.logical_height() - bindings.toolbar.height - menu.height()
-                            + bindings.overflow.dot_gap)
-                            .max(8.0),
-                    ),
-                    crate::manifest::TabBarPosition::Top
-                    | crate::manifest::TabBarPosition::Right => (
-                        ctx.screen.logical_width(),
-                        bindings.toolbar.height - bindings.overflow.dot_gap,
-                    ),
-                };
-                menu.show(ctx, anchor_x, anchor_y);
-                engine.menu_render(ctx);
+                open_overflow_menu(ctx, engine);
                 true
             },
             HitObject::TabCloseButton(id) => {
@@ -2100,6 +2085,85 @@ fn macos_app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
         Some(app_dir.to_path_buf())
     } else {
         None
+    }
+}
+
+/// Rebuilds and reopens the toolbar overflow menu at its current toolbar edge.
+fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
+    let (menu_width, menu_height) = {
+        let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+        menu.set_items(
+            MenuCacheKey::OverflowMenu,
+            MenuItem::overflow_items(ctx.config.scale_factor),
+        );
+        (menu.width, menu.height())
+    };
+    let (anchor_x, anchor_y) = {
+        let bindings = &engine.renderer.chrome.pipeline.bindings;
+        match bindings.toolbar.position() {
+            crate::manifest::TabBarPosition::Left => {
+                let overflow_right = bindings.toolbar.sidebar_width
+                    - bindings.overflow.margin_right
+                    + bindings.overflow.size;
+                (
+                    (overflow_right - menu_width).max(8.0),
+                    bindings.toolbar.height - bindings.overflow.dot_gap,
+                )
+            },
+            crate::manifest::TabBarPosition::Bottom => (
+                ctx.screen.logical_width(),
+                (ctx.screen.logical_height() - bindings.toolbar.height - menu_height
+                    + bindings.overflow.dot_gap)
+                    .max(8.0),
+            ),
+            crate::manifest::TabBarPosition::Top | crate::manifest::TabBarPosition::Right => (
+                ctx.screen.logical_width(),
+                bindings.toolbar.height - bindings.overflow.dot_gap,
+            ),
+        }
+    };
+    let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
+    menu.show(ctx, anchor_x, anchor_y);
+    engine.menu_render(ctx);
+}
+
+/// Applies a menu stepper click, persists the relevant setting, and reloads config.
+fn handle_menu_stepper(
+    ctx: &mut Context,
+    engine: &mut Engine,
+    conf_path: &str,
+    kind: MenuStepperKind,
+    delta: i8,
+) -> bool {
+    match kind {
+        MenuStepperKind::ScaleFactor => {
+            let current = ctx.config.scale_factor;
+            let next = stepped_scale_factor(current, delta);
+            if (next - current).abs() <= f64::EPSILON {
+                return false;
+            }
+            let edits = BTreeMap::from([("scale_factor".to_owned(), format!("{next:.1}"))]);
+            if let Err(err) = navix_settings::save_config(conf_path, &edits) {
+                tracing::error!(
+                    error = %err,
+                    path = conf_path,
+                    "failed to save scale factor"
+                );
+                return false;
+            }
+            match ctx.reload_config(engine, conf_path) {
+                Ok(_) => true,
+                Err(err) => {
+                    tracing::error!(
+                        error = %err,
+                        path = conf_path,
+                        "failed to reload config after changing scale factor"
+                    );
+                    false
+                },
+            }
+        },
+        MenuStepperKind::FontSize => false,
     }
 }
 
