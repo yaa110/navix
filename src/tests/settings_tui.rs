@@ -224,6 +224,40 @@ fn test_host_defaults_and_keymap_round_trip() {
         Some("default")
     );
     assert_eq!(
+        NavixHost::default_value("quick_terminal.enabled").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        NavixHost::default_value("quick_terminal.shortcut").as_deref(),
+        Some("F12")
+    );
+    assert_eq!(
+        NavixHost::default_value("quick_terminal.position").as_deref(),
+        Some("top")
+    );
+    assert_eq!(
+        NavixHost::default_value("quick_terminal.tab_position").as_deref(),
+        Some("auto")
+    );
+    assert_eq!(
+        NavixHost::default_value("quick_terminal.screen").as_deref(),
+        Some("mouse")
+    );
+    assert_eq!(
+        NavixHost::default_value("quick_terminal.animation").as_deref(),
+        Some("true")
+    );
+    assert_eq!(NavixHost::validate_key_binding("F12").as_deref(), Ok("F12"));
+    assert_eq!(
+        NavixHost::validate_key_binding("Cmd+Shift+Space").as_deref(),
+        Ok("Shift Cmd Space")
+    );
+    assert_eq!(
+        NavixHost::validate_key_binding("None").as_deref(),
+        Ok("None")
+    );
+    assert!(NavixHost::validate_key_binding("NotAKey").is_err());
+    assert_eq!(
         NavixHost::default_value("tab.restore_history").as_deref(),
         Some("pinned")
     );

@@ -32,7 +32,7 @@ use crate::{
         category_icon, centered, default_help, format_modern_control, is_legacy_default_path,
         keycap, load_values, parse_map, parse_seq, parse_swatch_color,
     },
-    keymap_editor::{KeymapEditor, KeymapOutcome},
+    keymap_editor::{KeymapEditor, KeymapOutcome, crossterm_key_to_config},
     palette::Palette,
     save::save_config,
     theme_picker::{fuzzy_rank_themes, render_theme_picker},
@@ -77,7 +77,7 @@ enum Row {
     Field,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     Browse,
     Filter,
@@ -88,6 +88,7 @@ enum Mode {
     ListEdit,
     MapEdit,
     ThemePicker,
+    KeyBindingCapture,
     KeymapEditor,
 }
 
@@ -346,7 +347,15 @@ impl<H: Host> App<H> {
                 self.edited
                     .retain(|p, v| Some(&*v) != self.file_values.get(p));
                 self.palette = self.compute_palette();
-                self.status = format!("saved {} — live reload triggered", self.conf_path);
+                match H::on_config_saved(&self.conf_path) {
+                    Ok(()) => {
+                        self.status = format!("saved {} — live reload triggered", self.conf_path);
+                    },
+                    Err(err) => {
+                        self.status =
+                            format!("saved {} — background sync failed: {err:#}", self.conf_path);
+                    },
+                }
             },
             Err(e) => {
                 self.status = format!("save failed: {e:#}");
@@ -424,6 +433,14 @@ impl<H: Host> App<H> {
                 self.scratch_edit = false;
                 self.buffer.clear();
                 self.mode = Mode::MapEdit;
+            },
+            navix_schema::FieldKind::KeyBinding => {
+                self.errors.remove(meta.path);
+                self.status = format!(
+                    "capturing shortcut for {} — press keys (Esc cancel · Backspace clear)",
+                    meta.path
+                );
+                self.mode = Mode::KeyBindingCapture;
             },
             _ if is_font_family_path(meta.path) => {
                 self.start_font_picker(&cur);
@@ -566,10 +583,11 @@ impl<H: Host> App<H> {
     #[allow(clippy::too_many_lines)]
     fn event_loop(&mut self, term: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
         loop {
-            let want_record_kitty = self
-                .keymap_editor
-                .as_ref()
-                .is_some_and(|e| e.recording.is_some());
+            let want_record_kitty = self.mode == Mode::KeyBindingCapture
+                || self
+                    .keymap_editor
+                    .as_ref()
+                    .is_some_and(|e| e.recording.is_some());
             if want_record_kitty != self.recording_kitty_pushed {
                 if want_record_kitty {
                     let _ = execute!(
@@ -710,6 +728,9 @@ impl<H: Host> App<H> {
                 },
                 Mode::ThemePicker => {
                     self.theme_picker_key(k.code, k.modifiers);
+                },
+                Mode::KeyBindingCapture => {
+                    self.handle_key_capture(k.code, k.modifiers);
                 },
                 Mode::KeymapEditor => {
                     self.keymap_editor_key(k.code, k.modifiers);
@@ -985,6 +1006,45 @@ impl<H: Host> App<H> {
         }
     }
 
+    fn handle_key_capture(&mut self, code: KeyCode, mods: KeyModifiers) {
+        let Some(meta) = self.field_at_sel().cloned() else {
+            self.mode = Mode::Browse;
+            return;
+        };
+        let path = meta.path.to_owned();
+        if code == KeyCode::Esc {
+            self.errors.remove(&path);
+            self.mode = Mode::Browse;
+            self.status = "Cancelled shortcut capture".to_owned();
+            return;
+        }
+        if matches!(code, KeyCode::Backspace | KeyCode::Delete) && mods.is_empty() {
+            self.edited.insert(path.clone(), "None".to_owned());
+            self.errors.remove(&path);
+            self.mode = Mode::Browse;
+            self.status = format!("cleared shortcut for {path}");
+            return;
+        }
+        let Some(raw) = crossterm_key_to_config(code, mods) else {
+            self.errors
+                .insert(path.clone(), "unsupported shortcut key".to_owned());
+            self.status = format!("invalid shortcut for {path}");
+            return;
+        };
+        match H::validate_key_binding(&raw) {
+            Ok(canonical) => {
+                self.edited.insert(path.clone(), canonical.clone());
+                self.errors.remove(&path);
+                self.mode = Mode::Browse;
+                self.status = format!("shortcut for {path} set to {canonical}");
+            },
+            Err(err) => {
+                self.errors.insert(path.clone(), err);
+                self.status = format!("invalid shortcut for {path}");
+            },
+        }
+    }
+
     fn keymap_editor_key(&mut self, code: KeyCode, mods: KeyModifiers) {
         let explicit = self.explicit_keymap_path();
         let outcome = match self.keymap_editor.as_mut() {
@@ -1011,6 +1071,7 @@ impl<H: Host> App<H> {
                                 self.saved = true;
                                 self.file_values = load_values(&self.conf_path);
                                 self.edited.remove("keymap");
+                                let _ = H::on_config_saved(&self.conf_path);
                                 if !editor.status.starts_with("Saved ") {
                                     editor.status = format!("✓ Saved to {saved_path}");
                                 }
@@ -1398,7 +1459,12 @@ impl<H: Host> App<H> {
                     ),
                 ];
 
-                if self.mode == Mode::Edit && selected {
+                if self.mode == Mode::KeyBindingCapture && selected {
+                    spans.push(Span::styled(
+                        " [ press shortcut… (Esc cancel · ⌫ clear) ]",
+                        Style::default().fg(p.info).add_modifier(Modifier::BOLD),
+                    ));
+                } else if self.mode == Mode::Edit && selected {
                     spans.push(Span::styled(
                         format!(" [ {}▌ ]", self.buffer),
                         Style::default().fg(p.info).add_modifier(Modifier::BOLD),
@@ -1503,6 +1569,9 @@ impl<H: Host> App<H> {
                     FieldKind::Duration => "duration  (e.g. 530ms, 1s)".to_owned(),
                     FieldKind::StringList => "list  (Enter to edit items)".to_owned(),
                     FieldKind::StringMap => "map  (Enter to edit key=value pairs)".to_owned(),
+                    FieldKind::KeyBinding => {
+                        "shortcut  (Enter to capture · Backspace clear · Esc cancel)".to_owned()
+                    },
                     _ => "text  (Enter to edit)".to_owned(),
                 }
             };
@@ -1935,6 +2004,131 @@ pub fn startup_status(conf_path: &str) -> Option<String> {
                 None
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod key_capture_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use navix_schema::{FieldKind, FieldMeta};
+
+    use super::{App, Mode};
+    use crate::{Host, ThemePreview};
+
+    static SAVED_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestHost;
+
+    impl Host for TestHost {
+        fn enum_variants(_type_name: &str) -> Option<&'static [&'static str]> {
+            None
+        }
+
+        fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
+            vec![("Quick Terminal", vec!["quick_terminal.shortcut"])]
+        }
+
+        fn theme_names() -> &'static [&'static str] {
+            &[]
+        }
+
+        fn theme_preview(_name: &str) -> ThemePreview {
+            ThemePreview::default()
+        }
+
+        fn validate_key_binding(input: &str) -> Result<String, String> {
+            match input.trim() {
+                "F12" | "Ctrl Shift KeyT" | "None" => Ok(input.trim().to_owned()),
+                other => Err(format!("unsupported shortcut `{other}`")),
+            }
+        }
+
+        fn on_config_saved(_conf_path: &str) -> anyhow::Result<()> {
+            SAVED_CALLS.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    fn app_for(dir: &tempfile::TempDir) -> App<TestHost> {
+        let path = dir.path().join("navix.yaml");
+        let fields = [FieldMeta {
+            path: "quick_terminal.shortcut",
+            display_name: "Shortcut",
+            description: "Global shortcut",
+            kind: FieldKind::KeyBinding,
+        }];
+        App::<TestHost>::new(
+            path.to_str().unwrap(),
+            &fields,
+            &[("Quick Terminal", vec!["quick_terminal.shortcut"])],
+        )
+    }
+
+    #[test]
+    fn key_binding_capture_accepts_and_cancels() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_for(&dir);
+        app.start_edit();
+        assert_eq!(app.mode, Mode::KeyBindingCapture);
+        app.handle_key_capture(KeyCode::F(12), KeyModifiers::NONE);
+        assert_eq!(app.mode, Mode::Browse);
+        assert_eq!(
+            app.edited
+                .get("quick_terminal.shortcut")
+                .map(String::as_str),
+            Some("F12")
+        );
+
+        app.edited.clear();
+        app.start_edit();
+        app.handle_key_capture(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.mode, Mode::Browse);
+        assert!(!app.edited.contains_key("quick_terminal.shortcut"));
+    }
+
+    #[test]
+    fn key_binding_capture_clears_to_none_and_rejects_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_for(&dir);
+        app.start_edit();
+        app.handle_key_capture(KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(
+            app.edited
+                .get("quick_terminal.shortcut")
+                .map(String::as_str),
+            Some("None")
+        );
+
+        app.edited.clear();
+        app.start_edit();
+        app.handle_key_capture(
+            KeyCode::Char('t'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
+        assert_eq!(
+            app.edited
+                .get("quick_terminal.shortcut")
+                .map(String::as_str),
+            Some("Ctrl Shift KeyT")
+        );
+
+        app.start_edit();
+        app.handle_key_capture(KeyCode::Char('*'), KeyModifiers::NONE);
+        assert_eq!(app.mode, Mode::KeyBindingCapture);
+        assert!(app.errors.contains_key("quick_terminal.shortcut"));
+    }
+
+    #[test]
+    fn config_save_invokes_host_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_for(&dir);
+        app.edited
+            .insert("quick_terminal.shortcut".to_owned(), "F12".to_owned());
+        let before = SAVED_CALLS.load(Ordering::SeqCst);
+        app.do_save();
+        assert_eq!(SAVED_CALLS.load(Ordering::SeqCst), before + 1);
     }
 }
 

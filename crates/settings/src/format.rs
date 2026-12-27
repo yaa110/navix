@@ -107,6 +107,11 @@ pub(crate) fn format_modern_control(
                 Style::default().fg(val_color),
             )]
         },
+        FieldKind::KeyBinding => vec![
+            Span::styled(" [ ⌨ ", Style::default().fg(p.text_muted)),
+            Span::styled(val.to_owned(), Style::default().fg(val_color)),
+            Span::styled(" ]", Style::default().fg(p.text_muted)),
+        ],
         _ => vec![
             Span::styled(" [ ", Style::default().fg(p.text_muted)),
             Span::styled(val.to_owned(), Style::default().fg(val_color)),
