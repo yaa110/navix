@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 pub mod cursor;
 pub mod formatting;
 pub mod state;
@@ -34,7 +36,7 @@ pub struct TerminalGrid {
     pub sync_output: bool,
     /// Timestamp when Synchronized Output (`CSI ? 2026 h`) was enabled, used
     /// by the PTY worker to enforce a safety flush timeout if an app hangs.
-    pub sync_output_since: Option<std::time::Instant>,
+    pub sync_output_since: Option<Instant>,
     /// Incremented on every `CSI ? 2026 l` completion so back-to-back
     /// synchronized frames still publish at display refresh cadence.
     pub sync_completed_gen: u64,
@@ -718,10 +720,7 @@ impl TerminalGrid {
                     self.cursor.row =
                         (final_viewport_top + screen_row).min(final_len.saturating_sub(1));
                     self.state.viewport_top = final_viewport_top;
-                    self.state
-                        .scrollback
-                        .reader
-                        .store(0, std::sync::atomic::Ordering::Release);
+                    self.state.scrollback.reader.store(0, Ordering::Release);
                 } else {
                     for r in viewport_top..sb_len {
                         self.state.scrollback.with_row_mut(r, |row| row.fill(ec));
@@ -736,8 +735,8 @@ impl TerminalGrid {
                 let sb_len = self.state.scrollback.len();
                 let viewport_top = sb_len.saturating_sub(rows);
                 let cols = self.state.cols;
-                let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
-                let mut saved: Vec<(Vec<crate::term::scrollback::Cell>, bool, u8)> = Vec::new();
+                let mut row_buf = vec![Cell::BLANK; cols];
+                let mut saved: Vec<(Vec<Cell>, bool, u8)> = Vec::new();
                 for r in viewport_top..sb_len {
                     if self.state.scrollback.read_row(r, &mut row_buf).is_some() {
                         let wrapped = self.state.scrollback.is_wrapped(r);
@@ -746,14 +745,11 @@ impl TerminalGrid {
                     }
                 }
                 self.state.scrollback.clear_history();
-                self.state
-                    .scrollback
-                    .reader
-                    .store(0, std::sync::atomic::Ordering::Release);
+                self.state.scrollback.reader.store(0, Ordering::Release);
                 self.state
                     .scrollback
                     .alt_rows
-                    .store(rows, std::sync::atomic::Ordering::Release);
+                    .store(rows, Ordering::Release);
                 for (cells, wrapped, line_type) in &saved {
                     let idx = self.state.scrollback.push_row(cells, *wrapped);
                     self.state.scrollback.set_line_type(idx, *line_type);

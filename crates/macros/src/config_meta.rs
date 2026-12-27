@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Data, DeriveInput, Lit, Meta};
+use syn::{Data, DeriveInput, Lit, Meta, punctuated::Punctuated};
 
 pub fn derive(input: TokenStream) -> TokenStream {
     let ast: DeriveInput = match syn::parse(input) {
@@ -43,9 +43,9 @@ pub fn derive(input: TokenStream) -> TokenStream {
         let mut explicit_kind: Option<String> = None;
 
         for attr in field.attrs.iter().filter(|a| a.path().is_ident("config")) {
-            let Ok(list) = attr.parse_args_with(
-                syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated,
-            ) else {
+            let Ok(list) =
+                attr.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+            else {
                 continue;
             };
             for meta in list {
@@ -268,8 +268,7 @@ fn derive_enum(name: &syn::Ident, attrs: &[syn::Attribute], data: &syn::DataEnum
         if !a.path().is_ident("serde") {
             return false;
         }
-        let Ok(list) = a
-            .parse_args_with(syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+        let Ok(list) = a.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)
         else {
             return false;
         };

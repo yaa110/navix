@@ -1,4 +1,4 @@
-use std::{ffi::c_void, path::Path, sync::Arc};
+use std::{ffi::c_void, mem, panic, panic::AssertUnwindSafe, path::Path, process, ptr, sync::Arc};
 
 use anyhow::{Result, anyhow};
 use objc2::{msg_send, rc::Retained, sel};
@@ -8,6 +8,8 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWorkspace,
 };
 use objc2_foundation::{MainThreadMarker, NSBundle, NSString, NSURL};
+#[cfg(test)]
+use tempfile::Builder;
 use winit::{
     keyboard::{KeyCode, ModifiersState},
     raw_window_handle::{HasWindowHandle as _, RawWindowHandle},
@@ -229,9 +231,9 @@ extern "C" fn hotkey_handler(
             event,
             K_EVENT_PARAM_DIRECT_OBJECT,
             TYPE_EVENT_HOT_KEY_ID,
-            std::ptr::null_mut(),
-            std::mem::size_of::<EventHotKeyID>(),
-            std::ptr::null_mut(),
+            ptr::null_mut(),
+            mem::size_of::<EventHotKeyID>(),
+            ptr::null_mut(),
             (&mut hotkey_id as *mut EventHotKeyID).cast(),
         )
     };
@@ -356,7 +358,7 @@ pub fn register_hotkey(
         event_class: K_EVENT_CLASS_KEYBOARD,
         event_kind: K_EVENT_HOT_KEY_PRESSED,
     };
-    let mut handler_ref: EventHandlerRef = std::ptr::null_mut();
+    let mut handler_ref: EventHandlerRef = ptr::null_mut();
     let target = unsafe { GetApplicationEventTarget() };
     if target.is_null() {
         unsafe { drop(Box::from_raw(callback_data)) };
@@ -378,7 +380,7 @@ pub fn register_hotkey(
             "failed to install Quick Terminal hotkey handler (OSStatus {install_status})"
         ));
     }
-    let mut hotkey_ref: EventHotKeyRef = std::ptr::null_mut();
+    let mut hotkey_ref: EventHotKeyRef = ptr::null_mut();
     let register_status = unsafe {
         RegisterEventHotKey(
             hotkey.key_code,
@@ -566,7 +568,7 @@ pub fn save_focus() -> Option<FocusToken> {
     let workspace = NSWorkspace::sharedWorkspace();
     let app = workspace.frontmostApplication()?;
     let pid = app.processIdentifier();
-    if pid == std::process::id() as i32 {
+    if pid == process::id() as i32 {
         return None;
     }
     let bundle_id = app.bundleIdentifier().map(|id| id.to_string());
@@ -594,8 +596,7 @@ const DEFAULT_TERMINAL_PROBE_PATH: &str = "/usr/bin/true";
 /// matching how macOS selects the default terminal. Returns an error instead of
 /// panicking when running outside a `.app` bundle or on an unsupported OS version.
 pub fn set_default_terminal() -> Result<()> {
-    let outcome =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(set_default_terminal_inner));
+    let outcome = panic::catch_unwind(AssertUnwindSafe(set_default_terminal_inner));
     match outcome {
         Ok(result) => result,
         Err(_) => Err(anyhow!(
@@ -651,7 +652,7 @@ mod tests {
 
     #[test]
     fn default_terminal_requires_an_app_bundle_directory() {
-        let app = tempfile::Builder::new()
+        let app = Builder::new()
             .suffix(".app")
             .tempdir()
             .expect("temp app bundle");
@@ -660,7 +661,7 @@ mod tests {
         let not_app = tempfile::tempdir().expect("temp directory");
         assert!(validate_app_bundle_path(not_app.path()).is_err());
 
-        let app_file = tempfile::Builder::new()
+        let app_file = Builder::new()
             .suffix(".app")
             .tempfile()
             .expect("temp app file");

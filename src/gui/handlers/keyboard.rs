@@ -1,17 +1,21 @@
 use winit::{
+    cursor::CursorIcon,
     event::{ElementState, KeyEvent, Modifiers},
     event_loop::ActiveEventLoop,
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::{KeyCode, ModifiersState, PhysicalKey},
 };
 
-use crate::gui::{
-    Context,
-    handlers::{ActionHandler, SearchHandler, ShortcutsHandler},
-    render::{
-        Engine,
-        operators::{MenuOperator, TabOperator},
+use crate::{
+    gui::{
+        Context, handlers,
+        handlers::{Action, ActionHandler, CloseHandler, SearchHandler, ShortcutsHandler},
+        render::{
+            Engine,
+            operators::{MenuOperator, TabOperator},
+        },
+        widgets::{DialogButton, MENU_ITEM_HEIGHT, MenuCacheKey},
     },
-    widgets::{DialogButton, MENU_ITEM_HEIGHT, MenuCacheKey},
+    manifest::KeyBinding,
 };
 
 /// Responds to physical keyboard input.
@@ -60,7 +64,7 @@ impl KeyboardInputHandler {
             if is_pressed && !event.repeat && !Self::is_modifier(key) {
                 match key {
                     KeyCode::Escape => {
-                        crate::gui::handlers::CloseHandler::dialog_button(
+                        CloseHandler::dialog_button(
                             ctx,
                             engine,
                             event_loop,
@@ -69,7 +73,7 @@ impl KeyboardInputHandler {
                         );
                     },
                     KeyCode::Enter | KeyCode::NumpadEnter => {
-                        crate::gui::handlers::CloseHandler::dialog_button(
+                        CloseHandler::dialog_button(
                             ctx,
                             engine,
                             event_loop,
@@ -78,7 +82,7 @@ impl KeyboardInputHandler {
                         );
                     },
                     KeyCode::Space => {
-                        crate::gui::handlers::CloseHandler::toggle_never_ask_again(ctx, engine);
+                        CloseHandler::toggle_never_ask_again(ctx, engine);
                     },
                     _ => {},
                 }
@@ -268,7 +272,7 @@ impl KeyboardInputHandler {
             if search_open {
                 use winit::keyboard::ModifiersState;
                 // Allow search navigation/clear shortcuts while the search bar is open.
-                let binding = crate::manifest::KeyBinding {
+                let binding = KeyBinding {
                     key,
                     modifiers: ctx.key_modifiers,
                 };
@@ -279,12 +283,12 @@ impl KeyboardInputHandler {
                     && let Some(action) = ctx.config.keymap.action(binding)
                     && matches!(
                         action,
-                        crate::gui::handlers::Action::Search
-                            | crate::gui::handlers::Action::SearchNext
-                            | crate::gui::handlers::Action::SearchPrevious
-                            | crate::gui::handlers::Action::SearchClear
-                            | crate::gui::handlers::Action::PrefixMode
-                            | crate::gui::handlers::Action::PrefixInvalidCombination
+                        Action::Search
+                            | Action::SearchNext
+                            | Action::SearchPrevious
+                            | Action::SearchClear
+                            | Action::PrefixMode
+                            | Action::PrefixInvalidCombination
                     )
                 {
                     if ActionHandler::handle(ctx, engine, event_loop, conf_path, action) {
@@ -340,7 +344,7 @@ impl KeyboardInputHandler {
             }
         }
 
-        let binding = crate::manifest::KeyBinding {
+        let binding = KeyBinding {
             key,
             modifiers: ctx.key_modifiers,
         };
@@ -386,7 +390,7 @@ impl KeyboardInputHandler {
                     return;
                 }
                 // If Escape had no UI overlay/menu to dismiss, forward it to the PTY!
-                if !matches!(action, crate::gui::handlers::Action::Escape) {
+                if !matches!(action, Action::Escape) {
                     return;
                 }
             } else {
@@ -430,7 +434,7 @@ impl KeyboardInputHandler {
                         if Self::should_clear_selection_on_enter(
                             key,
                             ctx.key_modifiers,
-                            !crate::gui::handlers::SearchHandler::is_shell_screen(fp_pty),
+                            !SearchHandler::is_shell_screen(fp_pty),
                             encoder.mouse_tracking_mode,
                         ) {
                             let mut sel = fp_pty.selection.get();
@@ -463,7 +467,7 @@ impl KeyboardInputHandler {
                     if Self::should_clear_selection_on_enter(
                         key,
                         ctx.key_modifiers,
-                        !crate::gui::handlers::SearchHandler::is_shell_screen(pty),
+                        !SearchHandler::is_shell_screen(pty),
                         encoder.mouse_tracking_mode,
                     ) {
                         let mut sel = pty.selection.get();
@@ -515,17 +519,17 @@ impl KeyboardInputHandler {
         }
     }
 
-    fn allow_repeat(action: crate::gui::handlers::Action) -> bool {
+    fn allow_repeat(action: Action) -> bool {
         matches!(
             action,
-            crate::gui::handlers::Action::PaneResizeDown
-                | crate::gui::handlers::Action::PaneResizeLeft
-                | crate::gui::handlers::Action::PaneResizeRight
-                | crate::gui::handlers::Action::PaneResizeUp
-                | crate::gui::handlers::Action::PaneGotoDown
-                | crate::gui::handlers::Action::PaneGotoLeft
-                | crate::gui::handlers::Action::PaneGotoRight
-                | crate::gui::handlers::Action::PaneGotoUp
+            Action::PaneResizeDown
+                | Action::PaneResizeLeft
+                | Action::PaneResizeRight
+                | Action::PaneResizeUp
+                | Action::PaneGotoDown
+                | Action::PaneGotoLeft
+                | Action::PaneGotoRight
+                | Action::PaneGotoUp
         )
     }
 
@@ -534,7 +538,7 @@ impl KeyboardInputHandler {
     /// Vim/Neovim/Helix/less or apps with mouse tracking enabled).
     fn should_clear_selection_on_enter(
         key: KeyCode,
-        mods: winit::keyboard::ModifiersState,
+        mods: ModifiersState,
         is_alt: bool,
         mouse_tracking_mode: u8,
     ) -> bool {
@@ -570,15 +574,15 @@ impl ModifiersChangedHandler {
             .state
             .mouse_position;
         let scale = ctx.screen.scale_factor.max(f32::EPSILON);
-        if crate::gui::handlers::update_hovered_url(ctx, engine, pos[0] / scale, pos[1] / scale) {
+        if handlers::update_hovered_url(ctx, engine, pos[0] / scale, pos[1] / scale) {
             if engine.renderer.term.hovered_url.is_some() {
-                engine.set_cursor_icon(ctx, winit::cursor::CursorIcon::Pointer);
+                engine.set_cursor_icon(ctx, CursorIcon::Pointer);
             } else {
-                crate::gui::handlers::sync_pane_pointer_cursor(ctx, engine);
+                handlers::sync_pane_pointer_cursor(ctx, engine);
             }
             ctx.window.request_redraw();
         } else if engine.renderer.term.hovered_url.is_none() {
-            crate::gui::handlers::sync_pane_pointer_cursor(ctx, engine);
+            handlers::sync_pane_pointer_cursor(ctx, engine);
         }
     }
 }

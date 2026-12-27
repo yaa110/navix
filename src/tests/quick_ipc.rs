@@ -2,10 +2,14 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
+    process,
+    sync::atomic::AtomicBool,
+    thread,
     time::Duration,
 };
 
 use navix_settings::Host as _;
+use tempfile::TempDir;
 
 use crate::{
     gui::{
@@ -23,7 +27,7 @@ use crate::{
     settings_host::NavixHost,
 };
 
-fn write_config(dir: &tempfile::TempDir, enabled: bool) -> String {
+fn write_config(dir: &TempDir, enabled: bool) -> String {
     let path = dir.path().join("navix.yaml");
     fs::write(
         &path,
@@ -73,7 +77,7 @@ fn ipc_json_round_trip_and_socket_exchange() {
     let metadata = fs::metadata(&socket).unwrap();
     assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
 
-    let server = std::thread::spawn(move || {
+    let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let request = ipc::read_request(&mut stream).unwrap();
         assert_eq!(request, IpcRequest::Toggle);
@@ -82,7 +86,7 @@ fn ipc_json_round_trip_and_socket_exchange() {
             &IpcResponse {
                 ok: true,
                 version: PROTOCOL_VERSION,
-                pid: std::process::id(),
+                pid: process::id(),
                 visible: true,
                 error: None,
                 helper_build_id: Some("test-build".to_owned()),
@@ -93,7 +97,7 @@ fn ipc_json_round_trip_and_socket_exchange() {
     let response = ipc::send_request(&socket, &IpcRequest::Toggle, Duration::from_secs(2)).unwrap();
     assert!(response.ok);
     assert_eq!(response.version, PROTOCOL_VERSION);
-    assert_eq!(response.pid, std::process::id());
+    assert_eq!(response.pid, process::id());
     assert!(response.visible);
     assert_eq!(response.error, None);
     assert_eq!(response.helper_build_id.as_deref(), Some("test-build"));
@@ -148,7 +152,7 @@ fn single_instance_lock_and_stale_socket_cleanup() {
     assert!(SingleInstanceGuard::acquire(&lock).unwrap().is_none());
     assert_eq!(
         fs::read_to_string(&lock).unwrap(),
-        std::process::id().to_string()
+        process::id().to_string()
     );
     drop(first);
     let second = SingleInstanceGuard::acquire(&lock)
@@ -238,7 +242,7 @@ fn controller_disabled_cleans_without_spawning_and_is_idempotent() {
 fn ipc_ensure_running_reports_helper_build_id() {
     let queue = QuickEventQueue::new();
     queue.set_helper_build_id(Some("helper-build".to_owned()));
-    let cleanup = std::sync::atomic::AtomicBool::new(false);
+    let cleanup = AtomicBool::new(false);
     let response = controller::handle_ipc_request(IpcRequest::EnsureRunning, &queue, &cleanup);
     assert!(response.ok);
     assert_eq!(response.helper_build_id.as_deref(), Some("helper-build"));
@@ -257,7 +261,7 @@ fn controller_restarts_helper_with_incompatible_protocol_or_build() {
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
     let expected_build_id = ipc::executable_build_id(&exe).expect("helper build id");
     let server_build_id = expected_build_id.clone();
-    let server = std::thread::spawn(move || {
+    let server = thread::spawn(move || {
         let mut requests = Vec::new();
 
         let (mut stream, _) = listener.accept().unwrap();
@@ -283,7 +287,7 @@ fn controller_restarts_helper_with_incompatible_protocol_or_build() {
                 &IpcResponse {
                     ok: true,
                     version: PROTOCOL_VERSION,
-                    pid: std::process::id(),
+                    pid: process::id(),
                     visible: false,
                     error: None,
                     helper_build_id: Some(server_build_id.clone()),
@@ -319,7 +323,7 @@ fn controller_enabled_sync_installs_autostart_and_notifies_running_helper() {
     let paths = QuickPaths::from_data_local(dir.path());
     let socket = paths.socket.clone();
     let listener = ipc::bind_socket(&socket).unwrap();
-    let server = std::thread::spawn(move || {
+    let server = thread::spawn(move || {
         let mut requests = Vec::new();
         for _ in 0..2 {
             let (mut stream, _) = listener.accept().unwrap();
@@ -434,7 +438,7 @@ fn shortcuts_dialog_contains_independent_quick_row_and_toggle_hook() {
 fn quick_helper_bundle_path_is_nested_inside_main_app() {
     let main_exe = Path::new("/Applications/Navix.app/Contents/MacOS/navix");
     assert_eq!(
-        crate::quick_terminal::controller::macos_helper_bundle_exe(main_exe),
+        controller::macos_helper_bundle_exe(main_exe),
         Some(PathBuf::from(
             "/Applications/Navix.app/Contents/Library/LoginItems/NavixQuick.app/Contents/MacOS/navix"
         ))
@@ -451,14 +455,8 @@ fn quick_helper_prefers_nested_bundle_when_present() {
         .join("Navix.app/Contents/Library/LoginItems/NavixQuick.app/Contents/MacOS/navix");
     fs::create_dir_all(main_exe.parent().unwrap()).unwrap();
     fs::write(&main_exe, "main").unwrap();
-    assert_eq!(
-        crate::quick_terminal::controller::resolve_helper_exe(&main_exe),
-        main_exe
-    );
+    assert_eq!(controller::resolve_helper_exe(&main_exe), main_exe);
     fs::create_dir_all(helper.parent().unwrap()).unwrap();
     fs::write(&helper, "helper").unwrap();
-    assert_eq!(
-        crate::quick_terminal::controller::resolve_helper_exe(&main_exe),
-        helper
-    );
+    assert_eq!(controller::resolve_helper_exe(&main_exe), helper);
 }

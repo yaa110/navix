@@ -1,21 +1,21 @@
-use navix_vte::CursorShape;
+use navix_vte::{CursorShape, ModifyOtherKeys};
 
-use crate::term::vte::{csi::params::CsiParams, handler::TermHandler};
+use crate::term::vte::{csi::params::CsiParams, esc, handler::TermHandler};
 
 pub fn modify_other_keys(handler: &mut TermHandler, params: &[u16]) {
     if params.is_empty() {
         return;
     }
     match params[0] {
-        0 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::Off,
-        1 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::CursorKeys,
-        2 => handler.keyboard.modify_other_keys = navix_vte::ModifyOtherKeys::FunctionKeys,
+        0 => handler.keyboard.modify_other_keys = ModifyOtherKeys::Off,
+        1 => handler.keyboard.modify_other_keys = ModifyOtherKeys::CursorKeys,
+        2 => handler.keyboard.modify_other_keys = ModifyOtherKeys::FunctionKeys,
         4 => {
             let sub = if params.len() > 1 { params[1] } else { 0 };
             handler.keyboard.modify_other_keys = match sub {
-                0 => navix_vte::ModifyOtherKeys::Off,
-                2 => navix_vte::ModifyOtherKeys::OtherKeysNumeric,
-                _ => navix_vte::ModifyOtherKeys::OtherKeysAll,
+                0 => ModifyOtherKeys::Off,
+                2 => ModifyOtherKeys::OtherKeysNumeric,
+                _ => ModifyOtherKeys::OtherKeysAll,
             };
         },
         _ => {},
@@ -43,9 +43,9 @@ pub fn save_cursor(handler: &mut TermHandler, params: &CsiParams<'_>) {
         handler.grid.set_margins(left, right);
         return;
     }
-    crate::term::vte::esc::save_cursor_state(handler);
+    esc::save_cursor_state(handler);
 }
 
 pub fn restore_cursor(handler: &mut TermHandler, _params: &CsiParams<'_>) {
-    crate::term::vte::esc::restore_cursor_state(handler);
+    esc::restore_cursor_state(handler);
 }

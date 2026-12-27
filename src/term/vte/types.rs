@@ -1,3 +1,4 @@
+use crate::term::charset::CharsetState;
 #[derive(Clone, Default)]
 pub struct SgrState {
     pub fg: u32,
@@ -13,7 +14,7 @@ pub struct SavedState {
     pub col: usize,
     pub row: usize,
     pub sgr: SgrState,
-    pub charset: crate::term::charset::CharsetState,
+    pub charset: CharsetState,
     pub origin_mode: bool,
     pub auto_wrap: bool,
     pub pending_wrap: bool,

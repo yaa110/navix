@@ -13,6 +13,7 @@ use crate::{
     term::{
         pty::PtyProcessInfo,
         scrollback::{CellExtra, ScrollbackBuffer},
+        vte::state::KittyFrameData,
     },
 };
 
@@ -35,7 +36,7 @@ pub enum PtyRequest {
 pub struct PreloadHistoryPayload {
     pub pty_id: PtyId,
     pub lines: Vec<String>,
-    pub kitty_images: Option<crate::term::vte::state::KittyFrameData>,
+    pub kitty_images: Option<KittyFrameData>,
     pub done: Arc<AtomicBool>,
 }
 

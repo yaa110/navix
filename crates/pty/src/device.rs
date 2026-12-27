@@ -1,9 +1,19 @@
 use std::{
+    env,
     ffi::{CStr, CString},
     hash::{Hash, Hasher},
+    io, mem,
     os::fd::RawFd,
     path::Path,
     ptr,
+};
+
+#[cfg(target_os = "macos")]
+use libc::TIOCPTYGNAME;
+use libc::{
+    EINTR, EXIT_FAILURE, EXIT_SUCCESS, F_GETFL, F_SETFL, IUTF8, O_CLOEXEC, O_NOCTTY, O_NONBLOCK,
+    O_RDWR, SIG_DFL, SIGCHLD, SIGINT, SIGPIPE, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU, STDERR_FILENO,
+    STDIN_FILENO, STDOUT_FILENO, TCSANOW, TIOCSCTTY, TIOCSWINSZ, c_char, pid_t, winsize,
 };
 
 use crate::{Error, Result};
@@ -22,7 +32,7 @@ pub struct PtyState {
     /// Stored as CString to avoid re-querying via ptsname on each resize.
     /// On macOS, TIOCSWINSZ must be called on the secondary PTY, not the primary.
     #[cfg(target_os = "macos")]
-    pub(crate) secondary_path: std::ffi::CString,
+    pub(crate) secondary_path: CString,
 }
 
 impl PartialEq for PtyState {
@@ -39,13 +49,13 @@ impl Hash for PtyState {
     }
 }
 
-impl From<libc::pid_t> for PtyState {
-    fn from(pid: libc::pid_t) -> Self {
+impl From<pid_t> for PtyState {
+    fn from(pid: pid_t) -> Self {
         Self {
             primary_fd: 0,
             pid: pid as _,
             #[cfg(target_os = "macos")]
-            secondary_path: std::ffi::CString::new("").unwrap(),
+            secondary_path: CString::new("").unwrap(),
         }
     }
 }
@@ -63,8 +73,8 @@ pub(crate) fn forkpty(
     cwd: Option<&str>,
 ) -> Result<PtyState> {
     fn nul_err(field: &str) -> Error {
-        Error::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
+        Error::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
             format!("{field} contains an interior NUL byte"),
         ))
     }
@@ -73,12 +83,12 @@ pub(crate) fn forkpty(
     let resolved = if command.contains('/') {
         command.to_string()
     } else {
-        std::env::var("PATH")
+        env::var("PATH")
             .unwrap_or_default()
             .split(':')
             .filter_map(|dir| {
                 let candidate = format!("{}/{}", dir, command);
-                if std::path::Path::new(&candidate).is_file() {
+                if Path::new(&candidate).is_file() {
                     Some(candidate)
                 } else {
                     None
@@ -114,13 +124,13 @@ pub(crate) fn forkpty(
         );
     }
 
-    let mut argv: Vec<*const libc::c_char> = Vec::with_capacity(argc.len() + 1);
+    let mut argv: Vec<*const c_char> = Vec::with_capacity(argc.len() + 1);
     for s in &argc {
         argv.push(s.as_ptr());
     }
     argv.push(ptr::null());
 
-    let mut envp: Vec<*const libc::c_char> = Vec::with_capacity(envc.len() + 1);
+    let mut envp: Vec<*const c_char> = Vec::with_capacity(envc.len() + 1);
     for s in &envc {
         envp.push(s.as_ptr());
     }
@@ -140,9 +150,9 @@ pub(crate) fn forkpty(
     // no-op there, so silence the platform-dependent lint instead of branching.
     #[allow(clippy::unnecessary_cast)]
     let path_bytes: Vec<u8> = buf[..path_len].iter().map(|&c| c as u8).collect();
-    let secondary_path_cstr = std::ffi::CString::new(path_bytes).map_err(|_| {
+    let secondary_path_cstr = CString::new(path_bytes).map_err(|_| {
         unsafe { libc::close(primary_fd) };
-        std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid secondary path")
+        io::Error::new(io::ErrorKind::InvalidData, "invalid secondary path")
     })?;
     let secondary_path = unsafe { CStr::from_ptr(secondary_path_cstr.as_ptr()) };
 
@@ -160,62 +170,54 @@ pub(crate) fn forkpty(
 
             let secondary;
             loop {
-                let res = libc::open(secondary_path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+                let res = libc::open(secondary_path.as_ptr(), O_RDWR | O_NOCTTY);
                 if res >= 0 {
                     secondary = res;
                     break;
                 }
-                if std::io::Error::last_os_error().raw_os_error().unwrap_or(0) != libc::EINTR {
+                if io::Error::last_os_error().raw_os_error().unwrap_or(0) != EINTR {
                     // Always use _exit for the child process to avoid double flush.
-                    libc::_exit(libc::EXIT_FAILURE);
+                    libc::_exit(EXIT_FAILURE);
                 }
             }
 
-            let winsize = libc::winsize {
+            let winsize = winsize {
                 ws_row: rows,
                 ws_col: cols,
                 ws_xpixel: xpixel,
                 ws_ypixel: ypixel,
             };
-            libc::ioctl(secondary, libc::TIOCSWINSZ, &winsize);
+            libc::ioctl(secondary, TIOCSWINSZ, &winsize);
 
             // IUTF8 tells the kernel line discipline that this terminal
             // handles UTF-8, so backspace correctly erases multi-byte
             // characters (CJK, emoji, etc.) rather than single bytes.
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
-                let mut termios: libc::termios = std::mem::zeroed();
+                let mut termios: libc::termios = mem::zeroed();
                 if libc::tcgetattr(secondary, &mut termios) == 0 {
-                    termios.c_iflag |= libc::IUTF8;
-                    libc::tcsetattr(secondary, libc::TCSANOW, &termios);
+                    termios.c_iflag |= IUTF8;
+                    libc::tcsetattr(secondary, TCSANOW, &termios);
                 }
             }
 
             // Reset signals that the Rust runtime or parent process may have
             // ignored (notably SIGPIPE) so child shells and pipelines behave
             // normally.
-            for sig in [
-                libc::SIGPIPE,
-                libc::SIGINT,
-                libc::SIGQUIT,
-                libc::SIGTSTP,
-                libc::SIGTTIN,
-                libc::SIGTTOU,
-                libc::SIGCHLD,
-            ] {
-                libc::signal(sig, libc::SIG_DFL);
+            for sig in [SIGPIPE, SIGINT, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU, SIGCHLD] {
+                libc::signal(sig, SIG_DFL);
             }
 
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
-                if libc::ioctl(secondary, libc::TIOCSCTTY as _, 0) != 0 {
+                if libc::ioctl(secondary, TIOCSCTTY as _, 0) != 0 {
                     libc::_exit(1);
                 }
             }
 
-            libc::dup2(secondary, libc::STDIN_FILENO);
-            libc::dup2(secondary, libc::STDOUT_FILENO);
-            libc::dup2(secondary, libc::STDERR_FILENO);
+            libc::dup2(secondary, STDIN_FILENO);
+            libc::dup2(secondary, STDOUT_FILENO);
+            libc::dup2(secondary, STDERR_FILENO);
             if secondary > 2 {
                 libc::close(secondary);
             }
@@ -228,7 +230,7 @@ pub(crate) fn forkpty(
 
             // argv and envp were prepared before fork; no heap allocation here.
             libc::execve(cmd.as_ptr(), argv.as_ptr(), envp.as_ptr());
-            libc::_exit(libc::EXIT_FAILURE);
+            libc::_exit(EXIT_FAILURE);
         },
         pid => Ok(PtyState {
             primary_fd,
@@ -240,13 +242,13 @@ pub(crate) fn forkpty(
 }
 
 pub(crate) fn set_winsize(fd: RawFd, cols: u16, rows: u16, xpixel: u16, ypixel: u16) -> Result<()> {
-    let winsize = libc::winsize {
+    let winsize = winsize {
         ws_row: rows,
         ws_col: cols,
         ws_xpixel: xpixel,
         ws_ypixel: ypixel,
     };
-    if unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &winsize) } != libc::EXIT_SUCCESS {
+    if unsafe { libc::ioctl(fd, TIOCSWINSZ, &winsize) } != EXIT_SUCCESS {
         Err(Error::os_error())
     } else {
         Ok(())
@@ -254,25 +256,25 @@ pub(crate) fn set_winsize(fd: RawFd, cols: u16, rows: u16, xpixel: u16, ypixel: 
 }
 
 fn openpty() -> Result<RawFd> {
-    let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    let fd = unsafe { libc::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) };
     if fd < 0 {
         return Err(Error::os_error());
     }
 
-    if unsafe { libc::grantpt(fd) } != libc::EXIT_SUCCESS {
+    if unsafe { libc::grantpt(fd) } != EXIT_SUCCESS {
         let err = Error::os_error();
         unsafe { libc::close(fd) };
         return Err(err);
     }
 
-    if unsafe { libc::unlockpt(fd) } != libc::EXIT_SUCCESS {
+    if unsafe { libc::unlockpt(fd) } != EXIT_SUCCESS {
         let err = Error::os_error();
         unsafe { libc::close(fd) };
         return Err(err);
     }
 
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL, 0) };
-    if flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+    let flags = unsafe { libc::fcntl(fd, F_GETFL, 0) };
+    if flags >= 0 && unsafe { libc::fcntl(fd, F_SETFL, flags | O_NONBLOCK) } < 0 {
         let err = Error::os_error();
         unsafe { libc::close(fd) };
         return Err(err);
@@ -282,18 +284,18 @@ fn openpty() -> Result<RawFd> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn ptsname(fd: RawFd) -> Result<[libc::c_char; 256]> {
+pub(crate) fn ptsname(fd: RawFd) -> Result<[c_char; 256]> {
     let mut buf = [0; 256];
-    if unsafe { libc::ptsname_r(fd, buf.as_mut_ptr(), buf.len()) } != libc::EXIT_SUCCESS {
+    if unsafe { libc::ptsname_r(fd, buf.as_mut_ptr(), buf.len()) } != EXIT_SUCCESS {
         return Err(Error::os_error());
     }
     Ok(buf)
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn ptsname(fd: RawFd) -> Result<[libc::c_char; 256]> {
+pub(crate) fn ptsname(fd: RawFd) -> Result<[c_char; 256]> {
     let mut buf = [0; 256];
-    if unsafe { libc::ioctl(fd, libc::TIOCPTYGNAME as _, buf.as_mut_ptr()) } != libc::EXIT_SUCCESS {
+    if unsafe { libc::ioctl(fd, TIOCPTYGNAME as _, buf.as_mut_ptr()) } != EXIT_SUCCESS {
         return Err(Error::os_error());
     }
     Ok(buf)

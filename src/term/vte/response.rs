@@ -1,11 +1,14 @@
-use std::fmt::Write;
+use std::{fmt::Write, mem};
+
+use navix_vte::CursorShape;
 
 use crate::term::{
     scrollback,
     vte::{
         handler::TermHandler,
         mode,
-        types::{ColorEntry, PendingResponse},
+        state::ColorState,
+        types::{ColorEntry, MODE_NEWLINE, PendingResponse},
     },
 };
 
@@ -32,7 +35,7 @@ pub fn queue_always(handler: &mut TermHandler, data: &[u8]) {
 }
 
 pub fn flush(handler: &mut TermHandler) -> Vec<Vec<u8>> {
-    std::mem::take(&mut handler.output.pending_responses)
+    mem::take(&mut handler.output.pending_responses)
         .into_iter()
         .map(|r| r.data)
         .collect()
@@ -210,7 +213,7 @@ pub fn respond_decrqm(handler: &mut TermHandler, mode: u16, is_private: bool) {
                 }
             },
             20 => {
-                if handler.modes & crate::term::vte::types::MODE_NEWLINE != 0 {
+                if handler.modes & MODE_NEWLINE != 0 {
                     1
                 } else {
                     2
@@ -289,12 +292,12 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
         },
         1 => {
             let style = match handler.cursor.shape {
-                navix_vte::CursorShape::BlinkingBlock => 1,
-                navix_vte::CursorShape::SteadyBlock => 2,
-                navix_vte::CursorShape::BlinkingUnderline => 3,
-                navix_vte::CursorShape::SteadyUnderline => 4,
-                navix_vte::CursorShape::BlinkingBar => 5,
-                navix_vte::CursorShape::SteadyBar => 6,
+                CursorShape::BlinkingBlock => 1,
+                CursorShape::SteadyBlock => 2,
+                CursorShape::BlinkingUnderline => 3,
+                CursorShape::SteadyUnderline => 4,
+                CursorShape::BlinkingBar => 5,
+                CursorShape::SteadyBar => 6,
                 _ => 0,
             };
             let response = format!("\x1bP1$r{} q\x1b\\", style);
@@ -377,7 +380,7 @@ pub fn apply_palette_color(handler: &mut TermHandler, index: usize, r: u8, g: u8
 
 pub fn reset_palette_color(handler: &mut TermHandler, index: usize) {
     if index < 256 {
-        let defaults = crate::term::vte::state::ColorState::xterm_palette();
+        let defaults = ColorState::xterm_palette();
         handler.color.palette[index] = defaults[index];
     }
 }

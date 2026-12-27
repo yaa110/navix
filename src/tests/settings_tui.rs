@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs, path::Path};
 
 use navix_schema::ConfigMeta as _;
 use navix_settings::{
@@ -9,7 +9,9 @@ use navix_settings::{
 };
 
 use crate::{
-    manifest::{Config, Spec as _, Theme},
+    color::Color,
+    gui::handlers::Action,
+    manifest::{Config, KeymapSpec, Spec as _, Theme},
     settings_host::NavixHost,
 };
 
@@ -17,7 +19,7 @@ use crate::{
 fn test_save_preserves_unknown_keys_and_applies_edit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("navix.yaml");
-    std::fs::write(
+    fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n  future_key_xyz: 42\n",
     )
@@ -27,7 +29,7 @@ fn test_save_preserves_unknown_keys_and_applies_edit() {
         &BTreeMap::from([("appearance".to_owned(), "light".to_owned())]),
     )
     .unwrap();
-    let raw = std::fs::read_to_string(&path).unwrap();
+    let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.contains("future_key_xyz"), "unknown key lost:\n{raw}");
     assert!(raw.contains("light"), "edit missing:\n{raw}");
     assert!(Config::new(&path).is_ok());
@@ -37,7 +39,7 @@ fn test_save_preserves_unknown_keys_and_applies_edit() {
 fn test_save_adds_keys_missing_from_original_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("navix.yaml");
-    std::fs::write(
+    fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n",
     )
@@ -50,7 +52,7 @@ fn test_save_adds_keys_missing_from_original_file() {
         ]),
     )
     .unwrap();
-    let raw = std::fs::read_to_string(&path).unwrap();
+    let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.contains("font_size"), "new nested key missing:\n{raw}");
     assert!(raw.contains("light"), "edit missing:\n{raw}");
     let cfg = Config::new(&path).unwrap();
@@ -61,7 +63,7 @@ fn test_save_adds_keys_missing_from_original_file() {
 fn test_save_null_clears_font_family_override_for_default() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("navix.yaml");
-    std::fs::write(
+    fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_family:\n      latin: Menlo\n",
     )
@@ -95,14 +97,14 @@ fn test_corrupt_file_produces_startup_banner() {
     let missing = dir.path().join("missing.yaml");
     assert_eq!(startup_status(missing.to_str().unwrap()), None);
     let bad = dir.path().join("bad.yaml");
-    std::fs::write(&bad, "::: not yaml ::: [\n").unwrap();
+    fs::write(&bad, "::: not yaml ::: [\n").unwrap();
     let banner = startup_status(bad.to_str().unwrap()).expect("expected banner");
     assert!(
         banner.contains("corrupt") || banner.contains("defaults"),
         "{banner}"
     );
     let good = dir.path().join("good.yaml");
-    std::fs::write(
+    fs::write(
         &good,
         "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n",
     )
@@ -114,7 +116,7 @@ fn test_corrupt_file_produces_startup_banner() {
 fn test_corrupt_file_falls_back_without_panic() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("navix.yaml");
-    std::fs::write(&path, "::: not yaml ::: [\n").unwrap();
+    fs::write(&path, "::: not yaml ::: [\n").unwrap();
     assert!(Config::new(&path).is_err());
     save_config(
         path.to_str().unwrap(),
@@ -201,7 +203,7 @@ fn test_host_theme_preview_matches_loaded_theme() {
 }
 
 /// Independent 0–255 conversion used to check the host bridge.
-fn to_rgb(c: &crate::color::Color) -> [u8; 3] {
+fn to_rgb(c: &Color) -> [u8; 3] {
     [
         (c.red.clamp(0.0, 1.0) * 255.0).round() as u8,
         (c.green.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -298,7 +300,7 @@ fn test_host_defaults_and_keymap_round_trip() {
     tab_new.binding = "Ctrl Alt KeyN".to_owned();
 
     let saved_path = NavixHost::save_keymap(conf_str, None, &data).unwrap();
-    assert!(std::path::Path::new(&saved_path).exists());
+    assert!(Path::new(&saved_path).exists());
 
     // Reload through NavixHost and verify persistence.
     let reloaded = NavixHost::load_keymap(conf_str, Some(&saved_path), None);
@@ -310,9 +312,6 @@ fn test_host_defaults_and_keymap_round_trip() {
     assert_eq!(reloaded_tab_new.binding, "Ctrl Alt KeyN");
 
     // Also verify `KeymapSpec::new` parses the saved YAML directly.
-    let spec = crate::manifest::KeymapSpec::new(&saved_path).unwrap();
-    assert!(
-        spec.bindings
-            .contains_key(&crate::gui::handlers::Action::TabNew(None))
-    );
+    let spec = KeymapSpec::new(&saved_path).unwrap();
+    assert!(spec.bindings.contains_key(&Action::TabNew(None)));
 }

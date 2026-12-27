@@ -1,5 +1,7 @@
 use winit::keyboard::{KeyCode, ModifiersState};
 
+use crate::utils::clipboard;
+
 /// Outcome of handling a key event in [`TextInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextInputOutcome {
@@ -131,20 +133,20 @@ impl TextInput {
             match key {
                 KeyCode::KeyC => {
                     if let Some(sel) = self.selected_text() {
-                        let _ = crate::utils::clipboard::write_text(sel);
+                        let _ = clipboard::write_text(sel);
                     }
                     return TextInputOutcome::CursorChanged;
                 },
                 KeyCode::KeyX => {
                     if let Some(sel) = self.selected_text().map(str::to_owned) {
-                        let _ = crate::utils::clipboard::write_text(&sel);
+                        let _ = clipboard::write_text(&sel);
                         self.delete_selection();
                         return TextInputOutcome::TextChanged;
                     }
                     return TextInputOutcome::CursorChanged;
                 },
                 KeyCode::KeyV => {
-                    if let Some(clip) = crate::utils::clipboard::read_text()
+                    if let Some(clip) = clipboard::read_text()
                         && self.insert_str(&clip)
                     {
                         return TextInputOutcome::TextChanged;

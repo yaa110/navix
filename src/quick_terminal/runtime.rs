@@ -1,4 +1,5 @@
 use std::{
+    fs, io,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -6,10 +7,12 @@ use std::{
 
 use anyhow::Result;
 use cursor_icon::CursorIcon;
+use tracing::warn;
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
     event::{ButtonSource, ElementState, MouseButton, WindowEvent},
     event_loop::ActiveEventLoop,
+    keyboard::KeyCode,
 };
 
 use crate::{
@@ -382,7 +385,7 @@ impl ResizeSession {
         )
     }
 
-    pub fn finish(&mut self, geometry: NormalizedSize) -> std::io::Result<()> {
+    pub fn finish(&mut self, geometry: NormalizedSize) -> io::Result<()> {
         save_geometry(&self.path, geometry)
     }
 }
@@ -422,7 +425,7 @@ impl QuickRuntime {
         let config_mtime = Some(read_config_mtime(&conf_path));
         let caps = platform::capabilities();
         if let Some(warning) = &caps.warning {
-            tracing::warn!("{warning}");
+            warn!("{warning}");
             events.set_hotkey_error(Some(warning.clone()));
         }
         let settings = RuntimeSettings::from_config(&ctx.config);
@@ -452,9 +455,7 @@ impl QuickRuntime {
 
     fn sync_hotkey(&mut self, ctx: &Context) {
         let shortcut = ctx.config.quick_terminal.shortcut.clone();
-        if matches!(shortcut.key, winit::keyboard::KeyCode::Unidentified)
-            || !self.caps.supports_global_shortcut
-        {
+        if matches!(shortcut.key, KeyCode::Unidentified) || !self.caps.supports_global_shortcut {
             self.hotkey = None;
             self.hotkey_shortcut = None;
             if self.caps.supports_global_shortcut {
@@ -474,7 +475,7 @@ impl QuickRuntime {
                 self.events.set_hotkey_error(None);
             },
             Err(err) => {
-                tracing::warn!(error = %err, "failed to register quick terminal global shortcut");
+                warn!(error = %err, "failed to register quick terminal global shortcut");
                 self.events.set_hotkey_error(Some(err.to_string()));
             },
         }
@@ -497,7 +498,7 @@ impl QuickRuntime {
                     match ctx.reload_config(engine, &conf_path) {
                         Ok(_) => self.on_config_reloaded(ctx, engine),
                         Err(err) => {
-                            tracing::warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
+                            warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
                         },
                     }
                 },
@@ -518,7 +519,7 @@ impl QuickRuntime {
         self.caps = platform::capabilities();
         self.model.animation_enabled = self.settings.animation && self.caps.supports_animation;
         if let Some(warning) = &self.caps.warning {
-            tracing::warn!("{warning}");
+            warn!("{warning}");
         }
         self.sync_hotkey(ctx);
         if disabled {
@@ -641,7 +642,7 @@ impl QuickRuntime {
 
     fn persist_geometry(&self) {
         if let Err(err) = save_geometry(&self.paths.geometry, self.geometry) {
-            tracing::warn!(error = %err, path = %self.paths.geometry.display(), "failed to persist quick terminal geometry");
+            warn!(error = %err, path = %self.paths.geometry.display(), "failed to persist quick terminal geometry");
         }
     }
 
@@ -650,7 +651,7 @@ impl QuickRuntime {
     pub fn reset_after_last_shell(&mut self, ctx: &mut Context, _engine: &mut Engine) {
         let _ = flush_session_saver(Duration::from_secs(1));
         if let Err(err) = clear_quick_session_data(&self.paths) {
-            tracing::warn!(error = %err, "failed to clear quick terminal session data");
+            warn!(error = %err, "failed to clear quick terminal session data");
         }
         self.persist_geometry();
         self.model.animation = None;
@@ -773,7 +774,7 @@ impl QuickRuntime {
             match ctx.reload_config(engine, &conf_path) {
                 Ok(_) => self.on_config_reloaded(ctx, engine),
                 Err(err) => {
-                    tracing::warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
+                    warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
                 },
             }
         }
@@ -886,7 +887,7 @@ impl QuickRuntime {
                         if let Some(mut drag) = self.resize.take() {
                             self.apply_live_rect(ctx, self.model.target_rect);
                             if let Err(err) = drag.session.finish(self.geometry) {
-                                tracing::warn!(error = %err, "failed to save quick terminal geometry");
+                                warn!(error = %err, "failed to save quick terminal geometry");
                             }
                             engine.set_cursor_icon(ctx, CursorIcon::Default);
                             return true;
@@ -979,9 +980,7 @@ fn absolute_pointer_for_window(
 }
 
 fn read_config_mtime(path: &str) -> Option<SystemTime> {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
+    fs::metadata(path).and_then(|meta| meta.modified()).ok()
 }
 
 fn fallback_work_area(ctx: &Context) -> RectF64 {

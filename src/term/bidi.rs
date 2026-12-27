@@ -8,7 +8,10 @@
 
 use unicode_bidi::{BidiInfo, Level};
 
-use crate::term::scrollback::{Cell, WIDE_CONT};
+use crate::term::{
+    scrollback,
+    scrollback::{Cell, WIDE_CONT},
+};
 
 /// Returns true if RTL script characters are predominant in the row.
 /// Uses centralized RTL classification from `term::scrollback::cell`.
@@ -20,7 +23,7 @@ pub fn row_is_rtl_predominant(cells: &[Cell]) -> bool {
             continue;
         }
         total += 1;
-        if crate::term::scrollback::is_rtl_char(c.ch) {
+        if scrollback::is_rtl_char(c.ch) {
             rtl += 1;
         }
     }
@@ -99,7 +102,7 @@ fn span_aware_visual_to_logical(cells: &[Cell]) -> Vec<usize> {
                 continue;
             }
             total += 1;
-            if crate::term::scrollback::is_rtl_char(c.ch) {
+            if scrollback::is_rtl_char(c.ch) {
                 rtl += 1;
             }
         }
@@ -180,7 +183,7 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     // Fast path: skip all allocations when the row contains no RTL characters.
     let has_rtl = cells
         .iter()
-        .any(|c| c.ch != WIDE_CONT && crate::term::scrollback::is_rtl_char(c.ch));
+        .any(|c| c.ch != WIDE_CONT && scrollback::is_rtl_char(c.ch));
     if !has_rtl {
         return BidiMap::identity(cols);
     }
@@ -257,11 +260,11 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
                 // preserve a placeholder visual slot for continuity.
                 if cells
                     .get(logical_col)
-                    .is_some_and(|c| crate::term::scrollback::char_col_width(c.ch) == 2)
+                    .is_some_and(|c| scrollback::char_col_width(c.ch) == 2)
                     && logical_col + 1 < cols
                     && cells
                         .get(logical_col + 1)
-                        .is_some_and(|c| c.ch == crate::term::scrollback::WIDE_CONT)
+                        .is_some_and(|c| c.ch == WIDE_CONT)
                     && v < cols
                 {
                     visual_to_logical[v] =
@@ -293,8 +296,7 @@ fn map_row_uncached(cells: &[Cell]) -> BidiMap {
     // Wide-char continuations that did not get their own visual slot reuse the
     // base cell's visual column instead of remaining identity-mapped.
     for (col, cell) in cells.iter().enumerate() {
-        if crate::term::scrollback::char_col_width(cell.ch) == 2 && col + 1 < cols && !seen[col + 1]
-        {
+        if scrollback::char_col_width(cell.ch) == 2 && col + 1 < cols && !seen[col + 1] {
             logical_to_visual[col + 1] = logical_to_visual[col];
         }
     }
@@ -318,7 +320,7 @@ pub fn map_row(cells: &[Cell]) -> BidiMap {
     // UAX#9 pass, no row clone, and no cache lookup.
     let has_rtl = cells
         .iter()
-        .any(|c| c.ch != WIDE_CONT && crate::term::scrollback::is_rtl_char(c.ch));
+        .any(|c| c.ch != WIDE_CONT && scrollback::is_rtl_char(c.ch));
     if !has_rtl {
         return BidiMap::identity(cells.len());
     }
@@ -432,7 +434,7 @@ mod tests {
         let mut i = 0;
         for ch in text.chars() {
             cells[i].ch = ch;
-            if crate::term::scrollback::char_col_width(ch) == 2 {
+            if scrollback::char_col_width(ch) == 2 {
                 cells[i + 1].ch = WIDE_CONT;
                 i += 2;
             } else {

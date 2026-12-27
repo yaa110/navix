@@ -1,9 +1,14 @@
+#[cfg(target_os = "macos")]
+use std::process::Command;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
+    env, fs, io,
     io::{Stdout, stdout},
     marker::PhantomData,
+    time::Duration,
 };
 
+use anyhow::Result;
 use crossterm::{
     event::{
         self, Event, KeyCode, KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
@@ -24,6 +29,7 @@ use ratatui::{
         Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
     },
 };
+use serde_json::Value;
 
 use crate::{
     Host,
@@ -44,7 +50,7 @@ pub fn run<H: Host>(
     conf_path: &str,
     fields: &[FieldMeta],
     categories: &[(&'static str, Vec<&'static str>)],
-) -> anyhow::Result<()> {
+) -> Result<()> {
     let mut app = App::<H>::new(conf_path, fields, categories);
     enable_raw_mode()?;
     let mut out = stdout();
@@ -406,35 +412,35 @@ impl<H: Host> App<H> {
         let (cur, _) = self.shown(&path);
         let cur = if cur == "(unset)" { String::new() } else { cur };
         match &meta.kind {
-            navix_schema::FieldKind::Bool => {
+            FieldKind::Bool => {
                 let next = if cur == "true" { "false" } else { "true" };
                 self.edited.insert(path, next.to_owned());
                 self.errors.remove(meta.path);
             },
-            navix_schema::FieldKind::Enum { .. } => {
+            FieldKind::Enum { .. } => {
                 self.mode = Mode::EnumPopup;
                 self.popup_sel = 0;
             },
-            navix_schema::FieldKind::Color => {
+            FieldKind::Color => {
                 self.mode = Mode::ColorPopup;
                 self.popup_sel = 0;
                 self.buffer.clear();
             },
-            navix_schema::FieldKind::StringList => {
+            FieldKind::StringList => {
                 self.scratch = parse_seq(&cur);
                 self.popup_sel = 0;
                 self.scratch_edit = false;
                 self.buffer.clear();
                 self.mode = Mode::ListEdit;
             },
-            navix_schema::FieldKind::StringMap => {
+            FieldKind::StringMap => {
                 self.scratch_map = parse_map(&cur);
                 self.popup_sel = 0;
                 self.scratch_edit = false;
                 self.buffer.clear();
                 self.mode = Mode::MapEdit;
             },
-            navix_schema::FieldKind::KeyBinding => {
+            FieldKind::KeyBinding => {
                 self.errors.remove(meta.path);
                 self.status = format!(
                     "capturing shortcut for {} — press keys (Esc cancel · Backspace clear)",
@@ -492,7 +498,7 @@ impl<H: Host> App<H> {
             return Vec::new();
         };
         match &meta.kind {
-            navix_schema::FieldKind::Enum { type_name } => H::enum_variants(type_name)
+            FieldKind::Enum { type_name } => H::enum_variants(type_name)
                 .unwrap_or(&[])
                 .iter()
                 .map(|s| (*s).to_owned())
@@ -535,7 +541,7 @@ impl<H: Host> App<H> {
         } else {
             // "custom hex…" row → validate buffer as hex.
             let hex = self.buffer.trim().to_owned();
-            let probe = navix_schema::FieldKind::Color;
+            let probe = FieldKind::Color;
             match validate_scalar::<H>(&probe, &hex) {
                 Ok(canonical) if canonical.starts_with('#') => {
                     if let Some(meta) = self.field_at_sel() {
@@ -581,7 +587,7 @@ impl<H: Host> App<H> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn event_loop(&mut self, term: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
+    fn event_loop(&mut self, term: &mut Terminal<CrosstermBackend<Stdout>>) -> Result<()> {
         loop {
             let want_record_kitty = self.mode == Mode::KeyBindingCapture
                 || self
@@ -606,7 +612,7 @@ impl<H: Host> App<H> {
             // Poll with a short timeout so live OS appearance switches (when
             // `appearance: system`) update the TUI palette even while idle.
             loop {
-                if event::poll(std::time::Duration::from_millis(500))? {
+                if event::poll(Duration::from_millis(500))? {
                     break;
                 }
                 let appearance = self.saved_value("appearance");
@@ -766,7 +772,7 @@ impl<H: Host> App<H> {
                         // Quick toggle for booleans without opening the editor.
                         if self
                             .field_at_sel()
-                            .is_some_and(|m| matches!(m.kind, navix_schema::FieldKind::Bool))
+                            .is_some_and(|m| matches!(m.kind, FieldKind::Bool))
                         {
                             self.start_edit();
                         }
@@ -1917,7 +1923,7 @@ fn is_font_family_path(path: &str) -> bool {
 
 fn font_picker_options(fonts: &[String]) -> Vec<String> {
     let mut out = vec!["default".to_owned()];
-    let mut seen = std::collections::HashSet::from(["default".to_owned()]);
+    let mut seen = HashSet::from(["default".to_owned()]);
     let mut sorted: Vec<&str> = fonts
         .iter()
         .map(|name| name.trim())
@@ -1955,7 +1961,7 @@ fn is_dark_rgb(r: u8, g: u8, b: u8) -> bool {
 fn detect_system_is_dark() -> bool {
     #[cfg(target_os = "macos")]
     {
-        if let Ok(out) = std::process::Command::new("defaults")
+        if let Ok(out) = Command::new("defaults")
             .args(["read", "-g", "AppleInterfaceStyle"])
             .output()
         {
@@ -1965,7 +1971,7 @@ fn detect_system_is_dark() -> bool {
                     .eq_ignore_ascii_case("dark");
         }
     }
-    if let Ok(val) = std::env::var("NAVIX_APPEARANCE") {
+    if let Ok(val) = env::var("NAVIX_APPEARANCE") {
         if val.eq_ignore_ascii_case("light") {
             return false;
         }
@@ -1993,11 +1999,11 @@ pub fn render_value(path: &str, stored: &str, editing: Option<(&str, &str)>) -> 
 /// Banner shown at startup when the config file exists but cannot be parsed.
 /// `None` means "no banner" (missing file is fine — defaults apply).
 pub fn startup_status(conf_path: &str) -> Option<String> {
-    match std::fs::read_to_string(conf_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+    match fs::read_to_string(conf_path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => Some(format!("config unreadable ({e}); showing defaults")),
         Ok(raw) => {
-            let parsed: Result<serde_json::Value, _> = serde_saphyr::from_str(&raw);
+            let parsed: Result<Value, _> = serde_saphyr::from_str(&raw);
             if parsed.is_err() {
                 Some("config is corrupt; showing defaults — saving overwrites it".to_owned())
             } else {
@@ -2011,8 +2017,10 @@ pub fn startup_status(conf_path: &str) -> Option<String> {
 mod key_capture_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use anyhow::Result;
     use crossterm::event::{KeyCode, KeyModifiers};
     use navix_schema::{FieldKind, FieldMeta};
+    use tempfile::TempDir;
 
     use super::{App, Mode};
     use crate::{Host, ThemePreview};
@@ -2045,13 +2053,13 @@ mod key_capture_tests {
             }
         }
 
-        fn on_config_saved(_conf_path: &str) -> anyhow::Result<()> {
+        fn on_config_saved(_conf_path: &str) -> Result<()> {
             SAVED_CALLS.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
     }
 
-    fn app_for(dir: &tempfile::TempDir) -> App<TestHost> {
+    fn app_for(dir: &TempDir) -> App<TestHost> {
         let path = dir.path().join("navix.yaml");
         let fields = [FieldMeta {
             path: "quick_terminal.shortcut",

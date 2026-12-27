@@ -1,4 +1,8 @@
-use std::num::NonZeroUsize;
+use std::{
+    f32::consts::{FRAC_PI_2, PI},
+    mem,
+    num::NonZeroUsize,
+};
 
 use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
@@ -13,7 +17,7 @@ use crate::gui::{
     widgets::{
         FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
         FLOATING_PANE_TOP_BAR_HEIGHT, FloatingPane, PANE_BORDER_THICKNESS, PANE_OUTER_GAP,
-        PANE_STACK_OFFSET, PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, PaneState,
+        PANE_STACK_OFFSET, PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, Pane, PaneState,
     },
 };
 
@@ -380,7 +384,7 @@ impl PaneText {
             }
         }
 
-        let max_verts = self.buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        let max_verts = self.buffer.size() as usize / mem::size_of::<TextVertex>();
         if vertices.len() > max_verts {
             vertices.truncate(max_verts);
         }
@@ -423,20 +427,10 @@ impl PaneText {
             color,
         };
         let corners = [
-            (x + w - r, y + r, -std::f32::consts::FRAC_PI_2, 0.0),
-            (x + w - r, y + h - r, 0.0, std::f32::consts::FRAC_PI_2),
-            (
-                x + r,
-                y + h - r,
-                std::f32::consts::FRAC_PI_2,
-                std::f32::consts::PI,
-            ),
-            (
-                x + r,
-                y + r,
-                std::f32::consts::PI,
-                1.5 * std::f32::consts::PI,
-            ),
+            (x + w - r, y + r, -FRAC_PI_2, 0.0),
+            (x + w - r, y + h - r, 0.0, FRAC_PI_2),
+            (x + r, y + h - r, FRAC_PI_2, PI),
+            (x + r, y + r, PI, 1.5 * PI),
         ];
 
         let mut ring = Vec::with_capacity(4 * (SEGS + 1));
@@ -528,7 +522,7 @@ impl PaneText {
             fp.title_color,
         ));
 
-        let max_verts = self.fp_buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        let max_verts = self.fp_buffer.size() as usize / mem::size_of::<TextVertex>();
         if all_vertices.len() > max_verts {
             all_vertices.truncate(max_verts);
         }
@@ -558,7 +552,7 @@ impl CachedTitle {
     }
 }
 
-fn pane_display_title(pane: &crate::gui::widgets::Pane, fallback: &str) -> String {
+fn pane_display_title(pane: &Pane, fallback: &str) -> String {
     pane.pty
         .as_ref()
         .and_then(|pty| {

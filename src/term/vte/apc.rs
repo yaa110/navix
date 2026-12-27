@@ -1,4 +1,7 @@
-use std::{path::Path, sync::Arc};
+use std::{fs, mem, path::Path, str, sync::Arc};
+
+use flate2::read::ZlibDecoder;
+use rustc_hash::FxHashSet;
 
 use crate::term::vte::{
     handler::TermHandler,
@@ -48,7 +51,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
     }
     match handler.parser.apc.kind {
         ApcKind::KittyGraphics => {
-            let buf = std::mem::take(&mut handler.parser.apc.buf);
+            let buf = mem::take(&mut handler.parser.apc.buf);
             handle_kitty_graphics(handler, &buf);
             handler.parser.apc.buf = buf;
         },
@@ -205,7 +208,7 @@ fn finish_transmission(handler: &mut TermHandler, chunk: KittyChunkState) {
     let raw_bytes = match chunk.medium {
         b'd' => chunk.payload,
         b'f' | b't' => {
-            let Ok(path_str) = std::str::from_utf8(&chunk.payload) else {
+            let Ok(path_str) = str::from_utf8(&chunk.payload) else {
                 send_response(
                     handler,
                     chunk.image_id,
@@ -216,9 +219,9 @@ fn finish_transmission(handler: &mut TermHandler, chunk: KittyChunkState) {
                 return;
             };
             let path = Path::new(path_str.trim());
-            let data = std::fs::read(path);
+            let data = fs::read(path);
             if chunk.medium == b't' && path_str.contains("tty-graphics-protocol") {
-                let _ = std::fs::remove_file(path);
+                let _ = fs::remove_file(path);
             }
             match data {
                 Ok(b) if b.len() <= KITTY_MAX_PAYLOAD_BYTES => b,
@@ -260,8 +263,8 @@ fn finish_transmission(handler: &mut TermHandler, chunk: KittyChunkState) {
         0 => raw_bytes,
         b'z' => {
             use std::io::Read;
-            let mut decoder = flate2::read::ZlibDecoder::new(raw_bytes.as_slice())
-                .take((KITTY_MAX_PAYLOAD_BYTES as u64) + 1);
+            let mut decoder =
+                ZlibDecoder::new(raw_bytes.as_slice()).take((KITTY_MAX_PAYLOAD_BYTES as u64) + 1);
             let mut out = Vec::new();
             if decoder.read_to_end(&mut out).is_err() {
                 send_response(
@@ -553,7 +556,7 @@ fn handle_delete(handler: &mut TermHandler, params: &KittyParams) {
             });
         },
         b'n' => {
-            let target_ids: rustc_hash::FxHashSet<u32> = handler
+            let target_ids: FxHashSet<u32> = handler
                 .graphics
                 .images
                 .values()

@@ -1,3 +1,9 @@
+use std::sync::atomic::Ordering;
+
+#[cfg(test)]
+use crate::term::pty::SelectionMode;
+#[cfg(test)]
+use crate::term::scrollback::WIDE_CONT;
 use crate::term::{
     pty::{PtyHandle, Selection},
     scrollback::ScrollbackBuffer,
@@ -81,7 +87,7 @@ impl DirtyTracker {
         let prev_len = self.last_len;
         let prev_cols = self.last_cols;
         let prev_is_alt = self.last_is_alt;
-        let cur_is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+        let cur_is_alt = sb.is_alt.load(Ordering::Acquire);
         let selection_unchanged = selection.active && self.last_selection == Some(selection);
         let mut result = self.check_with_state(
             sb,
@@ -175,7 +181,7 @@ impl DirtyTracker {
             None
         };
 
-        let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+        let is_alt = sb.is_alt.load(Ordering::Acquire);
         let scroll_subpixel = if is_alt {
             0
         } else {
@@ -188,10 +194,8 @@ impl DirtyTracker {
         // selection changed), leaving dirty bits intact until `CSI ? 2026 l`.
         // Load `sync_output` BEFORE `sync_completed_gen` (both Acquire) to pair
         // with `mode.rs` storing `sync_completed_gen` before `sync_output`.
-        let sync_active = sb.sync_output.load(std::sync::atomic::Ordering::Acquire);
-        let sync_completed_gen = sb
-            .sync_completed_gen
-            .load(std::sync::atomic::Ordering::Acquire);
+        let sync_active = sb.sync_output.load(Ordering::Acquire);
+        let sync_completed_gen = sb.sync_completed_gen.load(Ordering::Acquire);
         if sync_active
             && sync_completed_gen == self.last_sync_completed_gen
             && self.last_cols == cols
@@ -392,7 +396,7 @@ mod tests {
             handler.grid.sync_alt_to_scrollback();
 
             let sb = handler.grid.scrollback();
-            let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+            let visible = sb.alt_rows.load(Ordering::Acquire);
             let total = sb.len();
             let vs = total.saturating_sub(visible);
             let ve = vs + visible;
@@ -448,9 +452,7 @@ mod tests {
             }
             for r in 0..visible {
                 for c in 0..cols {
-                    if actual[r][c].ch == crate::term::scrollback::WIDE_CONT
-                        && shadow[r][c].ch == crate::term::scrollback::WIDE_CONT
-                    {
+                    if actual[r][c].ch == WIDE_CONT && shadow[r][c].ch == WIDE_CONT {
                         continue;
                     }
                     if key(&actual[r][c]) != key(&shadow[r][c]) {
@@ -640,7 +642,7 @@ mod tests {
             anchor_col: 2,
             extent_row: 10,
             extent_col: 12,
-            mode: crate::term::pty::SelectionMode::Char,
+            mode: SelectionMode::Char,
         };
 
         // Exiting alt screen (e.g. pressing `q` in `git log`/`less`) must clear selection

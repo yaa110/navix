@@ -1,6 +1,12 @@
-use std::sync::atomic::Ordering;
+use std::{str, sync::atomic::Ordering};
 
-use crate::term::vte::{handler::TermHandler, state::SemanticZone, types::OscState};
+use crate::term::vte::{
+    csi,
+    handler::TermHandler,
+    response,
+    state::{ColorState, SemanticZone, ShellState},
+    types::{MODE_SGR_PIXELS, OscState},
+};
 
 const OSC_BUFFER_MAX: usize = 16 * 1024 * 1024;
 
@@ -18,7 +24,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
     if handler.parser.osc.buf.is_empty() {
         return;
     }
-    if let Ok(s) = std::str::from_utf8(&handler.parser.osc.buf)
+    if let Ok(s) = str::from_utf8(&handler.parser.osc.buf)
         && let Some((kind_str, payload)) = s.split_once(';')
         && let Ok(kind) = kind_str.parse::<u16>()
     {
@@ -59,14 +65,14 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             );
                             handler.queue_response_always(resp.as_bytes());
                         }
-                    } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(&spec) {
-                        crate::term::vte::response::apply_palette_color(handler, index, r, g, b);
+                    } else if let Some((r, g, b)) = response::parse_rgb(&spec) {
+                        response::apply_palette_color(handler, index, r, g, b);
                     }
                 }
             },
             5 => {
-                if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
-                    crate::term::vte::response::apply_palette_color(handler, 0, r, g, b);
+                if let Some((r, g, b)) = response::parse_rgb(payload) {
+                    response::apply_palette_color(handler, 0, r, g, b);
                 }
             },
             7 => {
@@ -149,15 +155,15 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             },
             10 => {
                 if payload.is_empty() || payload.contains('?') {
-                    crate::term::vte::response::respond_color(handler, false);
-                } else if let Some(rgb) = crate::term::vte::response::parse_rgb(payload) {
+                    response::respond_color(handler, false);
+                } else if let Some(rgb) = response::parse_rgb(payload) {
                     handler.color.default_fg = rgb;
                 }
             },
             11 => {
                 if payload.is_empty() || payload.contains('?') {
-                    crate::term::vte::response::respond_color(handler, true);
-                } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
+                    response::respond_color(handler, true);
+                } else if let Some((r, g, b)) = response::parse_rgb(payload) {
                     handler.color.default_bg = (r, g, b);
                     // Derive dark/light scheme from relative luminance.
                     let luma = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
@@ -166,22 +172,22 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             },
             12 => {
                 if payload.is_empty() || payload.contains('?') {
-                    crate::term::vte::response::respond_cursor_color(handler);
-                } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
+                    response::respond_cursor_color(handler);
+                } else if let Some((r, g, b)) = response::parse_rgb(payload) {
                     handler.cursor.color = Some((r, g, b));
                 }
             },
             17 => {
                 if payload.is_empty() || payload.contains('?') {
-                    crate::term::vte::response::respond_highlight_bg(handler);
-                } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
+                    response::respond_highlight_bg(handler);
+                } else if let Some((r, g, b)) = response::parse_rgb(payload) {
                     handler.color.highlight_bg = Some((r, g, b));
                 }
             },
             19 => {
                 if payload.is_empty() || payload.contains('?') {
-                    crate::term::vte::response::respond_highlight_fg(handler);
-                } else if let Some((r, g, b)) = crate::term::vte::response::parse_rgb(payload) {
+                    response::respond_highlight_fg(handler);
+                } else if let Some((r, g, b)) = response::parse_rgb(payload) {
                     handler.color.highlight_fg = Some((r, g, b));
                 }
             },
@@ -252,14 +258,14 @@ pub fn dispatch_end(handler: &mut TermHandler) {
             66 => {},
             104 => {
                 if payload.is_empty() {
-                    handler.color.palette = crate::term::vte::state::ColorState::xterm_palette();
+                    handler.color.palette = ColorState::xterm_palette();
                 } else {
                     let indices: Vec<usize> = payload
                         .split(';')
                         .filter_map(|part| part.parse::<usize>().ok())
                         .collect();
                     for index in indices {
-                        crate::term::vte::response::reset_palette_color(handler, index);
+                        response::reset_palette_color(handler, index);
                     }
                 }
             },
@@ -275,22 +281,22 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 handler.cursor.color = None;
             },
             113 => {
-                crate::term::vte::response::reset_palette_color(handler, 13);
+                response::reset_palette_color(handler, 13);
             },
             114 => {
-                crate::term::vte::response::reset_palette_color(handler, 14);
+                response::reset_palette_color(handler, 14);
             },
             115 => {
-                crate::term::vte::response::reset_palette_color(handler, 15);
+                response::reset_palette_color(handler, 15);
             },
             116 => {
-                crate::term::vte::response::reset_palette_color(handler, 16);
+                response::reset_palette_color(handler, 16);
             },
             117 => {
                 handler.color.highlight_bg = None;
             },
             118 => {
-                crate::term::vte::response::reset_palette_color(handler, 17);
+                response::reset_palette_color(handler, 17);
             },
             119 => {
                 handler.color.highlight_fg = None;
@@ -360,7 +366,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                         if !handler.grid.is_alt {
                             handler.mouse.tracking_mode = 0;
                             handler.mouse.encoding = 0;
-                            handler.modes &= !crate::term::vte::types::MODE_SGR_PIXELS;
+                            handler.modes &= !MODE_SGR_PIXELS;
                         }
                     },
                     _ => {},
@@ -382,13 +388,13 @@ pub fn dispatch_end(handler: &mut TermHandler) {
 
 const MAX_QUEUED_NOTIFICATIONS: usize = 16;
 
-fn push_notification(shell: &mut crate::term::vte::state::ShellState, title: String, body: String) {
+fn push_notification(shell: &mut ShellState, title: String, body: String) {
     if shell.notifications.len() < MAX_QUEUED_NOTIFICATIONS {
         shell.notifications.push((title, body));
     }
 }
 
-fn handle_kitty_notification(shell: &mut crate::term::vte::state::ShellState, payload: &str) {
+fn handle_kitty_notification(shell: &mut ShellState, payload: &str) {
     let (meta, raw_data) = payload.split_once(';').unwrap_or(("", payload));
 
     let mut id = "";
@@ -414,7 +420,7 @@ fn handle_kitty_notification(shell: &mut crate::term::vte::state::ShellState, pa
     }
 
     let decoded = if is_base64 {
-        crate::term::vte::csi::base64_decode(raw_data)
+        csi::base64_decode(raw_data)
     } else {
         raw_data.to_owned()
     };

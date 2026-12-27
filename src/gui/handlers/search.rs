@@ -1,12 +1,15 @@
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Instant};
 
 use crate::{
     gui::{
         Context,
         render::{Engine, operators::MenuOperator},
-        widgets::{FLOATING_PANE_TOP_BAR_HEIGHT, MenuCacheKey, MenuItem},
+        widgets::{FLOATING_PANE_TOP_BAR_HEIGHT, MENU_PADDING, MenuCacheKey, MenuItem},
     },
-    term::pty::{PtyHandle, Selection, SelectionMode},
+    term::{
+        pty::{PtyHandle, Selection, SelectionMode},
+        scrollback::{Cell, WIDE_CONT},
+    },
 };
 
 /// Logical rectangle `(x, y, width, height)` for a pane.
@@ -83,7 +86,7 @@ impl SearchHandler {
         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let total = sb.len();
         let cols = sb.cols();
-        let mut buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+        let mut buf = vec![Cell::BLANK; cols];
         let mut matches = Vec::new();
         for row in 0..total {
             if sb.read_row(row, &mut buf).is_none() {
@@ -91,7 +94,7 @@ impl SearchHandler {
             }
             let mut chars: Vec<(char, usize)> = Vec::with_capacity(cols);
             for (col, c) in buf.iter().enumerate() {
-                if c.ch == crate::term::scrollback::WIDE_CONT || c.ch == '\0' {
+                if c.ch == WIDE_CONT || c.ch == '\0' {
                     continue;
                 }
                 let ch = if c.ch.is_control() { ' ' } else { c.ch };
@@ -191,7 +194,7 @@ impl SearchHandler {
             case_sensitive: Some(case_sensitive),
         }];
 
-        engine.search_cursor_epoch = std::time::Instant::now();
+        engine.search_cursor_epoch = Instant::now();
         let accent: [f32; 4] = (&ctx
             .config
             .pane
@@ -205,8 +208,8 @@ impl SearchHandler {
         let x = (pane_x + pane_w - width - 12.0).max(pane_x + 8.0);
         let y = (pane_y + pane_h - menu_h - 12.0).max(pane_y + 8.0);
         menu.show(ctx, x, y);
-        let item_top = menu.y + crate::gui::widgets::MENU_PADDING;
-        let item_bottom = menu.y + menu_h - crate::gui::widgets::MENU_PADDING;
+        let item_top = menu.y + MENU_PADDING;
+        let item_bottom = menu.y + menu_h - MENU_PADDING;
         menu.uniform.button_bounds = menu.search_case_toggle_rect(item_top, item_bottom);
         menu.uniform.button_rgba = if case_sensitive {
             [accent[0], accent[1], accent[2], 0.28]

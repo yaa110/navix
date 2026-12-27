@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use crate::term::{
     AlternateScreen,
     charset::CharsetState,
@@ -56,7 +58,7 @@ pub fn soft(h: &mut TermHandler) {
         .state
         .scrollback
         .sync_output
-        .store(false, std::sync::atomic::Ordering::Release);
+        .store(false, Ordering::Release);
     h.shell.progress = None;
     h.grid.formatting.erase_bg = 0;
     h.grid.alt.state.erase_bg = 0;
@@ -100,18 +102,9 @@ pub fn hard(h: &mut TermHandler) {
     h.grid.scrollback().clear_history();
     h.grid.reset_dirty_cache();
     h.grid.scrollback().push_blanks(rows.max(1), ec);
-    h.grid
-        .scrollback()
-        .reader
-        .store(0, std::sync::atomic::Ordering::Release);
-    h.grid
-        .scrollback()
-        .alt_rows
-        .store(rows, std::sync::atomic::Ordering::Release);
-    h.grid
-        .scrollback()
-        .is_alt
-        .store(false, std::sync::atomic::Ordering::Release);
+    h.grid.scrollback().reader.store(0, Ordering::Release);
+    h.grid.scrollback().alt_rows.store(rows, Ordering::Release);
+    h.grid.scrollback().is_alt.store(false, Ordering::Release);
     h.grid.scrollback().bump_epoch();
     h.grid.is_alt = false;
     h.grid.alt = AlternateScreen::new(cols, rows);

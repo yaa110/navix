@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     collections::VecDeque,
+    panic,
     panic::AssertUnwindSafe,
     sync::{Mutex, OnceLock},
 };
@@ -13,6 +14,7 @@ use objc2::{
 };
 use objc2_app_kit::{NSImage, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
+use tracing::error;
 use winit::{
     dpi::PhysicalPosition,
     event_loop::EventLoopProxy,
@@ -154,7 +156,7 @@ define_class!(
             // This method is invoked from AppKit after the winit event callback
             // has returned, so presenting the modal menu cannot re-enter winit.
             // Guard the Objective-C boundary against any residual Rust panic.
-            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let result = panic::catch_unwind(AssertUnwindSafe(|| {
                 let ivars = self.ivars();
                 let location = NSPoint::new(ivars.x, ivars.y);
                 let _ = ivars.menu.popUpMenuPositioningItem_atLocation_inView(
@@ -173,7 +175,7 @@ define_class!(
                 }
             }));
             if result.is_err() {
-                tracing::error!("native context menu handler panicked");
+                error!("native context menu handler panicked");
             }
         }
     }

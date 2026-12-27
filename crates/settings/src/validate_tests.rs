@@ -92,7 +92,7 @@ fn test_validate_color_and_free_text() {
     assert!(validate_scalar::<TestHost>(&FieldKind::Color, "red").is_ok());
     assert!(validate_scalar::<TestHost>(&FieldKind::Color, "#ff0000").is_ok());
     assert!(validate_scalar::<TestHost>(&FieldKind::Color, "#ff0000ff").is_ok());
-    assert!(validate_scalar::<TestHost>(&FieldKind::Color, "not a color!!").is_err());
+    assert!(validate_scalar::<TestHost>(&FieldKind::Color, "not a color!").is_err());
     let str_kind = FieldKind::Str {
         placeholder: "",
         secret: false,

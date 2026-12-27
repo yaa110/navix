@@ -1,4 +1,7 @@
-use std::f32::consts::FRAC_PI_2;
+use std::{
+    f32::consts::{FRAC_PI_2, PI},
+    mem,
+};
 
 use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping, Weight};
 use rustc_hash::FxHashMap;
@@ -486,7 +489,7 @@ impl MenuText {
             }
         }
 
-        let max_verts = self.buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        let max_verts = self.buffer.size() as usize / mem::size_of::<TextVertex>();
         if vertices.len() > max_verts {
             vertices.truncate(max_verts);
         }
@@ -1862,13 +1865,8 @@ impl MenuText {
         let corners = [
             (x + w - r, y + r, -FRAC_PI_2, 0.0),
             (x + w - r, y + h - r, 0.0, FRAC_PI_2),
-            (x + r, y + h - r, FRAC_PI_2, std::f32::consts::PI),
-            (
-                x + r,
-                y + r,
-                std::f32::consts::PI,
-                1.5 * std::f32::consts::PI,
-            ),
+            (x + r, y + h - r, FRAC_PI_2, PI),
+            (x + r, y + r, PI, 1.5 * PI),
         ];
 
         let mut ring = Vec::with_capacity(4 * (SEGS + 1));

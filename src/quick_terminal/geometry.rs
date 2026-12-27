@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, process};
 
 use serde::{Deserialize, Serialize};
 
@@ -74,7 +74,7 @@ pub fn save_geometry(path: &Path, size: NormalizedSize) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     let yaml = serde_saphyr::to_string(&size).map_err(|err| io::Error::other(err.to_string()))?;
-    let tmp = path.with_extension(format!("yaml.tmp.{}", std::process::id()));
+    let tmp = path.with_extension(format!("yaml.tmp.{}", process::id()));
     fs::write(&tmp, yaml)?;
     #[cfg(unix)]
     {

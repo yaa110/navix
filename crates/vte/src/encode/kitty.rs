@@ -1,4 +1,4 @@
-use core::fmt::Write;
+use core::{fmt, fmt::Write};
 
 use crate::types::{KeyAction, KeyEncoderConfig, ModifierMask};
 
@@ -10,7 +10,7 @@ pub fn encode<W: Write>(
     action: KeyAction,
     config: &KeyEncoderConfig,
     w: &mut W,
-) -> core::fmt::Result {
+) -> fmt::Result {
     // Standalone modifier keys (57441..=57454) must ONLY be reported when
     // `report_all` (flag 8) is active; otherwise pressing Shift/Ctrl/Alt/Meta
     // alone must emit nothing.
@@ -165,7 +165,7 @@ fn encode_functional_key<W: Write>(
     include_event: bool,
     config: &KeyEncoderConfig,
     w: &mut W,
-) -> Option<core::fmt::Result> {
+) -> Option<fmt::Result> {
     // Letter-terminated functional keys (arrows, Home, End, F1-F4).
     let letter = match key_num {
         57352 => Some(('A', config.application_cursor)),
@@ -223,7 +223,7 @@ fn encode_functional_key<W: Write>(
     None
 }
 
-fn write_text_codepoints<W: Write>(w: &mut W, text: &str) -> core::fmt::Result {
+fn write_text_codepoints<W: Write>(w: &mut W, text: &str) -> fmt::Result {
     let mut first = true;
     for c in text.chars() {
         if !first {

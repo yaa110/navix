@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use std::mem;
 use std::{
     fs,
     io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
@@ -7,9 +9,19 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
+    process, str,
     time::Duration,
 };
 
+#[cfg(target_os = "linux")]
+use libc::SO_PEERCRED;
+#[cfg(target_os = "linux")]
+use libc::SOL_SOCKET;
+#[cfg(target_os = "linux")]
+use libc::socklen_t;
+#[cfg(target_os = "linux")]
+use libc::ucred;
+use libc::{EWOULDBLOCK, LOCK_EX, LOCK_NB, LOCK_UN};
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -44,7 +56,7 @@ impl IpcResponse {
         Self {
             ok: true,
             version: PROTOCOL_VERSION,
-            pid: std::process::id(),
+            pid: process::id(),
             visible,
             error: None,
             helper_build_id: None,
@@ -55,7 +67,7 @@ impl IpcResponse {
         Self {
             ok: false,
             version: PROTOCOL_VERSION,
-            pid: std::process::id(),
+            pid: process::id(),
             visible: false,
             error: Some(message.into()),
             helper_build_id: None,
@@ -98,10 +110,10 @@ impl SingleInstanceGuard {
             .truncate(false)
             .mode(0o600)
             .open(path)?;
-        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        let result = unsafe { libc::flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) };
         if result == -1 {
             let err = io::Error::last_os_error();
-            if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            if err.raw_os_error() == Some(EWOULDBLOCK) {
                 return Ok(None);
             }
             return Err(err);
@@ -109,7 +121,7 @@ impl SingleInstanceGuard {
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         file.set_len(0)?;
         file.seek(SeekFrom::Start(0))?;
-        file.write_all(std::process::id().to_string().as_bytes())?;
+        file.write_all(process::id().to_string().as_bytes())?;
         file.sync_data()?;
         Ok(Some(Self { file }))
     }
@@ -118,7 +130,7 @@ impl SingleInstanceGuard {
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
         unsafe {
-            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            libc::flock(self.file.as_raw_fd(), LOCK_UN);
         }
     }
 }
@@ -157,14 +169,14 @@ pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     }
     #[cfg(target_os = "linux")]
     {
-        let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
-        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let mut credentials: ucred = unsafe { mem::zeroed() };
+        let mut len = mem::size_of::<ucred>() as socklen_t;
         let result = unsafe {
             libc::getsockopt(
                 stream.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&mut credentials as *mut libc::ucred).cast(),
+                SOL_SOCKET,
+                SO_PEERCRED,
+                (&mut credentials as *mut ucred).cast(),
                 &mut len,
             )
         };
@@ -195,7 +207,7 @@ pub fn read_request(stream: &mut UnixStream) -> io::Result<IpcRequest> {
             "IPC request is too large",
         ));
     }
-    let line = std::str::from_utf8(&bytes)
+    let line = str::from_utf8(&bytes)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?
         .trim();
     serde_json::from_str(line)

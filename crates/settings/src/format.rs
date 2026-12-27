@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
 use navix_schema::FieldKind;
 use ratatui::{
@@ -6,6 +6,7 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::Span,
 };
+use serde_json::Value;
 
 use crate::palette::Palette;
 
@@ -186,10 +187,10 @@ pub(crate) fn default_help() -> &'static str {
 }
 
 pub(crate) fn load_values(conf_path: &str) -> BTreeMap<String, String> {
-    let Ok(raw) = std::fs::read_to_string(conf_path) else {
+    let Ok(raw) = fs::read_to_string(conf_path) else {
         return BTreeMap::new();
     };
-    let Ok(doc): Result<serde_json::Value, _> = serde_saphyr::from_str(&raw) else {
+    let Ok(doc): Result<Value, _> = serde_saphyr::from_str(&raw) else {
         return BTreeMap::new();
     };
     let mut out = BTreeMap::new();
@@ -199,7 +200,7 @@ pub(crate) fn load_values(conf_path: &str) -> BTreeMap<String, String> {
     out
 }
 
-fn flatten(v: &serde_json::Value, prefix: String, out: &mut BTreeMap<String, String>) {
+fn flatten(v: &Value, prefix: String, out: &mut BTreeMap<String, String>) {
     if let Some(obj) = v.as_object() {
         for (k, sub) in obj {
             let p = if prefix.is_empty() {
@@ -216,10 +217,10 @@ fn flatten(v: &serde_json::Value, prefix: String, out: &mut BTreeMap<String, Str
     }
 }
 
-fn scalar_to_string(v: &serde_json::Value) -> String {
+fn scalar_to_string(v: &Value) -> String {
     match v {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
         other => other.to_string(),
     }
 }
@@ -229,11 +230,11 @@ pub(crate) fn parse_seq(s: &str) -> Vec<String> {
     if s.trim().is_empty() {
         return Vec::new();
     }
-    match serde_saphyr::from_str::<serde_json::Value>(s) {
-        Ok(serde_json::Value::Array(a)) => a
+    match serde_saphyr::from_str::<Value>(s) {
+        Ok(Value::Array(a)) => a
             .into_iter()
             .map(|v| match v {
-                serde_json::Value::String(s) => s,
+                Value::String(s) => s,
                 other => other.to_string(),
             })
             .collect(),
@@ -247,14 +248,14 @@ pub(crate) fn parse_map(s: &str) -> Vec<(String, String)> {
     if s.trim().is_empty() {
         return Vec::new();
     }
-    match serde_saphyr::from_str::<serde_json::Value>(s) {
-        Ok(serde_json::Value::Object(o)) => o
+    match serde_saphyr::from_str::<Value>(s) {
+        Ok(Value::Object(o)) => o
             .into_iter()
             .map(|(k, v)| {
                 (
                     k,
                     match v {
-                        serde_json::Value::String(s) => s,
+                        Value::String(s) => s,
                         other => other.to_string(),
                     },
                 )

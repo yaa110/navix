@@ -1,5 +1,7 @@
 use std::{
+    io,
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -8,16 +10,35 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Result;
+#[cfg(target_os = "macos")]
+use libc::F_GETFL;
+#[cfg(target_os = "macos")]
+use libc::F_SETFD;
+#[cfg(target_os = "macos")]
+use libc::F_SETFL;
+#[cfg(target_os = "macos")]
+use libc::FD_CLOEXEC;
+#[cfg(target_os = "linux")]
+use libc::O_CLOEXEC;
+use libc::{EAGAIN, EINTR, EPIPE, O_NONBLOCK, c_void};
 use navix_pty::{Error, EventLoop, EventLoopConfig, PtyHandler, PtyId, Reaper};
 use navix_vte::parser::ParserState;
 use rustc_hash::{FxHashMap, FxHashSet};
+use tracing::error;
+use winit::event_loop::EventLoopProxy;
 
 use crate::{
     collections::Queue,
     term::{
-        TerminalGrid,
+        TerminalGrid, notify,
         pty::{PTY_CREATE_ERROR, PtyContext, PtyRequest},
-        vte::handler::TermHandler,
+        vte::{
+            handler::TermHandler,
+            reset,
+            state::{KeyboardState, MouseState, SemanticZone},
+            types::MODE_SGR_PIXELS,
+        },
     },
 };
 
@@ -50,7 +71,7 @@ struct Runner {
     reaper: Arc<Reaper>,
     next_pty_id: Arc<AtomicU64>,
     wake_rx: OwnedFd,
-    event_loop_proxy: winit::event_loop::EventLoopProxy,
+    event_loop_proxy: EventLoopProxy,
     needs_redraw: bool,
     dirty_ptys: FxHashSet<PtyId>,
     dirty_since: Option<Instant>,
@@ -63,8 +84,8 @@ impl Worker {
         reaper: Arc<Reaper>,
         config: Arc<EventLoopConfig>,
         next_pty_id: Arc<AtomicU64>,
-        event_loop_proxy: winit::event_loop::EventLoopProxy,
-    ) -> anyhow::Result<Self> {
+        event_loop_proxy: EventLoopProxy,
+    ) -> Result<Self> {
         let (wake_rx, wake_tx) = Self::create_wake_pipe()?;
         let queue = Arc::new(Queue::new(QUEUE_CAPACITY));
         let should_exit = Arc::new(AtomicBool::default());
@@ -83,7 +104,7 @@ impl Worker {
             should_exit,
             thread: thread::Builder::new().name(name).spawn(move || {
                 if let Err(err) = runner.run(config) {
-                    tracing::error!(error = %err, "worker exited with error");
+                    error!(error = %err, "worker exited with error");
                 }
             })?,
         })
@@ -97,19 +118,19 @@ impl Worker {
         let buf = [1u8; 1];
         let fd = self.wake_tx.as_raw_fd();
         loop {
-            let n = unsafe { libc::write(fd, buf.as_ptr() as *const libc::c_void, 1) };
+            let n = unsafe { libc::write(fd, buf.as_ptr() as *const c_void, 1) };
             if n > 0 {
                 break;
             }
 
-            match std::io::Error::last_os_error().raw_os_error().unwrap_or(0) {
-                libc::EINTR => continue,
+            match io::Error::last_os_error().raw_os_error().unwrap_or(0) {
+                EINTR => continue,
                 // EAGAIN: pipe is full of pending wake bytes — the worker
                 // will read them on its next drain cycle, so a further
                 // notify is redundant.
-                libc::EPIPE | libc::EAGAIN => break,
+                EPIPE | EAGAIN => break,
                 errno => {
-                    tracing::error!(fd, errno, "wake pipe write failed");
+                    error!(fd, errno, "wake pipe write failed");
                     break;
                 },
             }
@@ -138,7 +159,7 @@ impl Worker {
                 // exits. We deliberately do NOT call pthread_cancel — it is
                 // undefined behaviour to cancel a Rust thread (poisons locks,
                 // skips drops, can corrupt allocator state).
-                tracing::error!(
+                error!(
                     "worker thread ({}) did not exit within {:?}, detaching",
                     self.thread.thread().name().unwrap_or_default(),
                     WORKER_SHUTDOWN_TIMEOUT,
@@ -152,9 +173,9 @@ impl Worker {
 
     /// Creates a non-blocking, close-on-exec pipe for waking the worker thread.
     #[cfg(target_os = "linux")]
-    fn create_wake_pipe() -> anyhow::Result<(OwnedFd, OwnedFd)> {
+    fn create_wake_pipe() -> Result<(OwnedFd, OwnedFd)> {
         let mut fds = [0i32; 2];
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), O_CLOEXEC | O_NONBLOCK) } != 0 {
             return Err(Error::os_error().into());
         }
         unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
@@ -162,20 +183,20 @@ impl Worker {
 
     /// Creates a non-blocking, close-on-exec pipe for waking the worker thread.
     #[cfg(target_os = "macos")]
-    fn create_wake_pipe() -> anyhow::Result<(OwnedFd, OwnedFd)> {
+    fn create_wake_pipe() -> Result<(OwnedFd, OwnedFd)> {
         let mut fds = [0i32; 2];
         if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
             return Err(Error::os_error().into());
         }
         for &fd in &fds {
-            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL, 0) };
+            let flags = unsafe { libc::fcntl(fd, F_GETFL, 0) };
             if flags >= 0 {
                 unsafe {
-                    libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+                    libc::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
                 }
             }
             unsafe {
-                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                libc::fcntl(fd, F_SETFD, FD_CLOEXEC);
             }
         }
         unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
@@ -189,7 +210,7 @@ impl Runner {
         reaper: Arc<Reaper>,
         next_pty_id: Arc<AtomicU64>,
         should_exit: Arc<AtomicBool>,
-        event_loop_proxy: winit::event_loop::EventLoopProxy,
+        event_loop_proxy: EventLoopProxy,
     ) -> Self {
         Self {
             contexts: FxHashMap::default(),
@@ -207,7 +228,7 @@ impl Runner {
     }
 
     /// Entry point for a PTY worker thread.
-    pub fn run(&mut self, config: Arc<EventLoopConfig>) -> anyhow::Result<()> {
+    pub fn run(&mut self, config: Arc<EventLoopConfig>) -> Result<()> {
         let mut event_loop = EventLoop::new(
             config,
             Arc::clone(&self.reaper),
@@ -282,7 +303,7 @@ impl Runner {
             event_loop.poll_timeout_override = poll_override.map(Some);
 
             if let Err(err) = event_loop.poll(self) {
-                tracing::error!(error = %err, "failed to poll event loop");
+                error!(error = %err, "failed to poll event loop");
             }
             event_loop.poll_timeout_override = None;
 
@@ -364,7 +385,7 @@ impl Runner {
                     .spawn(move || drop(ctx));
             }
             if let Err(err) = event_loop.close(pty_id) {
-                tracing::error!(id = pty_id.0, error = %err, "failed to close pty on shutdown");
+                error!(id = pty_id.0, error = %err, "failed to close pty on shutdown");
             }
         }
 
@@ -376,7 +397,7 @@ impl Runner {
             // Write any VTE pending responses back to the PTY
             for resp in ctx.handler.flush_responses() {
                 if let Err(err) = event_loop.write(pty_id, &resp) {
-                    tracing::error!(id = pty_id.0, error = %err, "failed to write VTE response to pty");
+                    error!(id = pty_id.0, error = %err, "failed to write VTE response to pty");
                 }
             }
 
@@ -389,13 +410,11 @@ impl Runner {
                             continue;
                         }
                     },
-                    Err(navix_pty::Error::Io(ref err))
-                        if err.kind() == std::io::ErrorKind::WouldBlock =>
-                    {
+                    Err(Error::Io(ref err)) if err.kind() == io::ErrorKind::WouldBlock => {
                         continue;
                     },
                     Err(err) => {
-                        tracing::error!(id = pty_id.0, error = %err, "failed to flush pending write to pty");
+                        error!(id = pty_id.0, error = %err, "failed to flush pending write to pty");
                         ctx.pending_write.clear();
                     },
                 }
@@ -411,14 +430,12 @@ impl Runner {
                             break;
                         }
                     },
-                    Err(navix_pty::Error::Io(ref err))
-                        if err.kind() == std::io::ErrorKind::WouldBlock =>
-                    {
+                    Err(Error::Io(ref err)) if err.kind() == io::ErrorKind::WouldBlock => {
                         ctx.pending_write.extend_from_slice(&buf[..n]);
                         break;
                     },
                     Err(err) => {
-                        tracing::error!(id = pty_id.0, error = %err, "failed to write to pty");
+                        error!(id = pty_id.0, error = %err, "failed to write to pty");
                         break;
                     },
                 }
@@ -503,7 +520,7 @@ impl Runner {
                             payload.parked_thread.unpark();
                         },
                         Err(err) => {
-                            tracing::error!(error = %err, "failed to create pty");
+                            error!(error = %err, "failed to create pty");
                             payload.result.store(PTY_CREATE_ERROR, Ordering::Release);
                             payload.parked_thread.unpark();
                         },
@@ -529,7 +546,7 @@ impl Runner {
                             .spawn(move || drop(ctx));
                     }
                     if let Err(err) = event_loop.close(pty_id) {
-                        tracing::error!(id = pty_id.0, error = %err, "failed to close pty");
+                        error!(id = pty_id.0, error = %err, "failed to close pty");
                     }
                 },
                 PtyRequest::Resize(payload) => {
@@ -576,8 +593,8 @@ impl Runner {
                             .scrollback()
                             .is_closed
                             .load(Ordering::Acquire);
-                        ctx.parser_state = navix_vte::parser::ParserState::new();
-                        crate::term::vte::reset::hard(&mut ctx.handler);
+                        ctx.parser_state = ParserState::new();
+                        reset::hard(&mut ctx.handler);
                         let new_sb = Arc::clone(&ctx.handler.grid.scrollback());
                         if was_closed {
                             new_sb.is_closed.store(true, Ordering::Release);
@@ -712,7 +729,7 @@ impl Runner {
                     ypixel,
                 )
             {
-                tracing::error!(id = pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
+                error!(id = pty_id.0, error = %err, payload.cols, payload.rows, "failed to resize pty");
             }
         }
     }
@@ -813,10 +830,7 @@ impl Runner {
                 .shell
                 .semantic_zones
                 .iter()
-                .filter_map(|&(row, kind)| {
-                    matches!(kind, crate::term::vte::state::SemanticZone::PromptStart)
-                        .then_some(row)
-                })
+                .filter_map(|&(row, kind)| matches!(kind, SemanticZone::PromptStart).then_some(row))
                 .collect();
             rows.sort_unstable();
             rows.dedup();
@@ -843,7 +857,7 @@ impl Runner {
         sb.progress_state.store(progress_packed, Ordering::Release);
         if !ctx.handler.shell.notifications.is_empty() {
             for (title, body) in ctx.handler.shell.notifications.drain(..) {
-                crate::term::notify::send_desktop_notification(&title, &body);
+                notify::send_desktop_notification(&title, &body);
             }
         }
         if ctx.handler.output.bell_pending {
@@ -910,9 +924,9 @@ impl PtyHandler for Runner {
     fn exit(&mut self, id: PtyId) {
         if let Some(ctx) = self.contexts.get_mut(&id) {
             ctx.parser_state = ParserState::new();
-            ctx.handler.mouse = crate::term::vte::state::MouseState::default();
-            ctx.handler.keyboard = crate::term::vte::state::KeyboardState::default();
-            ctx.handler.modes &= !crate::term::vte::types::MODE_SGR_PIXELS;
+            ctx.handler.mouse = MouseState::default();
+            ctx.handler.keyboard = KeyboardState::default();
+            ctx.handler.modes &= !MODE_SGR_PIXELS;
             ctx.handler.shell.progress = None;
             ctx.handler.grid.sync_output = false;
             ctx.handler.grid.sync_output_since = None;
@@ -1018,5 +1032,5 @@ fn parse_osc7_working_dir(raw: &str) -> Option<String> {
         i += 1;
     }
     let decoded = String::from_utf8(bytes).ok()?;
-    std::path::Path::new(&decoded).is_dir().then_some(decoded)
+    Path::new(&decoded).is_dir().then_some(decoded)
 }

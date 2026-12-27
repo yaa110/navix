@@ -4,7 +4,7 @@ use wgpu::{
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, Device, FilterMode,
     FragmentState, MultisampleState, PipelineLayoutDescriptor, PrimitiveState, RenderPipeline,
     RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages, TextureFormat,
-    TextureSampleType, TextureView, TextureViewDimension, VertexState,
+    TextureSampleType, TextureView, TextureViewDimension, VertexState, include_wgsl,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -45,12 +45,11 @@ impl TermPipeline {
         format: TextureFormat,
         atlas: &Atlas,
     ) -> Self {
-        let bg_shader =
-            device.create_shader_module(wgpu::include_wgsl!("../../../shaders/term/bg.wgsl"));
+        let bg_shader = device.create_shader_module(include_wgsl!("../../../shaders/term/bg.wgsl"));
         let glyph_shader =
-            device.create_shader_module(wgpu::include_wgsl!("../../../shaders/term/glyph.wgsl"));
-        let composite_shader = device
-            .create_shader_module(wgpu::include_wgsl!("../../../shaders/term/composite.wgsl"));
+            device.create_shader_module(include_wgsl!("../../../shaders/term/glyph.wgsl"));
+        let composite_shader =
+            device.create_shader_module(include_wgsl!("../../../shaders/term/composite.wgsl"));
 
         let bindings = TermBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);

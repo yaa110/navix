@@ -1,5 +1,6 @@
 use std::{
-    fs, io,
+    env, fs, io,
+    os::unix::net::UnixListener,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -8,14 +9,20 @@ use std::{
     time::Duration,
 };
 
+use anyhow::{Result, anyhow};
+use tracing::warn;
+
 use crate::{
     cmd::Terminal,
+    gui::session,
     manifest::{Config, Spec as _},
     quick_terminal::{
+        autostart,
         controller::handle_ipc_request,
         events::QuickEventQueue,
         ipc::{self, IpcResponse, SingleInstanceGuard},
         paths::quick_paths,
+        platform,
     },
 };
 
@@ -23,14 +30,14 @@ use crate::{
 ///
 /// Refuses to start a GUI event loop when Quick Terminal is disabled, when
 /// another helper already owns the instance lock, or when config is invalid.
-pub fn run_helper(config_path: String) -> anyhow::Result<()> {
+pub fn run_helper(config_path: String) -> Result<()> {
     let conf = Config::new(&config_path)?;
     if !conf.quick_terminal.enabled {
         return Ok(());
     }
 
-    let paths = quick_paths()
-        .ok_or_else(|| anyhow::anyhow!("unable to resolve quick terminal data directory"))?;
+    let paths =
+        quick_paths().ok_or_else(|| anyhow!("unable to resolve quick terminal data directory"))?;
     paths.ensure_root()?;
     let Some(guard) = SingleInstanceGuard::acquire(&paths.lock)? else {
         return Ok(());
@@ -38,17 +45,17 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     // Only the single instance that owns the lock may initialize AppKit; a
     // racing duplicate helper must exit before registering with the Dock.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    crate::quick_terminal::platform::configure_process()?;
+    platform::configure_process()?;
     let listener = ipc::bind_socket(&paths.socket)?;
     let events = QuickEventQueue::new();
     events.set_helper_build_id(
-        std::env::current_exe()
+        env::current_exe()
             .ok()
             .and_then(|exe| ipc::executable_build_id(&exe)),
     );
     #[cfg(target_os = "linux")]
-    if let Some(warning) = crate::quick_terminal::platform::runtime_warning() {
-        tracing::warn!("{warning}");
+    if let Some(warning) = platform::runtime_warning() {
+        warn!("{warning}");
         events.set_hotkey_error(Some(warning));
     }
     let cleanup = Arc::new(AtomicBool::new(false));
@@ -65,20 +72,20 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     let _ = listener_thread.join();
     let _ = fs::remove_file(&paths.socket);
     drop(guard);
-    let _ = crate::gui::session::flush_session_saver(Duration::from_secs(1));
+    let _ = session::flush_session_saver(Duration::from_secs(1));
     if cleanup.load(Ordering::Acquire) || events.is_cleanup_requested() {
-        let _ = crate::quick_terminal::autostart::uninstall();
+        let _ = autostart::uninstall();
         let _ = paths.remove_all();
     }
     result
 }
 
 fn spawn_listener(
-    listener: std::os::unix::net::UnixListener,
+    listener: UnixListener,
     events: QuickEventQueue,
     cleanup: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
-) -> anyhow::Result<thread::JoinHandle<()>> {
+) -> Result<thread::JoinHandle<()>> {
     listener.set_nonblocking(true)?;
     Ok(thread::Builder::new()
         .name("navix-quick-ipc".to_owned())
@@ -108,7 +115,7 @@ fn spawn_listener(
                     },
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
                     Err(err) => {
-                        tracing::warn!(error = %err, "quick terminal IPC listener stopped");
+                        warn!(error = %err, "quick terminal IPC listener stopped");
                         break;
                     },
                 }

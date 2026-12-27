@@ -1,3 +1,5 @@
+#[cfg(target_arch = "x86_64")]
+use std::arch::is_x86_feature_detected;
 /// Returns the index of the first byte in `data[start..]` that is NOT printable
 /// ASCII (`0x20..=0x7e`), using unrolled hardware SIMD (ARM64 NEON /
 /// x86_64 AVX2 with SSE2 fallback) and a portable 64-bit SWAR fallback.
@@ -11,7 +13,7 @@ pub fn find_non_printable(data: &[u8], start: usize) -> usize {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") {
+        if is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 availability verified at runtime above.
             start + unsafe { find_non_printable_avx2(slice) }
         } else {
@@ -37,7 +39,7 @@ pub fn find_control_or_del(data: &[u8], start: usize) -> usize {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") {
+        if is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 availability verified at runtime above.
             start + unsafe { find_control_or_del_avx2(slice) }
         } else {

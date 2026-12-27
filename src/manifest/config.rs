@@ -8,6 +8,7 @@ use cosmic_text::{
     Attrs, Buffer, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Weight, fontdb,
 };
 use duration_str::deserialize_duration;
+use fontdb::Database;
 use navix_macros::ConfigMeta;
 use serde::Deserialize;
 use unicode_script::Script;
@@ -795,7 +796,7 @@ struct NerdFontFallback {
 }
 
 impl NerdFontFallback {
-    fn from_db(db: &fontdb::Database) -> Self {
+    fn from_db(db: &Database) -> Self {
         let discovered = db
             .faces()
             .flat_map(|face| face.families.iter().map(|(name, _)| name.as_str()));

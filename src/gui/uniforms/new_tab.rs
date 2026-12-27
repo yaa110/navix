@@ -1,9 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
-use crate::gui::{
-    uniforms::{OverflowUniform, TOOLBAR_HEIGHT},
-    widgets::{TAB_MAX_WIDTH, TabBar},
+use crate::{
+    gui::{
+        uniforms::{OverflowUniform, TOOLBAR_HEIGHT},
+        widgets::{TAB_MAX_WIDTH, TabBar},
+    },
+    manifest::TabBarPosition,
 };
 
 pub const NEW_TAB_SIZE_FOLLOW: f32 = 10.0;
@@ -65,7 +68,7 @@ impl NewTabUniform {
             return;
         }
 
-        let is_bottom = matches!(tab_bar.position, crate::manifest::TabBarPosition::Bottom);
+        let is_bottom = matches!(tab_bar.position, TabBarPosition::Bottom);
         let bar_center_y = if is_bottom {
             logical_h - TOOLBAR_HEIGHT * 0.5
         } else {

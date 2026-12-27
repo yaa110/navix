@@ -1,4 +1,7 @@
+use std::fs;
+
 use clap::Parser;
+use tempfile::TempDir;
 
 use crate::{
     cmd::{Args, Commands, QuickTerminalCtl},
@@ -9,12 +12,12 @@ use crate::{
             session_path_for_mode,
         },
     },
-    quick_terminal::paths::QuickPaths,
+    quick_terminal::{paths, paths::QuickPaths, process},
 };
 
-fn write_config(dir: &tempfile::TempDir, enabled: bool) -> String {
+fn write_config(dir: &TempDir, enabled: bool) -> String {
     let path = dir.path().join("navix.yaml");
-    std::fs::write(
+    fs::write(
         &path,
         format!(
             "version: \"1.0\"\nkind: Config\nspec:\n  quick_terminal:\n    enabled: {enabled}\n"
@@ -58,7 +61,7 @@ fn cli_parses_hidden_quick_terminal_subcommand_and_config() {
 fn quick_session_path_is_isolated_from_main_session() {
     let main = session_path_for_mode(AppMode::Main).expect("main session path");
     let quick = session_path_for_mode(AppMode::Quick).expect("quick session path");
-    let paths = crate::quick_terminal::paths::quick_paths().expect("quick paths");
+    let paths = paths::quick_paths().expect("quick paths");
 
     assert_eq!(quick, paths.session);
     assert_eq!(quick.parent(), Some(paths.root.as_path()));
@@ -102,11 +105,9 @@ fn quick_session_save_and_restore_use_isolated_layout_path() {
 fn disabled_helper_refuses_to_start_and_invalid_config_errors() {
     let dir = tempfile::tempdir().unwrap();
     let disabled = write_config(&dir, false);
-    crate::quick_terminal::process::run_helper(disabled).expect("disabled helper exits cleanly");
+    process::run_helper(disabled).expect("disabled helper exits cleanly");
 
     let invalid = dir.path().join("invalid.yaml");
-    std::fs::write(&invalid, "not: [valid").unwrap();
-    assert!(
-        crate::quick_terminal::process::run_helper(invalid.to_str().unwrap().to_owned()).is_err()
-    );
+    fs::write(&invalid, "not: [valid").unwrap();
+    assert!(process::run_helper(invalid.to_str().unwrap().to_owned()).is_err());
 }

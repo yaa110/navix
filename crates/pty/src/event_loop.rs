@@ -1,6 +1,8 @@
 use std::{
+    io,
     io::Error as IoError,
     os::fd::RawFd,
+    ptr,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -8,6 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "macos")]
+use libc::O_CLOEXEC;
+#[cfg(target_os = "macos")]
+use libc::O_NOCTTY;
+#[cfg(target_os = "macos")]
+use libc::O_RDWR;
+use libc::{EAGAIN, EINTR, EWOULDBLOCK, c_void, iovec};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(target_os = "linux")]
@@ -252,10 +261,10 @@ impl EventLoop {
         };
         let mut buf = [0u8; 64];
         loop {
-            let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+            let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
             if n <= 0 {
                 let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
-                if errno == libc::EINTR {
+                if errno == EINTR {
                     continue;
                 }
                 break;
@@ -285,7 +294,7 @@ impl EventLoop {
         if self.write_queues.contains_key(&fd) {
             if !self.enqueue_write(fd, data) {
                 return Err(Error::Io(IoError::new(
-                    std::io::ErrorKind::WouldBlock,
+                    io::ErrorKind::WouldBlock,
                     "write queue full",
                 )));
             }
@@ -298,13 +307,13 @@ impl EventLoop {
             let n = unsafe { libc::write(fd, data[written..].as_ptr() as _, data.len() - written) };
             if n < 0 {
                 let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
-                if errno == libc::EINTR {
+                if errno == EINTR {
                     continue;
                 }
-                if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
+                if errno == EAGAIN || errno == EWOULDBLOCK {
                     if !self.enqueue_write(fd, &data[written..]) {
                         return Err(Error::Io(IoError::new(
-                            std::io::ErrorKind::WouldBlock,
+                            io::ErrorKind::WouldBlock,
                             "write queue full",
                         )));
                     }
@@ -379,15 +388,12 @@ impl EventLoop {
             let mut secondary_fd;
             loop {
                 secondary_fd = unsafe {
-                    libc::open(
-                        state.secondary_path.as_ptr(),
-                        libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
-                    )
+                    libc::open(state.secondary_path.as_ptr(), O_RDWR | O_NOCTTY | O_CLOEXEC)
                 };
                 if secondary_fd >= 0 {
                     break;
                 }
-                if IoError::last_os_error().raw_os_error().unwrap_or(0) != libc::EINTR {
+                if IoError::last_os_error().raw_os_error().unwrap_or(0) != EINTR {
                     return Err(primary_err);
                 }
             }
@@ -441,7 +447,7 @@ impl EventLoop {
             let n = unsafe {
                 libc::read(
                     fd,
-                    self.read_buf.as_mut_ptr() as *mut libc::c_void,
+                    self.read_buf.as_mut_ptr() as *mut c_void,
                     self.read_buf.len(),
                 )
             };
@@ -454,10 +460,10 @@ impl EventLoop {
 
             if n < 0 {
                 let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
-                if errno == libc::EINTR {
+                if errno == EINTR {
                     continue;
                 }
-                if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
+                if errno == EAGAIN || errno == EWOULDBLOCK {
                     return ReadOutcome::Idle;
                 }
                 self.eof_fds.insert(fd);
@@ -503,8 +509,8 @@ impl EventLoop {
             return FlushOutcome::Done;
         }
 
-        let mut iovs = [libc::iovec {
-            iov_base: std::ptr::null_mut(),
+        let mut iovs = [iovec {
+            iov_base: ptr::null_mut(),
             iov_len: 0,
         }; 16];
         let iov_count = queue.prepare_iovecs(&mut iovs);
@@ -512,10 +518,10 @@ impl EventLoop {
         let n = unsafe { libc::writev(fd, iovs.as_ptr(), iov_count as i32) };
         if n < 0 {
             let errno = IoError::last_os_error().raw_os_error().unwrap_or(0);
-            if errno == libc::EINTR {
+            if errno == EINTR {
                 return FlushOutcome::Pending;
             }
-            if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
+            if errno == EAGAIN || errno == EWOULDBLOCK {
                 return FlushOutcome::Waiting;
             }
             // Fatal write error (e.g. EIO, EPIPE, EBADF): drop the write queue

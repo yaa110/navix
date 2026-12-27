@@ -1,10 +1,11 @@
-use std::{os::fd::RawFd, time::Duration};
+use std::{mem, os::fd::RawFd, time::Duration};
 
 use io_uring::{
     IoUring,
     opcode::{AsyncCancel, PollAdd, Timeout},
     types::{Fd, Timespec},
 };
+use libc::{ECANCELED, POLLERR, POLLHUP, POLLIN, POLLOUT};
 use rustc_hash::FxHashMap;
 
 use crate::{Driver, Event, Interest, Result};
@@ -67,9 +68,9 @@ impl IoUringDriver {
     /// mio's epoll backend does on Linux and never loses a wake-up.
     fn submit_poll_add(&mut self, fd: RawFd, token: u64, interest: Interest) -> Result<()> {
         let mask = if interest.contains(Interest::WRITE) {
-            libc::POLLIN | libc::POLLOUT
+            POLLIN | POLLOUT
         } else {
-            libc::POLLIN
+            POLLIN
         };
         let entry = PollAdd::new(Fd(fd), mask as _).build().user_data(token);
         unsafe {
@@ -166,7 +167,7 @@ impl Driver for IoUringDriver {
         }
 
         let mut events = Vec::with_capacity(self.completed_entries.len());
-        let entries: Vec<(u64, i32, u32)> = std::mem::take(&mut self.completed_entries);
+        let entries: Vec<(u64, i32, u32)> = mem::take(&mut self.completed_entries);
         for &(token, result, _flags) in &entries {
             if token == IGNORED_TOKEN {
                 // Timer expirations, cancel completions, and old POLL_ADDs
@@ -184,8 +185,7 @@ impl Driver for IoUringDriver {
 
             if result < 0 {
                 // Fatal fd errors (e.g. EBADF) must not re-arm or we spin forever.
-                if result == -libc::ECANCELED && self.submit_poll_add(fd, token, interest).is_err()
-                {
+                if result == -ECANCELED && self.submit_poll_add(fd, token, interest).is_err() {
                     self.ring.submit()?;
                     let _ = self.submit_poll_add(fd, token, interest);
                 }
@@ -199,8 +199,8 @@ impl Driver for IoUringDriver {
                 let _ = self.submit_poll_add(fd, token, interest);
             }
 
-            let is_read = (result & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) as i32) != 0;
-            let is_write = (result & libc::POLLOUT as i32) != 0;
+            let is_read = (result & (POLLIN | POLLERR | POLLHUP) as i32) != 0;
+            let is_write = (result & POLLOUT as i32) != 0;
 
             let ev_interest = if is_read && is_write {
                 Interest::READ | Interest::WRITE

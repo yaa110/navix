@@ -1,6 +1,7 @@
 use std::ops::Deref;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use tracing::warn;
 
 use crate::{
     color::Color,
@@ -24,7 +25,7 @@ impl Default for ThemeSpec {
 impl<'de> Deserialize<'de> for Theme {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
         let name = String::deserialize(deserializer)?;
         Ok(Self::load(name.as_str()))
@@ -39,7 +40,7 @@ impl Theme {
             .ok_or(())
             .or_else(|_| ThemeSpec::new(name).map(|s| Theme::Owned(Box::new(s))))
             .map_err(|err| {
-                tracing::warn!(
+                warn!(
                     error = %err, name,
                     "failed to load theme, falling back to the default theme"
                 );

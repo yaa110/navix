@@ -1,18 +1,23 @@
 use std::{
     mem,
+    path::Path,
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
+use anyhow::Result;
 use navix_bsp_tree::{BspTree, Direction, NodeId, Rect, Split};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use tracing::error;
 
 use crate::{
     gui::{
         Context, Screen,
         uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT},
+        widgets::TabId,
     },
-    manifest::{PaneBorderStyle, PaneEqualizeMode, TabBarPosition},
+    manifest::{DecorationsState, PaneBorderStyle, PaneEqualizeMode, TabBarPosition},
     term::pty::{PtyHandle, Shell, ThreadPool},
 };
 
@@ -93,7 +98,7 @@ pub enum PaneCloseScope {
 /// Concrete pane close target resolved before a confirmation dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PaneCloseTarget {
-    pub tab_id: crate::gui::widgets::TabId,
+    pub tab_id: TabId,
     pub node_id: NodeId,
     pub scope: PaneCloseScope,
 }
@@ -151,7 +156,7 @@ impl PaneState {
         glyph_h: f32,
         padding: f32,
         border_style: PaneBorderStyle,
-        decorations: crate::manifest::DecorationsState,
+        decorations: DecorationsState,
         tab_bar_position: TabBarPosition,
         logical_width: f32,
         logical_height: f32,
@@ -189,7 +194,7 @@ impl PaneState {
                 cwd,
             )
             .map_err(|err| {
-                tracing::error!(error = %err, "failed to create pty for the pane");
+                error!(error = %err, "failed to create pty for the pane");
                 err
             }) else {
                 continue;
@@ -264,7 +269,7 @@ impl PaneState {
                 let cwd = cwds
                     .get(stack_idx)
                     .and_then(|c| c.as_deref())
-                    .filter(|p| std::path::Path::new(p).is_dir());
+                    .filter(|p| Path::new(p).is_dir());
                 let pty = if let Some(existing) = reused_pty.take() {
                     let _ = self.pool.resize(&existing, cols, rows);
                     Some(existing)
@@ -279,7 +284,7 @@ impl PaneState {
                         cwd,
                     )
                     .map_err(|err| {
-                        tracing::error!(error = %err, "failed to create pty for restored pane");
+                        error!(error = %err, "failed to create pty for restored pane");
                         err
                     })
                     .ok()
@@ -342,7 +347,7 @@ impl PaneState {
         let pty = stack.panes.get(stack.active)?.pty.as_ref()?;
         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let dir = sb.working_dir()?;
-        std::path::Path::new(&dir).is_dir().then_some(dir)
+        Path::new(&dir).is_dir().then_some(dir)
     }
 
     /// Returns the shell-reported working directory (OSC 7) of the focused pane.
@@ -358,7 +363,7 @@ impl PaneState {
         glyph_h: f32,
         (cols, rows): (u16, u16),
         cwd: Option<&str>,
-    ) -> anyhow::Result<PtyHandle> {
+    ) -> Result<PtyHandle> {
         pool.create_pty_in_dir(
             (&shell.command, &shell.args, &shell.envs),
             shell.login,
@@ -519,7 +524,7 @@ impl PaneState {
     }
 
     fn sync_rects_inner(&mut self, force_resize: bool) {
-        let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
+        let valid_ids: FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
         self.stacks.retain(|id, _| valid_ids.contains(id));
 
         let policy = self.padding;
@@ -541,8 +546,7 @@ impl PaneState {
                 bsp_rect
             };
             if let Some(stack) = self.stacks.get_mut(&id) {
-                let content =
-                    stack_content_rect_for(rect, stack.panes.len(), stack.active, zoomed);
+                let content = stack_content_rect_for(rect, stack.panes.len(), stack.active, zoomed);
                 let (cols, rows) =
                     policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, zoomed);
                 if stack.pty_cols != cols || stack.pty_rows != rows {
@@ -553,7 +557,7 @@ impl PaneState {
                                 pty.scroll_accum.set(0.0);
                                 pty.scroll_target.set(None);
                                 if let Err(err) = self.pool.resize(pty, cols, rows) {
-                                    tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                                    error!(error = %err, cols, rows, "failed to resize pty");
                                 }
                             }
                         }
@@ -594,7 +598,7 @@ impl PaneState {
                     if let Some(pty) = &mut pane.pty
                         && let Err(err) = self.pool.resize(pty, cols, rows)
                     {
-                        tracing::error!(error = %err, cols, rows, "failed to resize pty");
+                        error!(error = %err, cols, rows, "failed to resize pty");
                     }
                 }
                 stack.pty_cols = cols;
@@ -690,7 +694,7 @@ impl PaneState {
                 if let Some(pty) = &mut pane.pty
                     && let Err(err) = self.pool.resize(pty, cols, rows)
                 {
-                    tracing::error!(error = %err, cols, rows, "failed to resize pty on split");
+                    error!(error = %err, cols, rows, "failed to resize pty on split");
                 }
             }
             stack.pty_cols = cols;
@@ -709,7 +713,7 @@ impl PaneState {
             cwd.as_deref(),
         )
         .map_err(|err| {
-            tracing::error!(error = %err, "failed to create pty on split");
+            error!(error = %err, "failed to create pty on split");
             err
         }) else {
             return;
@@ -768,7 +772,7 @@ impl PaneState {
         if let Some(pty) = stack.panes.remove(stack.active).pty
             && let Err(err) = self.pool.close(&pty)
         {
-            tracing::error!(error = %err, "failed to close pty");
+            error!(error = %err, "failed to close pty");
         }
 
         stack.active %= stack.panes.len();
@@ -785,7 +789,7 @@ impl PaneState {
         if let Some(stack) = self.stacks.get(&target) {
             for pty in stack.panes.iter().filter_map(|p| p.pty.as_ref()) {
                 if let Err(err) = self.pool.close(pty) {
-                    tracing::error!(error = %err, "failed to close pty on stack");
+                    error!(error = %err, "failed to close pty on stack");
                 }
             }
         }
@@ -821,13 +825,13 @@ impl PaneState {
         self.focused = target;
         self.bsp.begin_batch();
 
-        let valid_ids_before: rustc_hash::FxHashSet<NodeId> = self.stacks.keys().copied().collect();
+        let valid_ids_before: FxHashSet<NodeId> = self.stacks.keys().copied().collect();
         for id in valid_ids_before {
             if id != self.focused {
                 if let Some(stack) = self.stacks.get(&id) {
                     for pty in stack.panes.iter().filter_map(|p| p.pty.as_ref()) {
                         if let Err(err) = self.pool.close(pty) {
-                            tracing::error!(error = %err, "failed to close pty on close others");
+                            error!(error = %err, "failed to close pty on close others");
                         }
                     }
                 }
@@ -838,7 +842,7 @@ impl PaneState {
 
         self.bsp.end_batch();
 
-        let valid_ids: rustc_hash::FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
+        let valid_ids: FxHashSet<NodeId> = self.bsp.iter().map(|(id, _)| id).collect();
         self.stacks.retain(|id, _| valid_ids.contains(id));
 
         if let Some(stack) = self.stacks.get_mut(&self.focused) {
@@ -929,7 +933,7 @@ impl PaneState {
                 cwd.as_deref(),
             )
             .map_err(|err| {
-                tracing::error!(error = %err, "failed to create pty for the first pane");
+                error!(error = %err, "failed to create pty for the first pane");
                 err
             })
             .ok(),
@@ -1057,7 +1061,7 @@ impl PaneState {
         if let Some(pty) = stack.panes.remove(index).pty
             && let Err(err) = self.pool.close(&pty)
         {
-            tracing::error!(error = %err, "failed to close stacked pty");
+            error!(error = %err, "failed to close stacked pty");
         }
         if stack.active >= stack.panes.len() {
             stack.active = stack.panes.len() - 1;
@@ -1192,7 +1196,7 @@ fn core_count() -> u64 {
     use std::sync::OnceLock;
     static CORES: OnceLock<u64> = OnceLock::new();
     *CORES.get_or_init(|| {
-        std::thread::available_parallelism()
+        thread::available_parallelism()
             .map(|n| n.get() as u64)
             .unwrap_or(4)
     })

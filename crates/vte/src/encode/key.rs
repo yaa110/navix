@@ -1,4 +1,4 @@
-use core::fmt::Write;
+use core::{fmt, fmt::Write};
 
 use crate::{
     kitty,
@@ -13,7 +13,7 @@ pub fn encode<W: Write>(
     action: KeyAction,
     config: &KeyEncoderConfig,
     w: &mut W,
-) -> core::fmt::Result {
+) -> fmt::Result {
     let shift = modifiers & 1 != 0;
     let ctrl = modifiers & 4 != 0;
     let alt = modifiers & 2 != 0;
@@ -437,7 +437,7 @@ fn encode_kitty<W: Write>(
     action: KeyAction,
     config: &KeyEncoderConfig,
     w: &mut W,
-) -> core::fmt::Result {
+) -> fmt::Result {
     kitty::encode(key_num, text, codepoint, modifiers, action, config, w)
 }
 
@@ -449,6 +449,7 @@ mod tests {
     use std::string::String;
 
     use super::*;
+    use crate::types::KittyFlags;
 
     fn encode_key(
         key: u32,
@@ -542,7 +543,7 @@ mod tests {
     #[test]
     fn kitty_protocol_encodes_arrows_correctly() {
         let config = KeyEncoderConfig {
-            kitty_flags: crate::types::KittyFlags {
+            kitty_flags: KittyFlags {
                 disambiguate: true,
                 ..Default::default()
             },
@@ -557,7 +558,7 @@ mod tests {
     #[test]
     fn kitty_disambiguate_keeps_legacy_enter_tab_backspace() {
         let config = KeyEncoderConfig {
-            kitty_flags: crate::types::KittyFlags {
+            kitty_flags: KittyFlags {
                 disambiguate: true,
                 ..Default::default()
             },
@@ -574,7 +575,7 @@ mod tests {
         assert_eq!(encode_key(13, Some("\r"), 1, &config), "\x1b[13;2u");
         // Under report_all, unmodified Backspace / Enter / Tab use CSI u.
         let report_all_cfg = KeyEncoderConfig {
-            kitty_flags: crate::types::KittyFlags {
+            kitty_flags: KittyFlags {
                 disambiguate: true,
                 report_all: true,
                 ..Default::default()

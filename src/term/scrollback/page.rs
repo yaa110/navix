@@ -1,6 +1,11 @@
 use std::{
     cell::UnsafeCell,
-    sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+    hint, ptr, slice,
+    sync::{
+        atomic,
+        atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+    },
+    thread,
 };
 
 use crate::term::scrollback::Cell;
@@ -87,13 +92,12 @@ impl Page {
         if ec == Cell::BLANK {
             let prev = (self.written_cols[phys].load(Ordering::Relaxed) as usize).min(cols);
             if prev > 0 {
-                let slice =
-                    unsafe { std::slice::from_raw_parts_mut(self.cells[start].get(), prev) };
+                let slice = unsafe { slice::from_raw_parts_mut(self.cells[start].get(), prev) };
                 slice.fill(Cell::BLANK);
                 self.written_cols[phys].store(0, Ordering::Relaxed);
             }
         } else {
-            let slice = unsafe { std::slice::from_raw_parts_mut(self.cells[start].get(), cols) };
+            let slice = unsafe { slice::from_raw_parts_mut(self.cells[start].get(), cols) };
             slice.fill(ec);
             self.written_cols[phys].store(cols as u32, Ordering::Relaxed);
         }
@@ -168,21 +172,21 @@ impl Page {
     pub fn write_row(&self, row: usize, cells: &[Cell], wrapped: bool, line_type: u8) {
         let (seq, _, _) = Self::unpack_state(self.state[row].load(Ordering::Relaxed));
         self.state[row].store(seq.wrapping_add(1), Ordering::Relaxed);
-        std::sync::atomic::fence(Ordering::Release);
+        atomic::fence(Ordering::Release);
 
         let phys = self.phys_row(row);
         let start = phys * self.cols;
         let copy = cells.len().min(self.cols);
         if copy > 0 {
             unsafe {
-                std::ptr::copy_nonoverlapping(cells.as_ptr(), self.cells[start].get(), copy);
+                ptr::copy_nonoverlapping(cells.as_ptr(), self.cells[start].get(), copy);
             }
         }
         let prev_written =
             (self.written_cols[phys].load(Ordering::Relaxed) as usize).min(self.cols);
         if copy < prev_written {
             let rest = unsafe {
-                std::slice::from_raw_parts_mut(self.cells[start + copy].get(), prev_written - copy)
+                slice::from_raw_parts_mut(self.cells[start + copy].get(), prev_written - copy)
             };
             rest.fill(Cell::BLANK);
         }
@@ -199,7 +203,7 @@ impl Page {
     fn write_row_blank(&self, row: usize, ec: Cell, wrapped: bool, line_type: u8) {
         let (seq, _, _) = Self::unpack_state(self.state[row].load(Ordering::Relaxed));
         self.state[row].store(seq.wrapping_add(1), Ordering::Relaxed);
-        std::sync::atomic::fence(Ordering::Release);
+        atomic::fence(Ordering::Release);
 
         let phys = self.phys_row(row);
         self.blank_phys_slot(phys, ec);
@@ -245,7 +249,7 @@ impl Page {
             map_snap[r] = self.row_map[r].load(Ordering::Relaxed);
             self.state[r].store(seq.wrapping_add(1), Ordering::Relaxed);
         }
-        std::sync::atomic::fence(Ordering::Release);
+        atomic::fence(Ordering::Release);
 
         // Rotate logical -> physical row mapping left by `count` (zero cell copies).
         for i in 0..shift {
@@ -299,7 +303,7 @@ impl Page {
             map_snap[r] = self.row_map[r].load(Ordering::Relaxed);
             self.state[r].store(seq.wrapping_add(1), Ordering::Relaxed);
         }
-        std::sync::atomic::fence(Ordering::Release);
+        atomic::fence(Ordering::Release);
 
         // Recycle the `count` bottom physical slots to the top and blank them.
         for i in 0..count {
@@ -342,7 +346,7 @@ impl Page {
             Self::unpack_state(src_page.state[src_row].load(Ordering::Acquire));
         let (seq, _, _) = Self::unpack_state(self.state[dst_row].load(Ordering::Relaxed));
         self.state[dst_row].store(seq.wrapping_add(1), Ordering::Relaxed);
-        std::sync::atomic::fence(Ordering::Release);
+        atomic::fence(Ordering::Release);
 
         let cols = self.cols.min(src_page.cols);
         if cols > 0 {
@@ -356,16 +360,16 @@ impl Page {
                 unsafe {
                     let src = src_page.cells[src_phys * src_page.cols].get() as *const Cell;
                     let dst = self.cells[dst_phys * self.cols].get();
-                    if std::ptr::eq(self, src_page) {
-                        std::ptr::copy(src, dst, src_written);
+                    if ptr::eq(self, src_page) {
+                        ptr::copy(src, dst, src_written);
                     } else {
-                        std::ptr::copy_nonoverlapping(src, dst, src_written);
+                        ptr::copy_nonoverlapping(src, dst, src_written);
                     }
                 }
             }
             if dst_written > src_written {
                 let rest = unsafe {
-                    std::slice::from_raw_parts_mut(
+                    slice::from_raw_parts_mut(
                         self.cells[dst_phys * self.cols + src_written].get(),
                         dst_written - src_written,
                     )
@@ -396,7 +400,7 @@ impl Page {
             seqs[r] = seq;
             self.state[r].store(seq.wrapping_add(1), Ordering::Relaxed);
         }
-        std::sync::atomic::fence(Ordering::Release);
+        atomic::fence(Ordering::Release);
 
         for r in top..=bottom {
             let phys = self.phys_row(r);
@@ -433,13 +437,13 @@ impl Page {
                 let phys = self.row_map[row].load(Ordering::Acquire) as usize;
                 let start = phys * cols;
                 unsafe {
-                    std::ptr::copy_nonoverlapping(
+                    ptr::copy_nonoverlapping(
                         self.cells[start].get() as *const Cell,
                         out.as_mut_ptr(),
                         cols,
                     );
                 }
-                std::sync::atomic::fence(Ordering::Acquire);
+                atomic::fence(Ordering::Acquire);
                 let s2 = self.state[row].load(Ordering::Acquire);
                 if s2 == s1 {
                     let (_, lt, wrapped) = Self::unpack_state(s2);
@@ -448,14 +452,14 @@ impl Page {
             }
             spins += 1;
             if spins < SPIN_BEFORE_YIELD {
-                std::hint::spin_loop();
+                hint::spin_loop();
             } else {
                 if yields >= MAX_YIELDS {
                     return None;
                 }
                 spins = 0;
                 yields += 1;
-                std::thread::yield_now();
+                thread::yield_now();
             }
         }
     }
@@ -501,12 +505,11 @@ impl Page {
         }
         let (seq, line_type, wrapped) = Self::unpack_state(self.state[row].load(Ordering::Relaxed));
         self.state[row].store(seq.wrapping_add(1), Ordering::Relaxed);
-        std::sync::atomic::fence(Ordering::Release);
+        atomic::fence(Ordering::Release);
 
         let phys = self.phys_row(row);
-        let cells = unsafe {
-            std::slice::from_raw_parts_mut(self.cells[phys * self.cols].get(), self.cols)
-        };
+        let cells =
+            unsafe { slice::from_raw_parts_mut(self.cells[phys * self.cols].get(), self.cols) };
         let result = f(cells);
         let new_end = dirty_end.min(self.cols) as u32;
         if new_end > self.written_cols[phys].load(Ordering::Relaxed) {
@@ -606,7 +609,7 @@ impl Page {
         }
         let start = self.phys_row(row) * self.cols;
         unsafe {
-            Some(std::slice::from_raw_parts(
+            Some(slice::from_raw_parts(
                 self.cells[start].get() as *const Cell,
                 self.cols,
             ))
@@ -622,7 +625,7 @@ impl Page {
         self.written_cols[phys].store(self.cols as u32, Ordering::Relaxed);
         let start = phys * self.cols;
         unsafe {
-            Some(std::slice::from_raw_parts_mut(
+            Some(slice::from_raw_parts_mut(
                 self.cells[start].get(),
                 self.cols,
             ))
@@ -741,7 +744,7 @@ mod tests {
         let done = Arc::new(AtomicBool::new(false));
         let writer_page = Arc::clone(&page);
         let writer_done = Arc::clone(&done);
-        let writer = std::thread::spawn(move || {
+        let writer = thread::spawn(move || {
             for iter in 0u32..4000 {
                 let r = (iter as usize) % rows;
                 let ch = char::from_u32(0x21 + (iter % 90)).unwrap();

@@ -5,7 +5,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use serde::{Deserialize, Deserializer, de::Error};
+use anyhow::{Error, anyhow};
+use serde::{Deserialize, Deserializer, de::Error as _};
 
 /// Whether the active render surface uses an sRGB format.
 ///
@@ -43,16 +44,15 @@ impl Color {
 }
 
 impl FromStr for Color {
-    type Err = anyhow::Error;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let hex = s.strip_prefix('#').unwrap_or(s);
         if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(anyhow::anyhow!("hex color must be 6 hex characters long"));
+            return Err(anyhow!("hex color must be 6 hex characters long"));
         }
 
-        let raw =
-            u32::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("invalid hex string"))?;
+        let raw = u32::from_str_radix(hex, 16).map_err(|_| anyhow!("invalid hex string"))?;
         Ok(Color::new(
             ((raw >> 16) & 0xff) as u8,
             ((raw >> 8) & 0xff) as u8,

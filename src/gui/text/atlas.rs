@@ -1,7 +1,12 @@
 use core::f32;
+#[cfg(test)]
+use std::mem;
 use std::{
+    array,
     cmp::{Ordering, Reverse},
     collections::BinaryHeap,
+    f32::consts::PI,
+    sync::{OnceLock, atomic::Ordering as AtomicOrdering},
 };
 
 use cosmic_text::{CacheKey, CacheKeyFlags, FontSystem, SwashContent};
@@ -73,7 +78,7 @@ impl Glyph {
     pub fn for_test(uv: [f32; 4], offset: [i32; 2], size: [u32; 2], is_color: bool) -> Self {
         // `AllocId` only needs to be a distinct opaque token for tests; no
         // allocator is involved because this glyph is never inserted into Atlas.
-        let alloc_id = unsafe { std::mem::zeroed() };
+        let alloc_id = unsafe { mem::zeroed() };
         Self {
             uv,
             offset,
@@ -100,7 +105,7 @@ impl Atlas {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: if SRGB_SUPPORTED.load(std::sync::atomic::Ordering::Acquire) {
+                format: if SRGB_SUPPORTED.load(AtomicOrdering::Acquire) {
                     TextureFormat::Rgba8UnormSrgb
                 } else {
                     TextureFormat::Rgba8Unorm
@@ -320,9 +325,9 @@ impl Atlas {
 
 #[inline]
 fn srgb_u8_to_linear_lut() -> &'static [f32; 256] {
-    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
     LUT.get_or_init(|| {
-        std::array::from_fn(|i| {
+        array::from_fn(|i| {
             let s = i as f32 / 255.0;
             if s <= 0.04045 {
                 s / 12.92
@@ -390,7 +395,7 @@ fn lanczos3_weight(x: f32) -> f32 {
     } else if ax >= 3.0 {
         0.0
     } else {
-        let pi_x = std::f32::consts::PI * ax;
+        let pi_x = PI * ax;
         let pi_x_3 = pi_x / 3.0;
         (pi_x.sin() / pi_x) * (pi_x_3.sin() / pi_x_3)
     }

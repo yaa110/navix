@@ -3,7 +3,7 @@ use wgpu::{
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
     ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
     PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
-    ShaderStages, TextureFormat, VertexState,
+    ShaderStages, TextureFormat, VertexState, include_wgsl,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -26,7 +26,7 @@ pub struct Buffers {
 impl MenuPipeline {
     /// Creates a new menu pipeline.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/menu.wgsl"));
+        let shader = device.create_shader_module(include_wgsl!("../../../shaders/menu.wgsl"));
         let bindings = MenuBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 

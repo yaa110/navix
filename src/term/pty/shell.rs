@@ -1,13 +1,18 @@
 use std::{
     collections::HashMap,
+    env,
     ffi::CStr,
-    fs,
+    fs, io,
     io::Write,
     path::{Path, PathBuf},
+    process,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
+use anyhow::{Result, anyhow};
 use navix_pty::ShellIntegration;
 use rustc_hash::FxHashSet;
+use tracing::warn;
 
 use crate::manifest::ShellIntegrationName;
 
@@ -29,17 +34,17 @@ impl Shell {
         envs: &HashMap<String, String>,
         login: bool,
         integration: ShellIntegrationName,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self> {
         let command_exists = if command.contains('/') {
             Path::new(&command).exists()
         } else {
-            std::env::var("PATH")
+            env::var("PATH")
                 .unwrap_or_default()
                 .split(':')
                 .any(|dir| Path::new(dir).join(command).is_file())
         };
         if !command_exists {
-            return Err(anyhow::anyhow!("command not found: {command}"));
+            return Err(anyhow!("command not found: {command}"));
         }
 
         let shell_name = Path::new(command)
@@ -101,9 +106,7 @@ impl Shell {
     }
 
     fn env_shell() -> Option<String> {
-        std::env::var("SHELL")
-            .ok()
-            .filter(|s| Self::valid_shell_path(s))
+        env::var("SHELL").ok().filter(|s| Self::valid_shell_path(s))
     }
 
     /// Detects the default user shell deterministically.
@@ -163,16 +166,16 @@ impl Shell {
     fn integration_suffix() -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let pid = std::process::id();
+        let pid = process::id();
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
         format!("{pid}_{seq}_{nanos}")
     }
 
-    fn write_integration_file(path: &Path, content: &str) -> std::io::Result<()> {
+    fn write_integration_file(path: &Path, content: &str) -> io::Result<()> {
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -186,7 +189,7 @@ impl Shell {
         Ok(())
     }
 
-    fn create_private_root(root: &Path) -> std::io::Result<()> {
+    fn create_private_root(root: &Path) -> io::Result<()> {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -198,7 +201,7 @@ impl Shell {
         builder.create(root)
     }
 
-    fn create_private_subdir(root: &Path, rel: &Path) -> std::io::Result<PathBuf> {
+    fn create_private_subdir(root: &Path, rel: &Path) -> io::Result<PathBuf> {
         Self::create_private_root(root)?;
         let full = root.join(rel);
         let mut builder = fs::DirBuilder::new();
@@ -241,7 +244,7 @@ impl Shell {
         effective_login: &mut bool,
     ) {
         let suffix = Self::integration_suffix();
-        let tmp = std::env::temp_dir();
+        let tmp = env::temp_dir();
 
         match shell_name {
             "bash" => {
@@ -274,7 +277,7 @@ impl Shell {
                         *effective_login = false;
                     },
                     Err(err) => {
-                        tracing::warn!(error = %err, path = %path.display(), "failed to write bash integration script")
+                        warn!(error = %err, path = %path.display(), "failed to write bash integration script")
                     },
                 }
             },
@@ -285,13 +288,13 @@ impl Shell {
                 // sourcing the user's .zshrc + our integration (matching Ghostty).
                 let zdotdir: PathBuf = tmp.join(format!("navix_zdotdir_{suffix}"));
                 if let Err(err) = Self::create_private_root(&zdotdir) {
-                    tracing::warn!(error = %err, path = %zdotdir.display(), "failed to create zsh integration temp dir");
+                    warn!(error = %err, path = %zdotdir.display(), "failed to create zsh integration temp dir");
                     return;
                 }
                 let script_path: PathBuf = zdotdir.join("navix_integration.zsh");
                 let zshrc_path: PathBuf = zdotdir.join(".zshrc");
                 if let Err(err) = Self::write_integration_file(&script_path, script) {
-                    tracing::warn!(error = %err, path = %script_path.display(), "failed to write zsh integration script");
+                    warn!(error = %err, path = %script_path.display(), "failed to write zsh integration script");
                     return;
                 }
                 let _ = Self::write_integration_file(
@@ -327,7 +330,7 @@ impl Shell {
                         Self::set_env(env, "ZDOTDIR", zdotdir.to_string_lossy().into_owned());
                     },
                     Err(err) => {
-                        tracing::warn!(error = %err, path = %zshrc_path.display(), "failed to write zsh integration .zshrc")
+                        warn!(error = %err, path = %zshrc_path.display(), "failed to write zsh integration .zshrc")
                     },
                 }
             },
@@ -343,7 +346,7 @@ impl Shell {
                 ) {
                     Ok(dir) => dir,
                     Err(err) => {
-                        tracing::warn!(error = %err, path = %xdg_root.display(), "failed to create fish vendor_conf.d dir");
+                        warn!(error = %err, path = %xdg_root.display(), "failed to create fish vendor_conf.d dir");
                         return;
                     },
                 };
@@ -363,7 +366,7 @@ impl Shell {
                         );
                     },
                     Err(err) => {
-                        tracing::warn!(error = %err, path = %path.display(), "failed to write fish integration script")
+                        warn!(error = %err, path = %path.display(), "failed to write fish integration script")
                     },
                 }
             },
@@ -377,7 +380,7 @@ impl Shell {
                 ) {
                     Ok(dir) => dir,
                     Err(err) => {
-                        tracing::warn!(error = %err, path = %xdg_root.display(), "failed to create nushell vendor autoload dir");
+                        warn!(error = %err, path = %xdg_root.display(), "failed to create nushell vendor autoload dir");
                         return;
                     },
                 };
@@ -397,7 +400,7 @@ impl Shell {
                         );
                     },
                     Err(err) => {
-                        tracing::warn!(error = %err, path = %path.display(), "failed to write nushell integration script")
+                        warn!(error = %err, path = %path.display(), "failed to write nushell integration script")
                     },
                 }
             },
@@ -407,7 +410,7 @@ impl Shell {
                 match Self::write_integration_file(&path, script) {
                     Ok(()) => Self::set_env(env, "ENV", path.to_string_lossy().into_owned()),
                     Err(err) => {
-                        tracing::warn!(error = %err, path = %path.display(), "failed to write posix integration script")
+                        warn!(error = %err, path = %path.display(), "failed to write posix integration script")
                     },
                 }
             },
@@ -420,8 +423,8 @@ impl Shell {
     /// - Protected environment variables from [`ShellIntegration::environment`].
     /// - User-defined environment variables.
     fn base_env(envs: &HashMap<String, String>) -> Vec<(String, String)> {
-        let mut env: Vec<(String, String)> = std::env::vars().collect();
-        if let Ok(cwd) = std::env::current_dir()
+        let mut env: Vec<(String, String)> = env::vars().collect();
+        if let Ok(cwd) = env::current_dir()
             && let Some(cwd_str) = cwd.to_str()
             && let Some((_, pwd)) = env.iter_mut().find(|(k, _)| k == "PWD")
             && pwd != cwd_str

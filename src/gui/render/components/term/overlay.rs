@@ -2,7 +2,9 @@ use std::time::Instant;
 
 use crate::{
     gui::{Context, render::components::term::BgVertex, widgets::FLOATING_PANE_TOP_BAR_HEIGHT},
+    manifest::{CursorShape, TabBarPosition, UnfocusedCursorShape},
     term::{
+        bidi,
         pty::{CursorRenderState, PtyHandle},
         scrollback::Cell,
     },
@@ -108,7 +110,7 @@ pub(super) fn push_cursor_vertices(
     }
     let clamped_col = cursor.col.min(cols - 1);
     let visual_col = cursor_cells
-        .map(|cells| crate::term::bidi::logical_to_visual(cells, clamped_col))
+        .map(|cells| bidi::logical_to_visual(cells, clamped_col))
         .unwrap_or(clamped_col)
         .min(cols - 1);
     let cursor_x = inner_x + visual_col as f32 * glyph_wh.0;
@@ -138,8 +140,8 @@ pub(super) fn push_cursor_vertices(
     // Unfocused panes never blink; render according to `cursor.unfocused`.
     if !is_focused {
         match ctx.config.terminal.cursor.unfocused {
-            crate::manifest::UnfocusedCursorShape::Hidden => return,
-            crate::manifest::UnfocusedCursorShape::Hollow => {
+            UnfocusedCursorShape::Hidden => return,
+            UnfocusedCursorShape::Hollow => {
                 let t = (1.0 * scale_factor).round().max(1.0);
                 // Top, bottom, left, right outline edges.
                 out.push(BgVertex {
@@ -164,7 +166,7 @@ pub(super) fn push_cursor_vertices(
                 });
                 return;
             },
-            crate::manifest::UnfocusedCursorShape::Steady => {},
+            UnfocusedCursorShape::Steady => {},
         }
     }
 
@@ -173,12 +175,9 @@ pub(super) fn push_cursor_vertices(
             ctx.config.terminal.cursor.shape,
             ctx.config.terminal.cursor.blink,
         ),
-        1 | 2 => (crate::manifest::CursorShape::Block, cursor.shape & 1 == 1),
-        3 | 4 => (
-            crate::manifest::CursorShape::Underline,
-            cursor.shape & 1 == 1,
-        ),
-        _ => (crate::manifest::CursorShape::Beam, cursor.shape & 1 == 1),
+        1 | 2 => (CursorShape::Block, cursor.shape & 1 == 1),
+        3 | 4 => (CursorShape::Underline, cursor.shape & 1 == 1),
+        _ => (CursorShape::Beam, cursor.shape & 1 == 1),
     };
     // DEC blink mode (CSI ?12) overrides the shape/config default when set,
     // but only the focused pane is allowed to blink.
@@ -195,12 +194,12 @@ pub(super) fn push_cursor_vertices(
     }
 
     let vertex = match render_shape {
-        crate::manifest::CursorShape::Block => BgVertex {
+        CursorShape::Block => BgVertex {
             origin: [cursor_x, cursor_y],
             size: [glyph_wh.0, glyph_wh.1],
             color: cursor_color,
         },
-        crate::manifest::CursorShape::Beam => {
+        CursorShape::Beam => {
             let t = (ctx.config.terminal.cursor.thickness * scale_factor)
                 .round()
                 .max(1.0);
@@ -210,7 +209,7 @@ pub(super) fn push_cursor_vertices(
                 color: cursor_color,
             }
         },
-        crate::manifest::CursorShape::Underline => {
+        CursorShape::Underline => {
             let t = (ctx.config.terminal.cursor.thickness * scale_factor)
                 .round()
                 .max(1.0);
@@ -232,7 +231,7 @@ pub(super) fn push_progress_bar_vertices(
     pane_y: f32,
     pane_w: f32,
     pane_h: f32,
-    edge: crate::manifest::TabBarPosition,
+    edge: TabBarPosition,
     scale_factor: f32,
     epoch: Instant,
     animating: &mut bool,

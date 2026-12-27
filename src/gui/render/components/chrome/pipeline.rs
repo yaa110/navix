@@ -2,8 +2,8 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferUsages,
     ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
-    PipelineLayoutDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderStages,
-    TextureFormat, VertexState,
+    PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
+    ShaderStages, TextureFormat, VertexState, include_wgsl,
     util::{BufferInitDescriptor, DeviceExt},
     wgt::SurfaceConfiguration,
 };
@@ -37,8 +37,7 @@ impl ChromePipeline {
         device: &Device,
         config: &SurfaceConfiguration<Vec<TextureFormat>>,
     ) -> Self {
-        let shader =
-            device.create_shader_module(wgpu::include_wgsl!("../../../shaders/chrome.wgsl"));
+        let shader = device.create_shader_module(include_wgsl!("../../../shaders/chrome.wgsl"));
         let bindings = ChromeBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 
@@ -163,7 +162,7 @@ impl ChromePipeline {
                 })],
                 compilation_options: Default::default(),
             }),
-            primitive: wgpu::PrimitiveState::default(),
+            primitive: PrimitiveState::default(),
             depth_stencil: None,
             multisample: MultisampleState::default(),
             multiview_mask: None,
@@ -189,7 +188,7 @@ impl ChromePipeline {
                 })],
                 compilation_options: Default::default(),
             }),
-            primitive: wgpu::PrimitiveState::default(),
+            primitive: PrimitiveState::default(),
             depth_stencil: None,
             multisample: MultisampleState::default(),
             multiview_mask: None,
@@ -215,7 +214,7 @@ impl ChromePipeline {
                 })],
                 compilation_options: Default::default(),
             }),
-            primitive: wgpu::PrimitiveState::default(),
+            primitive: PrimitiveState::default(),
             depth_stencil: None,
             multisample: MultisampleState::default(),
             multiview_mask: None,

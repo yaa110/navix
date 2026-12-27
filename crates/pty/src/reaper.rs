@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use libc::{ECHILD, SIGHUP, SIGKILL, WIFEXITED, WIFSIGNALED, WNOHANG, pid_t};
 use rustc_hash::FxHashMap;
 
 use crate::{Pid, PtyId, Result};
@@ -29,7 +30,7 @@ use crate::{Pid, PtyId, Result};
 /// [`kill`]: Self::kill
 #[derive(Debug, Default)]
 pub struct Reaper {
-    state: Mutex<FxHashMap<PtyId, libc::pid_t>>,
+    state: Mutex<FxHashMap<PtyId, pid_t>>,
     condvar: Condvar,
 }
 
@@ -57,15 +58,15 @@ impl Reaper {
 
             for &(id, pid) in &pids {
                 let mut status = 0i32;
-                let res = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+                let res = unsafe { libc::waitpid(pid, &mut status, WNOHANG) };
                 if res == pid {
-                    if libc::WIFEXITED(status) || libc::WIFSIGNALED(status) {
+                    if WIFEXITED(status) || WIFSIGNALED(status) {
                         exited_ids.push(id);
                         reaped_any = true;
                     }
                 } else if res == -1 {
                     let errno = io::Error::last_os_error().raw_os_error().unwrap_or(0);
-                    if errno == libc::ECHILD {
+                    if errno == ECHILD {
                         exited_ids.push(id);
                         reaped_any = true;
                     }
@@ -94,7 +95,7 @@ impl Reaper {
     /// Begins tracking a freshly-forked child PTY.
     pub fn insert(&self, id: PtyId, pid: Pid) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.insert(id, pid as libc::pid_t);
+        state.insert(id, pid as pid_t);
         self.condvar.notify_one();
     }
 
@@ -108,7 +109,7 @@ impl Reaper {
         {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(&pid) = state.get(&id) {
-                let _ = unsafe { libc::kill(-pid, libc::SIGHUP) };
+                let _ = unsafe { libc::kill(-pid, SIGHUP) };
             } else {
                 return;
             }
@@ -121,7 +122,7 @@ impl Reaper {
                 thread::sleep(Duration::from_millis(150));
                 let state = reaper.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(&pid) = state.get(&id) {
-                    let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
+                    let _ = unsafe { libc::kill(-pid, SIGKILL) };
                 }
             });
     }

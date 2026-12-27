@@ -1,5 +1,6 @@
 use std::{fs, path::Path};
 
+use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use serde_saphyr::DuplicateKeyPolicy;
 
@@ -23,23 +24,22 @@ pub trait Spec: for<'a> Deserialize<'a> + Default {
     fn kind() -> Kind;
 
     /// Loads and validates a manifest file from the given path.
-    fn new<P>(path: P) -> anyhow::Result<Self>
+    fn new<P>(path: P) -> Result<Self>
     where
         P: AsRef<Path>,
     {
         const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
         let path = path.as_ref();
-        let meta = fs::metadata(path).map_err(|err| {
-            anyhow::anyhow!("failed to read manifest metadata {}: {err}", path.display())
-        })?;
+        let meta = fs::metadata(path)
+            .map_err(|err| anyhow!("failed to read manifest metadata {}: {err}", path.display()))?;
         if !meta.is_file() {
-            return Err(anyhow::anyhow!(
+            return Err(anyhow!(
                 "manifest path must be a regular file: {}",
                 path.display()
             ));
         }
         if meta.len() > MAX_MANIFEST_BYTES {
-            return Err(anyhow::anyhow!(
+            return Err(anyhow!(
                 "manifest file is too large ({} bytes, max {}): {}",
                 meta.len(),
                 MAX_MANIFEST_BYTES,
@@ -48,7 +48,7 @@ pub trait Spec: for<'a> Deserialize<'a> + Default {
         }
 
         let content = fs::read_to_string(path)
-            .map_err(|err| anyhow::anyhow!("failed to read manifest {}: {err}", path.display()))?;
+            .map_err(|err| anyhow!("failed to read manifest {}: {err}", path.display()))?;
         let mut manifest: Manifest<Self> = serde_saphyr::from_str_with_options(
             &content,
             serde_saphyr::options! {
@@ -57,13 +57,13 @@ pub trait Spec: for<'a> Deserialize<'a> + Default {
                 strict_booleans: true,
             },
         )
-        .map_err(|err| anyhow::anyhow!("failed to parse manifest {}: {err}", path.display()))?;
+        .map_err(|err| anyhow!("failed to parse manifest {}: {err}", path.display()))?;
 
         if manifest.kind == Self::kind() {
             manifest.spec.mutate();
             Ok(manifest.spec)
         } else {
-            Err(anyhow::anyhow!(
+            Err(anyhow!(
                 "manifest kind mismatch in {}: expected {:?}, found {:?}",
                 path.display(),
                 Self::kind(),

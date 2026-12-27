@@ -1,4 +1,4 @@
-use navix_schema::ConfigMeta as _;
+use navix_schema::{ConfigMeta as _, FieldKind};
 
 use crate::manifest::{Config, enum_variants};
 
@@ -71,7 +71,7 @@ fn test_enum_variants_cover_all_select_types() {
         .find(|f| f.path == "appearance")
         .unwrap();
     match appearance.kind {
-        navix_schema::FieldKind::Enum { type_name } => {
+        FieldKind::Enum { type_name } => {
             assert!(enum_variants(type_name).is_some());
         },
         other => panic!("appearance should be Enum, got {other:?}"),

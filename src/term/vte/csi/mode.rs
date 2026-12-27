@@ -1,13 +1,14 @@
 use crate::term::vte::{
     csi::params::CsiParams,
     handler::TermHandler,
+    mode,
     types::{MODE_INSERT, MODE_NEWLINE},
 };
 
 pub fn set_mode(handler: &mut TermHandler, params: &CsiParams<'_>) {
     if params.has_intermediate(b'?') {
         for &p in params.params {
-            crate::term::vte::mode::set(handler, p, true);
+            mode::set(handler, p, true);
         }
     } else if params.intermediates.is_empty() {
         for &p in params.params {
@@ -19,7 +20,7 @@ pub fn set_mode(handler: &mut TermHandler, params: &CsiParams<'_>) {
 pub fn reset_mode(handler: &mut TermHandler, params: &CsiParams<'_>) {
     if params.has_intermediate(b'?') {
         for &p in params.params {
-            crate::term::vte::mode::set(handler, p, false);
+            mode::set(handler, p, false);
         }
     } else if params.intermediates.is_empty() {
         for &p in params.params {

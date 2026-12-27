@@ -11,22 +11,22 @@ use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
+use arboard::{Clipboard, Error};
+
 thread_local! {
     /// On X11/Wayland, `arboard`'s clipboard handle owns the selection and
     /// serves paste requests from a background thread; dropping it immediately
     /// loses the copied text. Keep one handle alive per thread (all clipboard
     /// call sites run on the main thread).
-    static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
+    static CLIPBOARD: RefCell<Option<Clipboard>> = const { RefCell::new(None) };
 }
 
-fn with_arboard<T>(
-    mut op: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
-) -> Option<T> {
+fn with_arboard<T>(mut op: impl FnMut(&mut Clipboard) -> Result<T, Error>) -> Option<T> {
     CLIPBOARD.with(|slot| {
         for attempt in 0..2 {
             let mut guard = slot.borrow_mut();
             if guard.is_none() {
-                *guard = arboard::Clipboard::new().ok();
+                *guard = Clipboard::new().ok();
             }
             let clipboard = guard.as_mut()?;
             match op(clipboard) {

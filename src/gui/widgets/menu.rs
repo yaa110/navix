@@ -1,6 +1,6 @@
 use crate::gui::{
     Context,
-    handlers::{Action, HitObject},
+    handlers::{Action, HitObject, ShortcutTarget},
     uniforms::MenuUniform,
     widgets::TabId,
 };
@@ -206,7 +206,7 @@ pub enum MenuItem {
     },
     /// An executable row in the keyboard shortcuts / command palette modal.
     Shortcut {
-        target: crate::gui::handlers::ShortcutTarget,
+        target: ShortcutTarget,
         label: String,
         keys: String,
         selected: bool,

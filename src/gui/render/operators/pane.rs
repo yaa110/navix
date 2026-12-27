@@ -1,4 +1,7 @@
-use std::{sync::atomic::Ordering, time::Instant};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 use navix_bsp_tree::{Direction, NodeId, Split};
 use winit::event_loop::ActiveEventLoop;
@@ -6,6 +9,7 @@ use winit::event_loop::ActiveEventLoop;
 use crate::gui::{
     Context,
     render::{Engine, EventListener},
+    session,
     widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult, PaneCloseTarget},
 };
 
@@ -83,7 +87,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -99,7 +103,7 @@ impl PaneOperator for Engine {
         if selected.is_some() {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
             true
         } else {
             false
@@ -131,7 +135,7 @@ impl PaneOperator for Engine {
             }
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         res
     }
@@ -177,7 +181,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -193,7 +197,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -209,7 +213,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -225,7 +229,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -256,7 +260,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -285,7 +289,7 @@ impl PaneOperator for Engine {
             }
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         res
     }
@@ -318,7 +322,7 @@ impl PaneOperator for Engine {
             }
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         res
     }
@@ -347,7 +351,7 @@ impl PaneOperator for Engine {
             }
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         res
     }
@@ -363,7 +367,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -391,7 +395,7 @@ impl PaneOperator for Engine {
             }
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -412,7 +416,7 @@ impl PaneOperator for Engine {
         if dirty {
             self.renderer
                 .render_pane_chrome(ctx, &self.device, &self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         self.renderer.on_escape(ctx, &self.device, &self.queue) || dirty
     }
@@ -470,7 +474,7 @@ impl PaneOperator for Engine {
         if dx.abs() < 0.5 && dy.abs() < 0.5 {
             return false;
         }
-        let throttle = std::time::Duration::from_millis(8); // 125 FPS smooth dragging
+        let throttle = Duration::from_millis(8); // 125 FPS smooth dragging
         if drag.last_render.elapsed() < throttle {
             return false;
         }
@@ -501,7 +505,7 @@ impl PaneOperator for Engine {
             pane_state.flush_pty_resize();
         }
         if was_dragging {
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
     }
 
@@ -637,7 +641,7 @@ impl PaneOperator for Engine {
                     .update_tabs_scrollbar();
                 self.renderer.chrome.update_tabs_scrollbar(&self.queue);
                 self.renderer.chrome.update_new_tab(&self.queue);
-                crate::gui::session::save_session_async(self);
+                session::save_session_async(self);
             }
         }
 

@@ -1,3 +1,5 @@
+use navix_bsp_tree::NodeId;
+use rustc_hash::FxHashMap;
 use wgpu::{Device, Queue, TextureFormat};
 
 use crate::{
@@ -76,7 +78,7 @@ impl PaneRenderer {
         device: &Device,
         queue: &Queue,
         pane_state: &PaneState,
-        title_widths: &rustc_hash::FxHashMap<(navix_bsp_tree::NodeId, usize), f32>,
+        title_widths: &FxHashMap<(NodeId, usize), f32>,
     ) {
         let border = self.pipeline.bindings.border;
 

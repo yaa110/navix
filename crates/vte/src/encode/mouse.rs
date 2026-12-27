@@ -1,4 +1,4 @@
-use core::fmt::Write;
+use core::{fmt, fmt::Write};
 
 /// Mouse tracking protocol in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub fn encode<W: Write>(
     cell_width: u16,
     cell_height: u16,
     w: &mut W,
-) -> core::fmt::Result {
+) -> fmt::Result {
     match mode {
         Mode::Off => Ok(()),
         Mode::X10 => {
@@ -121,7 +121,7 @@ fn write_sgr_event<W: Write>(
     cell_height: u16,
     w: &mut W,
     press: bool,
-) -> core::fmt::Result {
+) -> fmt::Result {
     // SGR (1006) mouse encoding uses uppercase 'M' for press, lowercase 'm' for release.
     // Without this distinction, applications like htop treat every release as another
     // press and never see the click as completed.

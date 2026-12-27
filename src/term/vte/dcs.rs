@@ -1,4 +1,6 @@
-use crate::term::vte::handler::TermHandler;
+use std::str;
+
+use crate::term::vte::{handler::TermHandler, xtgettcap};
 
 const DCS_BUFFER_MAX: usize = 8 * 1024 * 1024;
 
@@ -98,7 +100,7 @@ fn hex_decode(hex: &str) -> Option<String> {
     let bytes = hex.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
     for pair in bytes.as_chunks::<2>().0 {
-        let s = std::str::from_utf8(pair).ok()?;
+        let s = str::from_utf8(pair).ok()?;
         out.push(u8::from_str_radix(s, 16).ok()?);
     }
     String::from_utf8(out).ok()
@@ -122,7 +124,7 @@ fn handle_xtgettcap(handler: &mut TermHandler, payload: &[u8]) {
         let val: Option<&[u8]> = hex_decode(cap_hex).and_then(|name| match name.as_str() {
             "TN" | "name" => Some(b"xterm-256color".as_slice()),
             "Co" => Some(b"256".as_slice()),
-            name => crate::term::vte::xtgettcap::get(name).map(str::as_bytes),
+            name => xtgettcap::get(name).map(str::as_bytes),
         });
         if let Some(v) = val {
             let resp = if v.is_empty() {

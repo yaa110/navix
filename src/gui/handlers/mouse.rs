@@ -1,20 +1,41 @@
-use std::collections::BTreeMap;
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
+#[cfg(any(target_os = "macos", test))]
+use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    env,
+    process::Command,
+    sync::{Mutex, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
 use cursor_icon::CursorIcon;
+use navix_pty::PtyId;
+use tracing::error;
 use winit::{
     dpi::PhysicalPosition,
     event::{ButtonSource, ElementState, MouseButton},
     event_loop::ActiveEventLoop,
 };
 
+#[cfg(target_os = "macos")]
+use crate::gui::native_menu;
+#[cfg(target_os = "macos")]
+use crate::manifest::ContextMenuStyle;
 use crate::{
     gui::{
-        Context,
-        handlers::{Action, ActionHandler, CloseHandler, HitObject, close_window},
+        Context, OverflowProfile,
+        handlers::{
+            Action, ActionHandler, CloseHandler, HitObject, SearchHandler, ShortcutsHandler,
+            close_window,
+        },
         render::{
-            Engine,
+            Engine, ToastAction,
+            components::term::HoveredUrl,
             operators::{FloatingPaneOperator, MenuOperator, PaneOperator, TabOperator},
         },
+        session,
         uniforms::TOOLBAR_HEIGHT,
         widgets::{
             FLOATING_PANE_TOP_BAR_HEIGHT, MENU_ITEM_HEIGHT, MENU_PADDING, MenuCacheKey, MenuItem,
@@ -22,7 +43,14 @@ use crate::{
             stepped_scale_factor,
         },
     },
-    term::pty::PtyHandle,
+    manifest::TabBarPosition,
+    term::{
+        KeyboardEncoder, bidi,
+        pty::{PtyHandle, Selection, SelectionMode},
+        scrollback::{Cell, ScrollbackBuffer, WIDE_CONT},
+        url,
+    },
+    utils::clipboard,
 };
 
 /// Physical-pixel-aligned viewport geometry for a terminal pane (tiled or floating).
@@ -204,7 +232,7 @@ fn selection_geometry<'a>(
 /// based on how far (in logical pixels) the pointer is beyond the pane edge,
 /// scaled by the configured `scroll_speed` multiplier.
 #[inline]
-fn autoscroll_pace(distance: f32, cell_h: f32, scroll_speed: f32) -> (i64, std::time::Duration) {
+fn autoscroll_pace(distance: f32, cell_h: f32, scroll_speed: f32) -> (i64, Duration) {
     let cells_past = distance / cell_h.max(1.0);
     let (base_lines, base_ms): (f32, f32) = if cells_past < 0.5 {
         (1.0, 45.0)
@@ -219,10 +247,10 @@ fn autoscroll_pace(distance: f32, cell_h: f32, scroll_speed: f32) -> (i64, std::
     let lines_per_sec = (base_lines / (base_ms / 1000.0)) * speed;
     if lines_per_sec <= 62.5 {
         let ms = (1000.0 / lines_per_sec).round().clamp(16.0, 1000.0) as u64;
-        (1, std::time::Duration::from_millis(ms))
+        (1, Duration::from_millis(ms))
     } else {
         let lines = (lines_per_sec * 0.025).round().max(1.0) as i64;
-        (lines, std::time::Duration::from_millis(25))
+        (lines, Duration::from_millis(25))
     }
 }
 
@@ -246,17 +274,17 @@ fn extend_selection_drag(
     };
 
     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+    let visible = sb.alt_rows.load(Ordering::Acquire);
     if visible == 0 {
         return false;
     }
     let cols = sb.cols();
     let total = sb.len();
-    let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
+    let is_alt = sb.is_alt.load(Ordering::Acquire);
     let reader = if is_alt {
         0
     } else {
-        sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0)
+        sb.reader.load(Ordering::Acquire).max(0)
     };
     let max_reader = total.saturating_sub(visible) as i64;
     let (_, inner_y_px) = metrics.inner_origin_px();
@@ -285,7 +313,7 @@ fn extend_selection_drag(
         if allow_scroll {
             let (lines, interval) =
                 autoscroll_pace(distance, cell_h, ctx.config.terminal.scroll_speed);
-            let now = std::time::Instant::now();
+            let now = Instant::now();
             let ready = engine
                 .selection_autoscroll_last
                 .get()
@@ -301,8 +329,7 @@ fn extend_selection_drag(
 
     let scrolled = new_reader != reader;
     if scrolled {
-        sb.reader
-            .store(new_reader, std::sync::atomic::Ordering::Release);
+        sb.reader.store(new_reader, Ordering::Release);
     }
 
     let (visual_col, forward_visual_col, logical_row) = metrics.hit_test_logical_cell_bounds(
@@ -320,7 +347,7 @@ fn extend_selection_drag(
 
     let mut sel = pty.selection.get();
     let (target_col, target_row) = match sel.mode {
-        crate::term::pty::SelectionMode::Line => {
+        SelectionMode::Line => {
             if logical_row < sel.anchor_row {
                 sel.anchor_col = cols.saturating_sub(1);
                 (0, logical_row)
@@ -329,8 +356,8 @@ fn extend_selection_drag(
                 (cols.saturating_sub(1), logical_row)
             }
         },
-        crate::term::pty::SelectionMode::Word { start_col, end_col } => {
-            let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+        SelectionMode::Word { start_col, end_col } => {
+            let mut row_buf = vec![Cell::BLANK; cols];
             if sb.read_row(logical_row, &mut row_buf).is_some() {
                 let (ws, we) = word_bounds_at(&row_buf, logical_col);
                 if logical_row < sel.anchor_row
@@ -346,7 +373,7 @@ fn extend_selection_drag(
                 (logical_col, logical_row)
             }
         },
-        crate::term::pty::SelectionMode::Char => {
+        SelectionMode::Char => {
             if logical_row > sel.anchor_row {
                 (forward_logical_col, logical_row)
             } else if logical_row == sel.anchor_row && logical_col >= sel.anchor_col {
@@ -409,19 +436,19 @@ fn word_char_class(ch: char) -> u8 {
 }
 
 /// Returns inclusive `(start_col, end_col)` of the word/token covering `col`.
-pub(crate) fn word_bounds_at(row: &[crate::term::scrollback::Cell], col: usize) -> (usize, usize) {
+pub(crate) fn word_bounds_at(row: &[Cell], col: usize) -> (usize, usize) {
     if row.is_empty() {
         return (0, 0);
     }
     let mut col = col.min(row.len() - 1);
-    if row[col].ch == crate::term::scrollback::WIDE_CONT && col > 0 {
+    if row[col].ch == WIDE_CONT && col > 0 {
         col -= 1;
     }
     let cls = word_char_class(row[col].ch);
     let mut start = col;
     while start > 0 {
         let ch = row[start - 1].ch;
-        if ch != crate::term::scrollback::WIDE_CONT && word_char_class(ch) != cls {
+        if ch != WIDE_CONT && word_char_class(ch) != cls {
             break;
         }
         start -= 1;
@@ -429,7 +456,7 @@ pub(crate) fn word_bounds_at(row: &[crate::term::scrollback::Cell], col: usize) 
     let mut end = col;
     while end + 1 < row.len() {
         let ch = row[end + 1].ch;
-        if ch != crate::term::scrollback::WIDE_CONT && word_char_class(ch) != cls {
+        if ch != WIDE_CONT && word_char_class(ch) != cls {
             break;
         }
         end += 1;
@@ -447,27 +474,23 @@ pub(crate) fn word_bounds_at(row: &[crate::term::scrollback::Cell], col: usize) 
 /// mouse-tracking panes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_selection_click(
-    prev_selection: crate::term::pty::Selection,
-    prev_multi_click: Option<(u64, usize, usize, u8, std::time::Instant)>,
+    prev_selection: Selection,
+    prev_multi_click: Option<(u64, usize, usize, u8, Instant)>,
     pty_id: u64,
     logical_row: usize,
     logical_col: usize,
     forward_logical_col: usize,
     cols: usize,
-    row_cells: Option<&[crate::term::scrollback::Cell]>,
+    row_cells: Option<&[Cell]>,
     shift_held: bool,
-    now: std::time::Instant,
-) -> (
-    crate::term::pty::Selection,
-    (u64, usize, usize, u8, std::time::Instant),
-    u8,
-) {
+    now: Instant,
+) -> (Selection, (u64, usize, usize, u8, Instant), u8) {
     let click_count = match prev_multi_click {
         Some((prev_id, prev_row, prev_col, prev_count, prev_time))
             if prev_id == pty_id
                 && prev_row == logical_row
                 && prev_col.abs_diff(logical_col) <= 1
-                && now.duration_since(prev_time) <= std::time::Duration::from_millis(400) =>
+                && now.duration_since(prev_time) <= Duration::from_millis(400) =>
         {
             (prev_count % 3) + 1
         },
@@ -479,26 +502,26 @@ pub(crate) fn resolve_selection_click(
         && let Some(cells) = row_cells
     {
         let (ws, we) = word_bounds_at(cells, logical_col);
-        crate::term::pty::Selection {
+        Selection {
             active: true,
             anchor_row: logical_row,
             anchor_col: ws,
             extent_row: logical_row,
             extent_col: we,
-            mode: crate::term::pty::SelectionMode::Word {
+            mode: SelectionMode::Word {
                 start_col: ws,
                 end_col: we,
             },
         }
     } else if click_count == 3 {
         let end_col = cols.saturating_sub(1);
-        crate::term::pty::Selection {
+        Selection {
             active: true,
             anchor_row: logical_row,
             anchor_col: 0,
             extent_row: logical_row,
             extent_col: end_col,
-            mode: crate::term::pty::SelectionMode::Line,
+            mode: SelectionMode::Line,
         }
     } else if shift_held && prev_selection.active {
         // Shift+Click with an already-active selection extends it from its
@@ -508,7 +531,7 @@ pub(crate) fn resolve_selection_click(
         // so placing the I-beam between two characters selects up to the left one;
         // extending backwards keeps the exact `logical_col` unchanged.
         let anchor_col = match prev_selection.mode {
-            crate::term::pty::SelectionMode::Word { start_col, end_col } => {
+            SelectionMode::Word { start_col, end_col } => {
                 if logical_row < prev_selection.anchor_row
                     || (logical_row == prev_selection.anchor_row && logical_col < start_col)
                 {
@@ -517,14 +540,14 @@ pub(crate) fn resolve_selection_click(
                     start_col
                 }
             },
-            crate::term::pty::SelectionMode::Line => {
+            SelectionMode::Line => {
                 if logical_row < prev_selection.anchor_row {
                     cols.saturating_sub(1)
                 } else {
                     0
                 }
             },
-            crate::term::pty::SelectionMode::Char => prev_selection.anchor_col,
+            SelectionMode::Char => prev_selection.anchor_col,
         };
         let extent_col = if logical_row > prev_selection.anchor_row {
             forward_logical_col
@@ -533,24 +556,24 @@ pub(crate) fn resolve_selection_click(
         } else {
             logical_col
         };
-        crate::term::pty::Selection {
+        Selection {
             active: true,
             anchor_row: prev_selection.anchor_row,
             anchor_col,
             extent_row: logical_row,
             extent_col,
-            mode: crate::term::pty::SelectionMode::Char,
+            mode: SelectionMode::Char,
         }
     } else {
         // Fresh anchor (inactive until dragged to a different cell). Never reuse
         // a stale inactive anchor or fall back to the terminal cursor.
-        crate::term::pty::Selection {
+        Selection {
             active: false,
             anchor_row: logical_row,
             anchor_col: logical_col,
             extent_row: logical_row,
             extent_col: logical_col,
-            mode: crate::term::pty::SelectionMode::Char,
+            mode: SelectionMode::Char,
         }
     };
 
@@ -616,18 +639,14 @@ fn extract_pty_selection(pty: &PtyHandle) -> Option<String> {
 /// Uses UAX#9-based BiDi mapping (`term::bidi`) for improved RTL/Persian/Arabic
 /// behavior. Full terminal BiDi semantics require the same map to drive
 /// shaping, cursor rendering, and mouse reporting end-to-end.
-fn visual_to_logical_col(
-    sb: &crate::term::scrollback::ScrollbackBuffer,
-    logical_row: usize,
-    visual_col: usize,
-) -> usize {
+fn visual_to_logical_col(sb: &ScrollbackBuffer, logical_row: usize, visual_col: usize) -> usize {
     let cols = sb.cols();
     let visual_col = visual_col.min(cols.saturating_sub(1));
-    let mut row = vec![crate::term::scrollback::Cell::BLANK; cols];
+    let mut row = vec![Cell::BLANK; cols];
     if sb.read_row(logical_row, &mut row).is_none() {
         return visual_col;
     }
-    crate::term::bidi::visual_to_logical(&row, visual_col)
+    bidi::visual_to_logical(&row, visual_col)
 }
 
 fn floating_pane_viewport_under_cursor<'a>(
@@ -746,7 +765,7 @@ impl MouseForwardState {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn handle_button(
         &mut self,
-        encoder: &crate::term::KeyboardEncoder,
+        encoder: &KeyboardEncoder,
         pty_id: u64,
         col: u16,
         row: u16,
@@ -784,7 +803,7 @@ impl MouseForwardState {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn handle_motion(
         &mut self,
-        encoder: &crate::term::KeyboardEncoder,
+        encoder: &KeyboardEncoder,
         pty_id: u64,
         col: u16,
         row: u16,
@@ -817,8 +836,7 @@ impl MouseForwardState {
     }
 }
 
-static MOUSE_FORWARD_STATE: std::sync::Mutex<MouseForwardState> =
-    std::sync::Mutex::new(MouseForwardState::new());
+static MOUSE_FORWARD_STATE: Mutex<MouseForwardState> = Mutex::new(MouseForwardState::new());
 
 /// Clears any in-flight PTY mouse-button capture (e.g. on window focus loss or
 /// when an event targets UI chrome).
@@ -840,10 +858,7 @@ fn pty_mouse_cell_coords(
     let (max_col, max_row) = {
         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let cols = sb.cols().saturating_sub(1);
-        let rows = sb
-            .alt_rows
-            .load(std::sync::atomic::Ordering::Acquire)
-            .saturating_sub(1);
+        let rows = sb.alt_rows.load(Ordering::Acquire).saturating_sub(1);
         (cols as u16, rows as u16)
     };
     let rel_x_px = (logical_mouse_x * metrics.scale - inner_x_px).max(0.0);
@@ -940,21 +955,19 @@ pub fn update_hovered_url(
                     pty.scroll_accum.get(),
                     false,
                 );
-                let mut row_buf = vec![crate::term::scrollback::Cell::BLANK; cols];
+                let mut row_buf = vec![Cell::BLANK; cols];
                 sb.read_row(logical_row, &mut row_buf)?;
-                let logical_col = crate::term::bidi::visual_to_logical(
-                    &row_buf,
-                    visual_col.min(cols.saturating_sub(1)),
-                );
+                let logical_col =
+                    bidi::visual_to_logical(&row_buf, visual_col.min(cols.saturating_sub(1)));
                 let extra_table = pty.extra_table.read().unwrap_or_else(|e| e.into_inner());
                 let hyperlinks = sb.hyperlinks.read().unwrap_or_else(|e| e.into_inner());
-                let detected = crate::term::url::detect_hyperlink_or_url_at_col(
+                let detected = url::detect_hyperlink_or_url_at_col(
                     &row_buf,
                     &extra_table,
                     &hyperlinks,
                     logical_col,
                 )?;
-                Some(crate::gui::render::components::term::HoveredUrl {
+                Some(HoveredUrl {
                     pty_id: pty.pty_id.0,
                     logical_row,
                     start_col: detected.start_col,
@@ -1067,7 +1080,7 @@ pub fn sync_pane_pointer_cursor(ctx: &Context, engine: &mut Engine) {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .pointer_shape
-                    .load(std::sync::atomic::Ordering::Acquire),
+                    .load(Ordering::Acquire),
                 pty.selection.get().active,
                 pty.keyboard_encoder().mouse_tracking_mode,
             )
@@ -1080,7 +1093,7 @@ pub fn sync_pane_pointer_cursor(ctx: &Context, engine: &mut Engine) {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .pointer_shape
-                    .load(std::sync::atomic::Ordering::Acquire),
+                    .load(Ordering::Acquire),
                 pty.selection.get().active,
                 pty.keyboard_encoder().mouse_tracking_mode,
             )
@@ -1100,7 +1113,7 @@ pub fn sync_pane_pointer_cursor(ctx: &Context, engine: &mut Engine) {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .pointer_shape
-                    .load(std::sync::atomic::Ordering::Acquire),
+                    .load(Ordering::Acquire),
                 pty.selection.get().active,
                 pty.keyboard_encoder().mouse_tracking_mode,
             )
@@ -1308,7 +1321,7 @@ impl PointerMovedHandler {
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .pointer_shape
-                .load(std::sync::atomic::Ordering::Acquire);
+                .load(Ordering::Acquire);
             let icon = pane_pointer_icon(
                 ctx.key_modifiers.shift_key(),
                 pty.selection.get().active,
@@ -1473,7 +1486,7 @@ impl PointerButtonHandler {
         }
     }
 
-    fn clear_selections_except(engine: &Engine, exclude: Option<navix_pty::PtyId>) -> bool {
+    fn clear_selections_except(engine: &Engine, exclude: Option<PtyId>) -> bool {
         let mut cleared_any = false;
         let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get(&tab_bar.state.selected) {
@@ -1556,7 +1569,7 @@ impl PointerButtonHandler {
         let forward_logical_col = visual_to_logical_col(&sb, logical_row, forward_visual_col);
 
         let clicked_id = pty.pty_id;
-        let mut click_row_buf = vec![crate::term::scrollback::Cell::BLANK; sb_cols];
+        let mut click_row_buf = vec![Cell::BLANK; sb_cols];
         let has_click_row = sb.read_row(logical_row, &mut click_row_buf).is_some();
 
         // Shift+Click on an `http://` or `https://` URL in the history buffer
@@ -1565,7 +1578,7 @@ impl PointerButtonHandler {
             if shift_held && !is_alt && encoder.mouse_tracking_mode == 0 && has_click_row {
                 let extra_table = pty.extra_table.read().unwrap_or_else(|e| e.into_inner());
                 let hyperlinks = sb.hyperlinks.read().unwrap_or_else(|e| e.into_inner());
-                crate::term::url::detect_hyperlink_or_url_at_col(
+                url::detect_hyperlink_or_url_at_col(
                     &click_row_buf,
                     &extra_table,
                     &hyperlinks,
@@ -1577,7 +1590,7 @@ impl PointerButtonHandler {
             };
         drop(sb);
 
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let prev_sel = pty.selection.get();
         let (next_sel, next_multi_click, click_count) = resolve_selection_click(
             prev_sel,
@@ -1595,7 +1608,7 @@ impl PointerButtonHandler {
         if click_count == 1
             && let Some(url) = clicked_url
         {
-            crate::term::url::open_url(&url);
+            url::open_url(&url);
             return;
         }
 
@@ -1674,7 +1687,7 @@ impl PointerButtonHandler {
                     .check(logical_mouse_x, logical_mouse_y);
                 if !bindings.toolbar_double_clicked && ctx.profile.allows_window_drag() {
                     let _ = ctx.window.drag_window().map_err(|err| {
-                        tracing::error!(error = %err, "failed to drag window");
+                        error!(error = %err, "failed to drag window");
                     });
                 }
                 false
@@ -1828,7 +1841,7 @@ impl PointerButtonHandler {
         if let Some(text) = copy_text
             && !text.is_empty()
         {
-            let _ = crate::utils::clipboard::write_text(&text);
+            let _ = clipboard::write_text(&text);
         }
 
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
@@ -1849,13 +1862,13 @@ impl PointerButtonHandler {
                 let action = engine.toast.as_ref().and_then(|t| t.action.clone());
                 engine.hide_toast(ctx);
                 match action {
-                    Some(crate::gui::render::ToastAction::OpenPath(path)) => {
+                    Some(ToastAction::OpenPath(path)) => {
                         #[cfg(target_os = "macos")]
-                        let _ = std::process::Command::new("open").arg(&path).spawn();
+                        let _ = Command::new("open").arg(&path).spawn();
                         #[cfg(target_os = "linux")]
-                        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                        let _ = Command::new("xdg-open").arg(&path).spawn();
                     },
-                    Some(crate::gui::render::ToastAction::Restart) => {
+                    Some(ToastAction::Restart) => {
                         restart_application(ctx, engine, event_loop, conf_path);
                     },
                     None => {},
@@ -1867,11 +1880,11 @@ impl PointerButtonHandler {
                 // clicking outside the Restart button on a restart toast only dismisses.
                 let action = engine.toast.as_ref().and_then(|t| t.action.clone());
                 engine.hide_toast(ctx);
-                if let Some(crate::gui::render::ToastAction::OpenPath(path)) = action {
+                if let Some(ToastAction::OpenPath(path)) = action {
                     #[cfg(target_os = "macos")]
-                    let _ = std::process::Command::new("open").arg(&path).spawn();
+                    let _ = Command::new("open").arg(&path).spawn();
                     #[cfg(target_os = "linux")]
-                    let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                    let _ = Command::new("xdg-open").arg(&path).spawn();
                 }
                 return true;
             },
@@ -1882,9 +1895,7 @@ impl PointerButtonHandler {
             },
             HitObject::MenuShortcut(target) => {
                 let mut dirty = engine.escape(ctx);
-                dirty |= crate::gui::handlers::ShortcutsHandler::activate(
-                    ctx, engine, event_loop, conf_path, target,
-                );
+                dirty |= ShortcutsHandler::activate(ctx, engine, event_loop, conf_path, target);
                 return dirty;
             },
             HitObject::MenuStep(kind, delta) => {
@@ -1895,7 +1906,7 @@ impl PointerButtonHandler {
                 return false;
             },
             HitObject::SearchToggleCase => {
-                return crate::gui::handlers::SearchHandler::toggle_case(ctx, engine);
+                return SearchHandler::toggle_case(ctx, engine);
             },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => return engine.escape(ctx),
@@ -1950,10 +1961,7 @@ impl PointerButtonHandler {
     fn use_native_context_menu(ctx: &Context) -> bool {
         #[cfg(target_os = "macos")]
         {
-            matches!(
-                ctx.config.window.context_menu,
-                crate::manifest::ContextMenuStyle::Native
-            )
+            matches!(ctx.config.window.context_menu, ContextMenuStyle::Native)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -1977,15 +1985,12 @@ impl PointerButtonHandler {
         #[cfg(target_os = "macos")]
         if Self::use_native_context_menu(ctx) {
             let dirty = engine.escape(ctx);
-            let _ = crate::gui::native_menu::defer_context_menu(ctx, position, &items);
+            let _ = native_menu::defer_context_menu(ctx, position, &items);
             return dirty;
         }
 
         let _ = (event_loop, conf_path, position);
-        let bottom_tab_bar = matches!(
-            ctx.config.tab.position,
-            crate::manifest::TabBarPosition::Bottom
-        );
+        let bottom_tab_bar = matches!(ctx.config.tab.position, TabBarPosition::Bottom);
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         menu.set_items(cache_key, items);
         let anchor_y = custom_context_menu_anchor_y(
@@ -2066,13 +2071,11 @@ impl PointerButtonHandler {
             },
             HitObject::MenuShortcut(target) => {
                 let mut dirty = engine.escape(ctx);
-                dirty |= crate::gui::handlers::ShortcutsHandler::activate(
-                    ctx, engine, event_loop, conf_path, target,
-                );
+                dirty |= ShortcutsHandler::activate(ctx, engine, event_loop, conf_path, target);
                 return dirty;
             },
             HitObject::SearchToggleCase => {
-                return crate::gui::handlers::SearchHandler::toggle_case(ctx, engine);
+                return SearchHandler::toggle_case(ctx, engine);
             },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => (),
@@ -2137,7 +2140,7 @@ fn mouse_button_kind(button: &ButtonSource) -> Option<u8> {
 /// If `exe` is the main executable inside a macOS `.app` bundle
 /// (`.../Foo.app/Contents/MacOS/foo`), returns the `.app` bundle directory.
 #[cfg(any(target_os = "macos", test))]
-fn macos_app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+fn macos_app_bundle(exe: &Path) -> Option<PathBuf> {
     let macos_dir = exe.parent()?;
     if macos_dir.file_name()? != "MacOS" {
         return None;
@@ -2175,10 +2178,10 @@ fn custom_context_menu_anchor_y(
 /// Rebuilds and reopens the toolbar overflow menu at its current toolbar edge.
 fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
     let items = match ctx.profile.overflow_profile {
-        crate::gui::OverflowProfile::Main => {
+        OverflowProfile::Main => {
             MenuItem::overflow_items(ctx.config.scale_factor, ctx.config.terminal.font_size)
         },
-        crate::gui::OverflowProfile::Quick => MenuItem::quick_overflow_items(),
+        OverflowProfile::Quick => MenuItem::quick_overflow_items(),
     };
     let (menu_width, menu_height) = {
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
@@ -2188,7 +2191,7 @@ fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
     let (anchor_x, anchor_y) = {
         let bindings = &engine.renderer.chrome.pipeline.bindings;
         match bindings.toolbar.position() {
-            crate::manifest::TabBarPosition::Left => {
+            TabBarPosition::Left => {
                 let overflow_right = bindings.toolbar.sidebar_width
                     - bindings.overflow.margin_right
                     + bindings.overflow.size;
@@ -2197,13 +2200,13 @@ fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
                     bindings.toolbar.height - bindings.overflow.dot_gap,
                 )
             },
-            crate::manifest::TabBarPosition::Bottom => (
+            TabBarPosition::Bottom => (
                 ctx.screen.logical_width(),
                 (ctx.screen.logical_height() - bindings.toolbar.height - menu_height
                     + bindings.overflow.dot_gap)
                     .max(8.0),
             ),
-            crate::manifest::TabBarPosition::Top | crate::manifest::TabBarPosition::Right => (
+            TabBarPosition::Top | TabBarPosition::Right => (
                 ctx.screen.logical_width(),
                 bindings.toolbar.height - bindings.overflow.dot_gap,
             ),
@@ -2231,7 +2234,7 @@ fn handle_menu_stepper(
             }
             let edits = BTreeMap::from([("scale_factor".to_owned(), format!("{next:.1}"))]);
             if let Err(err) = navix_settings::save_config(conf_path, &edits) {
-                tracing::error!(
+                error!(
                     error = %err,
                     path = conf_path,
                     "failed to save scale factor"
@@ -2241,7 +2244,7 @@ fn handle_menu_stepper(
             match ctx.reload_config(engine, conf_path) {
                 Ok(_) => true,
                 Err(err) => {
-                    tracing::error!(
+                    error!(
                         error = %err,
                         path = conf_path,
                         "failed to reload config after changing scale factor"
@@ -2258,7 +2261,7 @@ fn handle_menu_stepper(
             }
             let edits = BTreeMap::from([("terminal.font_size".to_owned(), format!("{next:.1}"))]);
             if let Err(err) = navix_settings::save_config(conf_path, &edits) {
-                tracing::error!(
+                error!(
                     error = %err,
                     path = conf_path,
                     "failed to save font size"
@@ -2268,7 +2271,7 @@ fn handle_menu_stepper(
             match ctx.reload_config(engine, conf_path) {
                 Ok(_) => true,
                 Err(err) => {
-                    tracing::error!(
+                    error!(
                         error = %err,
                         path = conf_path,
                         "failed to reload config after changing font size"
@@ -2288,11 +2291,11 @@ fn restart_application(
     event_loop: &dyn ActiveEventLoop,
     conf_path: &str,
 ) {
-    crate::gui::session::save_session(engine);
-    let spawn_result = std::env::current_exe().and_then(|exe| {
+    session::save_session(engine);
+    let spawn_result = env::current_exe().and_then(|exe| {
         #[cfg(target_os = "macos")]
         if let Some(app_bundle) = macos_app_bundle(&exe) {
-            return std::process::Command::new("open")
+            return Command::new("open")
                 .arg("-n")
                 .arg(&app_bundle)
                 .arg("--args")
@@ -2300,15 +2303,12 @@ fn restart_application(
                 .arg(conf_path)
                 .spawn();
         }
-        std::process::Command::new(&exe)
-            .arg("--config")
-            .arg(conf_path)
-            .spawn()
+        Command::new(&exe).arg("--config").arg(conf_path).spawn()
     });
     match spawn_result {
         Ok(_) => close_window(ctx, event_loop),
         Err(err) => {
-            tracing::error!(error = %err, "failed to restart application");
+            error!(error = %err, "failed to restart application");
             engine.show_toast(
                 ctx,
                 "Failed to restart — please restart manually".to_owned(),

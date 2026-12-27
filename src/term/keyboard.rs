@@ -403,7 +403,7 @@ impl KeyboardEncoder {
             sgr_pixels_mode: (packed & (1 << 28)) != 0,
             focus_tracking_mode: (packed & (1 << 29)) != 0,
             bracketed_paste_mode: (packed & (1 << 30)) != 0,
-            buf: std::cell::RefCell::new(String::with_capacity(64)),
+            buf: RefCell::new(String::with_capacity(64)),
         }
     }
 }

@@ -1,44 +1,62 @@
-use std::sync::Arc;
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant, SystemTime},
+};
 
+use anyhow::Result;
 use wgpu::{
     BackendOptions, Backends, CompositeAlphaMode, Device, ExperimentalFeatures, Features, Instance,
-    InstanceDescriptor, MemoryBudgetThresholds, MemoryHints, PowerPreference, PresentMode, Queue,
-    RequestAdapterOptions, Surface, TextureFormat, Trace,
+    InstanceDescriptor, InstanceFlags, MemoryBudgetThresholds, MemoryHints, PowerPreference,
+    PresentMode, Queue, QueueDescriptor, RequestAdapterOptions, Surface, SurfaceColorSpace,
+    TextureFormat, TextureUsages, Trace,
     wgt::{DeviceDescriptor, SurfaceConfiguration},
 };
-use winit::event_loop::OwnedDisplayHandle;
+use winit::{
+    cursor::{Cursor, CursorIcon},
+    event_loop::OwnedDisplayHandle,
+};
 
 use crate::{
+    click::DoubleClick,
     color::{Color, SRGB_SUPPORTED},
     gui::{
-        Context,
-        render::{EventListener, Renderer, ThreadSafeDisplayHandle, operators::PaneBorderDrag},
+        AppMode, Context,
+        handlers::{CloseConfirmState, ShortcutEntry, ShortcutTarget},
+        render::{
+            EventListener, Renderer, ThreadSafeDisplayHandle,
+            operators::{FloatingResizeThrottle, PaneBorderDrag},
+        },
+        session,
         widgets::{
             MENU_FONT_SIZE, MENU_HEADER_HEIGHT, MENU_PADDING, MENU_TEXT_PADDING_X, MENU_WIDTH,
-            MenuCacheKey, MenuItem, TOAST_ACTION_LABEL, TOAST_RESTART_LABEL,
+            MenuCacheKey, MenuItem, PaneState, TOAST_ACTION_LABEL, TOAST_RESTART_LABEL, TabId,
+            TextInput,
         },
     },
+    manifest::TabRestoreHistory,
     term::pty::PtyHandle,
 };
 
 /// Last terminal multi-click record: `(pty_id, row, col, click_count, timestamp)`.
-pub type PaneMultiClick = (u64, usize, usize, u8, std::time::Instant);
+pub type PaneMultiClick = (u64, usize, usize, u8, Instant);
 
 /// Keyboard shortcuts / command palette modal state.
 #[derive(Debug, Clone, Default)]
 pub struct ShortcutsState {
     /// Entries shown in the keyboard shortcuts browser.
-    pub entries: Vec<crate::gui::handlers::ShortcutEntry>,
+    pub entries: Vec<ShortcutEntry>,
     /// Filtered targets matching the current query (in display order).
-    pub filtered_targets: Vec<crate::gui::handlers::ShortcutTarget>,
+    pub filtered_targets: Vec<ShortcutTarget>,
     /// Currently highlighted index inside `filtered_targets`.
     pub selected: usize,
-    pub input: crate::gui::widgets::TextInput,
+    pub input: TextInput,
 }
 
 /// Main rendering engine utilizing WGPU.
 pub struct Engine {
-    pub mode: crate::gui::AppMode,
+    pub mode: AppMode,
     pub config: SurfaceConfiguration<Vec<TextureFormat>>,
     pub device: Device,
     pub queue: Queue,
@@ -49,7 +67,7 @@ pub struct Engine {
     /// tab switches and open/close cycles until the application exits.
     pub floating_pane_pty: Option<PtyHandle>,
     /// When set, the next presented frame is captured to this path (best-effort).
-    pub pending_screenshot: Option<std::path::PathBuf>,
+    pub pending_screenshot: Option<PathBuf>,
     /// Latest mouse position (logical) while a selection drag is in progress.
     /// Used to continue auto-scrolling when the pointer is held at the
     /// top/bottom edge without moving.
@@ -57,59 +75,56 @@ pub struct Engine {
     /// Timestamp of the last selection drag auto-scroll step, used to enforce
     /// a smooth, frame-rate-independent scroll speed regardless of mouse or
     /// display refresh rate.
-    pub selection_autoscroll_last: std::cell::Cell<Option<std::time::Instant>>,
+    pub selection_autoscroll_last: Cell<Option<Instant>>,
     /// Earliest scheduled wakeup deadline for timers (cursor blink, selection
     /// auto-scroll, throttled resize) driven via `ControlFlow::WaitUntil` with
     /// zero per-frame OS thread spawns.
-    pub next_redraw_at: Option<std::time::Instant>,
+    pub next_redraw_at: Option<Instant>,
     /// Cached window cursor icon so `window.set_cursor` is only invoked on
     /// actual icon transitions rather than every 120-1000Hz pointer move.
-    pub last_cursor_icon: winit::cursor::CursorIcon,
+    pub last_cursor_icon: CursorIcon,
     /// Last observed mouse position in logical coordinates, used to apply
     /// OSC 22 pointer-shape changes immediately on redraw without waiting for
     /// a pointer-move event.
     pub last_mouse_logical: Option<(f32, f32)>,
     pub shortcuts: ShortcutsState,
     /// Blink phase anchor for the search dialog input caret.
-    pub search_cursor_epoch: std::time::Instant,
+    pub search_cursor_epoch: Instant,
     /// Active in-place tab title rename session (started by double-clicking a tab).
     pub tab_rename: Option<TabRenameState>,
     /// Active auto-hiding bottom-bar notification (`None` when no toast shown).
     pub toast: Option<ToastState>,
     /// Pending close operation awaiting the busy-close confirmation dialog.
-    pub close_confirm: Option<crate::gui::handlers::CloseConfirmState>,
+    pub close_confirm: Option<CloseConfirmState>,
     /// Double-click detector for tabs: `(last_tab_id, detector)`.
-    pub tab_double_click: (
-        Option<crate::gui::widgets::TabId>,
-        crate::click::DoubleClick,
-    ),
+    pub tab_double_click: (Option<TabId>, DoubleClick),
     /// Multi-click detector for terminal text selection.
-    pub pane_multi_click: std::cell::Cell<Option<PaneMultiClick>>,
+    pub pane_multi_click: Cell<Option<PaneMultiClick>>,
     /// Last observed config file mtime while the settings tab is open.
     /// `None` means "not yet sampled"; `Some(None)` means sampled when the
     /// file did not yet exist on disk.
-    pub settings_config_mtime: Option<Option<std::time::SystemTime>>,
+    pub settings_config_mtime: Option<Option<SystemTime>>,
     /// Active tab backscroll persistence policy, synced from config reloads.
-    pub tab_restore_history: crate::manifest::TabRestoreHistory,
+    pub tab_restore_history: TabRestoreHistory,
     /// Last observed OSC 0/2 `title_gen` of the floating pane PTY.
     pub last_floating_title_gen: u64,
     /// Last title pushed to `ctx.window.set_title` to avoid redundant OS calls.
     pub last_window_title: String,
     /// Coalesces floating-pane PTY resize requests during drags.
-    pub floating_resize_throttle: crate::gui::render::operators::FloatingResizeThrottle,
+    pub floating_resize_throttle: FloatingResizeThrottle,
 }
 
 /// Active in-place tab rename state.
 #[derive(Debug, Clone)]
 pub struct TabRenameState {
-    pub tab_id: crate::gui::widgets::TabId,
+    pub tab_id: TabId,
     pub buffer: String,
     pub original_title: String,
     /// Whole buffer is selected (set on begin via double-click): typing
     /// replaces it, Backspace clears it, any navigation key deselects.
     pub selected: bool,
     /// Reference point for the thin-block cursor blink phase.
-    pub blink_epoch: std::time::Instant,
+    pub blink_epoch: Instant,
 }
 
 /// Display text for the rename editor: the buffer plus a thin `│` cursor
@@ -125,7 +140,7 @@ pub(crate) fn rename_display(buffer: &str, _selected: bool, blink_on: bool) -> S
 
 /// Whether the rename cursor is visible at `now` (600ms half-period, same as
 /// the terminal cursor).
-pub(crate) fn rename_blink_on(epoch: std::time::Instant, now: std::time::Instant) -> bool {
+pub(crate) fn rename_blink_on(epoch: Instant, now: Instant) -> bool {
     now.duration_since(epoch).as_millis() % 1200 < 600
 }
 
@@ -163,7 +178,7 @@ pub(crate) fn rename_click(state: &mut TabRenameState) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToastAction {
     /// Opens a saved file (e.g. screenshot) using the OS default handler.
-    OpenPath(std::path::PathBuf),
+    OpenPath(PathBuf),
     /// Saves the current session, spawns a fresh Navix instance, and exits.
     Restart,
 }
@@ -178,7 +193,7 @@ impl ToastAction {
     }
 
     /// Auto-dismiss duration for this toast action.
-    pub const fn duration(&self) -> std::time::Duration {
+    pub const fn duration(&self) -> Duration {
         match self {
             Self::OpenPath(_) => TOAST_DURATION,
             Self::Restart => TOAST_RESTART_DURATION,
@@ -193,7 +208,7 @@ impl ToastAction {
 /// requiring an application restart).
 pub struct ToastState {
     pub action: Option<ToastAction>,
-    pub expires_at: std::time::Instant,
+    pub expires_at: Instant,
 }
 
 /// Bottom-right toast frame origin: right and bottom edges flush with the
@@ -228,12 +243,12 @@ const TOAST_BUTTON_GAP: f32 = 16.0;
 /// Five seconds: the common actionable-toast middle ground (Material
 /// snackbars run 4s without action, up to 10s with one) — long enough to
 /// read a filename and click, short enough not to linger.
-pub const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
+pub const TOAST_DURATION: Duration = Duration::from_secs(5);
 /// Longer visibility window for restart prompts so users have time to click Restart.
-pub const TOAST_RESTART_DURATION: std::time::Duration = std::time::Duration::from_secs(10);
+pub const TOAST_RESTART_DURATION: Duration = Duration::from_secs(10);
 
 impl ToastState {
-    pub fn new(action: Option<ToastAction>, now: std::time::Instant) -> Self {
+    pub fn new(action: Option<ToastAction>, now: Instant) -> Self {
         let duration = action
             .as_ref()
             .map_or(TOAST_DURATION, ToastAction::duration);
@@ -243,7 +258,7 @@ impl ToastState {
         }
     }
 
-    pub fn is_expired(&self, now: std::time::Instant) -> bool {
+    pub fn is_expired(&self, now: Instant) -> bool {
         now >= self.expires_at
     }
 }
@@ -255,7 +270,7 @@ pub fn toast_restart_message() -> String {
 
 /// Success text naming the saved file (basename only — full Desktop paths
 /// would blow out the bar). The trailing Open button carries the affordance.
-pub fn toast_success_message(path: &std::path::Path) -> String {
+pub fn toast_success_message(path: &Path) -> String {
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -271,7 +286,7 @@ pub fn toast_error_message() -> String {
 
 impl Engine {
     /// Asynchronously initializes the WGPU engine and creates the rendering surface.
-    pub async fn new(ctx: &Context, display_handle: OwnedDisplayHandle) -> anyhow::Result<Self> {
+    pub async fn new(ctx: &Context, display_handle: OwnedDisplayHandle) -> Result<Self> {
         let backends = if cfg!(target_os = "macos") {
             Backends::METAL
         } else {
@@ -280,7 +295,7 @@ impl Engine {
 
         let instance = Instance::new(InstanceDescriptor {
             backends,
-            flags: wgpu::InstanceFlags::default(),
+            flags: InstanceFlags::default(),
             backend_options: BackendOptions::default(),
             memory_budget_thresholds: MemoryBudgetThresholds::default(),
             display: Some(Box::new(ThreadSafeDisplayHandle::from(display_handle))),
@@ -314,10 +329,7 @@ impl Engine {
         };
 
         // Configure color conversion based on whether the surface actually uses sRGB.
-        SRGB_SUPPORTED.store(
-            surface_format.has_srgb_suffix(),
-            std::sync::atomic::Ordering::Release,
-        );
+        SRGB_SUPPORTED.store(surface_format.has_srgb_suffix(), Ordering::Release);
 
         let alpha_mode = caps
             .alpha_modes
@@ -347,17 +359,17 @@ impl Engine {
                 // Keep at most 1 frame in flight on Metal/Vulkan for minimum
                 // input-to-photon latency (matching Ghostty & Alacritty).
                 config.desired_maximum_frame_latency = 1;
-                if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
-                    config.usage |= wgpu::TextureUsages::COPY_SRC;
+                if caps.usages.contains(TextureUsages::COPY_SRC) {
+                    config.usage |= TextureUsages::COPY_SRC;
                 }
                 config
             })
             .unwrap_or_else(|| {
-                let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-                if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
-                    usage |= wgpu::TextureUsages::COPY_SRC;
+                let mut usage = TextureUsages::RENDER_ATTACHMENT;
+                if caps.usages.contains(TextureUsages::COPY_SRC) {
+                    usage |= TextureUsages::COPY_SRC;
                 }
-                wgpu::SurfaceConfiguration {
+                SurfaceConfiguration {
                     usage,
                     format: surface_format,
                     width: ctx.screen.width,
@@ -366,7 +378,7 @@ impl Engine {
                     alpha_mode,
                     view_formats: vec![],
                     desired_maximum_frame_latency: 1,
-                    color_space: wgpu::SurfaceColorSpace::Auto,
+                    color_space: SurfaceColorSpace::Auto,
                 }
             });
 
@@ -378,7 +390,7 @@ impl Engine {
                 experimental_features: ExperimentalFeatures::disabled(),
                 memory_hints: MemoryHints::Performance,
                 trace: Trace::Off,
-                default_queue: wgpu::QueueDescriptor::default(),
+                default_queue: QueueDescriptor::default(),
             })
             .await?;
 
@@ -395,17 +407,17 @@ impl Engine {
             floating_pane_pty: None,
             pending_screenshot: None,
             selection_drag_pos: None,
-            selection_autoscroll_last: std::cell::Cell::new(None),
+            selection_autoscroll_last: Cell::new(None),
             next_redraw_at: None,
-            last_cursor_icon: winit::cursor::CursorIcon::Default,
+            last_cursor_icon: CursorIcon::Default,
             last_mouse_logical: None,
             shortcuts: ShortcutsState::default(),
-            search_cursor_epoch: std::time::Instant::now(),
+            search_cursor_epoch: Instant::now(),
             tab_rename: None,
             toast: None,
             close_confirm: None,
-            tab_double_click: (None, crate::click::DoubleClick::new()),
-            pane_multi_click: std::cell::Cell::new(None),
+            tab_double_click: (None, DoubleClick::new()),
+            pane_multi_click: Cell::new(None),
             settings_config_mtime: None,
             tab_restore_history: ctx.config.tab.restore_history,
             last_floating_title_gen: u64::MAX,
@@ -415,7 +427,7 @@ impl Engine {
     }
 
     /// Starts in-place renaming on `tab_id` (no-op for the Settings tab).
-    pub fn tab_rename_begin(&mut self, ctx: &Context, tab_id: crate::gui::widgets::TabId) -> bool {
+    pub fn tab_rename_begin(&mut self, ctx: &Context, tab_id: TabId) -> bool {
         if self.tab_rename.as_ref().is_some_and(|r| r.tab_id == tab_id) {
             return false;
         }
@@ -442,7 +454,7 @@ impl Engine {
             buffer,
             original_title: original,
             selected,
-            blink_epoch: std::time::Instant::now(),
+            blink_epoch: Instant::now(),
         });
         self.renderer.render_tabs(ctx, &self.queue);
         true
@@ -469,7 +481,7 @@ impl Engine {
             let display = rename_display(
                 &rename.buffer,
                 rename.selected,
-                rename_blink_on(rename.blink_epoch, std::time::Instant::now()),
+                rename_blink_on(rename.blink_epoch, Instant::now()),
             );
             let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
             tab_bar.rename_selected =
@@ -485,7 +497,7 @@ impl Engine {
     /// Advances the rename cursor blink; re-renders tabs when the visible
     /// phase flips. Call once per frame while a rename is active.
     pub fn tab_rename_tick(&mut self, ctx: &Context) {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let changed = if let Some(ref rename) = self.tab_rename {
             let display = rename_display(
                 &rename.buffer,
@@ -512,7 +524,7 @@ impl Engine {
         if changed {
             self.renderer.render_tabs(ctx, &self.queue);
         }
-        self.schedule_redraw_at(now + std::time::Duration::from_millis(600));
+        self.schedule_redraw_at(now + Duration::from_millis(600));
     }
 
     /// Commits the in-place rename. A non-empty title sets `custom_title = true`
@@ -542,7 +554,7 @@ impl Engine {
             tab_bar.dirty = true;
         }
         self.renderer.render_tabs(ctx, &self.queue);
-        crate::gui::session::save_session_async(self);
+        session::save_session_async(self);
         true
     }
 
@@ -564,17 +576,17 @@ impl Engine {
     /// Updates the window cursor icon only when it changes, avoiding redundant
     /// AppKit/OS cursor IPC calls on every pointer-move event.
     #[inline]
-    pub fn set_cursor_icon(&mut self, ctx: &Context, icon: winit::cursor::CursorIcon) {
+    pub fn set_cursor_icon(&mut self, ctx: &Context, icon: CursorIcon) {
         if self.last_cursor_icon != icon {
             self.last_cursor_icon = icon;
-            ctx.window.set_cursor(winit::cursor::Cursor::Icon(icon));
+            ctx.window.set_cursor(Cursor::Icon(icon));
         }
     }
 
     /// Schedules a future redraw deadline driven by `ControlFlow::WaitUntil`
     /// in `App::about_to_wait` (zero thread spawns).
     #[inline]
-    pub fn schedule_redraw_at(&mut self, deadline: std::time::Instant) {
+    pub fn schedule_redraw_at(&mut self, deadline: Instant) {
         self.next_redraw_at = Some(match self.next_redraw_at {
             Some(existing) => existing.min(deadline),
             None => deadline,
@@ -630,7 +642,7 @@ impl Engine {
     /// Shows an auto-hiding bottom-bar toast anchored inside the content area.
     /// When `action` is `Some`, renders a trailing accent button with the action's label.
     pub fn show_toast(&mut self, ctx: &Context, message: String, action: Option<ToastAction>) {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let scale = ctx.screen.scale_factor;
         let mut measure = |text: &str| {
             self.renderer
@@ -639,18 +651,11 @@ impl Engine {
                 / scale.max(f32::EPSILON)
         };
         let decorations = ctx.config.window.decorations_state();
-        let content_left =
-            crate::gui::widgets::PaneState::left(decorations.toolbar, ctx.config.tab.position);
+        let content_left = PaneState::left(decorations.toolbar, ctx.config.tab.position);
         let content_right = ctx.screen.logical_width()
-            - crate::gui::widgets::PaneState::right_inset(
-                decorations.toolbar,
-                ctx.config.tab.position,
-            );
+            - PaneState::right_inset(decorations.toolbar, ctx.config.tab.position);
         let content_bottom = ctx.screen.logical_height()
-            - crate::gui::widgets::PaneState::bottom_inset(
-                decorations.toolbar,
-                ctx.config.tab.position,
-            );
+            - PaneState::bottom_inset(decorations.toolbar, ctx.config.tab.position);
         let content_w = (content_right - content_left).max(0.0);
         let button_label = action.as_ref().map(ToastAction::label);
         let button_label_w = button_label.map(&mut measure);
@@ -705,13 +710,13 @@ impl Engine {
         let expired = self
             .toast
             .as_ref()
-            .is_some_and(|t| t.is_expired(std::time::Instant::now()));
+            .is_some_and(|t| t.is_expired(Instant::now()));
         if !expired {
             return false;
         }
         let still_toast = matches!(
             self.renderer.menu.pipeline.bindings.menu.cache_key,
-            crate::gui::widgets::MenuCacheKey::Toast
+            MenuCacheKey::Toast
         );
         self.toast = None;
         self.renderer
@@ -819,7 +824,10 @@ mod tab_rename_tests {
 
 #[cfg(test)]
 mod toast_tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        path::Path,
+        time::{Duration, Instant},
+    };
 
     use super::{
         TOAST_DURATION, TOAST_RESTART_DURATION, ToastAction, ToastState, toast_button_rect,
@@ -849,7 +857,7 @@ mod toast_tests {
     #[test]
     fn test_success_message_shows_basename_without_click_hint() {
         // The Open button carries the affordance now; the text stays clean.
-        let msg = toast_success_message(std::path::Path::new("/tmp/Desktop/navix-shot.png"));
+        let msg = toast_success_message(Path::new("/tmp/Desktop/navix-shot.png"));
         assert!(msg.contains("navix-shot.png"), "{msg}");
         assert!(!msg.contains("/tmp/Desktop"), "{msg}");
         assert!(!msg.to_lowercase().contains("click"), "{msg}");
@@ -858,7 +866,7 @@ mod toast_tests {
     #[test]
     fn test_success_message_falls_back_to_full_path() {
         // A path without a file name (e.g. "/") still yields a message.
-        let msg = toast_success_message(std::path::Path::new("/"));
+        let msg = toast_success_message(Path::new("/"));
         assert!(!msg.is_empty(), "message must never be empty");
     }
 
@@ -899,7 +907,7 @@ mod toast_placement_tests {
 
 #[cfg(test)]
 mod toast_button_tests {
-    use super::toast_button_rect;
+    use super::{MENU_PADDING, toast_button_rect};
 
     #[test]
     fn test_button_docks_to_bar_end() {
@@ -913,7 +921,7 @@ mod toast_button_tests {
     fn test_button_vertically_centered_in_row() {
         // Row starts after the top padding and is MENU_HEADER_HEIGHT tall.
         let r = toast_button_rect(0.0, 100.0, 400.0, 200.0);
-        let row_top = 100.0 + super::MENU_PADDING;
+        let row_top = 100.0 + MENU_PADDING;
         assert!((r[1] - (row_top + (20.0 - r[3]) / 2.0)).abs() < 1e-4);
     }
 }

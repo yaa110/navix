@@ -6,7 +6,6 @@ use crate::{
         binding_to_x11_hotkey, platform_capabilities, x11_keysym, x11_modifiers,
     },
 };
-
 #[test]
 fn x11_hotkey_key_and_modifier_mapping() {
     assert_eq!(x11_keysym(KeyCode::F12), Some(0xffc9));
@@ -87,6 +86,8 @@ fn wayland_fallback_capability_decisions_and_messages() {
 
 #[cfg(target_os = "macos")]
 mod macos_tests {
+    use std::any;
+
     use winit::keyboard::{KeyCode, ModifiersState};
 
     use crate::{
@@ -142,7 +143,7 @@ mod macos_tests {
 
         // Registration type is part of the platform contract; keep the import
         // exercised so the public API remains covered.
-        let _ = std::any::type_name::<HotkeyRegistration>();
+        let _ = any::type_name::<HotkeyRegistration>();
     }
 
     #[test]

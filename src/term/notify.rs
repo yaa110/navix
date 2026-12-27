@@ -1,3 +1,9 @@
+#[cfg(target_os = "linux")]
+use std::env;
+#[cfg(target_os = "linux")]
+use std::fs;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 const MAX_TITLE_CHARS: usize = 256;
@@ -140,14 +146,14 @@ fn send_macos_bundled_notification(title: &str, body: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_icon_path() -> Option<&'static std::path::PathBuf> {
+fn linux_icon_path() -> Option<&'static PathBuf> {
     use std::sync::OnceLock;
-    static ICON_PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    static ICON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     ICON_PATH
         .get_or_init(|| {
             const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
-            let path = std::env::temp_dir().join("navix-notification-icon.png");
-            if path.is_file() || std::fs::write(&path, ICON_PNG).is_ok() {
+            let path = env::temp_dir().join("navix-notification-icon.png");
+            if path.is_file() || fs::write(&path, ICON_PNG).is_ok() {
                 Some(path)
             } else {
                 None

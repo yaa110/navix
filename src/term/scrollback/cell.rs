@@ -1,3 +1,10 @@
+use std::{mem, slice, sync::OnceLock};
+
+use super::width_tables::{
+    EXTENDED_PICTOGRAPHIC_RANGES, SPACING_MARK_RANGES, VIRAMA_RANGES, VS15_RANGES, VS16_RANGES,
+    WIDE_RANGES, ZERO_WIDTH_RANGES,
+};
+
 pub const FLAG_BOLD: u16 = 0x0001;
 pub const FLAG_DIM: u16 = 0x0002;
 pub const FLAG_ITALIC: u16 = 0x0004;
@@ -59,27 +66,27 @@ pub fn is_skin_tone(c: char) -> bool {
 
 #[inline]
 pub fn is_spacing_mark(c: char) -> bool {
-    in_ranges(c as u32, super::width_tables::SPACING_MARK_RANGES)
+    in_ranges(c as u32, SPACING_MARK_RANGES)
 }
 
 #[inline]
 pub fn is_virama(c: char) -> bool {
-    in_ranges(c as u32, super::width_tables::VIRAMA_RANGES)
+    in_ranges(c as u32, VIRAMA_RANGES)
 }
 
 #[inline]
 pub fn vs15_narrows(c: char) -> bool {
-    in_ranges(c as u32, super::width_tables::VS15_RANGES)
+    in_ranges(c as u32, VS15_RANGES)
 }
 
 #[inline]
 pub fn vs16_widens(c: char) -> bool {
-    in_ranges(c as u32, super::width_tables::VS16_RANGES)
+    in_ranges(c as u32, VS16_RANGES)
 }
 
 #[inline]
 pub fn is_extended_pictographic(c: char) -> bool {
-    in_ranges(c as u32, super::width_tables::EXTENDED_PICTOGRAPHIC_RANGES)
+    in_ranges(c as u32, EXTENDED_PICTOGRAPHIC_RANGES)
 }
 
 #[inline]
@@ -103,10 +110,10 @@ fn char_width_class_slow(c: char) -> u8 {
         // cluster instead of widening it further.
         return 3;
     }
-    if in_ranges(cp, super::width_tables::ZERO_WIDTH_RANGES) {
+    if in_ranges(cp, ZERO_WIDTH_RANGES) {
         return 0;
     }
-    if in_ranges(cp, super::width_tables::WIDE_RANGES) {
+    if in_ranges(cp, WIDE_RANGES) {
         return 2;
     }
     1
@@ -114,7 +121,7 @@ fn char_width_class_slow(c: char) -> u8 {
 
 #[inline]
 fn char_width_lut() -> &'static [u8] {
-    static LUT: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+    static LUT: OnceLock<Box<[u8]>> = OnceLock::new();
     LUT.get_or_init(|| {
         let mut v = vec![0u8; (CHAR_CLASS_LUT_LIMIT / 4) as usize];
         for u in 0x80..CHAR_CLASS_LUT_LIMIT {
@@ -193,7 +200,7 @@ pub struct Cell {
     pub extra_index: u16,
 }
 
-const _: () = assert!(std::mem::size_of::<Cell>() == 16);
+const _: () = assert!(mem::size_of::<Cell>() == 16);
 
 /// Bytewise equality of two cell slices (single vectorized `memcmp`).
 /// `Cell` is `#[repr(C)]` with no padding (asserted 16 bytes above), so every
@@ -203,11 +210,11 @@ pub fn cells_bytes_eq(a: &[Cell], b: &[Cell]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let n = std::mem::size_of_val(a);
+    let n = mem::size_of_val(a);
     // SAFETY: `Cell` has no padding; both slices are valid for `n` bytes.
     unsafe {
-        std::slice::from_raw_parts(a.as_ptr().cast::<u8>(), n)
-            == std::slice::from_raw_parts(b.as_ptr().cast::<u8>(), n)
+        slice::from_raw_parts(a.as_ptr().cast::<u8>(), n)
+            == slice::from_raw_parts(b.as_ptr().cast::<u8>(), n)
     }
 }
 

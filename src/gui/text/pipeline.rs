@@ -4,7 +4,7 @@ use wgpu::{
     BufferUsages, ColorTargetState, ColorWrites, Device, FilterMode, FragmentState,
     MultisampleState, PipelineLayoutDescriptor, PrimitiveState, RenderPipeline,
     RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages, TextureFormat,
-    TextureSampleType, TextureViewDimension, VertexState,
+    TextureSampleType, TextureViewDimension, VertexState, include_wgsl,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -27,7 +27,7 @@ pub struct Buffers {
 impl TextPipeline {
     /// Creates a new text rendering pipeline.
     pub fn new(device: &Device, format: TextureFormat, atlas: &Atlas, scale_factor: f32) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/text.wgsl"));
+        let shader = device.create_shader_module(include_wgsl!("../shaders/text.wgsl"));
         let bindings = TextBindings::new(device, scale_factor);
         let buffers = Buffers::new(device, &bindings);
 

@@ -5,7 +5,7 @@ use wgpu::{
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
     BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
     PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
-    ShaderStages, TextureFormat, VertexState,
+    ShaderStages, TextureFormat, VertexState, include_wgsl,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -80,7 +80,7 @@ impl Buffers {
 impl PanePipeline {
     /// Creates a new pane pipeline.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/pane.wgsl"));
+        let shader = device.create_shader_module(include_wgsl!("../../../shaders/pane.wgsl"));
         let bindings = PaneBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 

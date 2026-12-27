@@ -1,5 +1,6 @@
 use std::{env, fs, io, path::Path};
 
+use anyhow::Result;
 use directories::ProjectDirs;
 use rolling_file::{BasicRollingFileAppender, RollingConditionBasic};
 use tracing_appender::non_blocking::WorkerGuard;
@@ -23,7 +24,7 @@ impl Log {
     ///
     /// Returns a `WorkerGuard` that must be kept alive for the duration of the
     /// application to ensure logs are flushed.
-    pub fn init(output: LogOutput) -> anyhow::Result<WorkerGuard> {
+    pub fn init(output: LogOutput) -> Result<WorkerGuard> {
         let (writer, guard) = match &output {
             LogOutput::File(path) => {
                 if let Some(parent) = path.as_ref().as_ref().parent() {

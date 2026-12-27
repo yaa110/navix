@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Maximum total RGBA bytes stored per PTY (64 MiB).
 pub const KITTY_MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
@@ -222,8 +222,7 @@ impl GraphicsState {
     }
 
     pub fn prune_unreferenced_images(&mut self) {
-        let referenced: rustc_hash::FxHashSet<u32> =
-            self.placements.iter().map(|p| p.image_id).collect();
+        let referenced: FxHashSet<u32> = self.placements.iter().map(|p| p.image_id).collect();
         let before = self.images.len();
         self.images.retain(|id, img| {
             let keep = referenced.contains(id);

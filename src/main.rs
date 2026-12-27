@@ -1,7 +1,12 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use navix::cmd::{Args, Terminal};
+use navix::{
+    cmd::{Args, Commands, Terminal},
+    manifest::Config,
+    quick_terminal::process,
+    settings_host::NavixHost,
+};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("This application only supports Linux and macOS.");
@@ -10,19 +15,15 @@ fn main() -> ExitCode {
     let args = Args::parse();
 
     match args.command {
-        Some(navix::cmd::Commands::Config { config }) => {
+        Some(Commands::Config { config }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = navix_settings::run_config_tui::<
-                navix::manifest::Config,
-                navix::settings_host::NavixHost,
-            >(&conf_path)
-            {
+            if let Err(err) = navix_settings::run_config_tui::<Config, NavixHost>(&conf_path) {
                 eprintln!("failed to run settings editor: {err}");
                 return ExitCode::FAILURE;
             }
             return ExitCode::SUCCESS;
         },
-        Some(navix::cmd::Commands::Run { config }) => {
+        Some(Commands::Run { config }) => {
             let conf_path = config.unwrap_or(args.config);
             if let Err(err) = Terminal::run(conf_path) {
                 eprintln!("failed to run the terminal: {err}");
@@ -30,19 +31,19 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         },
-        Some(navix::cmd::Commands::Version) => {
+        Some(Commands::Version) => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         },
-        Some(navix::cmd::Commands::QuickTerminal { config }) => {
+        Some(Commands::QuickTerminal { config }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = navix::quick_terminal::process::run_helper(conf_path) {
+            if let Err(err) = process::run_helper(conf_path) {
                 eprintln!("failed to run quick terminal helper: {err}");
                 return ExitCode::FAILURE;
             }
             return ExitCode::SUCCESS;
         },
-        Some(navix::cmd::Commands::QuickTerminalCtl { action, config }) => {
+        Some(Commands::QuickTerminalCtl { action, config }) => {
             let conf_path = config.unwrap_or(args.config);
             use navix::{cmd::QuickTerminalCtl, quick_terminal::controller};
             let result = match action {

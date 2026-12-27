@@ -1,14 +1,27 @@
+#[cfg(test)]
+use std::cmp::Ordering;
 use std::{
+    array,
+    cell::RefMut,
     hash::{Hash, Hasher},
+    iter,
     num::NonZeroUsize,
+    slice,
     sync::Arc,
 };
 
-use cosmic_text::{Buffer, CacheKey, CacheKeyFlags, Family, Font, Metrics, Shaping, Style, Weight};
+use cosmic_text::{
+    Attrs, Buffer, CacheKey, CacheKeyFlags, Family, Font, FontSystem, Metrics, Shaping, Style,
+    Weight,
+};
+use fontdb::Query;
 use lru::LruCache;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHasher};
+use tracing::{debug, warn};
 use wgpu::Queue;
 
+#[cfg(test)]
+use crate::gui::render::components::term::blocks;
 use crate::{
     color::Color,
     gui::{
@@ -22,6 +35,7 @@ use crate::{
     manifest::Theme,
     term::{
         bidi,
+        bidi::BidiMap,
         pty::Selection,
         scrollback::{
             self, Cell, CellExtra, FLAG_BOLD, FLAG_CURLY_UNDERLINE, FLAG_DASHED_UNDERLINE,
@@ -94,7 +108,7 @@ impl Default for TermShaper {
                 NonZeroUsize::new(65536).unwrap(),
                 FxBuildHasher,
             ),
-            fallback_fonts: std::array::from_fn(|_| Vec::new()),
+            fallback_fonts: array::from_fn(|_| Vec::new()),
             last_font_size_bits: 0,
         }
     }
@@ -361,7 +375,7 @@ struct DashedUnderlineCell {
 }
 
 impl TermShaper {
-    fn styled_attrs<'a>(base_attrs: &cosmic_text::Attrs<'a>, flags: u16) -> cosmic_text::Attrs<'a> {
+    fn styled_attrs<'a>(base_attrs: &Attrs<'a>, flags: u16) -> Attrs<'a> {
         let mut attrs = base_attrs.clone();
         if flags & FLAG_BOLD != 0 {
             attrs = attrs.weight(Weight::BOLD);
@@ -373,11 +387,11 @@ impl TermShaper {
     }
 
     fn decoration_font_metrics(
-        font_system: &mut cosmic_text::FontSystem,
-        attrs: &cosmic_text::Attrs<'_>,
+        font_system: &mut FontSystem,
+        attrs: &Attrs<'_>,
     ) -> DecorationFontMetrics {
-        let query = fontdb::Query {
-            families: std::slice::from_ref(&attrs.family),
+        let query = Query {
+            families: slice::from_ref(&attrs.family),
             weight: Weight::NORMAL,
             stretch: attrs.stretch,
             style: Style::Normal,
@@ -501,7 +515,7 @@ impl TermShaper {
         // the entire row. This keeps typing O(changed cells).
         let has_rtl = cells
             .iter()
-            .any(|c| c.ch != WIDE_CONT && crate::term::scrollback::is_rtl_char(c.ch));
+            .any(|c| c.ch != WIDE_CONT && scrollback::is_rtl_char(c.ch));
         let has_suffix = cells.iter().any(|c| {
             c.extra_index != 0
                 && extra_table
@@ -559,7 +573,7 @@ impl TermShaper {
         let mut global_text = String::new();
         let mut global_byte_to_logical: FxHashMap<usize, usize> = FxHashMap::default();
         let mut span_ranges: Vec<(usize, usize)> = Vec::new();
-        let mut span_attrs_list: Vec<cosmic_text::Attrs<'_>> = Vec::new();
+        let mut span_attrs_list: Vec<Attrs<'_>> = Vec::new();
         let mut decoration_spans: Vec<(usize, usize, [f32; 4])> = Vec::new();
         let base_attrs = if !fast_cells {
             Some(ctx.config.terminal.font_family.attrs())
@@ -683,7 +697,7 @@ impl TermShaper {
                         } else {
                             &[][..]
                         };
-                        std::iter::once(c.ch).chain(suffix_iter.iter().copied())
+                        iter::once(c.ch).chain(suffix_iter.iter().copied())
                     })
                     .collect();
                 if text.is_empty() {
@@ -806,8 +820,8 @@ impl TermShaper {
         } else if fast_cells {
             let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
             let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
-            let mut font_system: Option<std::cell::RefMut<'_, cosmic_text::FontSystem>> = None;
-            let mut lazy_base_attrs: Option<cosmic_text::Attrs<'_>> = None;
+            let mut font_system: Option<RefMut<'_, FontSystem>> = None;
+            let mut lazy_base_attrs: Option<Attrs<'_>> = None;
             let primary_baseline = self.primary_baseline_y;
 
             for (col, cell) in cells[range_start..end].iter().enumerate() {
@@ -947,14 +961,14 @@ impl TermShaper {
         } else if !global_text.is_empty() {
             let mut font_system = ctx.config.terminal.font_family.font_system().borrow_mut();
             let mut buf = Buffer::new(&mut font_system, metrics);
-            let mut spans: Vec<(&str, cosmic_text::Attrs<'_>)> = Vec::new();
+            let mut spans: Vec<(&str, Attrs<'_>)> = Vec::new();
             for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
                 if *end > *start {
                     spans.push((&global_text[*start..*end], attrs.clone()));
                 }
             }
             if !spans.is_empty() {
-                buf.set_rich_text(spans, &cosmic_text::Attrs::new(), Shaping::Advanced, None);
+                buf.set_rich_text(spans, &Attrs::new(), Shaping::Advanced, None);
             }
             buf.shape_until_scroll(&mut font_system, false);
 
@@ -968,11 +982,9 @@ impl TermShaper {
                         || glyph.x.is_infinite()
                         || glyph.y.is_infinite()
                     {
-                        tracing::warn!(
+                        warn!(
                             "Skipping invalid layout glyph position: x={}, y={}, text={:?}",
-                            glyph.x,
-                            glyph.y,
-                            global_text
+                            glyph.x, glyph.y, global_text
                         );
                         continue;
                     }
@@ -982,9 +994,7 @@ impl TermShaper {
                 }
             }
             if glyphs.is_empty() {
-                tracing::debug!(
-                    "Row-level shaping produced no glyphs; falling back to per-span shaping"
-                );
+                debug!("Row-level shaping produced no glyphs; falling back to per-span shaping");
                 for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
                     if *end <= *start {
                         continue;
@@ -1098,14 +1108,13 @@ impl TermShaper {
             return true;
         }
         let prev = &cells[col - 1];
-        prev.ch == WIDE_CONT
-            || (prev.extra_index == 0 && crate::term::scrollback::char_col_width(prev.ch) != 2)
+        prev.ch == WIDE_CONT || (prev.extra_index == 0 && scrollback::char_col_width(prev.ch) != 2)
     }
 
     fn record_fallback_font(
         &mut self,
         style_idx: usize,
-        font_system: &mut cosmic_text::FontSystem,
+        font_system: &mut FontSystem,
         cache_key: CacheKey,
         is_color: bool,
     ) {
@@ -1144,11 +1153,11 @@ impl TermShaper {
     #[allow(clippy::too_many_arguments)]
     fn resolve_cell_direct(
         &mut self,
-        font_system: &mut cosmic_text::FontSystem,
+        font_system: &mut FontSystem,
         metrics: Metrics,
         ch: char,
         style_flags: u16,
-        base_attrs: &cosmic_text::Attrs<'_>,
+        base_attrs: &Attrs<'_>,
         queue: &Queue,
         atlas: &mut Atlas,
     ) -> Option<CachedAscii> {
@@ -1241,11 +1250,11 @@ impl TermShaper {
 
     #[allow(clippy::too_many_arguments)]
     fn shape_cell(
-        font_system: &mut cosmic_text::FontSystem,
+        font_system: &mut FontSystem,
         metrics: Metrics,
         ch: char,
         flags: u16,
-        base_attrs: &cosmic_text::Attrs<'_>,
+        base_attrs: &Attrs<'_>,
         queue: &Queue,
         atlas: &mut Atlas,
     ) -> Option<CachedCell> {
@@ -1835,9 +1844,9 @@ impl TermShaper {
         cached: &CachedGlyphs,
         atlas: &mut Atlas,
         queue: &Queue,
-        font_system: &mut cosmic_text::FontSystem,
+        font_system: &mut FontSystem,
         cells: &[Cell],
-        bidi_map: &crate::term::bidi::BidiMap,
+        bidi_map: &BidiMap,
         pane_x: f32,
         row_y: f32,
         glyph_wh: (f32, f32),
@@ -2029,7 +2038,7 @@ impl TermShaper {
         extra_table: &[CellExtra],
         theme: &Theme,
         span_start: usize,
-        bidi_map: &crate::term::bidi::BidiMap,
+        bidi_map: &BidiMap,
         selection: Option<&Selection>,
         logical_row: usize,
         pos: (f32, f32),
@@ -2051,7 +2060,7 @@ impl TermShaper {
             let cell_span = if cells.get(i + 1).is_some_and(|next| next.ch == WIDE_CONT) {
                 2
             } else {
-                crate::term::scrollback::char_col_width(cell.ch)
+                scrollback::char_col_width(cell.ch)
             };
             let x = (pane_x + visual_col as f32 * glyph_wh.0).round();
             let w = ((pane_x + (visual_col + cell_span) as f32 * glyph_wh.0).round() - x).max(1.0);
@@ -3030,7 +3039,7 @@ mod tests {
 
     #[test]
     fn styled_attrs_keeps_regular_weight_for_dim_flag() {
-        let base = cosmic_text::Attrs::new().family(Family::Name("Source Code Pro"));
+        let base = Attrs::new().family(Family::Name("Source Code Pro"));
 
         let dim = TermShaper::styled_attrs(&base, FLAG_DIM);
         assert_eq!(dim.weight, Weight::NORMAL);
@@ -3076,7 +3085,7 @@ mod tests {
             let mut buffer = Buffer::new(&mut font_system, metrics);
             buffer.set_rich_text(
                 [(text, regular_attrs.clone()), (hint, dim_attrs.clone())],
-                &cosmic_text::Attrs::new(),
+                &Attrs::new(),
                 Shaping::Advanced,
                 None,
             );
@@ -3477,7 +3486,7 @@ mod tests {
         for scale in [1.0f32, 1.5, 2.0, 3.0] {
             let wh = ((9.0 * scale).round(), (18.0 * scale).round());
             let (x0, y0) = (17.0, 33.0);
-            let bounds = crate::gui::render::components::term::blocks::cell_bounds(x0, y0, wh);
+            let bounds = blocks::cell_bounds(x0, y0, wh);
             for cp in 0x2500u32..=0x257f {
                 let ch = char::from_u32(cp).unwrap();
                 let mut verts = Vec::new();
@@ -3966,7 +3975,7 @@ mod tests {
     // braille spinner through the real shaping + rasterization + quad math.
     #[test]
     fn probe_braille_spinner_frame_stability() {
-        use cosmic_text::{Attrs, Buffer, FontSystem};
+        use cosmic_text::{Attrs, Buffer, FontSystem, PhysicalGlyph};
         use swash::{
             scale::{Render, ScaleContext, Source},
             zeno::{Format, Vector},
@@ -4271,7 +4280,7 @@ mod tests {
                     // Font/glyph resolution per spinner frame: different
                     // fonts or mismatched glyph ids across frames would make
                     // each frame render from a different outline.
-                    for &ch in frames.iter().chain(std::iter::once(&'⠿')) {
+                    for &ch in frames.iter().chain(iter::once(&'⠿')) {
                         if let Some(img) =
                             raster(&mut fs, &mut scale_ctx, ch, &attrs, metrics, hint)
                         {
@@ -4338,8 +4347,8 @@ mod tests {
                         }
                         comps.sort_by(|a, b| {
                             a.1.partial_cmp(&b.1)
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                                .then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+                                .unwrap_or(Ordering::Equal)
+                                .then(a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal))
                         });
                         let rendered: Vec<String> = comps
                             .iter()
@@ -4405,7 +4414,7 @@ mod tests {
             let first_glyph = |fs: &mut FontSystem,
                                scale_ctx: &mut ScaleContext,
                                title: &str|
-             -> Option<(Rast, cosmic_text::PhysicalGlyph, Vec<f32>)> {
+             -> Option<(Rast, PhysicalGlyph, Vec<f32>)> {
                 let mut buf = Buffer::new(fs, metrics);
                 buf.set_text(title, &FONT_UI, Shaping::Advanced, None);
                 buf.shape_until_scroll(fs, false);

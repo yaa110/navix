@@ -1,3 +1,4 @@
+use libc::{c_void, iovec};
 pub const WRITE_QUEUE_SLOTS: usize = 32;
 pub const WRITE_CHUNK_SIZE: usize = 16384; // 16KB per slot
 
@@ -106,13 +107,13 @@ impl RingQueue {
         true
     }
 
-    pub fn prepare_iovecs(&self, iovs: &mut [libc::iovec; 16]) -> usize {
+    pub fn prepare_iovecs(&self, iovs: &mut [iovec; 16]) -> usize {
         let n = self.count.min(16);
         let mut curr = self.read_head;
         for iov in iovs.iter_mut().take(n) {
             let slot = &self.slots[curr];
-            *iov = libc::iovec {
-                iov_base: unsafe { slot.buffer.as_ptr().add(slot.offset) as *mut libc::c_void },
+            *iov = iovec {
+                iov_base: unsafe { slot.buffer.as_ptr().add(slot.offset) as *mut c_void },
                 iov_len: slot.len - slot.offset,
             };
             curr = (curr + 1) % WRITE_QUEUE_SLOTS;

@@ -1,6 +1,9 @@
 use crate::term::{
+    Charset,
+    charset::GlMap,
     scrollback::{self, Cell, MAX_CELL_SUFFIX, WIDE_CONT},
     vte::{
+        esc,
         handler::TermHandler,
         types::{MODE_GRAPHEME_CLUSTER, MODE_NEWLINE},
     },
@@ -299,7 +302,7 @@ pub fn dispatch_print_bulk(handler: &mut TermHandler, s: &str) {
         && ul == 0
         && hyperlink_id == 0
         && handler.charset.single_shift.is_none()
-        && matches!(handler.charset.current_gl(), crate::term::Charset::Ascii)
+        && matches!(handler.charset.current_gl(), Charset::Ascii)
     {
         let mut rest = s;
         while !rest.is_empty() {
@@ -403,7 +406,7 @@ pub fn dispatch_print_ascii_bulk(handler: &mut TermHandler, bytes: &[u8]) {
         handler.grid.insert_mode
     };
     if !slice.is_empty()
-        && matches!(charset, crate::term::Charset::Ascii)
+        && matches!(charset, Charset::Ascii)
         && !insert_mode
         && ul == 0
         && hyperlink_id == 0
@@ -463,14 +466,10 @@ pub fn dispatch_execute(handler: &mut TermHandler, byte: u8) {
         0x88 => handler.grid.tab_set(), // HTS
         0x8d => {
             handler.grid.clear_pending_wrap();
-            crate::term::vte::esc::reverse_index(handler); // RI
+            esc::reverse_index(handler); // RI
         },
-        0x8e => handler
-            .charset
-            .single_shift(crate::term::charset::GlMap::G2), // SS2
-        0x8f => handler
-            .charset
-            .single_shift(crate::term::charset::GlMap::G3), // SS3
+        0x8e => handler.charset.single_shift(GlMap::G2), // SS2
+        0x8f => handler.charset.single_shift(GlMap::G3), // SS3
         _ => {},
     }
 }

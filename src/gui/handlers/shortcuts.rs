@@ -1,3 +1,6 @@
+use std::time::Instant;
+
+use tracing::warn;
 use winit::{event_loop::ActiveEventLoop, keyboard::KeyCode};
 
 use crate::{
@@ -93,7 +96,7 @@ impl ShortcutsHandler {
             |action| ActionHandler::handle(ctx, engine, event_loop, conf_path, action),
             || {
                 if let Err(err) = controller::request_toggle(conf_path) {
-                    tracing::warn!(error = %err, "failed to toggle quick terminal from shortcuts dialog");
+                    warn!(error = %err, "failed to toggle quick terminal from shortcuts dialog");
                 }
                 false
             },
@@ -225,7 +228,7 @@ impl ShortcutsHandler {
             items
         };
 
-        engine.search_cursor_epoch = std::time::Instant::now();
+        engine.search_cursor_epoch = Instant::now();
         let width = 580.0_f32.min(ctx.screen.logical_width() - 48.0).max(340.0);
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         let was_open = menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts;

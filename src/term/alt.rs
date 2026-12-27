@@ -530,7 +530,7 @@ impl AlternateScreen {
         let ec = self.erase_cell();
         match mode {
             0 => {
-                if col > 0 && self.get(col, row).ch == crate::term::scrollback::WIDE_CONT {
+                if col > 0 && self.get(col, row).ch == WIDE_CONT {
                     self.set(col - 1, row, ec);
                 }
                 for c in col..self.cols {
@@ -538,9 +538,7 @@ impl AlternateScreen {
                 }
             },
             1 => {
-                if col + 1 < self.cols
-                    && self.get(col + 1, row).ch == crate::term::scrollback::WIDE_CONT
-                {
+                if col + 1 < self.cols && self.get(col + 1, row).ch == WIDE_CONT {
                     self.set(col + 1, row, ec);
                 }
                 for c in 0..=col {
@@ -799,7 +797,7 @@ impl AlternateScreen {
             row_cells.copy_within(col..col + shift, col + count);
             // If a wide character was split at the right edge, blank its orphaned leading half.
             if let Some(last) = row_cells.last_mut()
-                && crate::term::scrollback::char_col_width(last.ch) == 2
+                && scrollback::char_col_width(last.ch) == 2
             {
                 *last = ec;
             }

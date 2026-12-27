@@ -1,8 +1,16 @@
+use std::sync::atomic::Ordering;
+
 use navix_vte::parser::ParserState;
 
 use crate::term::{
-    TerminalGrid,
-    vte::{handler::TermHandler, state::SemanticZone},
+    Charset, TerminalGrid, scrollback,
+    scrollback::{Cell, FLAG_INVERSE, ScrollbackBuffer, WIDE_CONT},
+    vte::{
+        handler::TermHandler,
+        state,
+        state::{KittyPlacement, SemanticZone},
+        types::MODE_ORIGIN,
+    },
 };
 
 #[test]
@@ -256,11 +264,7 @@ fn test_alt_screen_resize_preserves_content() {
         "alt-screen content must survive a column resize"
     );
     assert!(
-        handler
-            .grid
-            .scrollback()
-            .is_alt
-            .load(std::sync::atomic::Ordering::Acquire),
+        handler.grid.scrollback().is_alt.load(Ordering::Acquire),
         "scrollback.is_alt must remain true after alt-screen column resize"
     );
 }
@@ -315,7 +319,7 @@ fn test_bce_erase_line_fills_current_sgr_background() {
 
     // Enter alt screen (like htop), set green bg (SGR 42), write "PID", then EL (CSI K).
     state = navix_vte::parse(&state, b"\x1b[?1049h\x1b[42mPID\x1b[K", &mut handler);
-    let green_bg = crate::term::scrollback::encode_palette(2);
+    let green_bg = scrollback::encode_palette(2);
     for col in 0..10 {
         assert_eq!(
             handler.grid.get_cell(col, 0).bg,
@@ -431,7 +435,7 @@ fn test_newline_preserves_scrollback_and_column() {
         handler.grid.scrollback().len() >= 3,
         "newline at bottom of full screen must push into scrollback"
     );
-    let mut row0 = vec![crate::term::scrollback::Cell::BLANK; 10];
+    let mut row0 = vec![Cell::BLANK; 10];
     assert!(handler.grid.scrollback().read_row(0, &mut row0).is_some());
     assert_eq!(row0[0].ch, 'l');
     assert_eq!(row0[4].ch, '1');
@@ -521,7 +525,7 @@ fn test_ghostty_reflow_shrink_expand_and_cursor_tracking() {
     handler.grid.resize(20, 6);
     assert_eq!(handler.grid.cursor.row, 0);
     assert_eq!(handler.grid.cursor.col, 12);
-    let mut row = vec![crate::term::scrollback::Cell::BLANK; 20];
+    let mut row = vec![Cell::BLANK; 20];
     assert!(handler.grid.scrollback().read_row(0, &mut row).is_some());
     let text: String = row.iter().take(12).map(|c| c.ch).collect();
     assert_eq!(text, "abcdefghijkl");
@@ -566,8 +570,8 @@ fn test_reflow_after_partial_page_eviction() {
     assert!(sb_after.len() <= 10);
 
     // Check the last non-empty line is "line14_abc" wrapped across two 5-col rows.
-    let mut r1 = vec![crate::term::scrollback::Cell::BLANK; 5];
-    let mut r2 = vec![crate::term::scrollback::Cell::BLANK; 5];
+    let mut r1 = vec![Cell::BLANK; 5];
+    let mut r2 = vec![Cell::BLANK; 5];
     let last_non_empty = sb_after.len() - 2; // last row is the blank prompt line after \r\n
     assert!(sb_after.read_row(last_non_empty - 1, &mut r1).is_some());
     assert!(sb_after.read_row(last_non_empty, &mut r2).is_some());
@@ -578,35 +582,35 @@ fn test_reflow_after_partial_page_eviction() {
 
 #[test]
 fn test_scrollback_reader_anchor_with_and_without_eviction() {
-    let sb = crate::term::scrollback::ScrollbackBuffer::new(8, 4, 10);
+    let sb = ScrollbackBuffer::new(8, 4, 10);
     for i in 0..8 {
-        let mut row = vec![crate::term::scrollback::Cell::BLANK; 8];
+        let mut row = vec![Cell::BLANK; 8];
         row[0].ch = (b'0' + i as u8) as char;
         sb.push_row(&row, false);
     }
     // User scrolls back 2 rows from bottom: viewport_start = 8 - 4 - 2 = 2 (row '2').
-    sb.reader.store(2, std::sync::atomic::Ordering::Release);
+    sb.reader.store(2, Ordering::Release);
 
     // Push 2 more rows (no eviction yet, len goes 8 -> 10): reader should become 4,
     // keeping viewport_start = 10 - 4 - 4 = 2 (still row '2').
     for ch in ['8', '9'] {
-        let mut row = vec![crate::term::scrollback::Cell::BLANK; 8];
+        let mut row = vec![Cell::BLANK; 8];
         row[0].ch = ch;
         sb.push_row(&row, false);
     }
-    assert_eq!(sb.reader.load(std::sync::atomic::Ordering::Acquire), 4);
-    let mut check = vec![crate::term::scrollback::Cell::BLANK; 8];
-    let vp_start = sb.len() - 4 - sb.reader.load(std::sync::atomic::Ordering::Acquire) as usize;
+    assert_eq!(sb.reader.load(Ordering::Acquire), 4);
+    let mut check = vec![Cell::BLANK; 8];
+    let vp_start = sb.len() - 4 - sb.reader.load(Ordering::Acquire) as usize;
     sb.read_row(vp_start, &mut check);
     assert_eq!(check[0].ch, '2');
 
     // Push 1 more row (triggers eviction of row '0'): reader should become 5,
     // keeping viewport on row '2' (now at logical index 1).
-    let mut row = vec![crate::term::scrollback::Cell::BLANK; 8];
+    let mut row = vec![Cell::BLANK; 8];
     row[0].ch = 'A';
     sb.push_row(&row, false);
-    assert_eq!(sb.reader.load(std::sync::atomic::Ordering::Acquire), 5);
-    let vp_start2 = sb.len() - 4 - sb.reader.load(std::sync::atomic::Ordering::Acquire) as usize;
+    assert_eq!(sb.reader.load(Ordering::Acquire), 5);
+    let vp_start2 = sb.len() - 4 - sb.reader.load(Ordering::Acquire) as usize;
     sb.read_row(vp_start2, &mut check);
     assert_eq!(check[0].ch, '2');
 }
@@ -1012,7 +1016,7 @@ fn test_resize_in_alt_screen_then_exit_swaps_and_continues_scrolling() {
     assert!(!handler.grid.is_alt);
     let sb_after = handler.grid.scrollback();
     assert!(!Arc::ptr_eq(&sb_before, &sb_after));
-    assert!(!sb_after.is_alt.load(std::sync::atomic::Ordering::Acquire));
+    assert!(!sb_after.is_alt.load(Ordering::Acquire));
     assert_eq!(sb_after.cols(), 60);
 
     // Subsequent output must land in the new scrollback buffer and scroll normally.
@@ -1054,11 +1058,8 @@ fn test_vttest_cursor_scroll_region_pending_wrap_decsc_and_cpr() {
         b"\x1b[?6h\x1b(0\x1b7\x1b[?6l\x1b(B\x1b8",
         &mut handler,
     );
-    assert_eq!(
-        handler.charset.current_gl(),
-        crate::term::Charset::DecSpecialGraphics
-    );
-    assert_ne!(handler.modes & crate::term::vte::types::MODE_ORIGIN, 0);
+    assert_eq!(handler.charset.current_gl(), Charset::DecSpecialGraphics);
+    assert_ne!(handler.modes & MODE_ORIGIN, 0);
 
     // 4. DSR 6 (CPR) under DECOM reports row relative to scroll_region_top (row 1).
     parser = navix_vte::parse(&parser, b"\x1b[1;3H\x1b[6n", &mut handler);
@@ -1067,7 +1068,7 @@ fn test_vttest_cursor_scroll_region_pending_wrap_decsc_and_cpr() {
 
     // 5. DECALN (ESC # 8) resets margins, clears DECOM, and homes cursor to (0, 0).
     let _ = navix_vte::parse(&parser, b"\x1b#8", &mut handler);
-    assert_eq!(handler.modes & crate::term::vte::types::MODE_ORIGIN, 0);
+    assert_eq!(handler.modes & MODE_ORIGIN, 0);
     assert_eq!(handler.grid.scroll_region_top, 0);
     assert_eq!(handler.grid.scroll_region_bottom, 7);
     assert_eq!(handler.grid.cursor.col, 0);
@@ -1907,10 +1908,10 @@ fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
         b"\x1b[7mA\x1b[27mB\x1b[39;49mC\x1b[0mD",
         &mut handler,
     );
-    let mut row0 = vec![crate::term::scrollback::Cell::BLANK; 40];
+    let mut row0 = vec![Cell::BLANK; 40];
     handler.grid.scrollback().read_row(0, &mut row0);
-    assert_ne!(row0[0].flags & crate::term::scrollback::FLAG_INVERSE, 0);
-    assert_eq!(row0[1].flags & crate::term::scrollback::FLAG_INVERSE, 0);
+    assert_ne!(row0[0].flags & FLAG_INVERSE, 0);
+    assert_eq!(row0[1].flags & FLAG_INVERSE, 0);
     assert!(color_is_default(row0[2].fg) && color_is_default(row0[2].bg));
     assert_eq!(row0[3].flags, 0);
 
@@ -1920,12 +1921,7 @@ fn test_osc_10_11_and_dsr_996_report_dark_theme_and_ignore_sgr_state() {
     pal[1] = (0xfc, 0x61, 0x8d); // theme red
     pal[2] = (0x7b, 0xd8, 0x8f); // theme green
     pal[5] = (0x94, 0x8a, 0xe3); // theme purple/magenta
-    crate::term::vte::state::publish_theme_colors(
-        true,
-        (0xf7, 0xf1, 0xff),
-        (0x22, 0x22, 0x22),
-        pal,
-    );
+    state::publish_theme_colors(true, (0xf7, 0xf1, 0xff), (0x22, 0x22, 0x22), pal);
     let _ = navix_vte::parse(
         &parser,
         b"\x1b]4;1;?\x07\x1b]4;2;?\x07\x1b]4;5;?\x07\x1b]11;?\x07",
@@ -1952,8 +1948,7 @@ fn test_colored_wrap_does_not_bleed_bg_to_right_margin_and_resize_preserves_titl
     {
         let sb = handler.grid.scrollback();
         *sb.title.lock().unwrap() = handler.window.title.clone();
-        sb.title_gen
-            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        sb.title_gen.fetch_add(1, Ordering::Release);
     }
     for _ in 0..12 {
         parser = navix_vte::parse(&parser, b"\x1b[48;2;200;50;50m \x1b[0m", &mut handler);
@@ -1975,7 +1970,7 @@ fn test_colored_wrap_does_not_bleed_bg_to_right_margin_and_resize_preserves_titl
     handler.grid.resize(8, 5);
     let sb = handler.grid.scrollback();
     assert_eq!(sb.title.lock().unwrap().as_str(), "my-shell");
-    assert_ne!(sb.title_gen.load(std::sync::atomic::Ordering::Acquire), 0);
+    assert_ne!(sb.title_gen.load(Ordering::Acquire), 0);
 }
 
 #[test]
@@ -2076,7 +2071,7 @@ fn test_prepend_history_line_spans_map_restored_kitty_placement() {
     assert_eq!(prepend.added_rows, 4);
     assert_eq!(prepend.line_spans, vec![(0, 2), (2, 1), (3, 1)]);
 
-    let mut placement = crate::term::vte::state::KittyPlacement {
+    let mut placement = KittyPlacement {
         image_id: 1,
         placement_id: 0,
         anchor_row: 0,
@@ -2662,7 +2657,7 @@ fn test_agy_slider_and_arrow_glyph_widths_advance_by_one_cell() {
     let symbols = ['▸', '◂', '○', '●', '◉', '─', '━', '·', '•', '⠋', '—', '✓'];
     for &ch in &symbols {
         assert_eq!(
-            crate::term::scrollback::char_col_width(ch),
+            scrollback::char_col_width(ch),
             1,
             "symbol {:?} (U+{:04X}) must occupy 1 display column",
             ch,
@@ -3019,7 +3014,7 @@ fn test_vs15_narrows_and_standalone_emoji_widths() {
         let mut row = vec![Cell::BLANK; 10];
         handler.grid.scrollback().read_row(0, &mut row);
         assert_eq!(row[0].ch, expected_first);
-        assert_eq!(row[1].ch, crate::term::scrollback::WIDE_CONT);
+        assert_eq!(row[1].ch, WIDE_CONT);
     }
 
     // A standalone skin tone modifier after prompt whitespace stays 2 cells.
@@ -3029,9 +3024,9 @@ fn test_vs15_narrows_and_standalone_emoji_widths() {
     let _ = navix_vte::parse(&parser, " \u{1F3FB}".as_bytes(), &mut handler);
     assert_eq!(handler.grid.cursor.col, 3);
 
-    assert_eq!(crate::term::scrollback::char_col_width('\u{00AD}'), 1);
-    assert_eq!(crate::term::scrollback::char_col_width('\u{093D}'), 1);
-    assert_eq!(crate::term::scrollback::char_col_width('\u{309B}'), 2);
+    assert_eq!(scrollback::char_col_width('\u{00AD}'), 1);
+    assert_eq!(scrollback::char_col_width('\u{093D}'), 1);
+    assert_eq!(scrollback::char_col_width('\u{309B}'), 2);
 }
 
 #[test]

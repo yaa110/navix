@@ -1,20 +1,37 @@
-use wgpu::{
-    Color, CurrentSurfaceTexture, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDescriptor, StoreOp, TextureViewDescriptor,
+#[cfg(test)]
+use std::process;
+use std::{
+    env, fs, io,
+    path::Path,
+    sync::{atomic::Ordering, mpsc},
+    time::{Duration, Instant},
 };
 
-use crate::gui::{
-    Context,
-    render::{
-        Engine, ToastAction,
-        components::{
-            chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
-            pane::PaneDrawer, tab::TabDrawer, term::TermDrawer,
+use tracing::{debug, info, warn};
+use wgpu::{
+    BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, Color, CommandEncoderDescriptor,
+    CurrentSurfaceTexture, Extent3d, LoadOp, MapMode, Operations, Origin3d, PollType,
+    RenderPassColorAttachment, RenderPassDescriptor, StoreOp, TexelCopyBufferInfo,
+    TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureFormat, TextureUsages,
+    TextureViewDescriptor,
+};
+
+use crate::{
+    gui::{
+        Context, handlers,
+        render::{
+            Engine, ToastAction,
+            components::{
+                chrome::ChromeDrawer, floating_pane::FloatingPaneDrawer, menu::MenuDrawer,
+                pane::PaneDrawer, tab::TabDrawer, term::TermDrawer,
+            },
+            operators::{MenuOperator, TabOperator},
+            toast_error_message, toast_success_message,
         },
-        operators::{MenuOperator, TabOperator},
-        toast_error_message, toast_success_message,
+        text::TextDrawer,
+        widgets::{MenuCacheKey, PaneState},
     },
-    text::TextDrawer,
+    term::pty::PtyHandle,
 };
 
 /// Orchestrates the entire redraw process.
@@ -32,7 +49,7 @@ impl RedrawRequestedHandler {
         let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
         let loading_changed = tab_bar.poll_history_loading();
         let (shell_tabs_changed, pane_titles_changed) = tab_bar.sync_shell_titles(renaming_id);
-        let tab_animating = tab_bar.tick_animations(std::time::Instant::now());
+        let tab_animating = tab_bar.tick_animations(Instant::now());
         if loading_changed || shell_tabs_changed || tab_animating {
             engine.renderer.render_tabs(ctx, &engine.queue);
         }
@@ -63,13 +80,13 @@ impl RedrawRequestedHandler {
 
         // Apply any OSC 22 mouse cursor shape changes immediately without
         // waiting for the next pointer-move event.
-        crate::gui::handlers::sync_pane_pointer_cursor(ctx, engine);
+        handlers::sync_pane_pointer_cursor(ctx, engine);
 
         // Sync floating pane OSC 0/2 shell title into the floating pane top bar.
         if let Some(ref fp_pty) = engine.floating_pane_pty {
             let (title_gen, title) = {
                 let sb = fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                let g = sb.title_gen.load(std::sync::atomic::Ordering::Acquire);
+                let g = sb.title_gen.load(Ordering::Acquire);
                 if g != engine.last_floating_title_gen {
                     let t = sb.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     (Some(g), if t.is_empty() { None } else { Some(t) })
@@ -122,8 +139,7 @@ impl RedrawRequestedHandler {
                 menu.is_visible
                     && matches!(
                         menu.cache_key,
-                        crate::gui::widgets::MenuCacheKey::Search
-                            | crate::gui::widgets::MenuCacheKey::Shortcuts
+                        MenuCacheKey::Search | MenuCacheKey::Shortcuts
                     )
             };
             if search_open {
@@ -142,17 +158,13 @@ impl RedrawRequestedHandler {
                     engine.menu_render(ctx);
                 }
                 let rem = (SEARCH_BLINK_MS - (elapsed % SEARCH_BLINK_MS)).max(16) as u64;
-                engine.schedule_redraw_at(
-                    std::time::Instant::now() + std::time::Duration::from_millis(rem),
-                );
+                engine.schedule_redraw_at(Instant::now() + Duration::from_millis(rem));
             }
         }
 
         // Continue auto-scrolling while a selection drag is held at an edge.
-        if crate::gui::handlers::selection_autoscroll_tick(ctx, engine) {
-            engine.schedule_redraw_at(
-                std::time::Instant::now() + std::time::Duration::from_millis(16),
-            );
+        if handlers::selection_autoscroll_tick(ctx, engine) {
+            engine.schedule_redraw_at(Instant::now() + Duration::from_millis(16));
         }
 
         // Build floating pane PTY render info if the pane is visible.
@@ -170,13 +182,7 @@ impl RedrawRequestedHandler {
                     let body_y = fp.y + FLOATING_PANE_TOP_BAR_HEIGHT;
                     let body_w = fp.width.max(0.0);
                     let body_h = (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT).max(0.0);
-                    (
-                        pty as &crate::term::pty::PtyHandle,
-                        body_x,
-                        body_y,
-                        body_w,
-                        body_h,
-                    )
+                    (pty as &PtyHandle, body_x, body_y, body_w, body_h)
                 })
             } else {
                 None
@@ -198,14 +204,14 @@ impl RedrawRequestedHandler {
                 return;
             },
             st => {
-                tracing::debug!(texture = ?st, "failed to get current texture from surface");
+                debug!(texture = ?st, "failed to get current texture from surface");
                 return;
             },
         };
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
         let mut encoder = engine
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            .create_command_encoder(&CommandEncoderDescriptor::default());
         let tabs_bounds = engine.tab_bounds_scissor(ctx);
         let tabs_unpinned_bounds = engine.tab_unpinned_scissor(ctx);
         let pane_instances = engine.renderer.pane.instance_count;
@@ -218,46 +224,46 @@ impl RedrawRequestedHandler {
                 && let Some(ref scratch) = term.scroll_scratch
             {
                 for blit in &term.scroll_blits {
-                    let extent = wgpu::Extent3d {
+                    let extent = Extent3d {
                         width: blit.width,
                         height: blit.height,
                         depth_or_array_layers: 1,
                     };
                     encoder.copy_texture_to_texture(
-                        wgpu::TexelCopyTextureInfo {
+                        TexelCopyTextureInfo {
                             texture: &term.accum_texture,
                             mip_level: 0,
-                            origin: wgpu::Origin3d {
+                            origin: Origin3d {
                                 x: blit.x,
                                 y: blit.src_y,
                                 z: 0,
                             },
-                            aspect: wgpu::TextureAspect::All,
+                            aspect: TextureAspect::All,
                         },
-                        wgpu::TexelCopyTextureInfo {
+                        TexelCopyTextureInfo {
                             texture: scratch,
                             mip_level: 0,
-                            origin: wgpu::Origin3d::ZERO,
-                            aspect: wgpu::TextureAspect::All,
+                            origin: Origin3d::ZERO,
+                            aspect: TextureAspect::All,
                         },
                         extent,
                     );
                     encoder.copy_texture_to_texture(
-                        wgpu::TexelCopyTextureInfo {
+                        TexelCopyTextureInfo {
                             texture: scratch,
                             mip_level: 0,
-                            origin: wgpu::Origin3d::ZERO,
-                            aspect: wgpu::TextureAspect::All,
+                            origin: Origin3d::ZERO,
+                            aspect: TextureAspect::All,
                         },
-                        wgpu::TexelCopyTextureInfo {
+                        TexelCopyTextureInfo {
                             texture: &term.accum_texture,
                             mip_level: 0,
-                            origin: wgpu::Origin3d {
+                            origin: Origin3d {
                                 x: blit.x,
                                 y: blit.dst_y,
                                 z: 0,
                             },
-                            aspect: wgpu::TextureAspect::All,
+                            aspect: TextureAspect::All,
                         },
                         extent,
                     );
@@ -305,7 +311,7 @@ impl RedrawRequestedHandler {
         }
 
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -444,7 +450,7 @@ impl RedrawRequestedHandler {
             // pane chrome. Falls back to the terminal accumulation texture
             // on adapters without surface COPY_SRC support.
             let (src_texture, full_w, full_h, format) =
-                if engine.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+                if engine.config.usage.contains(TextureUsages::COPY_SRC) {
                     let t = frame.texture.clone();
                     let (w, h) = (t.width(), t.height());
                     let f = t.format();
@@ -457,7 +463,7 @@ impl RedrawRequestedHandler {
                 };
             let scale = ctx.screen.scale_factor;
             let decorations = ctx.config.window.decorations_state();
-            let top_logical = crate::gui::widgets::PaneState::top(
+            let top_logical = PaneState::top(
                 decorations.toolbar,
                 decorations.custom_buttons,
                 ctx.config.tab.position,
@@ -475,31 +481,31 @@ impl RedrawRequestedHandler {
             if width > 0 && height > 0 {
                 let bytes_per_pixel = 4u32;
                 let unpadded_bytes_per_row = bytes_per_pixel * width;
-                let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+                let align = COPY_BYTES_PER_ROW_ALIGNMENT;
                 let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
                 let buffer_size = (padded_bytes_per_row * height) as u64;
-                let buffer = engine.device.create_buffer(&wgpu::BufferDescriptor {
+                let buffer = engine.device.create_buffer(&BufferDescriptor {
                     label: Some("navix_screenshot_readback"),
                     size: buffer_size,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 });
                 encoder.copy_texture_to_buffer(
-                    wgpu::TexelCopyTextureInfo {
+                    TexelCopyTextureInfo {
                         texture: &src_texture,
                         mip_level: 0,
-                        origin: wgpu::Origin3d { x: 0, y: top, z: 0 },
-                        aspect: wgpu::TextureAspect::All,
+                        origin: Origin3d { x: 0, y: top, z: 0 },
+                        aspect: TextureAspect::All,
                     },
-                    wgpu::TexelCopyBufferInfo {
+                    TexelCopyBufferInfo {
                         buffer: &buffer,
-                        layout: wgpu::TexelCopyBufferLayout {
+                        layout: TexelCopyBufferLayout {
                             offset: 0,
                             bytes_per_row: Some(padded_bytes_per_row),
                             rows_per_image: Some(height),
                         },
                     },
-                    wgpu::Extent3d {
+                    Extent3d {
                         width,
                         height,
                         depth_or_array_layers: 1,
@@ -507,18 +513,18 @@ impl RedrawRequestedHandler {
                 );
                 engine.queue.submit(Some(encoder.finish()));
                 let slice = buffer.slice(..);
-                let (tx, rx) = std::sync::mpsc::channel();
-                slice.map_async(wgpu::MapMode::Read, move |res| {
+                let (tx, rx) = mpsc::channel();
+                slice.map_async(MapMode::Read, move |res| {
                     let _ = tx.send(res);
                 });
-                let _ = engine.device.poll(wgpu::PollType::wait_indefinitely());
+                let _ = engine.device.poll(PollType::wait_indefinitely());
                 if rx.recv().ok().and_then(|r| r.ok()).is_some()
                     && let Ok(data) = slice.get_mapped_range()
                 {
                     let mut rgb = Vec::with_capacity((width * height * 3) as usize);
                     let is_bgra = matches!(
                         format,
-                        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+                        TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb
                     );
                     for row in 0..height as usize {
                         let start = row * padded_bytes_per_row as usize;
@@ -550,7 +556,7 @@ impl RedrawRequestedHandler {
                     buffer.unmap();
                     match write_png_rgb(&path, width, height, &rgb) {
                         Ok(()) => {
-                            tracing::info!(?path, "screenshot saved");
+                            info!(?path, "screenshot saved");
                             engine.show_toast(
                                 ctx,
                                 toast_success_message(&path),
@@ -558,13 +564,13 @@ impl RedrawRequestedHandler {
                             );
                         },
                         Err(err) => {
-                            tracing::warn!(error = %err, ?path, "screenshot save failed");
+                            warn!(error = %err, ?path, "screenshot save failed");
                             engine.show_toast(ctx, toast_error_message(), None);
                         },
                     }
                 } else {
                     buffer.unmap();
-                    tracing::warn!(?path, "screenshot: map_async failed");
+                    warn!(?path, "screenshot: map_async failed");
                     engine.show_toast(ctx, toast_error_message(), None);
                 }
             } else {
@@ -590,25 +596,18 @@ impl RedrawRequestedHandler {
         if engine.renderer.term.needs_retry_redraw || engine.renderer.term.has_progress_animation {
             ctx.window.request_redraw();
         } else if engine.renderer.term.has_blinking_cursor {
-            engine.schedule_redraw_at(
-                std::time::Instant::now() + engine.renderer.term.next_blink_delay(),
-            );
+            engine.schedule_redraw_at(Instant::now() + engine.renderer.term.next_blink_delay());
         }
     }
 }
 
 /// Write a 24-bit RGB PNG. Uses stored (uncompressed) deflate blocks so we do
 /// not need an extra compression dependency for the occasional screenshot.
-fn write_png_rgb(
-    path: &std::path::Path,
-    width: u32,
-    height: u32,
-    rgb: &[u8],
-) -> std::io::Result<()> {
+fn write_png_rgb(path: &Path, width: u32, height: u32, rgb: &[u8]) -> io::Result<()> {
     let row_bytes = width as usize * 3;
     if rgb.len() < row_bytes * height as usize {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
             "pixel buffer is too small",
         ));
     }
@@ -648,7 +647,7 @@ fn write_png_rgb(
     png_chunk(&mut out, b"IDAT", &zlib);
     png_chunk(&mut out, b"IEND", &[]);
 
-    std::fs::write(path, out)
+    fs::write(path, out)
 }
 
 fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
@@ -689,11 +688,11 @@ mod tests {
 
     #[test]
     fn png_writer_emits_valid_chunks() {
-        let path = std::env::temp_dir().join(format!("navix-png-test-{}.png", std::process::id()));
+        let path = env::temp_dir().join(format!("navix-png-test-{}.png", process::id()));
         let rgb = [255u8, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
         write_png_rgb(&path, 2, 2, &rgb).unwrap();
-        let data = std::fs::read(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
+        let data = fs::read(&path).unwrap();
+        let _ = fs::remove_file(&path);
 
         assert_eq!(
             &data[..8],

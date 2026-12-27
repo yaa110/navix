@@ -1,7 +1,10 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
 use navix_bsp_tree::NodeId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use wgpu::{
     BindGroup, Color, Device, Extent3d, LoadOp, Origin3d, Queue, TexelCopyBufferLayout,
     TexelCopyTextureInfo, Texture, TextureAspect, TextureDimension, TextureFormat, TextureUsages,
@@ -26,9 +29,11 @@ use crate::{
         text::Atlas,
         widgets::PaneState,
     },
+    manifest::TabBarPosition,
     term::{
-        pty::CursorRenderState,
+        pty::{CursorRenderState, PtyHandle},
         scrollback::{Cell, CellExtra, ScrollbackBuffer},
+        vte::state::{KittyImage, KittyPlacement},
     },
 };
 
@@ -266,7 +271,7 @@ impl TermRenderer {
         device: &Device,
         queue: &Queue,
         pane_state: &PaneState,
-        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        floating_pty: Option<(&PtyHandle, f32, f32, f32, f32)>,
         tab_id: u64,
     ) {
         let scale_factor = ctx.screen.scale_factor;
@@ -316,13 +321,13 @@ impl TermRenderer {
             };
 
             let sb = Arc::clone(&pty.scrollback.read().unwrap_or_else(|e| e.into_inner()));
-            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-            let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+            let is_alt = sb.is_alt.load(Ordering::Acquire);
+            let visible_rows = sb.alt_rows.load(Ordering::Acquire);
             let total = sb.len();
             let reader = if is_alt {
                 0
             } else {
-                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+                sb.reader.load(Ordering::Acquire).max(0) as usize
             };
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
             let viewport_end = viewport_start + visible_rows;
@@ -368,13 +373,13 @@ impl TermRenderer {
             .unwrap_or((0.0, 0.0, 0.0, 0.0));
         if let Some((fp_pty, _, _, _, _)) = &floating_pty {
             let sb = Arc::clone(&fp_pty.scrollback.read().unwrap_or_else(|e| e.into_inner()));
-            let is_alt = sb.is_alt.load(std::sync::atomic::Ordering::Acquire);
-            let visible_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+            let is_alt = sb.is_alt.load(Ordering::Acquire);
+            let visible_rows = sb.alt_rows.load(Ordering::Acquire);
             let total = sb.len();
             let reader = if is_alt {
                 0
             } else {
-                sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize
+                sb.reader.load(Ordering::Acquire).max(0) as usize
             };
             let viewport_start = total.saturating_sub(visible_rows).saturating_sub(reader);
             let viewport_end = viewport_start + visible_rows;
@@ -660,12 +665,12 @@ impl TermRenderer {
             let progress_edge = if ctx.config.window.toolbar {
                 ctx.config.tab.position
             } else {
-                crate::manifest::TabBarPosition::Top
+                TabBarPosition::Top
             };
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
+                sb.progress_state.load(Ordering::Acquire),
                 pane_left,
                 pane_top,
                 pane_right - pane_left,
@@ -823,12 +828,12 @@ impl TermRenderer {
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
+                sb.progress_state.load(Ordering::Acquire),
                 fp_left,
                 fp_top,
                 fp_w.max(0.0),
                 fp_h.max(0.0),
-                crate::manifest::TabBarPosition::Top,
+                TabBarPosition::Top,
                 scale_factor,
                 self.blink_epoch,
                 &mut progress_animating,
@@ -955,7 +960,7 @@ impl TermRenderer {
         device: &Device,
         queue: &Queue,
         pane_state: &PaneState,
-        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        floating_pty: Option<(&PtyHandle, f32, f32, f32, f32)>,
         pane_snaps: &FxHashMap<u64, PaneFrameSnapshot>,
         scale_factor: f32,
         padding: f32,
@@ -968,7 +973,7 @@ impl TermRenderer {
         // avoid allocating or locking anything.
         let any_kitty = pane_snaps
             .values()
-            .any(|snap| snap.sb.kitty_gen.load(std::sync::atomic::Ordering::Acquire) != 0);
+            .any(|snap| snap.sb.kitty_gen.load(Ordering::Acquire) != 0);
         if !any_kitty {
             if !self.kitty_textures.is_empty() {
                 self.kitty_textures.clear();
@@ -977,8 +982,8 @@ impl TermRenderer {
         }
 
         let mut vertices: Vec<CompositeVertex> = Vec::new();
-        let mut live_keys: rustc_hash::FxHashSet<(u64, u32)> = rustc_hash::FxHashSet::default();
-        let tex_format = if SRGB_SUPPORTED.load(std::sync::atomic::Ordering::Acquire) {
+        let mut live_keys: FxHashSet<(u64, u32)> = FxHashSet::default();
+        let tex_format = if SRGB_SUPPORTED.load(Ordering::Acquire) {
             TextureFormat::Rgba8UnormSrgb
         } else {
             TextureFormat::Rgba8Unorm
@@ -990,7 +995,7 @@ impl TermRenderer {
                                     inner_y: f32,
                                     clip_rect: [f32; 4],
                                     is_floating: bool| {
-            if snap.sb.kitty_gen.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            if snap.sb.kitty_gen.load(Ordering::Acquire) == 0 {
                 return;
             }
             let frame_data = Arc::clone(
@@ -1004,15 +1009,14 @@ impl TermRenderer {
                 return;
             }
 
-            let mut img_map: FxHashMap<u32, &crate::term::vte::state::KittyImage> =
-                FxHashMap::default();
+            let mut img_map: FxHashMap<u32, &KittyImage> = FxHashMap::default();
             for img in &frame_data.images {
                 img_map.insert(img.id, img);
                 live_keys.insert((pty_id, img.id));
             }
 
             // Sort placements by z-index ascending so higher z draws on top.
-            let mut ordered: Vec<&crate::term::vte::state::KittyPlacement> = frame_data
+            let mut ordered: Vec<&KittyPlacement> = frame_data
                 .placements
                 .iter()
                 .filter(|p| p.is_alt == snap.is_alt)
@@ -1251,7 +1255,7 @@ impl TermRenderer {
         device: &Device,
         queue: &Queue,
         pane_state: &PaneState,
-        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        floating_pty: Option<(&PtyHandle, f32, f32, f32, f32)>,
         scale_factor: f32,
         padding: f32,
         fp_padding: f32,
@@ -1771,7 +1775,7 @@ impl TermRenderer {
         &mut self,
         ctx: &Context,
         pane_state: &PaneState,
-        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        floating_pty: Option<(&PtyHandle, f32, f32, f32, f32)>,
         pane_snaps: &FxHashMap<u64, PaneFrameSnapshot>,
         scale_factor: f32,
         padding: f32,
@@ -1805,12 +1809,12 @@ impl TermRenderer {
             let progress_edge = if ctx.config.window.toolbar {
                 ctx.config.tab.position
             } else {
-                crate::manifest::TabBarPosition::Top
+                TabBarPosition::Top
             };
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
+                sb.progress_state.load(Ordering::Acquire),
                 pane_left,
                 pane_top,
                 pane_w,
@@ -1901,12 +1905,12 @@ impl TermRenderer {
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state.load(std::sync::atomic::Ordering::Acquire),
+                sb.progress_state.load(Ordering::Acquire),
                 (fp_body_x * scale_factor).round(),
                 (fp_body_y * scale_factor).round(),
                 (fp_body_w * scale_factor).round(),
                 (fp_body_h * scale_factor).round(),
-                crate::manifest::TabBarPosition::Top,
+                TabBarPosition::Top,
                 scale_factor,
                 self.blink_epoch,
                 &mut progress_animating,
@@ -1998,10 +2002,10 @@ impl TermRenderer {
 
     /// Exact remaining delay until the next cursor blink phase flip, keeping
     /// blink cadence phase-locked even when unrelated redraws occur mid-cycle.
-    pub fn next_blink_delay(&self) -> std::time::Duration {
+    pub fn next_blink_delay(&self) -> Duration {
         let elapsed = self.blink_epoch.elapsed().as_millis();
         let rem = (BLINK_HALF_PERIOD_MS - (elapsed % BLINK_HALF_PERIOD_MS)).max(16) as u64;
-        std::time::Duration::from_millis(rem)
+        Duration::from_millis(rem)
     }
 
     /// Clears caches after font/glyph metric changes.
@@ -2020,7 +2024,7 @@ impl TermRenderer {
 /// so they must be offset by `first_row`); alternate-screen anchors are already
 /// 0-based screen rows.
 fn kitty_placement_rel_row(
-    placement: &crate::term::vte::state::KittyPlacement,
+    placement: &KittyPlacement,
     first_row: usize,
     viewport_start: usize,
 ) -> Option<isize> {
@@ -2167,7 +2171,7 @@ mod clipping_tests {
 
     #[test]
     fn kitty_placement_rows_follow_scrollback_eviction_and_alt_screen() {
-        let base = crate::term::vte::state::KittyPlacement {
+        let base = KittyPlacement {
             image_id: 1,
             placement_id: 0,
             anchor_row: 100,
@@ -2192,7 +2196,7 @@ mod clipping_tests {
         assert_eq!(kitty_placement_rel_row(&base, 20, 70), Some(10));
         assert_eq!(kitty_placement_rel_row(&base, 101, 70), None);
 
-        let alt = crate::term::vte::state::KittyPlacement {
+        let alt = KittyPlacement {
             anchor_row: 3,
             is_alt: true,
             ..base
@@ -2295,12 +2299,12 @@ mod clipping_tests {
         for _ in 0..visible {
             sb.push_blank(Cell::BLANK);
         }
-        let mut tracker = super::super::dirty::DirtyTracker::new();
+        let mut tracker = DirtyTracker::new();
         let origin = (20.0, 40.0, 240.0, 180.0);
         let no_sel = Selection::default();
         assert!(matches!(
             tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
-            super::super::dirty::DirtyResult::All
+            DirtyResult::All
         ));
 
         let separator_row = 2;
@@ -2310,7 +2314,7 @@ mod clipping_tests {
             }
         });
         let dirty_rows = match tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin) {
-            super::super::dirty::DirtyResult::Partial(rows) => rows,
+            DirtyResult::Partial(rows) => rows,
             other => panic!("expected Partial dirty rows, got {other:?}"),
         };
         assert_eq!(dirty_rows, vec![(separator_row, 0, cols)]);

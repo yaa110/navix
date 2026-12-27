@@ -1,15 +1,27 @@
-use std::process;
+use std::{
+    fs, panic,
+    panic::AssertUnwindSafe,
+    process,
+    time::{Duration, Instant},
+};
 
+use tracing::{debug, error, warn};
 use winit::{
     application::ApplicationHandler,
+    data_transfer::TypeHint,
+    dpi::PhysicalPosition,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow},
     window::WindowId,
 };
 
+#[cfg(target_os = "macos")]
+use crate::gui::handlers::ActionHandler;
+#[cfg(target_os = "macos")]
+use crate::gui::native_menu;
 use crate::{
     gui::{
-        AppMode, Context,
+        AppMode, Context, handlers,
         handlers::{
             CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, ModifiersChangedHandler,
             MouseWheelHandler, OccludedHandler, PointerButtonHandler, PointerMovedHandler,
@@ -17,8 +29,15 @@ use crate::{
             ThemeChangedHandler,
         },
         render::{Engine, operators::TabOperator},
+        session,
     },
     manifest::{Config, Spec, TabPosition},
+    quick_terminal::{
+        controller,
+        events::QuickEventQueue,
+        paths, platform, runtime,
+        runtime::{EmptyWindowAction, QuickRuntime},
+    },
 };
 
 /// Main application handler for the GUI event loop.
@@ -32,8 +51,8 @@ pub struct App {
     ctx: Option<Context>,
     conf_path: String,
     mode: AppMode,
-    quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
-    quick_runtime: Option<crate::quick_terminal::runtime::QuickRuntime>,
+    quick_events: Option<QuickEventQueue>,
+    quick_runtime: Option<QuickRuntime>,
 }
 
 impl ApplicationHandler for App {
@@ -44,7 +63,7 @@ impl ApplicationHandler for App {
         let conf = match Config::new(self.conf_path.as_str()) {
             Ok(conf) => conf,
             Err(err) if matches!(self.mode, AppMode::Quick) => {
-                tracing::warn!(
+                warn!(
                     error = %err, path = self.conf_path.as_str(),
                     "failed to read quick terminal config, exiting helper"
                 );
@@ -52,7 +71,7 @@ impl ApplicationHandler for App {
                 return;
             },
             Err(err) => {
-                tracing::warn!(
+                warn!(
                     error = %err, path = self.conf_path.as_str(),
                     "failed to read config, falling back to the default config"
                 );
@@ -68,32 +87,31 @@ impl ApplicationHandler for App {
 
         let mut ctx = Context::new_with_mode(conf, event_loop, self.mode)
             .map_err(|err| {
-                tracing::error!(error = %err, "failed to create context");
+                error!(error = %err, "failed to create context");
                 process::exit(1);
             })
             .unwrap();
         if matches!(self.mode, AppMode::Main)
-            && let Err(err) = crate::quick_terminal::controller::sync_from_config(&self.conf_path)
+            && let Err(err) = controller::sync_from_config(&self.conf_path)
         {
-            tracing::warn!(error = %err, path = self.conf_path.as_str(), "failed to sync quick terminal lifecycle");
+            warn!(error = %err, path = self.conf_path.as_str(), "failed to sync quick terminal lifecycle");
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if matches!(self.mode, AppMode::Quick)
-            && let Err(err) =
-                crate::quick_terminal::platform::configure_window(ctx.window.as_ref().as_ref())
+            && let Err(err) = platform::configure_window(ctx.window.as_ref().as_ref())
         {
-            tracing::warn!(error = %err, "failed to configure Quick Terminal window");
+            warn!(error = %err, "failed to configure Quick Terminal window");
         }
 
         let engine = pollster::block_on(Engine::new(&ctx, event_loop.owned_display_handle()))
             .map_err(|err| {
-                tracing::error!(error = %err, "failed to create engine");
+                error!(error = %err, "failed to create engine");
                 process::exit(1);
             })
             .unwrap();
 
         if matches!(self.mode, AppMode::Quick) && self.quick_events.is_none() {
-            let queue = crate::quick_terminal::events::QuickEventQueue::new();
+            let queue = QuickEventQueue::new();
             queue.bind_proxy(ctx.event_loop_proxy.clone());
             self.quick_events = Some(queue);
         }
@@ -107,18 +125,18 @@ impl ApplicationHandler for App {
         let engine = self.engine.as_mut().expect("engine not initialized");
         let ctx = self.ctx.as_ref().expect("context not initialized");
 
-        if !crate::gui::session::restore_session(ctx, engine) {
+        if !session::restore_session(ctx, engine) {
             engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
         }
 
         if matches!(self.mode, AppMode::Quick) {
-            let Some(paths) = crate::quick_terminal::paths::quick_paths() else {
-                tracing::error!("unable to resolve quick terminal data directory");
+            let Some(paths) = paths::quick_paths() else {
+                error!("unable to resolve quick terminal data directory");
                 event_loop.exit();
                 return;
             };
             let events = self.quick_events.clone().unwrap_or_default();
-            match crate::quick_terminal::runtime::QuickRuntime::new(
+            match QuickRuntime::new(
                 self.ctx.as_ref().expect("context not initialized"),
                 self.engine.as_mut().expect("engine not initialized"),
                 paths,
@@ -127,7 +145,7 @@ impl ApplicationHandler for App {
             ) {
                 Ok(runtime) => self.quick_runtime = Some(runtime),
                 Err(err) => {
-                    tracing::error!(error = %err, "failed to initialize quick terminal runtime");
+                    error!(error = %err, "failed to initialize quick terminal runtime");
                     event_loop.exit();
                     return;
                 },
@@ -159,10 +177,10 @@ impl ApplicationHandler for App {
             return;
         }
         #[cfg(target_os = "macos")]
-        while let Some(action) = crate::gui::native_menu::take_pending_action() {
+        while let Some(action) = native_menu::take_pending_action() {
             if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut()) {
-                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let dirty = crate::gui::handlers::ActionHandler::handle(
+                let handled = panic::catch_unwind(AssertUnwindSafe(|| {
+                    let dirty = ActionHandler::handle(
                         ctx,
                         engine,
                         event_loop,
@@ -174,7 +192,7 @@ impl ApplicationHandler for App {
                     }
                 }));
                 if handled.is_err() {
-                    tracing::error!(?action, "deferred native menu action panicked");
+                    error!(?action, "deferred native menu action panicked");
                 }
             }
         }
@@ -212,7 +230,7 @@ impl ApplicationHandler for App {
                     ctx,
                     engine,
                     delta,
-                    winit::dpi::PhysicalPosition::new(pos[0] as f64, pos[1] as f64),
+                    PhysicalPosition::new(pos[0] as f64, pos[1] as f64),
                 );
             },
             WindowEvent::PointerMoved { position, .. } => {
@@ -228,7 +246,7 @@ impl ApplicationHandler for App {
             } => {
                 let ctx = self.ctx.as_mut().expect("context not initialized");
                 let engine = self.engine.as_mut().expect("engine not initialized");
-                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let handled = panic::catch_unwind(AssertUnwindSafe(|| {
                     PointerButtonHandler::handle(
                         ctx,
                         engine,
@@ -240,7 +258,7 @@ impl ApplicationHandler for App {
                     );
                 }));
                 if handled.is_err() {
-                    tracing::error!("pointer button handler panicked; keeping window alive");
+                    error!("pointer button handler panicked; keeping window alive");
                 }
             },
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -282,22 +300,18 @@ impl ApplicationHandler for App {
 
                 use crate::gui::render::operators::PaneOperator;
                 let closed_any = engine.close_exited_panes(ctx, event_loop);
-                match crate::quick_terminal::runtime::empty_window_action(
-                    self.mode,
-                    closed_any,
-                    engine.tab_is_empty(),
-                ) {
-                    crate::quick_terminal::runtime::EmptyWindowAction::ExitMain => {
-                        crate::gui::handlers::close_window(ctx, event_loop);
+                match runtime::empty_window_action(self.mode, closed_any, engine.tab_is_empty()) {
+                    EmptyWindowAction::ExitMain => {
+                        handlers::close_window(ctx, event_loop);
                         return;
                     },
-                    crate::quick_terminal::runtime::EmptyWindowAction::ResetQuick => {
+                    EmptyWindowAction::ResetQuick => {
                         if let Some(runtime) = self.quick_runtime.as_mut() {
                             runtime.reset_after_last_shell(ctx, engine);
                         }
                         return;
                     },
-                    crate::quick_terminal::runtime::EmptyWindowAction::None => {},
+                    EmptyWindowAction::None => {},
                 }
 
                 // Live-reload while the singleton settings tab is open: the
@@ -312,9 +326,7 @@ impl ApplicationHandler for App {
                     .find_settings()
                     .is_some();
                 if settings_open {
-                    let mtime = std::fs::metadata(&conf_path)
-                        .and_then(|m| m.modified())
-                        .ok();
+                    let mtime = fs::metadata(&conf_path).and_then(|m| m.modified()).ok();
                     match engine.settings_config_mtime {
                         None => {
                             // First sample records the baseline (even when the config file
@@ -324,7 +336,7 @@ impl ApplicationHandler for App {
                         Some(prev) if prev != mtime => {
                             engine.settings_config_mtime = Some(mtime);
                             if let Err(err) = ctx.reload_config(engine, &conf_path) {
-                                tracing::error!(error = %err, path = conf_path.as_str(), "failed to reload config after settings save");
+                                error!(error = %err, path = conf_path.as_str(), "failed to reload config after settings save");
                             } else {
                                 config_reloaded = true;
                             }
@@ -344,9 +356,7 @@ impl ApplicationHandler for App {
 
                 let resize_pending = engine.process_pending_resizes();
                 if resize_pending {
-                    engine.schedule_redraw_at(
-                        std::time::Instant::now() + std::time::Duration::from_millis(16),
-                    );
+                    engine.schedule_redraw_at(Instant::now() + Duration::from_millis(16));
                 }
                 RedrawRequestedHandler::handle(ctx, engine)
             },
@@ -370,8 +380,7 @@ impl ApplicationHandler for App {
                 FocusedHandler::handle(ctx, engine, focused)
             },
             WindowEvent::DragDropped { id, .. } => {
-                let _ =
-                    event_loop.fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList);
+                let _ = event_loop.fetch_data_transfer(id, &TypeHint::UriList);
             },
             WindowEvent::DataTransferReceived { value, .. } => {
                 let Ok(uris) = value.try_as_uris() else {
@@ -414,7 +423,7 @@ impl ApplicationHandler for App {
                 }
             },
             WindowEvent::ThemeChanged(theme) => {
-                tracing::debug!(?theme, "system theme changed");
+                debug!(?theme, "system theme changed");
                 let ctx = self.ctx.as_mut().expect("context not initialized");
                 let engine = self.engine.as_mut().expect("engine not initialized");
                 ThemeChangedHandler::handle(ctx, engine, theme)
@@ -427,7 +436,7 @@ impl ApplicationHandler for App {
         if event_loop.exiting() {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let runtime_deadline = if let (Some(runtime), Some(ctx), Some(engine)) = (
             self.quick_runtime.as_mut(),
             self.ctx.as_mut(),
@@ -477,7 +486,7 @@ impl App {
     pub fn new_with_mode_and_events(
         conf_path: String,
         mode: AppMode,
-        quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
+        quick_events: Option<QuickEventQueue>,
     ) -> Self {
         Self {
             ctx: None,

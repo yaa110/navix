@@ -1,7 +1,10 @@
+use navix_vte::ModifyOtherKeys;
+
 use crate::term::vte::{
     csi::{self, params::CsiParams},
     handler::TermHandler,
-    types::{MODE_DECSACE_EXTENT, MODE_PROTECT, SavedMode},
+    mode,
+    types::{MODE_DECSACE_EXTENT, MODE_ORIGIN, MODE_PROTECT, SavedMode},
 };
 
 fn param_or(params: &[u16], i: usize, default: u16) -> u16 {
@@ -86,15 +89,15 @@ fn dispatch_m(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
         csi::keyboard::modify_other_keys(handler, params);
     } else if p.has_intermediate(b'?') && params.first() == Some(&4) {
         let level = match handler.keyboard.modify_other_keys {
-            navix_vte::ModifyOtherKeys::Off => 0u16,
-            navix_vte::ModifyOtherKeys::CursorKeys => 1,
-            navix_vte::ModifyOtherKeys::FunctionKeys => 2,
-            navix_vte::ModifyOtherKeys::OtherKeysAll => 4,
-            navix_vte::ModifyOtherKeys::OtherKeysNumeric => 4,
+            ModifyOtherKeys::Off => 0u16,
+            ModifyOtherKeys::CursorKeys => 1,
+            ModifyOtherKeys::FunctionKeys => 2,
+            ModifyOtherKeys::OtherKeysAll => 4,
+            ModifyOtherKeys::OtherKeysNumeric => 4,
         };
         let sub = if matches!(
             handler.keyboard.modify_other_keys,
-            navix_vte::ModifyOtherKeys::OtherKeysNumeric
+            ModifyOtherKeys::OtherKeysNumeric
         ) {
             2
         } else {
@@ -279,7 +282,7 @@ fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p
         for &mode in params {
             if let Some(idx) = handler.saved_modes.iter().rposition(|m| m.mode == mode) {
                 let saved = handler.saved_modes.remove(idx);
-                crate::term::vte::mode::set(handler, mode, saved.state);
+                mode::set(handler, mode, saved.state);
             }
         }
     } else if intermediates.is_empty() {
@@ -295,7 +298,7 @@ fn dispatch_r(handler: &mut TermHandler, params: &[u16], intermediates: &[u8], p
             return;
         }
         handler.grid.set_scroll_region(top, bottom);
-        let origin = handler.modes & crate::term::vte::types::MODE_ORIGIN != 0;
+        let origin = handler.modes & MODE_ORIGIN != 0;
         let home_row = if origin { top } else { 0 };
         let home_col = if origin && handler.grid.use_margins {
             handler.grid.margin_left
@@ -312,7 +315,7 @@ fn dispatch_s(handler: &mut TermHandler, params: &[u16], p: &CsiParams<'_>) {
         for &mode in params {
             handler.saved_modes.push(SavedMode {
                 mode,
-                state: crate::term::vte::mode::get_state(handler, mode),
+                state: mode::get_state(handler, mode),
             });
         }
     } else if p.intermediates.is_empty() {

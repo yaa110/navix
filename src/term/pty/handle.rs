@@ -1,20 +1,26 @@
 use std::{
     cell::{Cell, RefCell},
+    io,
     os::fd::RawFd,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicI32, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
     },
 };
 
+use libc::{EINTR, c_void, pid_t};
 use navix_pty::PtyId;
+use tracing::warn;
 
 use crate::{
     collections::RingWriteHalf,
+    gui::widgets::TextInput,
     term::{
+        KeyboardEncoder,
         pty::ThreadPool,
         scrollback::{CellExtra, ScrollbackBuffer},
     },
+    utils::clipboard,
 };
 
 /// Selection state for a terminal pane.
@@ -94,7 +100,7 @@ impl Selection {
 pub struct PaneSearchState {
     /// Text input for this pane's search query, preserved across clear so
     /// SearchNext / SearchPrevious continue working on the last search.
-    pub input: crate::gui::widgets::TextInput,
+    pub input: TextInput,
     /// Case sensitivity toggle (false = case-insensitive by default).
     pub case_sensitive: bool,
     /// Matches `(logical_row, start_col, end_col)` in scrollback order.
@@ -125,7 +131,7 @@ pub struct CursorRenderState {
 impl CursorRenderState {
     #[inline]
     pub fn from_scrollback(sb: &ScrollbackBuffer) -> Self {
-        let packed = sb.cursor_state.load(std::sync::atomic::Ordering::Acquire);
+        let packed = sb.cursor_state.load(Ordering::Acquire);
         Self {
             row: (packed & 0xffffffff) as usize,
             col: ((packed >> 32) & 0xffff) as usize,
@@ -192,7 +198,7 @@ pub struct PtyHandle {
     /// Target continuous scroll position (in rows from bottom) for smooth wheel animation.
     /// GUI thread only.
     pub scroll_target: Cell<Option<f32>>,
-    pub(super) closed: std::sync::atomic::AtomicBool,
+    pub(super) closed: AtomicBool,
 }
 
 impl PtyHandle {
@@ -235,7 +241,7 @@ impl PtyHandle {
         if n != data.len() {
             // Ring full: input bytes beyond capacity are dropped (non-blocking
             // design). Log so paste/hold-key loss is visible instead of silent.
-            tracing::warn!(
+            warn!(
                 written = n,
                 total = data.len(),
                 "pty input ring full, dropped bytes"
@@ -249,7 +255,7 @@ impl PtyHandle {
     /// remains so partial prefixes like `\x1b[<` can never leak into the child.
     pub fn write_atomic(&self, data: &[u8]) -> bool {
         if !self.writer.write_atomic(data) {
-            tracing::warn!(
+            warn!(
                 total = data.len(),
                 "pty input ring full, dropped atomic sequence"
             );
@@ -262,12 +268,12 @@ impl PtyHandle {
     fn wake_worker(&self) {
         let buf = [1u8; 1];
         loop {
-            let n = unsafe { libc::write(self.waker, buf.as_ptr() as *const libc::c_void, 1) };
+            let n = unsafe { libc::write(self.waker, buf.as_ptr() as *const c_void, 1) };
             if n > 0 {
                 break;
             }
-            match std::io::Error::last_os_error().raw_os_error().unwrap_or(0) {
-                libc::EINTR => continue,
+            match io::Error::last_os_error().raw_os_error().unwrap_or(0) {
+                EINTR => continue,
                 // Pipe full / closed / other: input is already in the ring;
                 // the worker will pick it up on its next iteration.
                 _ => break,
@@ -292,16 +298,14 @@ impl PtyHandle {
         };
         drop(sb);
         if !text.is_empty() {
-            let _ = crate::utils::clipboard::write_text(&text);
+            let _ = clipboard::write_text(&text);
         }
         true
     }
 
-    pub fn keyboard_encoder(&self) -> crate::term::KeyboardEncoder {
+    pub fn keyboard_encoder(&self) -> KeyboardEncoder {
         let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
-        crate::term::KeyboardEncoder::unpack(
-            sb.keyboard_state.load(std::sync::atomic::Ordering::Acquire),
-        )
+        KeyboardEncoder::unpack(sb.keyboard_state.load(Ordering::Acquire))
     }
 
     pub fn scroll_max_reader(&self) -> usize {
@@ -367,14 +371,14 @@ impl PtyHandle {
     /// Clears the visible screen and scrollback history (emulator-side).
     pub fn clear(&self) {
         if let Err(err) = self.pool.clear(self) {
-            tracing::warn!(error = %err, "pty clear dropped (queue full)");
+            warn!(error = %err, "pty clear dropped (queue full)");
         }
     }
 
     /// Performs a hard terminal reset (emulator-side).
     pub fn reset_terminal(&self) {
         if let Err(err) = self.pool.reset(self) {
-            tracing::warn!(error = %err, "pty reset dropped (queue full)");
+            warn!(error = %err, "pty reset dropped (queue full)");
         }
     }
 }
@@ -385,11 +389,11 @@ impl Drop for PtyHandle {
     }
 }
 
-fn is_busy_state(is_alt: bool, foreground_pgid: libc::pid_t, shell_pid: u32) -> bool {
+fn is_busy_state(is_alt: bool, foreground_pgid: pid_t, shell_pid: u32) -> bool {
     if is_alt {
         return true;
     }
-    let Ok(shell_pid) = libc::pid_t::try_from(shell_pid) else {
+    let Ok(shell_pid) = pid_t::try_from(shell_pid) else {
         return false;
     };
     shell_pid > 0 && foreground_pgid > 0 && foreground_pgid != shell_pid

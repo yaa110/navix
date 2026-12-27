@@ -1,17 +1,22 @@
-use crate::manifest::{Config, Spec as _};
+use std::fs;
+
+use crate::{
+    gui::widgets::TabBar,
+    manifest::{Config, Spec as _},
+};
 
 #[test]
 fn test_reload_after_external_save_changes_font_size() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("navix.yaml");
-    std::fs::write(
+    fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_size: 14.0\n",
     )
     .unwrap();
     let mut cfg = Config::new(&path).unwrap();
     assert!((cfg.terminal.font_size - 14.0).abs() < f32::EPSILON);
-    std::fs::write(
+    fs::write(
         &path,
         "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_size: 18.0\n",
     )
@@ -28,6 +33,6 @@ fn test_reload_after_external_save_changes_font_size() {
 fn test_settings_close_triggers_reload_hook() {
     // Hook assertion is structural: `find_settings` must exist so the
     // close path can detect the settings tab.
-    let bar = crate::gui::widgets::TabBar::new();
+    let bar = TabBar::new();
     assert_eq!(bar.find_settings(), None);
 }

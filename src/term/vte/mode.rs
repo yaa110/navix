@@ -1,4 +1,10 @@
-use crate::term::vte::{handler::TermHandler, types::*};
+use std::{sync::atomic::Ordering, time::Instant};
+
+use crate::term::vte::{
+    esc,
+    handler::TermHandler,
+    types::{MODE_APP_CURSOR, *},
+};
 
 fn mode_bit(mode: u16) -> Option<u64> {
     for &(m, bit) in MODE_BIT_TABLE {
@@ -46,9 +52,9 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
     match mode {
         1 => {
             if state {
-                handler.modes |= crate::term::vte::types::MODE_APP_CURSOR;
+                handler.modes |= MODE_APP_CURSOR;
             } else {
-                handler.modes &= !crate::term::vte::types::MODE_APP_CURSOR;
+                handler.modes &= !MODE_APP_CURSOR;
             }
         },
         2 => {},
@@ -77,12 +83,12 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         },
         1049 => {
             if state {
-                crate::term::vte::esc::save_cursor_state(handler);
+                esc::save_cursor_state(handler);
                 handler.saved_alt.clear();
                 handler.grid.enter_alt();
             } else {
                 handler.grid.exit_alt();
-                crate::term::vte::esc::restore_cursor_state(handler);
+                esc::restore_cursor_state(handler);
                 handler.mouse.tracking_mode = 0;
                 handler.mouse.encoding = 0;
                 set_bit(handler, MODE_SGR_PIXELS, false);
@@ -90,9 +96,9 @@ pub fn set(handler: &mut TermHandler, mode: u16, state: bool) {
         },
         1048 => {
             if state {
-                crate::term::vte::esc::save_cursor_state(handler);
+                esc::save_cursor_state(handler);
             } else {
-                crate::term::vte::esc::restore_cursor_state(handler);
+                esc::restore_cursor_state(handler);
             }
         },
         1000 => {
@@ -191,28 +197,25 @@ fn handle_special_mode(handler: &mut TermHandler, mode: u16, state: bool) {
             let was_sync = handler.grid.sync_output;
             handler.grid.sync_output = state;
             handler.grid.sync_output_since = if state {
-                Some(
-                    handler
-                        .grid
-                        .sync_output_since
-                        .unwrap_or_else(std::time::Instant::now),
-                )
+                Some(handler.grid.sync_output_since.unwrap_or_else(Instant::now))
             } else {
                 None
             };
             if !state && was_sync {
                 handler.grid.sync_completed_gen = handler.grid.sync_completed_gen.wrapping_add(1);
-                handler.grid.state.scrollback.sync_completed_gen.store(
-                    handler.grid.sync_completed_gen,
-                    std::sync::atomic::Ordering::Release,
-                );
+                handler
+                    .grid
+                    .state
+                    .scrollback
+                    .sync_completed_gen
+                    .store(handler.grid.sync_completed_gen, Ordering::Release);
             }
             handler
                 .grid
                 .state
                 .scrollback
                 .sync_output
-                .store(state, std::sync::atomic::Ordering::Release);
+                .store(state, Ordering::Release);
         },
         _ => {},
     }

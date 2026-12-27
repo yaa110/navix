@@ -1,13 +1,14 @@
-use std::path::PathBuf;
+use std::{fs, path::PathBuf};
 
+use navix_schema::FieldKind;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::{
     gui::handlers::Action,
     manifest::{
-        Appearance, Config, Decorations, KeyBinding, Keymap, PaneBorderStyle, QuickTerminal,
-        QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition, Spec, Terminal,
-        Theme, ThemeSpec, Tint,
+        Appearance, Config, Decorations, KeyBinding, Keymap, KeymapSpec, PaneBorderStyle,
+        QuickTerminal, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition, Spec,
+        Terminal, Theme, ThemeSpec, Tint,
     },
 };
 
@@ -162,10 +163,7 @@ hide_on_focus_loss: false
         .into_iter()
         .find(|f| f.path == "shortcut")
         .unwrap();
-    assert!(matches!(
-        shortcut_field.kind,
-        navix_schema::FieldKind::KeyBinding
-    ));
+    assert!(matches!(shortcut_field.kind, FieldKind::KeyBinding));
 
     let config_paths: Vec<_> = Config::fields().into_iter().map(|f| f.path).collect();
     for expected in [
@@ -487,12 +485,10 @@ fn test_example_manifests_parse_cleanly() {
     assert!(quick.animation);
     assert!(quick.hide_on_focus_loss);
     ThemeSpec::new(root.join("theme.yaml")).expect("example/theme.yaml must parse");
-    crate::manifest::KeymapSpec::new(root.join("keymap.yaml"))
-        .expect("example/keymap.yaml must parse");
+    KeymapSpec::new(root.join("keymap.yaml")).expect("example/keymap.yaml must parse");
 
-    let readme =
-        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("README.md"))
-            .expect("README.md");
+    let readme = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+        .expect("README.md");
     let lower = readme.to_lowercase();
     assert!(lower.contains("quick terminal"));
     assert!(lower.contains("tabs and panes"));

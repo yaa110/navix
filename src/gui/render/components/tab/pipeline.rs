@@ -1,9 +1,11 @@
+use std::mem;
+
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
     BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState, MultisampleState,
     PipelineLayoutDescriptor, PrimitiveState, RenderPipeline, RenderPipelineDescriptor,
-    ShaderStages, TextureFormat, VertexState,
+    ShaderStages, TextureFormat, VertexState, include_wgsl,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -32,7 +34,7 @@ pub struct Buffers {
 impl TabPipeline {
     /// Creates a new tab pipeline.
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("../../../shaders/tab.wgsl"));
+        let shader = device.create_shader_module(include_wgsl!("../../../shaders/tab.wgsl"));
         let bindings = TabBindings::new(ctx);
         let buffers = Buffers::new(device, &bindings);
 
@@ -169,7 +171,7 @@ impl Buffers {
             }),
             fade_vertices: device.create_buffer(&BufferDescriptor {
                 label: Some("tab.fade.vertices.buffer"),
-                size: 2 * std::mem::size_of::<TabVertex>() as u64,
+                size: 2 * mem::size_of::<TabVertex>() as u64,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),

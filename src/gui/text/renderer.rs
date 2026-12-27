@@ -5,6 +5,7 @@ use wgpu::{Device, Queue, TextureFormat};
 
 use crate::gui::{
     Context, Screen,
+    fonts::FONT_UI,
     render::{EventListener, components::floating_pane::FloatingPaneRenderer},
     text::{Atlas, TextPipeline},
     uniforms::{PaneUniform, TabUniform},
@@ -109,7 +110,7 @@ impl TextRenderer {
             &mut self.font_system,
             Metrics::new(font_size, font_size * 1.2),
         );
-        buf.set_text(text, &crate::gui::fonts::FONT_UI, Shaping::Advanced, None);
+        buf.set_text(text, &FONT_UI, Shaping::Advanced, None);
         buf.shape_until_scroll(&mut self.font_system, false);
         buf.layout_runs()
             .flat_map(|run| run.glyphs.iter())

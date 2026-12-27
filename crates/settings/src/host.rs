@@ -5,6 +5,8 @@
 //! option registry, the sidebar categories, and the theme list/preview — is
 //! supplied through [`Host`].
 
+use anyhow::Result;
+
 /// Colors a theme exposes to the preview pane, as 0–255 RGB triples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ThemePreview {
@@ -80,7 +82,7 @@ pub trait Host {
     }
 
     /// Called after the settings editor persists the config file.
-    fn on_config_saved(_conf_path: &str) -> anyhow::Result<()> {
+    fn on_config_saved(_conf_path: &str) -> Result<()> {
         Ok(())
     }
 
@@ -108,7 +110,7 @@ pub trait Host {
         _conf_path: &str,
         _keymap_path: Option<&str>,
         _data: &KeymapData,
-    ) -> anyhow::Result<String> {
+    ) -> Result<String> {
         anyhow::bail!("keymap editing is not supported by this host")
     }
 }

@@ -1,15 +1,18 @@
 use wgpu::{Device, Queue, TextureFormat, wgt::SurfaceConfiguration};
 
-use crate::gui::{
-    Context,
-    render::{
-        EventListener,
-        components::{
-            chrome::ChromeRenderer, floating_pane::FloatingPaneRenderer, menu::MenuRenderer,
-            pane::PaneRenderer, tab::TabRenderer, term::TermRenderer,
+use crate::{
+    gui::{
+        Context,
+        render::{
+            EventListener,
+            components::{
+                chrome::ChromeRenderer, floating_pane::FloatingPaneRenderer, menu::MenuRenderer,
+                pane::PaneRenderer, tab::TabRenderer, term::TermRenderer,
+            },
         },
+        text::TextRenderer,
     },
-    text::TextRenderer,
+    term::pty::PtyHandle,
 };
 
 type PaneChromeFingerprint = (u64, u64, Option<u64>, bool, usize, bool, [u32; 4]);
@@ -147,7 +150,7 @@ impl Renderer {
         ctx: &Context,
         device: &Device,
         queue: &Queue,
-        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+        floating_pty: Option<(&PtyHandle, f32, f32, f32, f32)>,
     ) {
         let tab_bar = &self.chrome.pipeline.bindings.tab_bar;
         let selected = tab_bar.state.selected;
@@ -214,7 +217,7 @@ impl Renderer {
         &mut self,
         ctx: &Context,
         queue: &Queue,
-        pty: Option<&crate::term::pty::PtyHandle>,
+        pty: Option<&PtyHandle>,
     ) {
         use std::sync::atomic::Ordering;
         let Some(pty) = pty else {

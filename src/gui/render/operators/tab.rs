@@ -1,10 +1,16 @@
+use std::collections::HashMap;
+
+use tracing::error;
+
 use crate::{
     gui::{
         Context,
         render::{Engine, EventListener},
+        session,
         widgets::{PaneState, TAB_DRAG_AUTOSCROLL_MAX, TAB_DRAG_EDGE_AUTOSCROLL, TabId},
     },
-    manifest::TabPosition,
+    manifest::{ShellIntegrationName, TabPosition},
+    term::pty::Shell,
 };
 
 /// High-level operations for managing terminal tabs.
@@ -38,7 +44,7 @@ pub trait TabOperator {
         position: TabPosition,
         program: &str,
         args: &[String],
-        envs: &std::collections::HashMap<String, String>,
+        envs: &HashMap<String, String>,
     ) -> bool;
     fn tab_drag_begin(
         &mut self,
@@ -119,7 +125,7 @@ impl TabOperator for Engine {
     fn tab_drag_end(&mut self, ctx: &Context) -> bool {
         let changed = self.renderer.tab_drag_end(ctx, &self.queue);
         if changed {
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
         changed
     }
@@ -160,7 +166,7 @@ impl TabOperator for Engine {
         self.renderer.chrome.update_new_tab(&self.queue);
         self.tab_refresh_hover(ctx);
         self.renderer.render_tabs(ctx, &self.queue);
-        crate::gui::session::save_session_async(self);
+        session::save_session_async(self);
         true
     }
 
@@ -212,7 +218,7 @@ impl TabOperator for Engine {
         self.renderer.render_tabs(ctx, &self.queue);
         self.renderer
             .render_pane_chrome(ctx, &self.device, &self.queue);
-        crate::gui::session::save_session_async(self);
+        session::save_session_async(self);
     }
 
     fn tab_create_with_program(
@@ -223,7 +229,7 @@ impl TabOperator for Engine {
         position: TabPosition,
         program: &str,
         args: &[String],
-        envs: &std::collections::HashMap<String, String>,
+        envs: &HashMap<String, String>,
     ) -> bool {
         use std::sync::Arc;
 
@@ -233,19 +239,13 @@ impl TabOperator for Engine {
 
         self.renderer.on_escape(ctx, &self.device, &self.queue);
 
-        let shell = crate::term::pty::Shell::new(
-            program,
-            args,
-            envs,
-            false,
-            crate::manifest::ShellIntegrationName::None,
-        )
-        .map(Arc::new)
-        .map_err(|err| {
-            tracing::error!(error = %err, program, "failed to create settings shell");
-            err
-        })
-        .ok();
+        let shell = Shell::new(program, args, envs, false, ShellIntegrationName::None)
+            .map(Arc::new)
+            .map_err(|err| {
+                error!(error = %err, program, "failed to create settings shell");
+                err
+            })
+            .ok();
         let Some(shell) = shell else {
             return false;
         };
@@ -299,7 +299,7 @@ impl TabOperator for Engine {
                 .update_tabs_scrollbar();
             self.renderer.chrome.update_tabs_scrollbar(&self.queue);
             self.renderer.chrome.update_new_tab(&self.queue);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
         }
 
         menu_dirty || dirty
@@ -309,7 +309,7 @@ impl TabOperator for Engine {
         let dirty = self.renderer.on_escape(ctx, &self.device, &self.queue);
         if self.renderer.chrome.pipeline.bindings.tab_bar.select(id) {
             self.tab_refresh_select(ctx);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
             return true;
         }
         dirty
@@ -323,7 +323,7 @@ impl TabOperator for Engine {
 
         let dirty = if bindings.tab_bar.select_index(index) {
             self.tab_refresh_select(ctx);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
             true
         } else {
             false
@@ -340,7 +340,7 @@ impl TabOperator for Engine {
 
         let dirty = if bindings.tab_bar.select_position(position) {
             self.tab_refresh_select(ctx);
-            crate::gui::session::save_session_async(self);
+            session::save_session_async(self);
             true
         } else {
             false
@@ -527,7 +527,7 @@ impl TabOperator for Engine {
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         self.tab_refresh_hover(ctx);
         self.renderer.render_tabs(ctx, &self.queue);
-        crate::gui::session::save_session_async(self);
+        session::save_session_async(self);
         true
     }
 
@@ -619,7 +619,7 @@ impl TabOperator for Engine {
         self.renderer.render_tabs(ctx, &self.queue);
         self.renderer
             .render_pane_chrome(ctx, &self.device, &self.queue);
-        crate::gui::session::save_session_async(self);
+        session::save_session_async(self);
     }
 
     fn tab_refresh_hover(&mut self, ctx: &Context) {
@@ -657,6 +657,6 @@ impl TabOperator for Engine {
             .update_tabs_scrollbar();
         self.renderer.chrome.update_tabs_scrollbar(&self.queue);
         self.renderer.chrome.update_new_tab(&self.queue);
-        crate::gui::session::save_session_async(self);
+        session::save_session_async(self);
     }
 }

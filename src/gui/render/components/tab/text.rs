@@ -1,4 +1,4 @@
-use std::num::NonZeroUsize;
+use std::{char, mem, num::NonZeroUsize};
 
 use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
@@ -281,9 +281,7 @@ impl TabText {
             }
 
             if !is_selected && !is_hovered && index < 9 {
-                let index_text = std::char::from_u32(0x2780 + index as u32)
-                    .unwrap()
-                    .to_string();
+                let index_text = char::from_u32(0x2780 + index as u32).unwrap().to_string();
 
                 let index_buf = self.cache.get_or_insert_ref(&index_text, || {
                     Self::build_cache(
@@ -399,7 +397,7 @@ impl TabText {
             }
         }
 
-        let max_verts = self.buffer.size() as usize / std::mem::size_of::<TextVertex>();
+        let max_verts = self.buffer.size() as usize / mem::size_of::<TextVertex>();
         if vertices.len() > max_verts {
             vertices.truncate(max_verts);
         }
@@ -488,9 +486,7 @@ impl TabText {
 
         let (text, font, size) = if index < 9 {
             (
-                std::char::from_u32(0x2780 + index as u32)
-                    .unwrap()
-                    .to_string(),
+                char::from_u32(0x2780 + index as u32).unwrap().to_string(),
                 &FONT_UI,
                 TAB_PINNED_NUMBER_FONT_SIZE * scale_factor,
             )

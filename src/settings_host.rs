@@ -7,18 +7,26 @@
 //! itself.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
+    fs,
+    fs::File,
     io::Write as _,
     path::{Path, PathBuf},
+    process,
 };
 
+use anyhow::Result;
+use fontdb::Database;
 use navix_settings::{Host, KeymapData, KeymapEntry, ThemePreview};
+use serde_json::json;
 use strum::IntoEnumIterator as _;
+use winit::keyboard::KeyCode;
 
 use crate::{
     color::Color,
     gui::handlers::Action,
     manifest::{Config, KeyBinding, KeyMapping, KeymapSpec, Spec as _, Theme, enum_variants},
+    quick_terminal::controller,
 };
 
 /// Manifest-backed lookups for the `navix config` editor.
@@ -131,7 +139,7 @@ impl Host for NavixHost {
 
     fn validate_key_binding(input: &str) -> Result<String, String> {
         KeyBinding::parse_config(input).map(|binding| {
-            if matches!(binding.key, winit::keyboard::KeyCode::Unidentified) {
+            if matches!(binding.key, KeyCode::Unidentified) {
                 "None".to_owned()
             } else {
                 binding.to_config_string()
@@ -139,12 +147,12 @@ impl Host for NavixHost {
         })
     }
 
-    fn on_config_saved(conf_path: &str) -> anyhow::Result<()> {
-        crate::quick_terminal::controller::sync_from_config(conf_path)
+    fn on_config_saved(conf_path: &str) -> Result<()> {
+        controller::sync_from_config(conf_path)
     }
 
     fn monospace_fonts() -> Result<Vec<String>, String> {
-        let mut db = fontdb::Database::new();
+        let mut db = Database::new();
         db.load_system_fonts();
         if db.faces().next().is_none() {
             return Err("No system fonts were found".to_owned());
@@ -224,7 +232,7 @@ impl Host for NavixHost {
         conf_path: &str,
         keymap_path: Option<&str>,
         data: &KeymapData,
-    ) -> anyhow::Result<String> {
+    ) -> Result<String> {
         let target: PathBuf = match keymap_path
             .map(str::trim)
             .filter(|p| !p.is_empty() && !is_default_keymap_sentinel(p))
@@ -261,7 +269,7 @@ impl Host for NavixHost {
             data.prefix_key.clone()
         };
 
-        let doc = serde_json::json!({
+        let doc = json!({
             "version": "1.0",
             "kind": "Keymap",
             "spec": {
@@ -276,14 +284,14 @@ impl Host for NavixHost {
         if let Some(parent) = target.parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)?;
         }
-        let tmp = target.with_extension(format!("tmp.{}", std::process::id()));
-        let mut f = std::fs::File::create(&tmp)?;
+        let tmp = target.with_extension(format!("tmp.{}", process::id()));
+        let mut f = File::create(&tmp)?;
         f.write_all(out.as_bytes())?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(&tmp, &target)?;
+        fs::rename(&tmp, &target)?;
 
         Ok(target.to_string_lossy().into_owned())
     }
@@ -291,7 +299,7 @@ impl Host for NavixHost {
 
 /// Filters/dedups/sorts system font families down to usable monospace names.
 fn collect_monospace_families<'a>(faces: impl IntoIterator<Item = (&'a str, bool)>) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut fonts = Vec::new();
     for (name, monospaced) in faces {
         if !monospaced {

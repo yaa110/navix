@@ -1,3 +1,12 @@
+use std::{
+    mem,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
 use navix_bsp_tree::{Direction, NodeId, Split};
 use rustc_hash::FxHashMap;
 
@@ -8,7 +17,7 @@ use crate::{
         uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, BUTTON_SPACING, TOOLBAR_HEIGHT},
         widgets::{PaneCloseResult, PaneState},
     },
-    manifest::{PaneEqualizeMode, TabBarPosition, TabPosition},
+    manifest::{PaneBorderStyle, PaneEqualizeMode, TabBarPosition, TabPosition},
     term::pty::PtyHandle,
 };
 
@@ -55,7 +64,7 @@ pub struct TabBar {
     /// visible selection highlight rectangle behind the title text).
     pub rename_selected: Option<TabId>,
     /// Last frame timestamp used for exponential tab-reorder glide animations.
-    last_anim_tick: Option<std::time::Instant>,
+    last_anim_tick: Option<Instant>,
 }
 
 /// Dynamic state for the tab bar.
@@ -102,7 +111,7 @@ pub struct Tab {
     /// True for the singleton `Settings` tab running `navix config`.
     pub is_settings: bool,
     /// Active background history-restore indicator: `(original_title, done_flag)`.
-    pub history_loading: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    pub history_loading: Option<(String, Arc<AtomicBool>)>,
     /// Temporary horizontal offset (logical px) for smooth Chrome-style tab
     /// swap and drop-settle glide animations. Always `0.0` when idle.
     pub visual_offset_x: f32,
@@ -193,7 +202,7 @@ impl TabBar {
 
     /// Propagates the pane border style; framed multi-pane layouts double
     /// their inner padding, so PTY sizes must be re-derived.
-    pub fn set_pane_border_style(&mut self, border: crate::manifest::PaneBorderStyle) {
+    pub fn set_pane_border_style(&mut self, border: PaneBorderStyle) {
         for pane in self.panes.values_mut() {
             pane.set_border_style(border);
         }
@@ -474,8 +483,7 @@ impl TabBar {
             let delta = drag_start_local - self.tab_start_local(index);
             if delta.abs() >= 0.25 {
                 self.tabs[index].visual_offset_x = delta;
-                self.last_anim_tick
-                    .get_or_insert_with(std::time::Instant::now);
+                self.last_anim_tick.get_or_insert_with(Instant::now);
             }
         }
         self.dirty = true;
@@ -485,7 +493,7 @@ impl TabBar {
     /// Advances active tab-swap / drop-settle glide animations. Returns `true`
     /// while at least one tab is still gliding (caller should re-render tabs
     /// and request the next VSync frame). Zero-cost when idle.
-    pub fn tick_animations(&mut self, now: std::time::Instant) -> bool {
+    pub fn tick_animations(&mut self, now: Instant) -> bool {
         let any_active = self.tabs.iter().any(|t| t.visual_offset_x != 0.0);
         if !any_active {
             self.last_anim_tick = None;
@@ -588,8 +596,7 @@ impl TabBar {
             break;
         }
         if swapped {
-            self.last_anim_tick
-                .get_or_insert_with(std::time::Instant::now);
+            self.last_anim_tick.get_or_insert_with(Instant::now);
             self.dirty = true;
         }
 
@@ -679,11 +686,7 @@ impl TabBar {
 
     /// Marks a tab as loading restored scrollback history in the background,
     /// prefixing a loading spinner until `done` becomes `true`.
-    pub fn set_tab_history_loading(
-        &mut self,
-        id: TabId,
-        done: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) {
+    pub fn set_tab_history_loading(&mut self, id: TabId, done: Arc<AtomicBool>) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
             let original = tab
                 .history_loading
@@ -702,7 +705,7 @@ impl TabBar {
         let mut changed = false;
         for tab in &mut self.tabs {
             if let Some((_, done)) = &tab.history_loading
-                && done.load(std::sync::atomic::Ordering::Acquire)
+                && done.load(Ordering::Acquire)
                 && let Some((original, _)) = tab.history_loading.take()
             {
                 tab.title = original;
@@ -745,10 +748,8 @@ impl TabBar {
                 for pane in &stack.panes {
                     if let Some(pty) = pane.pty.as_ref() {
                         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                        gen_sum = gen_sum
-                            .wrapping_add(sb.title_gen.load(std::sync::atomic::Ordering::Acquire));
-                        bell_sum = bell_sum
-                            .wrapping_add(sb.bell_gen.load(std::sync::atomic::Ordering::Acquire));
+                        gen_sum = gen_sum.wrapping_add(sb.title_gen.load(Ordering::Acquire));
+                        bell_sum = bell_sum.wrapping_add(sb.bell_gen.load(Ordering::Acquire));
                     }
                 }
             }
@@ -784,7 +785,7 @@ impl TabBar {
                 continue;
             };
             let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-            let title_gen = sb.title_gen.load(std::sync::atomic::Ordering::Acquire);
+            let title_gen = sb.title_gen.load(Ordering::Acquire);
             let key = (pty.pty_id.0, title_gen);
             if key != tab.last_shell_title_key {
                 tab.last_shell_title_key = key;
@@ -887,7 +888,7 @@ impl TabBar {
         let target_is_pinned = self.position(id).map(|i| i < pc).unwrap_or(false);
 
         let mut kept_pinned = 0usize;
-        let drained: Vec<Tab> = std::mem::take(&mut self.tabs);
+        let drained: Vec<Tab> = mem::take(&mut self.tabs);
         let mut next = Vec::with_capacity(drained.len());
         for (i, tab) in drained.into_iter().enumerate() {
             let pinned = i < pc;

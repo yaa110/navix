@@ -1,12 +1,24 @@
+use std::{
+    collections::HashMap,
+    env, fs, panic,
+    panic::AssertUnwindSafe,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::Ordering,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use directories::UserDirs;
 use navix_bsp_tree::{Direction, Split};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use strum::IntoEnumIterator as _;
 use strum_macros::EnumIter;
+use tracing::{error, info};
 use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 
 use crate::{
     gui::{
-        Context,
+        AppMode, Context,
         handlers::{CloseHandler, RedrawRequestedHandler, SearchHandler, ShortcutsHandler},
         render::{
             Engine, EventListener,
@@ -15,7 +27,9 @@ use crate::{
         widgets::{PaneCloseScope, TabId},
     },
     manifest::TabPosition,
+    quick_terminal::{events::QuickEvent, platform},
     term::pty::{Selection, SelectionMode},
+    utils::clipboard,
 };
 
 /// Dispatches high-level application actions.
@@ -267,10 +281,10 @@ impl<'de> Deserialize<'de> for Action {
 
 impl ActionHandler {
     fn notify_quick_reload(ctx: &Context) {
-        if matches!(ctx.mode, crate::gui::AppMode::Quick)
+        if matches!(ctx.mode, AppMode::Quick)
             && let Some(events) = &ctx.quick_events
         {
-            events.push(crate::quick_terminal::events::QuickEvent::ReloadConfig);
+            events.push(QuickEvent::ReloadConfig);
         }
     }
 
@@ -336,10 +350,8 @@ impl ActionHandler {
         } else {
             reader as i64
         };
-        sb.reader.store(
-            new_reader.clamp(0, max_reader),
-            std::sync::atomic::Ordering::Release,
-        );
+        sb.reader
+            .store(new_reader.clamp(0, max_reader), Ordering::Release);
 
         pty.selection.set(sel);
         ctx.window.request_redraw();
@@ -403,9 +415,9 @@ impl ActionHandler {
             Action::About => {
                 const URL: &str = "https://github.com/yaa110/navix";
                 #[cfg(target_os = "macos")]
-                let _ = std::process::Command::new("open").arg(URL).spawn();
+                let _ = Command::new("open").arg(URL).spawn();
                 #[cfg(target_os = "linux")]
-                let _ = std::process::Command::new("xdg-open").arg(URL).spawn();
+                let _ = Command::new("xdg-open").arg(URL).spawn();
                 false
             },
             Action::KeyboardShortcuts => ShortcutsHandler::open_or_toggle(ctx, engine),
@@ -422,7 +434,7 @@ impl ActionHandler {
                 let reloaded = ctx
                     .reload_config(engine, conf_path)
                     .map_err(|err| {
-                        tracing::error!(
+                        error!(
                             error = %err, path = conf_path,
                             "failed to reload config"
                         );
@@ -432,20 +444,20 @@ impl ActionHandler {
                 reloaded
             },
             Action::CaptureScreenshot => {
-                let dir = directories::UserDirs::new()
-                    .and_then(|dirs| dirs.desktop_dir().map(std::path::Path::to_path_buf))
+                let dir = UserDirs::new()
+                    .and_then(|dirs| dirs.desktop_dir().map(Path::to_path_buf))
                     .or_else(|| {
-                        std::env::var_os("HOME")
-                            .map(std::path::PathBuf::from)
+                        env::var_os("HOME")
+                            .map(PathBuf::from)
                             .map(|home| home.join("Desktop"))
                     })
-                    .unwrap_or_else(std::env::temp_dir);
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(error = %err, path = %dir.display(), "failed to create screenshot directory");
+                    .unwrap_or_else(env::temp_dir);
+                if let Err(err) = fs::create_dir_all(&dir) {
+                    error!(error = %err, path = %dir.display(), "failed to create screenshot directory");
                     return false;
                 }
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
                     .unwrap_or_default();
                 engine.pending_screenshot = Some(dir.join(format!(
                     "navix-screenshot-{}-{}.png",
@@ -476,7 +488,7 @@ impl ActionHandler {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .selected_text_with_extras(sr, sc, er, ec, &extras);
-                let _ = crate::utils::clipboard::write_text(&text);
+                let _ = clipboard::write_text(&text);
                 false
             },
             Action::FontSizeDecrease | Action::FontSizeIncrease | Action::FontSizeReset => {
@@ -491,11 +503,8 @@ impl ActionHandler {
                     return false;
                 }
                 ctx.font_size = new_size;
-                let glyph_size = crate::gui::Context::measure_glyph(
-                    &ctx.config,
-                    new_size,
-                    ctx.screen.scale_factor,
-                );
+                let glyph_size =
+                    Context::measure_glyph(&ctx.config, new_size, ctx.screen.scale_factor);
                 ctx.glyph_size = glyph_size;
                 let tab_bar = &mut engine.renderer.chrome.pipeline.bindings.tab_bar;
                 for pane_state in tab_bar.panes.values_mut() {
@@ -628,7 +637,7 @@ impl ActionHandler {
             Action::PaneSwapUp => engine.pane_swap(ctx, Direction::Up),
             Action::PaneZoom(mouse_pos) => engine.pane_zoom(ctx, mouse_pos),
             Action::Paste => {
-                let clipboard_text = crate::utils::clipboard::read_text().unwrap_or_default();
+                let clipboard_text = clipboard::read_text().unwrap_or_default();
                 if !clipboard_text.is_empty() {
                     let fp_visible = engine
                         .renderer
@@ -717,31 +726,31 @@ impl ActionHandler {
                     (total, text)
                 };
                 if total == 0 {
-                    tracing::info!("save: scrollback is empty");
+                    info!("save: scrollback is empty");
                     return false;
                 }
-                let dir = std::env::var_os("HOME")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
+                let dir = env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(env::temp_dir)
                     .join("Downloads");
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(error = %err, path = %dir.display(), "failed to create save directory");
+                if let Err(err) = fs::create_dir_all(&dir) {
+                    error!(error = %err, path = %dir.display(), "failed to create save directory");
                     return false;
                 }
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
                     .unwrap_or_default();
                 let path = dir.join(format!(
                     "navix-scrollback-{}-{}.txt",
                     ts.as_secs(),
                     ts.subsec_nanos()
                 ));
-                match std::fs::write(&path, text.as_bytes()) {
+                match fs::write(&path, text.as_bytes()) {
                     Ok(()) => {
-                        tracing::info!(path = %path.display(), bytes = text.len(), "saved scrollback")
+                        info!(path = %path.display(), bytes = text.len(), "saved scrollback")
                     },
                     Err(err) => {
-                        tracing::error!(error = %err, path = %path.display(), "failed to save scrollback")
+                        error!(error = %err, path = %path.display(), "failed to save scrollback")
                     },
                 }
                 false
@@ -753,7 +762,7 @@ impl ActionHandler {
                         .read()
                         .unwrap_or_else(|e| e.into_inner())
                         .reader
-                        .store(0, std::sync::atomic::Ordering::Release);
+                        .store(0, Ordering::Release);
                 }
                 ctx.window.request_redraw();
                 true
@@ -765,9 +774,8 @@ impl ActionHandler {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
-                    sb.reader
-                        .store((reader - step).max(0), std::sync::atomic::Ordering::Release);
+                    let reader = sb.reader.load(Ordering::Acquire);
+                    sb.reader.store((reader - step).max(0), Ordering::Release);
                 }
                 ctx.window.request_redraw();
                 true
@@ -776,12 +784,10 @@ impl ActionHandler {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
-                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
-                    sb.reader.store(
-                        (reader - visible).max(0),
-                        std::sync::atomic::Ordering::Release,
-                    );
+                    let visible = sb.alt_rows.load(Ordering::Acquire) as i64;
+                    let reader = sb.reader.load(Ordering::Acquire);
+                    sb.reader
+                        .store((reader - visible).max(0), Ordering::Release);
                 }
                 ctx.window.request_redraw();
                 true
@@ -791,13 +797,11 @@ impl ActionHandler {
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let total = sb.len() as i64;
-                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
-                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+                    let visible = sb.alt_rows.load(Ordering::Acquire) as i64;
+                    let reader = sb.reader.load(Ordering::Acquire);
                     let max_reader = (total - visible).max(0);
-                    sb.reader.store(
-                        (reader + visible).min(max_reader),
-                        std::sync::atomic::Ordering::Release,
-                    );
+                    sb.reader
+                        .store((reader + visible).min(max_reader), Ordering::Release);
                 }
                 ctx.window.request_redraw();
                 true
@@ -807,11 +811,8 @@ impl ActionHandler {
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let total = sb.len() as i64;
-                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
-                    sb.reader.store(
-                        (total - visible).max(0),
-                        std::sync::atomic::Ordering::Release,
-                    );
+                    let visible = sb.alt_rows.load(Ordering::Acquire) as i64;
+                    sb.reader.store((total - visible).max(0), Ordering::Release);
                 }
                 ctx.window.request_redraw();
                 true
@@ -821,15 +822,15 @@ impl ActionHandler {
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
-                    if sb.is_alt.load(std::sync::atomic::Ordering::Acquire) {
+                    if sb.is_alt.load(Ordering::Acquire) {
                         return false;
                     }
                     let total = sb.len();
-                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
+                    let visible = sb.alt_rows.load(Ordering::Acquire);
                     let max_reader = total.saturating_sub(visible);
                     let reader = sb
                         .reader
-                        .load(std::sync::atomic::Ordering::Acquire)
+                        .load(Ordering::Acquire)
                         .clamp(0, max_reader as i64) as usize;
                     let current_top = max_reader.saturating_sub(reader);
                     let prompts = sb.prompt_rows.read().unwrap_or_else(|e| e.into_inner());
@@ -846,8 +847,7 @@ impl ActionHandler {
                         let new_reader = max_reader.saturating_sub(row).min(max_reader) as i64;
                         pty.scroll_accum.set(0.0);
                         pty.scroll_target.set(None);
-                        sb.reader
-                            .store(new_reader, std::sync::atomic::Ordering::Release);
+                        sb.reader.store(new_reader, Ordering::Release);
                         ctx.window.request_redraw();
                         return true;
                     }
@@ -862,13 +862,11 @@ impl ActionHandler {
                 if let Some(pty) = tab_bar.active_ptys().first() {
                     let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                     let total = sb.len() as i64;
-                    let visible = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire) as i64;
-                    let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire);
+                    let visible = sb.alt_rows.load(Ordering::Acquire) as i64;
+                    let reader = sb.reader.load(Ordering::Acquire);
                     let max_reader = (total - visible).max(0);
-                    sb.reader.store(
-                        (reader + step).min(max_reader),
-                        std::sync::atomic::Ordering::Release,
-                    );
+                    sb.reader
+                        .store((reader + step).min(max_reader), Ordering::Release);
                 }
                 ctx.window.request_redraw();
                 true
@@ -885,8 +883,8 @@ impl ActionHandler {
                 };
                 let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
                 let total = sb.len();
-                let alt_rows = sb.alt_rows.load(std::sync::atomic::Ordering::Acquire);
-                let reader = sb.reader.load(std::sync::atomic::Ordering::Acquire).max(0) as usize;
+                let alt_rows = sb.alt_rows.load(Ordering::Acquire);
+                let reader = sb.reader.load(Ordering::Acquire).max(0) as usize;
                 let start = total.saturating_sub(alt_rows).saturating_sub(reader);
                 let end = (start + alt_rows).min(total).saturating_sub(1);
                 if end > start || (end == start && alt_rows > 0) {
@@ -931,7 +929,7 @@ impl ActionHandler {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .alt_rows
-                    .load(std::sync::atomic::Ordering::Acquire);
+                    .load(Ordering::Acquire);
                 Self::extend_selection(ctx, engine, 0, alt_rows, false);
                 true
             },
@@ -946,7 +944,7 @@ impl ActionHandler {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .alt_rows
-                    .load(std::sync::atomic::Ordering::Acquire);
+                    .load(Ordering::Acquire);
                 Self::extend_selection(ctx, engine, 0, alt_rows, true);
                 true
             },
@@ -964,27 +962,25 @@ impl ActionHandler {
                 if let Some(id) = tab_bar.find_settings() {
                     return engine.tab_select(ctx, id);
                 }
-                let path = std::path::Path::new(conf_path);
+                let path = Path::new(conf_path);
                 if !path.exists()
                     && let Some(parent) = path.parent()
                 {
-                    let _ = std::fs::create_dir_all(parent);
+                    let _ = fs::create_dir_all(parent);
                 }
-                let exe = std::env::current_exe().map_err(|err| {
-                    tracing::error!(error = %err, "failed to resolve current exe for settings tab");
+                let exe = env::current_exe().map_err(|err| {
+                    error!(error = %err, "failed to resolve current exe for settings tab");
                     err
                 });
                 let Ok(exe) = exe else {
                     // Degraded fallback: open externally like before.
                     #[cfg(target_os = "macos")]
-                    let _ = std::process::Command::new("open").arg(conf_path).spawn();
+                    let _ = Command::new("open").arg(conf_path).spawn();
                     #[cfg(target_os = "linux")]
-                    let _ = std::process::Command::new("xdg-open")
-                        .arg(conf_path)
-                        .spawn();
+                    let _ = Command::new("xdg-open").arg(conf_path).spawn();
                     return false;
                 };
-                let mut envs = std::collections::HashMap::new();
+                let mut envs = HashMap::new();
                 envs.insert("NAVIX_SETTINGS".to_owned(), "1".to_owned());
                 envs.insert("NAVIX_CONFIG_PATH".to_owned(), conf_path.to_owned());
                 envs.insert(
@@ -1007,18 +1003,16 @@ impl ActionHandler {
                 )
             },
             Action::SetDefaultTerminal => {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::quick_terminal::platform::set_default_terminal()
-                }));
+                let result = panic::catch_unwind(AssertUnwindSafe(platform::set_default_terminal));
                 match result {
                     Ok(Ok(())) => {
-                        tracing::info!("set Navix as the default terminal");
+                        info!("set Navix as the default terminal");
                     },
                     Ok(Err(err)) => {
-                        tracing::error!(error = %err, "failed to set Navix as the default terminal");
+                        error!(error = %err, "failed to set Navix as the default terminal");
                     },
                     Err(_) => {
-                        tracing::error!("panicked while setting Navix as the default terminal");
+                        error!("panicked while setting Navix as the default terminal");
                     },
                 }
                 false
@@ -1055,7 +1049,7 @@ impl ActionHandler {
                     match ctx.reload_config(engine, conf_path) {
                         Ok(_) => Self::notify_quick_reload(ctx),
                         Err(err) => {
-                            tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed")
+                            error!(error = %err, path = conf_path, "failed to reload config after settings tab closed")
                         },
                     }
                 }

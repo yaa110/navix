@@ -1,12 +1,17 @@
 use std::time::{Duration, Instant};
 
-use crate::gui::{
-    Context,
-    render::{Engine, EventListener},
-    widgets::{
-        FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TOP_BAR_HEIGHT,
-        PaneState,
+use tracing::error;
+
+use crate::{
+    gui::{
+        Context,
+        render::{Engine, EventListener},
+        widgets::{
+            FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TOP_BAR_HEIGHT,
+            PaneState,
+        },
     },
+    term::pty::PtyHandle,
 };
 
 /// Minimum interval between floating-pane PTY resizes during a corner drag.
@@ -101,7 +106,7 @@ impl Engine {
         pty.scroll_accum.set(0.0);
         pty.scroll_target.set(None);
         if let Err(err) = ctx.pty_pool.resize(pty, cols, rows) {
-            tracing::error!(error = %err, cols, rows, "failed to resize floating pane pty");
+            error!(error = %err, cols, rows, "failed to resize floating pane pty");
         }
     }
 }
@@ -120,7 +125,7 @@ pub trait FloatingPaneOperator {
     fn floating_pane_move(&mut self, ctx: &Context, dx: f32, dy: f32);
     fn floating_pane_open(&mut self, ctx: &Context);
     /// Returns a reference to the floating pane's persistent PTY, if one has been created.
-    fn floating_pane_pty(&self) -> Option<&crate::term::pty::PtyHandle>;
+    fn floating_pane_pty(&self) -> Option<&PtyHandle>;
     fn floating_pane_resize_begin(&mut self, logical_mouse_x: f32, logical_mouse_y: f32);
     fn floating_pane_resize_end(&mut self, ctx: &Context);
     fn floating_pane_resize_to(
@@ -175,7 +180,7 @@ impl FloatingPaneOperator for Engine {
                         self.floating_resize_throttle.set_initial((cols, rows));
                     },
                     Err(err) => {
-                        tracing::error!(error = %err, "failed to create floating pane pty");
+                        error!(error = %err, "failed to create floating pane pty");
                     },
                 }
             }
@@ -288,7 +293,7 @@ impl FloatingPaneOperator for Engine {
             && let Some(pty) = &self.floating_pane_pty
             && let Err(err) = ctx.pty_pool.resize(pty, cols, rows)
         {
-            tracing::error!(error = %err, cols, rows, "failed to resize floating pane pty");
+            error!(error = %err, cols, rows, "failed to resize floating pane pty");
         }
     }
 
@@ -400,7 +405,7 @@ impl FloatingPaneOperator for Engine {
         self.renderer.render_floating_pane_text(ctx, &self.queue);
     }
 
-    fn floating_pane_pty(&self) -> Option<&crate::term::pty::PtyHandle> {
+    fn floating_pane_pty(&self) -> Option<&PtyHandle> {
         self.floating_pane_pty.as_ref()
     }
 }

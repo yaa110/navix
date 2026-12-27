@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::{cmp::Reverse, collections::VecDeque};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -439,7 +439,7 @@ impl BspTree {
             .filter(|(_, n)| n.first.is_some())
             .map(|(id, _)| *id)
             .collect();
-        ids.sort_by_key(|&id| std::cmp::Reverse(self.depth(id)));
+        ids.sort_by_key(|&id| Reverse(self.depth(id)));
 
         let mut dims: FxHashMap<NodeId, (usize, usize)> = FxHashMap::default();
         for &id in &ids {

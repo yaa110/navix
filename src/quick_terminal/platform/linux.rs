@@ -1,14 +1,18 @@
 use std::{
+    env, fs, io, panic,
+    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
+    process,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Result, anyhow};
+use tracing::warn;
 use winit::{
     raw_window_handle::{HasWindowHandle as _, RawWindowHandle},
     window::Window,
@@ -56,10 +60,10 @@ impl Drop for HotkeyRegistration {
 }
 
 pub fn is_wayland_session() -> bool {
-    match std::env::var("WINIT_UNIX_BACKEND").ok().as_deref() {
+    match env::var("WINIT_UNIX_BACKEND").ok().as_deref() {
         Some("x11") => false,
         Some("wayland") => true,
-        _ => std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        _ => env::var_os("WAYLAND_DISPLAY").is_some(),
     }
 }
 
@@ -84,7 +88,7 @@ pub fn configure_process() -> Result<()> {
 pub fn configure_window(window: &dyn Window) -> Result<()> {
     if is_wayland_session() {
         if let Some(warning) = runtime_warning() {
-            tracing::warn!("{warning}");
+            warn!("{warning}");
         }
         return Ok(());
     }
@@ -459,8 +463,7 @@ const DESKTOP_ENTRY_ID: &str = "navix.desktop";
 /// (`$XDG_CONFIG_HOME/xdg-terminals.list`). Returns an error instead of
 /// panicking when the configuration directory cannot be resolved or written.
 pub fn set_default_terminal() -> Result<()> {
-    let outcome =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(set_default_terminal_inner));
+    let outcome = panic::catch_unwind(AssertUnwindSafe(set_default_terminal_inner));
     match outcome {
         Ok(result) => result,
         Err(_) => Err(anyhow!(
@@ -470,11 +473,11 @@ pub fn set_default_terminal() -> Result<()> {
 }
 
 fn set_default_terminal_inner() -> Result<()> {
-    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+    let config_home = env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME")
+            env::var_os("HOME")
                 .filter(|value| !value.is_empty())
                 .map(|home| PathBuf::from(home).join(".config"))
         })
@@ -483,16 +486,16 @@ fn set_default_terminal_inner() -> Result<()> {
 }
 
 fn update_xdg_terminals_list(config_home: &Path) -> Result<()> {
-    std::fs::create_dir_all(config_home).map_err(|err| {
+    fs::create_dir_all(config_home).map_err(|err| {
         anyhow!(
             "failed to create config directory {}: {err}",
             config_home.display()
         )
     })?;
     let list_path = config_home.join("xdg-terminals.list");
-    let existing = match std::fs::read_to_string(&list_path) {
+    let existing = match fs::read_to_string(&list_path) {
         Ok(contents) => contents,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
         Err(err) => {
             return Err(anyhow!("failed to read {}: {err}", list_path.display()));
         },
@@ -514,21 +517,21 @@ fn update_xdg_terminals_list(config_home: &Path) -> Result<()> {
 
     let mut content = lines.join("\n");
     content.push('\n');
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
     let tmp_path = config_home.join(format!(
         ".xdg-terminals.list.{}.{}.tmp",
-        std::process::id(),
+        process::id(),
         nonce
     ));
-    if let Err(err) = std::fs::write(&tmp_path, content) {
-        let _ = std::fs::remove_file(&tmp_path);
+    if let Err(err) = fs::write(&tmp_path, content) {
+        let _ = fs::remove_file(&tmp_path);
         return Err(anyhow!("failed to write {}: {err}", tmp_path.display()));
     }
-    if let Err(err) = std::fs::rename(&tmp_path, &list_path) {
-        let _ = std::fs::remove_file(&tmp_path);
+    if let Err(err) = fs::rename(&tmp_path, &list_path) {
+        let _ = fs::remove_file(&tmp_path);
         return Err(anyhow!("failed to replace {}: {err}", list_path.display()));
     }
     Ok(())
@@ -542,21 +545,21 @@ mod tests {
     fn xdg_terminals_list_prepends_navix_and_is_idempotent() {
         let config = tempfile::tempdir().expect("temp config dir");
         let list = config.path().join("xdg-terminals.list");
-        std::fs::write(
+        fs::write(
             &list,
             "# existing entries\nalacritty.desktop\nnavix.desktop:new-window\nfoot.desktop\n",
         )
         .expect("seed xdg-terminals.list");
 
         update_xdg_terminals_list(config.path()).expect("first update");
-        let first = std::fs::read_to_string(&list).expect("read xdg-terminals.list");
+        let first = fs::read_to_string(&list).expect("read xdg-terminals.list");
         assert_eq!(
             first,
             "navix.desktop\n# existing entries\nalacritty.desktop\nfoot.desktop\n"
         );
 
         update_xdg_terminals_list(config.path()).expect("second update");
-        let second = std::fs::read_to_string(&list).expect("read xdg-terminals.list");
+        let second = fs::read_to_string(&list).expect("read xdg-terminals.list");
         assert_eq!(second, first);
     }
 
@@ -565,7 +568,7 @@ mod tests {
         let config = tempfile::tempdir().expect("temp config dir");
         update_xdg_terminals_list(config.path()).expect("create list");
         assert_eq!(
-            std::fs::read_to_string(config.path().join("xdg-terminals.list"))
+            fs::read_to_string(config.path().join("xdg-terminals.list"))
                 .expect("read xdg-terminals.list"),
             "navix.desktop\n"
         );

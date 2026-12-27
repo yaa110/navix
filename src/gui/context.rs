@@ -1,7 +1,17 @@
 use std::sync::Arc;
 
+use anyhow::Result;
 use cosmic_text::FontSystem;
 use navix_pty::EventLoopConfig;
+use tracing::{error, warn};
+#[cfg(target_os = "macos")]
+use winit::dpi::LogicalPosition;
+#[cfg(target_os = "macos")]
+use winit::dpi::LogicalSize;
+#[cfg(target_os = "linux")]
+use winit::icon::Icon;
+#[cfg(target_os = "linux")]
+use winit::icon::RgbaIcon;
 use winit::{
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
@@ -9,11 +19,17 @@ use winit::{
 };
 
 use crate::{
-    gui::{AppMode, WindowProfile, render::Engine},
+    color::Color,
+    gui::{
+        AppMode, WindowProfile, render,
+        render::{Engine, ToastAction},
+    },
     manifest::{Appearance, Config, Decorations, Spec},
+    quick_terminal::{controller, events::QuickEventQueue},
     term::{
         KeyboardEncoder,
         pty::{Shell, ThreadPool},
+        vte::state,
     },
 };
 
@@ -21,7 +37,7 @@ use crate::{
 pub struct Context {
     pub mode: AppMode,
     pub profile: WindowProfile,
-    pub quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
+    pub quick_events: Option<QuickEventQueue>,
     pub config: Config,
     /// Dropped BEFORE `window` so all PTY worker threads (which hold an
     /// `Arc<Box<dyn Window>>` clone) join while the main thread still owns a
@@ -50,7 +66,7 @@ pub struct Screen {
 
 impl Context {
     /// Creates a new main-window context, including the application window.
-    pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
+    pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> Result<Self> {
         Self::new_with_mode(conf, event_loop, AppMode::Main)
     }
 
@@ -59,7 +75,7 @@ impl Context {
         mut conf: Config,
         event_loop: &dyn ActiveEventLoop,
         mode: AppMode,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self> {
         Self::apply_app_icon();
         let profile = WindowProfile::for_mode(mode, &conf);
         if matches!(mode, AppMode::Quick) {
@@ -97,8 +113,8 @@ impl Context {
             if conf.window.maximized && matches!(mode, AppMode::Main) {
                 if let Some((x, y, w, h)) = Self::macos_visible_frame() {
                     attrs = attrs
-                        .with_position(winit::dpi::LogicalPosition::new(x, y))
-                        .with_surface_size(winit::dpi::LogicalSize::new(w, h));
+                        .with_position(LogicalPosition::new(x, y))
+                        .with_surface_size(LogicalSize::new(w, h));
                 } else {
                     attrs = attrs.with_maximized(true);
                 }
@@ -186,7 +202,7 @@ impl Context {
     }
 
     /// Reloads the configuration and updates the engine.
-    pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> anyhow::Result<bool> {
+    pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> Result<bool> {
         let mut conf = Config::new(conf_path)?;
         let profile = WindowProfile::for_mode(self.mode, &conf);
         if matches!(self.mode, AppMode::Quick) {
@@ -225,9 +241,9 @@ impl Context {
         self.profile = profile;
         self.publish_theme_colors();
         if matches!(self.mode, AppMode::Main)
-            && let Err(err) = crate::quick_terminal::controller::sync_from_config(conf_path)
+            && let Err(err) = controller::sync_from_config(conf_path)
         {
-            tracing::warn!(error = %err, path = conf_path, "failed to sync quick terminal lifecycle on reload");
+            warn!(error = %err, path = conf_path, "failed to sync quick terminal lifecycle on reload");
         }
 
         engine.update_config(self);
@@ -241,8 +257,8 @@ impl Context {
         if decorations_style_changed {
             engine.show_toast(
                 self,
-                crate::gui::render::toast_restart_message(),
-                Some(crate::gui::render::ToastAction::Restart),
+                render::toast_restart_message(),
+                Some(ToastAction::Restart),
             );
         }
         let changed =
@@ -264,7 +280,7 @@ impl Context {
         let theme = conf.theme(is_dark);
         let fg = &theme.surface.primary.foreground;
         let bg = &theme.surface.primary.background;
-        let to_rgb = |c: &crate::color::Color| {
+        let to_rgb = |c: &Color| {
             (
                 (c.red.clamp(0.0, 1.0) * 255.0).round() as u8,
                 (c.green.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -277,7 +293,7 @@ impl Context {
                 *slot = to_rgb(c);
             }
         }
-        crate::term::vte::state::publish_theme_colors(is_dark, to_rgb(fg), to_rgb(bg), palette);
+        state::publish_theme_colors(is_dark, to_rgb(fg), to_rgb(bg), palette);
     }
 
     fn create_shell(conf: &Config) -> Arc<Shell> {
@@ -294,7 +310,7 @@ impl Context {
                         conf.integration,
                     )
                     .map_err(|err| {
-                        tracing::error!(error = %err, "failed to create shell command");
+                        error!(error = %err, "failed to create shell command");
                         err
                     })
                     .ok()
@@ -362,13 +378,11 @@ impl Context {
     fn apply_app_icon() {}
 
     #[cfg(target_os = "linux")]
-    fn load_linux_window_icon() -> Option<winit::icon::Icon> {
+    fn load_linux_window_icon() -> Option<Icon> {
         const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
         let img = image::load_from_memory(ICON_PNG).ok()?.into_rgba8();
         let (w, h) = img.dimensions();
-        winit::icon::RgbaIcon::new(img.into_raw(), w, h)
-            .ok()
-            .map(Into::into)
+        RgbaIcon::new(img.into_raw(), w, h).ok().map(Into::into)
     }
 }
 

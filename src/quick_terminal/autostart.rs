@@ -1,7 +1,12 @@
+#[cfg(target_os = "linux")]
+use std::env;
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    process,
 };
+
+use directories::BaseDirs;
 
 use crate::quick_terminal::paths::QuickPaths;
 
@@ -13,7 +18,7 @@ pub fn autostart_path() -> Option<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn platform_autostart_path() -> Option<PathBuf> {
-    directories::BaseDirs::new().map(|dirs| {
+    BaseDirs::new().map(|dirs| {
         dirs.home_dir()
             .join("Library/LaunchAgents")
             .join(format!("{LABEL}.plist"))
@@ -22,10 +27,10 @@ fn platform_autostart_path() -> Option<PathBuf> {
 
 #[cfg(target_os = "linux")]
 fn platform_autostart_path() -> Option<PathBuf> {
-    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+    let config_home = env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".config")))?;
+        .or_else(|| BaseDirs::new().map(|dirs| dirs.home_dir().join(".config")))?;
     Some(
         config_home
             .join("autostart")
@@ -106,7 +111,7 @@ pub fn install_at(path: &Path, exe: &Path, conf_path: &Path) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let tmp = path.with_extension(format!("tmp.{}", process::id()));
     fs::write(&tmp, content)?;
     fs::rename(&tmp, path)?;
     Ok(())

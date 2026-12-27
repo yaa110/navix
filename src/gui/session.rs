@@ -1,18 +1,41 @@
+#[cfg(test)]
+use std::env;
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
+    process,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
+    thread,
+    thread::Builder,
+    time::{Duration, Instant},
 };
 
+use anyhow::Result;
 use directories::ProjectDirs;
 use navix_bsp_tree::{NodeId, Split};
 use navix_pty::PtyId;
+#[cfg(test)]
+use navix_vte::parser::ParserState;
+use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
+#[cfg(test)]
+use crate::term::TerminalGrid;
+#[cfg(test)]
+use crate::term::scrollback;
+#[cfg(test)]
+use crate::term::scrollback::FLAG_BOLD;
+#[cfg(test)]
+use crate::term::scrollback::FLAG_ITALIC;
+#[cfg(test)]
+use crate::term::scrollback::FLAG_UNDERLINE;
+#[cfg(test)]
+use crate::term::vte::handler::TermHandler;
 use crate::{
     gui::{
         AppMode, Context,
@@ -20,10 +43,10 @@ use crate::{
         widgets::PaneState,
     },
     manifest::TabPosition,
-    quick_terminal::paths::quick_paths,
+    quick_terminal::paths::{QuickPaths, quick_paths},
     term::{
-        scrollback::{Cell, CellExtra, WIDE_CONT},
-        vte::state::KittyPlacement,
+        scrollback::{Cell, CellExtra, ScrollbackBuffer, WIDE_CONT},
+        vte::state::{KittyFrameData, KittyImage, KittyPlacement},
     },
 };
 
@@ -50,11 +73,7 @@ impl Drop for RestoreGuard {
     }
 }
 
-type HistorySnapshot = (
-    String,
-    Arc<crate::term::scrollback::ScrollbackBuffer>,
-    Vec<CellExtra>,
-);
+type HistorySnapshot = (String, Arc<ScrollbackBuffer>, Vec<CellExtra>);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct HistoryRowPos {
@@ -90,7 +109,7 @@ fn session_saver() -> &'static mpsc::Sender<SaveJob> {
     static SAVER: OnceLock<mpsc::Sender<SaveJob>> = OnceLock::new();
     SAVER.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<SaveJob>();
-        let _ = std::thread::Builder::new()
+        let _ = Builder::new()
             .name("navix-session-saver".to_owned())
             .spawn(move || {
                 while let Ok(mut job) = rx.recv() {
@@ -131,7 +150,7 @@ fn persist_session_job(path: &Path, state: &SessionState, histories: &[HistorySn
     }
 
     let _ = fs::remove_dir_all(&hdir);
-    let mut written: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+    let mut written: FxHashSet<&str> = FxHashSet::default();
     for (filename, sb, extras) in histories {
         let total = sb.len();
         if total == 0 {
@@ -160,11 +179,11 @@ fn persist_session_job(path: &Path, state: &SessionState, histories: &[HistorySn
     }
 
     if let Err(err) = save_session_to_path(path, &final_state) {
-        tracing::warn!(error = %err, path = %path.display(), "failed to save session state");
+        warn!(error = %err, path = %path.display(), "failed to save session state");
     }
 }
 
-fn prune_empty_history_files(layout: &mut SavedLayout, written: &rustc_hash::FxHashSet<&str>) {
+fn prune_empty_history_files(layout: &mut SavedLayout, written: &FxHashSet<&str>) {
     match layout {
         SavedLayout::Leaf { history_files, .. } => {
             for entry in history_files.iter_mut() {
@@ -417,7 +436,7 @@ fn capture_layout_snapshot(
 /// would duplicate the prompt line. OSC 133 gives the exact active prompt
 /// start; without shell integration, fall back to excluding a non-blank live
 /// cursor row.
-fn history_end_row(sb: &crate::term::scrollback::ScrollbackBuffer) -> usize {
+fn history_end_row(sb: &ScrollbackBuffer) -> usize {
     let len = sb.len();
     if len == 0 {
         return 0;
@@ -457,13 +476,13 @@ fn history_end_row(sb: &crate::term::scrollback::ScrollbackBuffer) -> usize {
 /// attributes survive a save/restore round trip. Wrapped continuation rows are
 /// merged into their logical line, matching the re-wrapping done on restore.
 #[cfg(test)]
-fn history_lines(sb: &crate::term::scrollback::ScrollbackBuffer, start: usize) -> Vec<String> {
+fn history_lines(sb: &ScrollbackBuffer, start: usize) -> Vec<String> {
     history_lines_with_extras(sb, &[], start)
 }
 
 #[cfg(test)]
 fn history_lines_with_extras(
-    sb: &crate::term::scrollback::ScrollbackBuffer,
+    sb: &ScrollbackBuffer,
     extras: &[CellExtra],
     start: usize,
 ) -> Vec<String> {
@@ -471,7 +490,7 @@ fn history_lines_with_extras(
 }
 
 fn serialize_history(
-    sb: &crate::term::scrollback::ScrollbackBuffer,
+    sb: &ScrollbackBuffer,
     extras: &[CellExtra],
     placements: &[KittyPlacement],
     start: usize,
@@ -724,7 +743,7 @@ pub fn save_session(engine: &Engine) {
 
 /// Waits for every session-save job queued before this call to finish.
 /// Returns false if the saver thread does not acknowledge within `timeout`.
-pub fn flush_session_saver(timeout: std::time::Duration) -> bool {
+pub fn flush_session_saver(timeout: Duration) -> bool {
     let (tx, rx) = mpsc::sync_channel(1);
     if session_saver()
         .send(SaveJob {
@@ -746,17 +765,15 @@ pub fn flush_session_saver(timeout: std::time::Duration) -> bool {
 
 /// Removes Quick Terminal layout, scrollback history, and Kitty state while
 /// retaining geometry and runtime metadata.
-pub fn clear_quick_session_data(
-    paths: &crate::quick_terminal::paths::QuickPaths,
-) -> std::io::Result<()> {
+pub fn clear_quick_session_data(paths: &QuickPaths) -> io::Result<()> {
     match fs::remove_file(&paths.session) {
         Ok(()) => {},
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {},
         Err(err) => return Err(err),
     }
     match fs::remove_dir_all(&paths.history_dir) {
         Ok(()) => {},
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {},
         Err(err) => return Err(err),
     }
     Ok(())
@@ -773,12 +790,12 @@ pub fn queue_session_save_for_test(path: PathBuf, state: SessionState) {
     });
 }
 
-pub fn save_session_to_path(path: &Path, state: &SessionState) -> anyhow::Result<()> {
+pub fn save_session_to_path(path: &Path, state: &SessionState) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let yaml = serde_saphyr::to_string(state)?;
-    let tmp = path.with_extension(format!("yaml.tmp.{}", std::process::id()));
+    let tmp = path.with_extension(format!("yaml.tmp.{}", process::id()));
     fs::write(&tmp, yaml)?;
     set_owner_only_permissions(&tmp);
     fs::rename(&tmp, path)?;
@@ -920,14 +937,14 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
             .iter()
             .map(|job| Arc::clone(&job.tab_done))
             .collect();
-        let spawn_result = std::thread::Builder::new()
+        let spawn_result = Builder::new()
             .name("navix-history-restore".into())
             .spawn(move || {
                 for job in history_jobs {
                     let mut pane_flags = Vec::with_capacity(job.panes.len());
                     for (thread_idx, pty_id, file_path) in job.panes {
                         let Ok(raw) = fs::read_to_string(&file_path) else {
-                            tracing::warn!(
+                            warn!(
                                 path = %file_path.display(),
                                 "failed to read saved tab history; skipping pane"
                             );
@@ -947,7 +964,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                             Arc::clone(&pane_done),
                         ) {
                             Ok(()) => pane_flags.push(pane_done),
-                            Err(err) => tracing::warn!(
+                            Err(err) => warn!(
                                 error = %err,
                                 "failed to schedule saved tab history preload"
                             ),
@@ -955,18 +972,18 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                     }
                     // Wait briefly for the PTY worker(s) to finish prepending
                     // before clearing the tab's loading spinner.
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                    let deadline = Instant::now() + Duration::from_secs(2);
                     while pane_flags.iter().any(|f| !f.load(Ordering::Acquire))
-                        && std::time::Instant::now() < deadline
+                        && Instant::now() < deadline
                     {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        thread::sleep(Duration::from_millis(5));
                     }
                     job.tab_done.store(true, Ordering::Release);
                     event_loop_proxy.wake_up();
                 }
             });
         if let Err(err) = spawn_result {
-            tracing::warn!(error = %err, "failed to spawn tab history restore thread");
+            warn!(error = %err, "failed to spawn tab history restore thread");
             for done in done_flags {
                 done.store(true, Ordering::Release);
             }
@@ -1042,8 +1059,8 @@ fn kitty_manifest_path(history_file: &Path) -> PathBuf {
 fn save_pane_kitty_images(
     hdir: &Path,
     history_filename: &str,
-    sb: &crate::term::scrollback::ScrollbackBuffer,
-    data: &crate::term::vte::state::KittyFrameData,
+    sb: &ScrollbackBuffer,
+    data: &KittyFrameData,
     history: &SerializedHistory,
     start_row: usize,
 ) {
@@ -1089,7 +1106,7 @@ fn save_pane_kitty_images(
         return;
     }
 
-    let used_ids: rustc_hash::FxHashSet<u32> = placements.iter().map(|p| p.image_id).collect();
+    let used_ids: FxHashSet<u32> = placements.iter().map(|p| p.image_id).collect();
     let stem = history_filename
         .strip_suffix(".txt")
         .unwrap_or(history_filename);
@@ -1138,14 +1155,14 @@ fn save_pane_kitty_images(
 
 /// Loads saved Kitty graphics images & placements for a pinned pane on the
 /// background restore thread.
-fn load_pane_kitty_images(history_file: &Path) -> Option<crate::term::vte::state::KittyFrameData> {
+fn load_pane_kitty_images(history_file: &Path) -> Option<KittyFrameData> {
     let manifest_path = kitty_manifest_path(history_file);
     let raw = fs::read_to_string(&manifest_path).ok()?;
     let manifest: SavedKittyManifest = serde_json::from_str(&raw).ok()?;
     let hdir = history_file.parent()?;
 
     let mut images = Vec::with_capacity(manifest.images.len());
-    let mut loaded_ids = rustc_hash::FxHashSet::default();
+    let mut loaded_ids = FxHashSet::default();
     for meta in manifest.images {
         let Ok(bytes) = fs::read(hdir.join(&meta.file)) else {
             continue;
@@ -1156,7 +1173,7 @@ fn load_pane_kitty_images(history_file: &Path) -> Option<crate::term::vte::state
         let rgba = img.to_rgba8();
         let (w, h) = rgba.dimensions();
         loaded_ids.insert(meta.id);
-        images.push(crate::term::vte::state::KittyImage {
+        images.push(KittyImage {
             id: meta.id,
             number: meta.number,
             width: w,
@@ -1173,7 +1190,7 @@ fn load_pane_kitty_images(history_file: &Path) -> Option<crate::term::vte::state
         .placements
         .into_iter()
         .filter(|p| loaded_ids.contains(&p.image_id))
-        .map(|p| crate::term::vte::state::KittyPlacement {
+        .map(|p| KittyPlacement {
             image_id: p.image_id,
             placement_id: p.placement_id,
             anchor_row: p.rel_row,
@@ -1195,7 +1212,7 @@ fn load_pane_kitty_images(history_file: &Path) -> Option<crate::term::vte::state
         })
         .collect();
 
-    Some(crate::term::vte::state::KittyFrameData { images, placements })
+    Some(KittyFrameData { images, placements })
 }
 
 fn first_leaf_cwd(layout: &SavedLayout) -> Option<&str> {
@@ -1253,7 +1270,7 @@ mod tests {
 
     #[test]
     fn test_session_yaml_round_trip() {
-        let dir = std::env::temp_dir().join(format!("navix_session_test_{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("navix_session_test_{}", process::id()));
         let path = dir.join("session.yaml");
         let state = SessionState {
             selected_tab: 1,
@@ -1312,9 +1329,9 @@ mod tests {
 
     #[test]
     fn test_saved_history_round_trips_colors_and_flags() {
-        let sb = crate::term::scrollback::ScrollbackBuffer::new(10, 4, 100);
-        let red = crate::term::scrollback::encode_rgb(255, 64, 32);
-        let blue = crate::term::scrollback::encode_palette(4);
+        let sb = ScrollbackBuffer::new(10, 4, 100);
+        let red = scrollback::encode_rgb(255, 64, 32);
+        let blue = scrollback::encode_palette(4);
         let mut row = [Cell::BLANK; 10];
         row[0] = Cell {
             ch: 'h',
@@ -1325,26 +1342,21 @@ mod tests {
             ch: 'i',
             fg: blue,
             bg: red,
-            flags: crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC,
+            flags: FLAG_BOLD | FLAG_ITALIC,
             ..Cell::BLANK
         };
         sb.push_row(&row, false);
-        sb.cursor_state
-            .store(1, std::sync::atomic::Ordering::Release);
+        sb.cursor_state.store(1, Ordering::Release);
 
         let lines = history_lines(&sb, 0);
         assert_eq!(lines.len(), 1);
 
-        let mut grid = crate::term::TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(10, 4, 8.0, 16.0, 100);
         grid.prepend_history(&lines);
         assert_eq!(grid.get_cell(0, 0).fg, red);
         assert_eq!(grid.get_cell(1, 0).fg, blue);
         assert_eq!(grid.get_cell(1, 0).bg, red);
-        assert!(
-            grid.get_cell(1, 0).flags
-                & (crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC)
-                == crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC
-        );
+        assert!(grid.get_cell(1, 0).flags & (FLAG_BOLD | FLAG_ITALIC) == FLAG_BOLD | FLAG_ITALIC);
     }
 
     #[test]
@@ -1356,7 +1368,7 @@ mod tests {
         };
 
         let cols = 80;
-        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let sb = ScrollbackBuffer::new(cols, 4, 100);
         let segments = [
             ("plain ", 0),
             ("single", FLAG_UNDERLINE),
@@ -1394,11 +1406,10 @@ mod tests {
             }
         }
         sb.push_row(&row, false);
-        sb.cursor_state
-            .store(1, std::sync::atomic::Ordering::Release);
+        sb.cursor_state.store(1, Ordering::Release);
 
         let lines = history_lines(&sb, 0);
-        let mut grid = crate::term::TerminalGrid::new(cols, 4, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(cols, 4, 8.0, 16.0, 100);
         grid.prepend_history(&lines);
 
         for (col, expected_flags) in expected.iter().enumerate() {
@@ -1415,7 +1426,7 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let cols = 20;
-        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let sb = ScrollbackBuffer::new(cols, 4, 100);
         let mut cmd = [Cell::BLANK; 20];
         cmd[0].ch = 'r';
         sb.push_row(&cmd, false);
@@ -1468,13 +1479,12 @@ mod tests {
 
         use crate::term::vte::state::{KittyFrameData, KittyImage};
 
-        let dir =
-            std::env::temp_dir().join(format!("navix_kitty_manifest_test_{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("navix_kitty_manifest_test_{}", process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
         let cols = 20;
-        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let sb = ScrollbackBuffer::new(cols, 4, 100);
         let mut cmd = [Cell::BLANK; 20];
         cmd[0].ch = 'r';
         sb.push_row(&cmd, false);
@@ -1532,8 +1542,8 @@ mod tests {
         use crate::term::scrollback::{CellExtra, FLAG_UNDERLINE};
 
         let cols = 8;
-        let red = crate::term::scrollback::encode_rgb(255, 0, 0);
-        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let red = scrollback::encode_rgb(255, 0, 0);
+        let sb = ScrollbackBuffer::new(cols, 4, 100);
         let mut row = [Cell::BLANK; 8];
         row[0] = Cell {
             ch: 'u',
@@ -1546,15 +1556,14 @@ mod tests {
             ..Cell::BLANK
         };
         sb.push_row(&row, false);
-        sb.cursor_state
-            .store(1, std::sync::atomic::Ordering::Release);
+        sb.cursor_state.store(1, Ordering::Release);
         let extras = vec![CellExtra {
             underline_color: red,
             ..CellExtra::default()
         }];
 
         let lines = history_lines_with_extras(&sb, &extras, 0);
-        let mut grid = crate::term::TerminalGrid::new(cols, 4, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(cols, 4, 8.0, 16.0, 100);
         grid.prepend_history(&lines);
 
         let first = grid.get_cell(0, 0);
@@ -1578,9 +1587,9 @@ mod tests {
     fn test_saved_history_keeps_output_before_prompt_mark_and_leading_newline() {
         use std::sync::atomic::Ordering;
 
-        let grid = crate::term::TerminalGrid::new(40, 4, 8.0, 16.0, 100);
-        let mut handler = crate::term::vte::handler::TermHandler::new(grid);
-        let parser = navix_vte::parser::ParserState::new();
+        let grid = TerminalGrid::new(40, 4, 8.0, 16.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let parser = ParserState::new();
         let _ = navix_vte::parse(
             &parser,
             b"  App: X\r\n  CLI: /opt/homebrew/bin/navix\x1b]133;A;redraw=0\x07\r\nPROMPT> \x1b]133;B\x07",
@@ -1608,9 +1617,9 @@ mod tests {
     fn test_saved_history_full_buffer_eviction_keeps_output_and_excludes_prompt() {
         use std::sync::atomic::Ordering;
 
-        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 4);
-        let mut handler = crate::term::vte::handler::TermHandler::new(grid);
-        let parser = navix_vte::parser::ParserState::new();
+        let mut grid = TerminalGrid::new(20, 4, 8.0, 16.0, 4);
+        let mut handler = TermHandler::new(grid);
+        let parser = ParserState::new();
         let _ = navix_vte::parse(
             &parser,
             b"old\r\n  App: X\r\n  CLI: Y\r\n\x1b]133;A;redraw=0\x07PROMPT>\r\n> \x1b]133;B\x07",
@@ -1641,7 +1650,7 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let cols = 20;
-        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let sb = ScrollbackBuffer::new(cols, 4, 100);
         let row = |text: &str| {
             let mut cells = vec![Cell::BLANK; cols];
             for (i, ch) in text.chars().enumerate() {
@@ -1693,7 +1702,7 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let cols = 20;
-        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let sb = ScrollbackBuffer::new(cols, 4, 100);
         let row = |text: &str| {
             let mut cells = vec![Cell::BLANK; cols];
             for (i, ch) in text.chars().enumerate() {
@@ -1724,22 +1733,19 @@ mod tests {
 
     #[test]
     fn test_prepend_history_parses_sgr_colors() {
-        let mut grid = crate::term::TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(10, 4, 8.0, 16.0, 100);
         grid.prepend_history(&["\x1b[31mred\x1b[0m plain".into()]);
-        assert_eq!(
-            grid.get_cell(0, 0).fg,
-            crate::term::scrollback::encode_palette(1)
-        );
+        assert_eq!(grid.get_cell(0, 0).fg, scrollback::encode_palette(1));
         assert_eq!(grid.get_cell(0, 4).fg, 0);
     }
 
     #[test]
     fn test_prepend_history_parses_colored_underline() {
-        let red = crate::term::scrollback::encode_rgb(255, 0, 0);
-        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+        let red = scrollback::encode_rgb(255, 0, 0);
+        let mut grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
         grid.prepend_history(&["\x1b[4;58;2;255;0;0;39;49mred\x1b[0m plain".into()]);
         let cell = grid.get_cell(0, 0);
-        assert_eq!(cell.flags, crate::term::scrollback::FLAG_UNDERLINE);
+        assert_eq!(cell.flags, FLAG_UNDERLINE);
         assert_eq!(
             Cell::extra(&grid.extra_table, &cell).map(|extra| extra.underline_color),
             Some(red)
@@ -1749,21 +1755,18 @@ mod tests {
 
     #[test]
     fn test_prepend_history_clears_attributes_omitted_by_legacy_saved_styles() {
-        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
         // Older saves emitted complete style snapshots but omitted SGR reset
         // codes when an attribute ended.
         grid.prepend_history(&["\x1b[4;39;49munder\x1b[39;49m plain".into()]);
-        assert_eq!(
-            grid.get_cell(0, 0).flags,
-            crate::term::scrollback::FLAG_UNDERLINE
-        );
+        assert_eq!(grid.get_cell(0, 0).flags, FLAG_UNDERLINE);
         assert_eq!(grid.get_cell(5, 0).flags, 0);
         assert_eq!(grid.get_cell(6, 0).flags, 0);
     }
 
     #[test]
     fn test_prepend_history_into_empty_grid_leaves_row_for_live_prompt() {
-        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
         assert_eq!(grid.scrollback().len(), 0);
 
         grid.prepend_history(&[
@@ -1790,7 +1793,7 @@ mod tests {
 
     #[test]
     fn test_prepend_history_preserves_live_prompt_and_cursor() {
-        let mut grid = crate::term::TerminalGrid::new(20, 6, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(20, 6, 8.0, 16.0, 100);
         grid.write_ascii_slice(b"live> ", 0, 0, 0);
         assert_eq!(grid.cursor.row, 0);
         assert_eq!(grid.cursor.col, 6);
@@ -1806,7 +1809,7 @@ mod tests {
 
     #[test]
     fn test_prepend_history_trims_trailing_blank_padding_below_prompt() {
-        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+        let mut grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
         // Simulate a real startup pane where scrollback has full-viewport blank padding.
         grid.scrollback().push_blanks(4, Cell::BLANK);
         grid.write_ascii_slice(b"live> ", 0, 0, 0);

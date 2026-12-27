@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 
 use crate::{
@@ -173,7 +175,7 @@ fn scroll_pty_wheel(
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .is_alt
-        .load(std::sync::atomic::Ordering::Acquire)
+        .load(Ordering::Acquire)
     {
         // Alt screen, no mouse tracking: send navigation keys.
         let steps = match delta {

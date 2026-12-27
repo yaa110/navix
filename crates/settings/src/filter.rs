@@ -4,6 +4,8 @@
 //! matcher family the Helix editor uses — over display name, description,
 //! and dotted path.
 
+use std::cmp::Reverse;
+
 use fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
 use navix_schema::FieldMeta;
 
@@ -26,6 +28,6 @@ pub fn rank_fields<'a>(fields: &'a [FieldMeta], query: &str) -> Vec<(i64, &'a Fi
                 .map(|score| (score, f))
         })
         .collect();
-    hits.sort_by_key(|a| std::cmp::Reverse(a.0));
+    hits.sort_by_key(|a| Reverse(a.0));
     hits
 }

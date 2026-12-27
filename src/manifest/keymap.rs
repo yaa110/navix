@@ -1,8 +1,10 @@
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, mem, path::Path};
 
+use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::{Deserialize, de::Error};
+use serde::{Deserialize, Deserializer, de::Error};
 use strum::IntoEnumIterator;
+use tracing::warn;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::{
@@ -97,7 +99,7 @@ impl Keymap {
         }
     }
 
-    fn load<P>(path: P) -> anyhow::Result<Self>
+    fn load<P>(path: P) -> Result<Self>
     where
         P: AsRef<Path>,
     {
@@ -174,7 +176,7 @@ impl Default for Keymap {
 }
 
 impl KeyBinding {
-    fn code(key: &str) -> anyhow::Result<KeyCode> {
+    fn code(key: &str) -> Result<KeyCode> {
         if key.len() == 1 {
             let c = key.chars().next().unwrap().to_ascii_uppercase();
             return Ok(match c {
@@ -202,7 +204,7 @@ impl KeyBinding {
 impl<'de> Deserialize<'de> for KeyBinding {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
         let keys = String::deserialize(deserializer)?;
         Self::parse_config(&keys).map_err(D::Error::custom)
@@ -212,7 +214,7 @@ impl<'de> Deserialize<'de> for KeyBinding {
 impl<'de> Deserialize<'de> for Keymap {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
         let path = String::deserialize(deserializer)?;
         Ok(Self::load(path.as_str())
@@ -221,7 +223,7 @@ impl<'de> Deserialize<'de> for Keymap {
                 k
             })
             .map_err(|err| {
-                tracing::warn!(
+                warn!(
                     error = %err, path,
                     "failed to load keymap, falling back to the default keymap"
                 );
@@ -383,7 +385,7 @@ impl Keymap {
         let prefix =
             matches!(self.spec.mapping, KeyMapping::Prefix).then(|| self.spec.prefix_key.display());
         let (binding, _) = self.bindings.iter().find(|(binding, action)| {
-            std::mem::discriminant(*action) == std::mem::discriminant(&target)
+            mem::discriminant(*action) == mem::discriminant(&target)
                 && !matches!(binding.key, KeyCode::Unidentified)
         })?;
         Some(match prefix {

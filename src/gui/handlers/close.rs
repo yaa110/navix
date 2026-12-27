@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use navix_bsp_tree::NodeId;
+use tracing::error;
 use winit::event_loop::ActiveEventLoop;
 
 use crate::{
@@ -11,11 +12,13 @@ use crate::{
             Engine,
             operators::{MenuOperator, PaneOperator, TabOperator},
         },
+        session,
         widgets::{
             CLOSE_DIALOG_WIDTH, DialogButton, MENU_PADDING, MENU_WIDTH, MenuCacheKey, MenuItem,
             PaneCloseResult, PaneCloseScope, PaneCloseTarget, TabId,
         },
     },
+    quick_terminal::events::QuickEvent,
     term::pty::PtyHandle,
 };
 
@@ -75,7 +78,7 @@ pub fn close_window(ctx: &Context, event_loop: &dyn ActiveEventLoop) {
     ctx.window.set_visible(false);
     if !should_exit_on_close(ctx.mode) {
         if let Some(events) = &ctx.quick_events {
-            events.push(crate::quick_terminal::events::QuickEvent::ResetAndHide);
+            events.push(QuickEvent::ResetAndHide);
         }
         return;
     }
@@ -341,7 +344,7 @@ impl CloseHandler {
             "true".to_owned(),
         )]);
         if let Err(err) = navix_settings::save_config(conf_path, &edits) {
-            tracing::error!(
+            error!(
                 error = %err,
                 path = conf_path,
                 "failed to persist close confirmation preference"
@@ -370,7 +373,7 @@ impl CloseHandler {
                 }
             },
             CloseTarget::Window => {
-                crate::gui::session::save_session(engine);
+                session::save_session(engine);
                 close_window(ctx, event_loop);
                 false
             },
@@ -395,7 +398,7 @@ impl CloseHandler {
             match ctx.reload_config(engine, conf_path) {
                 Ok(_) => notify_quick_reload(ctx),
                 Err(err) => {
-                    tracing::error!(
+                    error!(
                         error = %err,
                         path = conf_path,
                         "failed to reload config after settings tab closed"
@@ -411,7 +414,7 @@ fn notify_quick_reload(ctx: &Context) {
     if matches!(ctx.mode, AppMode::Quick)
         && let Some(events) = &ctx.quick_events
     {
-        events.push(crate::quick_terminal::events::QuickEvent::ReloadConfig);
+        events.push(QuickEvent::ReloadConfig);
     }
 }
 

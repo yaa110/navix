@@ -1,7 +1,13 @@
-use std::sync::Arc;
+use std::{
+    cell::{Cell as StdCell, RefCell},
+    sync::Arc,
+};
 
 use super::{cursor::CursorState, formatting::FormattingState};
-use crate::term::scrollback::{Cell, CellExtra, Page, ScrollbackBuffer, WIDE_CONT};
+use crate::term::{
+    scrollback,
+    scrollback::{Cell, CellExtra, Page, ScrollbackBuffer, WIDE_CONT},
+};
 
 type WritePageCacheEntry = (usize, u64, usize, Arc<Page>);
 
@@ -10,11 +16,11 @@ pub struct GridState {
     pub rows: usize,
     pub scrollback: Arc<ScrollbackBuffer>,
     pub viewport_top: usize,
-    pub last_marked_row: std::cell::Cell<Option<usize>>,
+    pub last_marked_row: StdCell<Option<usize>>,
     /// Single-writer page cache `(sb_ptr, epoch, page_logical_start, Arc<Page>)`.
     /// Eliminates `PageList` RwLock acquisitions and `Arc::clone` on 99%+ of
     /// character writes (`write_ascii`, `place_cell`, `erase_chars`).
-    write_page_cache: std::cell::RefCell<Option<WritePageCacheEntry>>,
+    write_page_cache: RefCell<Option<WritePageCacheEntry>>,
 }
 
 impl GridState {
@@ -24,8 +30,8 @@ impl GridState {
             rows,
             scrollback: Arc::new(ScrollbackBuffer::new(cols, rows, scrollback_capacity)),
             viewport_top: 0,
-            last_marked_row: std::cell::Cell::new(None),
-            write_page_cache: std::cell::RefCell::new(None),
+            last_marked_row: StdCell::new(None),
+            write_page_cache: RefCell::new(None),
         }
     }
 
@@ -453,7 +459,7 @@ impl GridState {
                     }
                 }
                 for (rel, ch) in s[byte_pos..].char_indices() {
-                    let cls = crate::term::scrollback::char_width_class(ch);
+                    let cls = scrollback::char_width_class(ch);
                     if cls == 0 || cls == 3 {
                         stop_at_extender = true;
                         break;
@@ -621,7 +627,7 @@ impl GridState {
             0 => {
                 // If erasing starts on the trailing half of a wide character,
                 // blank its orphaned leading half too.
-                if col > 0 && row[col].ch == crate::term::scrollback::WIDE_CONT {
+                if col > 0 && row[col].ch == WIDE_CONT {
                     row[col - 1] = ec;
                 }
                 row[col..].fill(ec);
@@ -629,7 +635,7 @@ impl GridState {
             1 => {
                 // If erasing ends on the leading half of a wide character,
                 // blank its orphaned trailing half too.
-                if col + 1 < row.len() && row[col + 1].ch == crate::term::scrollback::WIDE_CONT {
+                if col + 1 < row.len() && row[col + 1].ch == WIDE_CONT {
                     row[col + 1] = ec;
                 }
                 row[..=col].fill(ec);
@@ -654,7 +660,7 @@ impl GridState {
             if shift > 0 {
                 row.copy_within(col..col + shift, col + count);
                 if let Some(last) = row.last_mut()
-                    && crate::term::scrollback::char_col_width(last.ch) == 2
+                    && scrollback::char_col_width(last.ch) == 2
                 {
                     *last = ec;
                 }

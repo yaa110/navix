@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     sync::{
         Arc, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -8,16 +8,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::{Result, anyhow};
 use navix_pty::{EventLoopConfig, PtyId, Reaper};
+use tracing::error;
+use winit::event_loop::EventLoopProxy;
 
 use crate::{
     collections::RingBuffer,
     term::{
         pty::{
-            CreateRequestPayload, PtyHandle, PtyProcessInfo, PtyRequest, ResizeRequestPayload,
-            Selection, Worker,
+            CreateRequestPayload, PaneSearchState, PreloadHistoryPayload, PtyHandle,
+            PtyProcessInfo, PtyRequest, ResizeRequestPayload, Selection, Worker,
         },
+        scrollback,
         scrollback::{CellExtra, ScrollbackBuffer},
+        vte::state::KittyFrameData,
     },
 };
 
@@ -48,8 +53,8 @@ impl ThreadPool {
     pub fn new(
         mut num_threads: usize,
         config: EventLoopConfig,
-        event_loop_proxy: winit::event_loop::EventLoopProxy,
-    ) -> anyhow::Result<Self> {
+        event_loop_proxy: EventLoopProxy,
+    ) -> Result<Self> {
         let config = Arc::new(config);
         let reaper = Arc::new(Reaper::default());
         let next_pty_id = Arc::new(AtomicU64::new(0));
@@ -59,7 +64,7 @@ impl ThreadPool {
         // `OnceLock` initialization on a PTY worker thread.
         let _ = thread::Builder::new()
             .name("unicode-lut-warm".into())
-            .spawn(crate::term::scrollback::prewarm_char_width_lut);
+            .spawn(scrollback::prewarm_char_width_lut);
 
         if num_threads == 0 {
             num_threads = thread::available_parallelism()
@@ -82,7 +87,7 @@ impl ThreadPool {
             .name("pty-reaper".into())
             .spawn(move || {
                 if let Err(err) = reaper.wait() {
-                    tracing::error!(error = %err, "failed to wait for child processes");
+                    error!(error = %err, "failed to wait for child processes");
                 }
             })?;
 
@@ -102,7 +107,7 @@ impl ThreadPool {
         size: (u16, u16),
         scrollback_size: u64,
         cell_size: (f32, f32),
-    ) -> anyhow::Result<PtyHandle> {
+    ) -> Result<PtyHandle> {
         self.create_pty_in_dir(exec, login, size, scrollback_size, cell_size, None)
     }
 
@@ -116,7 +121,7 @@ impl ThreadPool {
         scrollback_size: u64,
         cell_size: (f32, f32),
         cwd: Option<&str>,
-    ) -> anyhow::Result<PtyHandle> {
+    ) -> Result<PtyHandle> {
         let (command, args, envs) = exec;
         let (cols, rows) = size;
         let (cell_width, cell_height) = cell_size;
@@ -172,7 +177,7 @@ impl ThreadPool {
 
         if !worker.queue.push(req) {
             worker.pty_count.fetch_sub(1, Ordering::Relaxed);
-            return Err(anyhow::anyhow!("queue is full"));
+            return Err(anyhow!("queue is full"));
         }
 
         worker.notify();
@@ -183,7 +188,7 @@ impl ThreadPool {
             if id != PTY_CREATE_PENDING {
                 if id == PTY_CREATE_ERROR {
                     worker.pty_count.fetch_sub(1, Ordering::Relaxed);
-                    return Err(anyhow::anyhow!("failed to create pty device"));
+                    return Err(anyhow!("failed to create pty device"));
                 }
 
                 return Ok(PtyHandle {
@@ -197,7 +202,7 @@ impl ThreadPool {
                     process_info,
                     selection: Cell::new(Selection::new()),
                     is_selecting: Cell::new(false),
-                    search: std::cell::RefCell::new(crate::term::pty::PaneSearchState::default()),
+                    search: RefCell::new(PaneSearchState::default()),
                     scroll_accum: Cell::new(0.0),
                     scroll_target: Cell::new(None),
                     closed: AtomicBool::new(false),
@@ -207,7 +212,7 @@ impl ThreadPool {
             let elapsed = start.elapsed();
             if elapsed > self.pty_create_timeout {
                 worker.pty_count.fetch_sub(1, Ordering::Relaxed);
-                return Err(anyhow::anyhow!("pty creation timeout"));
+                return Err(anyhow!("pty creation timeout"));
             }
 
             thread::park_timeout(self.pty_create_timeout - elapsed);
@@ -217,7 +222,7 @@ impl ThreadPool {
     /// Kills the child process group in a background thread so the GUI is
     /// never blocked, removes the PTY from tracking, and schedules a close
     /// on the worker thread so it can release the fd.
-    pub fn close(&self, handle: &PtyHandle) -> anyhow::Result<()> {
+    pub fn close(&self, handle: &PtyHandle) -> Result<()> {
         // Idempotent close: prevent double-decrementing pty_count or sending
         // duplicate Close requests if close() is called before Drop.
         if handle.closed.swap(true, Ordering::AcqRel) {
@@ -236,14 +241,14 @@ impl ThreadPool {
                 // cleanup handles remaining contexts.
                 return Ok(());
             }
-            return Err(anyhow::anyhow!("queue is full"));
+            return Err(anyhow!("queue is full"));
         }
         worker.notify();
         Ok(())
     }
 
     /// Schedules a resize operation on the worker thread.
-    pub fn resize(&self, handle: &PtyHandle, cols: u16, rows: u16) -> anyhow::Result<()> {
+    pub fn resize(&self, handle: &PtyHandle, cols: u16, rows: u16) -> Result<()> {
         if handle.thread_index >= self.workers.len() {
             return Ok(());
         }
@@ -255,7 +260,7 @@ impl ThreadPool {
         });
 
         if !worker.queue.push(req) {
-            return Err(anyhow::anyhow!("queue is full"));
+            return Err(anyhow!("queue is full"));
         }
 
         worker.notify();
@@ -263,26 +268,26 @@ impl ThreadPool {
     }
 
     /// Schedules an emulator-side clear (screen + scrollback) on the worker thread.
-    pub fn clear(&self, handle: &PtyHandle) -> anyhow::Result<()> {
+    pub fn clear(&self, handle: &PtyHandle) -> Result<()> {
         if handle.thread_index >= self.workers.len() {
             return Ok(());
         }
         let worker = &self.workers[handle.thread_index];
         if !worker.queue.push(PtyRequest::Clear(handle.pty_id)) {
-            return Err(anyhow::anyhow!("queue is full"));
+            return Err(anyhow!("queue is full"));
         }
         worker.notify();
         Ok(())
     }
 
     /// Schedules a hard terminal reset on the worker thread.
-    pub fn reset(&self, handle: &PtyHandle) -> anyhow::Result<()> {
+    pub fn reset(&self, handle: &PtyHandle) -> Result<()> {
         if handle.thread_index >= self.workers.len() {
             return Ok(());
         }
         let worker = &self.workers[handle.thread_index];
         if !worker.queue.push(PtyRequest::Reset(handle.pty_id)) {
-            return Err(anyhow::anyhow!("queue is full"));
+            return Err(anyhow!("queue is full"));
         }
         worker.notify();
         Ok(())
@@ -295,24 +300,25 @@ impl ThreadPool {
         thread_index: usize,
         pty_id: PtyId,
         lines: Vec<String>,
-        kitty_images: Option<crate::term::vte::state::KittyFrameData>,
-        done: Arc<std::sync::atomic::AtomicBool>,
-    ) -> anyhow::Result<()> {
+        kitty_images: Option<KittyFrameData>,
+        done: Arc<AtomicBool>,
+    ) -> Result<()> {
         if thread_index >= self.workers.len() {
-            done.store(true, std::sync::atomic::Ordering::Release);
+            done.store(true, Ordering::Release);
             return Ok(());
         }
         let worker = &self.workers[thread_index];
-        if !worker.queue.push(PtyRequest::PreloadHistory(
-            crate::term::pty::PreloadHistoryPayload {
+        if !worker
+            .queue
+            .push(PtyRequest::PreloadHistory(PreloadHistoryPayload {
                 pty_id,
                 lines,
                 kitty_images,
                 done: Arc::clone(&done),
-            },
-        )) {
-            done.store(true, std::sync::atomic::Ordering::Release);
-            return Err(anyhow::anyhow!("queue is full"));
+            }))
+        {
+            done.store(true, Ordering::Release);
+            return Err(anyhow!("queue is full"));
         }
         worker.notify();
         Ok(())

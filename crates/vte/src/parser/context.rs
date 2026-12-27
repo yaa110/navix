@@ -5,6 +5,8 @@ use crate::{
     handler::Handler,
     parser::state::{ParserState, StringType},
     state::State,
+    transitions,
+    transitions::TRANSITIONS,
     utils::{find_control_or_del, find_non_printable},
 };
 
@@ -247,10 +249,10 @@ impl ParserContext {
             return;
         }
 
-        let packed = crate::transitions::TRANSITIONS[self.state as usize][byte as usize];
+        let packed = TRANSITIONS[self.state as usize][byte as usize];
         let action = (packed >> 8) as u8;
         let next_state = (packed & 0xff) as u8;
-        let next = crate::transitions::u8_to_state(next_state);
+        let next = transitions::u8_to_state(next_state);
         if matches!(next, State::CsiIgnore | State::DcsIgnore)
             && !matches!(self.state, State::CsiIgnore | State::DcsIgnore)
         {

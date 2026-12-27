@@ -1,13 +1,20 @@
 use std::{
     collections::VecDeque,
-    mem,
+    fmt, mem,
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
-use crate::term::scrollback::{Cell, LINE_NORMAL, PAGE_ROWS, Page};
+use rustc_hash::FxHashMap;
+
+use super::cell::{CellExtra, WIDE_CONT};
+use crate::term::{
+    scrollback,
+    scrollback::{Cell, LINE_NORMAL, PAGE_ROWS, Page},
+    vte::state::KittyFrameData,
+};
 
 /// Grow-only list of fixed-size pages backed by `Arc<Page>` so the lock is
 /// released before any per-page lock-free row access.
@@ -263,17 +270,17 @@ pub struct ScrollbackBuffer {
     pub cursor_state: AtomicU64,
     /// Packed OSC 9;4 progress bar state: `(state << 8) | (progress & 0x7f)`.
     /// `0` means hidden/cleared.
-    pub progress_state: std::sync::atomic::AtomicU16,
+    pub progress_state: AtomicU16,
     /// Latest OSC 0/2 shell window title and monotonic generation counter.
     pub title: Mutex<String>,
     pub title_gen: AtomicU64,
     /// Latest OSC 7 shell working directory (decoded local path).
     pub working_dir: Mutex<Option<String>>,
     /// Published Kitty Graphics images and placements snapshot + generation counter.
-    pub kitty_images: RwLock<Arc<crate::term::vte::state::KittyFrameData>>,
+    pub kitty_images: RwLock<Arc<KittyFrameData>>,
     pub kitty_gen: AtomicU64,
     /// Published OSC 8 hyperlink lookup table (`hyperlink_id -> URL`).
-    pub hyperlinks: RwLock<rustc_hash::FxHashMap<u32, String>>,
+    pub hyperlinks: RwLock<FxHashMap<u32, String>>,
     /// Sorted logical row indices of OSC 133;A prompt starts for prompt jumping.
     pub prompt_rows: RwLock<Vec<usize>>,
     /// Logical row where the active OSC 133 prompt starts, or `-1` when the
@@ -284,7 +291,7 @@ pub struct ScrollbackBuffer {
     /// Incremented whenever the PTY emits BEL (`\x07`) for inactive-tab indicators.
     pub bell_gen: AtomicU64,
     /// OSC 22 requested mouse pointer shape (`0` = default, `1..` = encoded `CursorIcon`).
-    pub pointer_shape: std::sync::atomic::AtomicU8,
+    pub pointer_shape: AtomicU8,
     pub cursor_gen: AtomicU64,
 }
 
@@ -312,18 +319,18 @@ impl ScrollbackBuffer {
             clipboard_pending: AtomicBool::new(false),
             clipboard_data: Mutex::new(String::new()),
             cursor_state: AtomicU64::new(0),
-            progress_state: std::sync::atomic::AtomicU16::new(0),
+            progress_state: AtomicU16::new(0),
             title: Mutex::new(String::new()),
             title_gen: AtomicU64::new(0),
             working_dir: Mutex::new(None),
-            kitty_images: RwLock::new(Arc::new(crate::term::vte::state::KittyFrameData::default())),
+            kitty_images: RwLock::new(Arc::new(KittyFrameData::default())),
             kitty_gen: AtomicU64::new(0),
-            hyperlinks: RwLock::new(rustc_hash::FxHashMap::default()),
+            hyperlinks: RwLock::new(FxHashMap::default()),
             prompt_rows: RwLock::new(Vec::new()),
             active_prompt_start: AtomicI64::new(-1),
             main_cursor_row: AtomicUsize::new(0),
             bell_gen: AtomicU64::new(0),
-            pointer_shape: std::sync::atomic::AtomicU8::new(0),
+            pointer_shape: AtomicU8::new(0),
             cursor_gen: AtomicU64::new(0),
         }
     }
@@ -1106,7 +1113,7 @@ impl ScrollbackBuffer {
         start_col: usize,
         end_row: usize,
         end_col: usize,
-        extras: &[super::cell::CellExtra],
+        extras: &[CellExtra],
     ) -> String {
         let mut result = String::new();
         let mut buf = vec![Cell::BLANK; self.cols];
@@ -1137,7 +1144,7 @@ impl ScrollbackBuffer {
             if !wraps_next {
                 while end_trim > 0 {
                     let c = segment[end_trim - 1];
-                    if c.ch == ' ' || c.ch == '\0' || c.ch == super::cell::WIDE_CONT {
+                    if c.ch == ' ' || c.ch == '\0' || c.ch == WIDE_CONT {
                         end_trim -= 1;
                     } else {
                         break;
@@ -1145,7 +1152,7 @@ impl ScrollbackBuffer {
                 }
             }
             for c in &segment[..end_trim] {
-                if c.ch == super::cell::WIDE_CONT || c.ch == '\0' {
+                if c.ch == WIDE_CONT || c.ch == '\0' {
                     continue;
                 }
                 result.push(if c.ch.is_control() { ' ' } else { c.ch });
@@ -1231,7 +1238,7 @@ impl ScrollbackBuffer {
             let src = &alt_cells[src_start..src_start + cols];
             let dst_start = r * cols;
             let dst = &mut guard[dst_start..dst_start + cols];
-            if crate::term::scrollback::cells_bytes_eq(dst, src) {
+            if scrollback::cells_bytes_eq(dst, src) {
                 continue;
             }
             let first = (0..cols).find(|&c| dst[c] != src[c]).unwrap_or(0);
@@ -1265,7 +1272,7 @@ impl ScrollbackBuffer {
             let guard = self.alt_cells.read().unwrap_or_else(|e| e.into_inner());
             if end <= guard.len() && src.len() == self.cols {
                 let cur = &guard[start..end];
-                if crate::term::scrollback::cells_bytes_eq(cur, src) {
+                if scrollback::cells_bytes_eq(cur, src) {
                     return None;
                 }
                 let first = (0..self.cols).find(|&c| cur[c] != src[c]).unwrap_or(0);
@@ -1310,8 +1317,8 @@ impl ScrollbackBuffer {
     }
 }
 
-impl std::fmt::Debug for ScrollbackBuffer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for ScrollbackBuffer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ScrollbackBuffer")
             .field("cols", &self.cols)
             .field("alt_rows", &self.alt_rows)

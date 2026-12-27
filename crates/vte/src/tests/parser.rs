@@ -1,3 +1,4 @@
+use core::str;
 extern crate alloc;
 use alloc::{vec, vec::Vec};
 
@@ -332,7 +333,7 @@ fn test_fast_csi_matches_byte_by_byte_state_machine() {
             bulk_handler,
             byte_handler,
             "mismatch for input {:?}",
-            core::str::from_utf8(input)
+            str::from_utf8(input)
         );
     }
 }

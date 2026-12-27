@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use directories::ProjectDirs;
 
 /// Command-line arguments for the terminal emulator.
@@ -47,7 +47,7 @@ pub enum Commands {
     },
 }
 
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum QuickTerminalCtl {
     Toggle,
     Show,
