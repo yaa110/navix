@@ -66,10 +66,14 @@ impl StateUniform {
         self.quick_border_edge = edge;
     }
 
+    pub fn quick_border_edge(&self) -> f32 {
+        self.quick_border_edge
+    }
+
     /// Subtle theme-neutral hairline color with good contrast for dark/light modes.
     pub fn quick_border_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
-            Color::new(255, 255, 255, 0.24).into()
+            Color::new(255, 255, 255, 0.17).into()
         } else {
             Color::new(15, 23, 42, 0.28).into()
         }

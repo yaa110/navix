@@ -56,6 +56,7 @@ pub fn empty_window_action(mode: AppMode, closed_any: bool, is_empty: bool) -> E
 const FOCUS_GUARD: Duration = Duration::from_millis(250);
 const ANIMATION_FRAME: Duration = Duration::from_millis(16);
 const RESIZE_EDGE_ZONE: f64 = 8.0;
+const RESIZE_APPLY_INTERVAL: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeSettings {
@@ -377,6 +378,7 @@ impl ResizeSession {
 
 struct ResizeDrag {
     session: ResizeSession,
+    last_apply: Instant,
 }
 
 pub struct QuickRuntime {
@@ -808,8 +810,11 @@ impl QuickRuntime {
                             QuickTerminalPosition::Bottom => work.y + work.height,
                         };
                     }
-                    self.apply_live_rect(ctx, rect);
-                    ctx.window.request_redraw();
+                    if drag.last_apply.elapsed() >= RESIZE_APPLY_INTERVAL {
+                        drag.last_apply = Instant::now();
+                        self.apply_live_rect(ctx, rect);
+                        ctx.window.request_redraw();
+                    }
                     return true;
                 }
                 if self.model.state == VisibilityState::Visible
@@ -850,13 +855,17 @@ impl QuickRuntime {
                             self.min_size(ctx),
                             absolute,
                         );
-                        self.resize = Some(ResizeDrag { session });
+                        self.resize = Some(ResizeDrag {
+                            session,
+                            last_apply: Instant::now(),
+                        });
                         self.work_area = Some(work);
                         engine.set_cursor_icon(ctx, resize_cursor(handle));
                         true
                     },
                     ElementState::Released => {
                         if let Some(mut drag) = self.resize.take() {
+                            self.apply_live_rect(ctx, self.model.target_rect);
                             if let Err(err) = drag.session.finish(self.geometry) {
                                 tracing::warn!(error = %err, "failed to save quick terminal geometry");
                             }

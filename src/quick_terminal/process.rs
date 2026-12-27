@@ -29,15 +29,16 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    crate::quick_terminal::platform::configure_process()?;
-
     let paths = quick_paths()
         .ok_or_else(|| anyhow::anyhow!("unable to resolve quick terminal data directory"))?;
     paths.ensure_root()?;
     let Some(guard) = SingleInstanceGuard::acquire(&paths.lock)? else {
         return Ok(());
     };
+    // Only the single instance that owns the lock may initialize AppKit; a
+    // racing duplicate helper must exit before registering with the Dock.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    crate::quick_terminal::platform::configure_process()?;
     let listener = ipc::bind_socket(&paths.socket)?;
     let events = QuickEventQueue::new();
     #[cfg(target_os = "linux")]

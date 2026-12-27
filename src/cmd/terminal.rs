@@ -64,7 +64,8 @@ impl Terminal {
                 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
                 builder
                     .with_activation_policy(ActivationPolicy::Accessory)
-                    .with_default_menu(false);
+                    .with_default_menu(false)
+                    .with_activate_ignoring_other_apps(false);
             }
             let event_loop = builder.build()?;
             event_loop.set_control_flow(ControlFlow::Wait);
