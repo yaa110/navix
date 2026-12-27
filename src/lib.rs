@@ -185,6 +185,8 @@ pub mod gui {
 
 pub use navix_settings as settings;
 
+pub mod quick_terminal;
+
 pub mod settings_host;
 
 mod utils {
@@ -289,6 +291,7 @@ mod tests {
     mod manifest;
     mod pty;
     mod queue;
+    mod quick_primitives;
     mod quick_profile;
     mod ring;
     mod settings_reload;
