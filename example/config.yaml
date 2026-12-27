@@ -1,6 +1,6 @@
 # Navix Configuration Manifest
-# Place at ~/.config/navix/navix.yaml (Linux) or
-# ~/Library/Application Support/org.navix.term/navix.yaml (macOS).
+# Place at ~/.config/run.navix/navix.yaml (Linux) or
+# ~/Library/Application Support/run.navix/navix.yaml (macOS).
 version: v1
 kind: Config
 spec:

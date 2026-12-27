@@ -221,8 +221,7 @@ fn default_one() -> usize {
 
 /// Returns the default OS-specific session persistence path.
 pub fn session_path() -> Option<PathBuf> {
-    ProjectDirs::from("org", env!("CARGO_PKG_NAME"), "term")
-        .map(|dirs| dirs.data_local_dir().join("session.yaml"))
+    ProjectDirs::from("", "", "run.navix").map(|dirs| dirs.data_local_dir().join("session.yaml"))
 }
 
 fn history_dir(session_file: &Path) -> PathBuf {
@@ -1092,6 +1091,12 @@ mod tests {
                 & (crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC)
                 == crate::term::scrollback::FLAG_BOLD | crate::term::scrollback::FLAG_ITALIC
         );
+    }
+
+    #[test]
+    fn package_data_directory_uses_exact_run_navix_identifier() {
+        let dirs = ProjectDirs::from("", "", "run.navix").expect("project dirs");
+        assert_eq!(dirs.project_path().to_str(), Some("run.navix"));
     }
 
     #[test]

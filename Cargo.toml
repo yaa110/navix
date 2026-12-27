@@ -17,7 +17,7 @@ license.workspace = true
 name = "navix"
 readme = "README.md"
 repository.workspace = true
-version = "1.2.3"
+version = "1.3.0"
 
 [workspace]
 members = [
@@ -50,7 +50,7 @@ navix-bsp-tree = {path = "crates/bsp-tree", version = "1.0"}
 navix-macros = {path = "crates/macros", version = "1.0"}
 navix-pty = {path = "crates/pty", version = "1.0"}
 navix-schema = {path = "crates/schema", version = "1.0"}
-navix-settings = {path = "crates/settings", version = "1.0"}
+navix-settings = {path = "crates/settings", version = "1.1"}
 navix-vte = {path = "crates/vte", version = "1.0"}
 
 [dependencies]

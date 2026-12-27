@@ -54,7 +54,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
   <key>CFBundleIconFile</key>
   <string>Navix</string>
   <key>CFBundleIdentifier</key>
-  <string>org.navix.term</string>
+  <string>run.navix</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

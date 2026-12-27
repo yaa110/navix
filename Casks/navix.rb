@@ -14,6 +14,6 @@ cask "navix" do
   binary "#{appdir}/Navix.app/Contents/MacOS/navix"
 
   zap trash: [
-    "~/Library/Application Support/org.navix.term",
+    "~/Library/Application Support/run.navix",
   ]
 end

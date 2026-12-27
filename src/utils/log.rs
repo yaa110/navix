@@ -60,7 +60,7 @@ impl Log {
 
     /// Returns the default OS-specific log file path.
     pub fn path() -> String {
-        ProjectDirs::from("org", env!("CARGO_PKG_NAME"), "term")
+        ProjectDirs::from("", "", "run.navix")
             .map(|dirs| dirs.data_local_dir().to_path_buf())
             .unwrap_or_else(env::temp_dir)
             .join(concat!(env!("CARGO_PKG_NAME"), ".log"))
