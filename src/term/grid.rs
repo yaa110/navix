@@ -59,10 +59,19 @@ pub struct TerminalGrid {
     /// True while inside an active semantic prompt (`OSC 133;A` / `OSC 133;P`)
     /// before command execution (`OSC 133;C`).
     pub prompt_active: bool,
+    /// True once the shell has ever emitted an OSC 133 prompt marker. Lets
+    /// session serialization distinguish "shell integration active but not at
+    /// a prompt" from "no shell integration", avoiding the cursor-row fallback
+    /// dropping the newest output line mid-command.
+    pub prompt_seen: bool,
     /// True unless the prompt marker explicitly opted out with `redraw=0`.
     pub prompt_redraw: bool,
     /// Logical row where the active primary prompt began.
     pub prompt_start_row: Option<usize>,
+    /// Absolute row (`scrollback.first_row() + prompt_start_row`) for the
+    /// active prompt start so evictions cannot shift the saved history boundary
+    /// into the prompt or drop output rows before it.
+    prompt_start_abs: Option<usize>,
     /// True between an OSC 133;A prompt-start mark and the first printable
     /// prompt cell. The first cell's row is the real prompt start, which keeps
     /// leading prompt newlines from swallowing the previous output row.
@@ -103,10 +112,55 @@ impl TerminalGrid {
             cell_width,
             cell_height,
             prompt_active: false,
+            prompt_seen: false,
             prompt_redraw: true,
             prompt_start_row: None,
+            prompt_start_abs: None,
             prompt_pending_start: false,
         }
+    }
+
+    fn set_prompt_start_logical(&mut self, logical: Option<usize>) {
+        self.prompt_start_row = logical;
+        self.prompt_start_abs = logical.map(|row| self.state.scrollback.first_row() + row);
+    }
+
+    /// Clears any active OSC 133 prompt start marker.
+    pub fn clear_prompt_start(&mut self) {
+        self.prompt_start_row = None;
+        self.prompt_start_abs = None;
+    }
+
+    /// Returns the value published to `ScrollbackBuffer::active_prompt_start`:
+    /// a non-negative logical row while at an active OSC 133 prompt, `-2` when
+    /// integration is active but the shell is not at a prompt, or `-1` when no
+    /// OSC 133 integration has been seen (allowing the legacy fallback).
+    pub fn published_active_prompt_start(&mut self) -> i64 {
+        if let Some(row) = self.active_prompt_start_row() {
+            row as i64
+        } else if self.prompt_seen {
+            -2
+        } else {
+            -1
+        }
+    }
+
+    /// Returns the active prompt's current logical row, refreshing it after
+    /// scrollback eviction. Use this (instead of reading the raw field) when
+    /// publishing or serializing active prompt state.
+    pub fn active_prompt_start_row(&mut self) -> Option<usize> {
+        let Some(abs) = self.prompt_start_abs else {
+            self.prompt_start_row = None;
+            return None;
+        };
+        let first = self.state.scrollback.first_row();
+        let len = self.state.scrollback.len();
+        let logical = abs.checked_sub(first).filter(|&row| row < len);
+        self.prompt_start_row = logical;
+        if logical.is_none() {
+            self.prompt_start_abs = None;
+        }
+        logical
     }
 
     pub fn cols(&self) -> usize {
@@ -175,7 +229,8 @@ impl TerminalGrid {
         if self.prompt_pending_start {
             self.prompt_pending_start = false;
             if !self.is_alt {
-                self.prompt_start_row = Some(self.cursor.row);
+                let row = self.cursor.row;
+                self.set_prompt_start_logical(Some(row));
             }
         }
     }
@@ -871,7 +926,7 @@ impl TerminalGrid {
 
         self.is_alt = true;
         self.prompt_active = false;
-        self.prompt_start_row = None;
+        self.clear_prompt_start();
         self.prompt_pending_start = false;
         self.state.scrollback.is_alt.store(true, Ordering::Release);
         self.state.scrollback.reader.store(0, Ordering::Release);
@@ -1192,6 +1247,12 @@ impl TerminalGrid {
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
         let new_cols = new_cols.max(1);
         let new_rows = new_rows.max(1);
+        let current_prompt_start = if self.is_alt {
+            None
+        } else {
+            self.active_prompt_start_row()
+        };
+        let mut reflowed_prompt = None;
         let mut ctx = self.reflow_ctx.borrow_mut();
         let old_rows = self.state.rows;
         let old_reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
@@ -1273,7 +1334,7 @@ impl TerminalGrid {
             self.state.scrollback.is_alt.store(true, Ordering::Release);
         } else {
             let active_prompt = if self.prompt_active && self.prompt_redraw {
-                self.prompt_start_row.filter(|&r| {
+                current_prompt_start.filter(|&r| {
                     r <= self.cursor.row && self.cursor.row.saturating_sub(r) < old_rows
                 })
             } else {
@@ -1293,9 +1354,7 @@ impl TerminalGrid {
             let new_cursor_row = out.cursor_row;
             let new_cursor_col = out.cursor_col;
             let new_viewport_top = out.viewport_top;
-            if active_prompt.is_some() {
-                self.prompt_start_row = out.prompt_start;
-            }
+            reflowed_prompt = active_prompt.map(|_| out.prompt_start);
 
             let old_kb_state = self.state.scrollback.keyboard_state.load(Ordering::Acquire);
             new_sb.copy_runtime_meta_from(&self.state.scrollback);
@@ -1345,6 +1404,9 @@ impl TerminalGrid {
         // Apply the row/column count to the alternate grid while preserving
         // its contents (previously this blanked the alt screen).
         drop(ctx);
+        if let Some(prompt_start) = reflowed_prompt {
+            self.set_prompt_start_logical(prompt_start);
+        }
         self.alt.resize(new_cols, new_rows);
         self.state
             .scrollback
@@ -1393,6 +1455,7 @@ impl TerminalGrid {
 
         let cols = self.state.cols.max(1);
         let rows = self.state.rows.max(1);
+        let old_prompt_start = self.active_prompt_start_row();
         let old_sb = Arc::clone(&self.state.scrollback);
         let new_sb = scrollback::ScrollbackBuffer::new(cols, rows, old_sb.capacity());
         let mut line_spans = Vec::with_capacity(lines.len());
@@ -1535,11 +1598,12 @@ impl TerminalGrid {
                 .saturating_sub(evicted)
                 .min(final_len.saturating_sub(1));
         }
-        self.prompt_start_row = self.prompt_start_row.map(|r| {
+        let prompt_start_row = old_prompt_start.map(|r| {
             (r + added_rows)
                 .saturating_sub(evicted)
                 .min(final_len.saturating_sub(1))
         });
+        self.set_prompt_start_logical(prompt_start_row);
         let reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
         self.state.viewport_top = final_len.saturating_sub(rows).saturating_sub(reader);
         PrependHistoryResult {

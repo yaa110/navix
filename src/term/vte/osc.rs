@@ -305,6 +305,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                 };
                 match sub {
                     "A" | "P" => {
+                        handler.grid.prompt_seen = true;
                         let mut is_secondary = false;
                         let mut redraw = true;
                         for opt in rest.split(';').filter(|s| !s.is_empty()) {
@@ -325,7 +326,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                         if !is_secondary || !handler.grid.prompt_active {
                             handler.grid.prompt_active = true;
                             handler.grid.prompt_redraw = redraw;
-                            handler.grid.prompt_start_row = None;
+                            handler.grid.clear_prompt_start();
                             handler.grid.prompt_pending_start = true;
                         }
                     },
@@ -342,7 +343,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             .semantic_zones
                             .push((handler.grid.cursor.row, SemanticZone::CommandExecuted));
                         handler.grid.prompt_active = false;
-                        handler.grid.prompt_start_row = None;
+                        handler.grid.clear_prompt_start();
                         handler.grid.prompt_pending_start = false;
                     },
                     "D" => {
@@ -351,7 +352,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             .semantic_zones
                             .push((handler.grid.cursor.row, SemanticZone::CommandFinished));
                         handler.grid.prompt_active = false;
-                        handler.grid.prompt_start_row = None;
+                        handler.grid.clear_prompt_start();
                         handler.grid.prompt_pending_start = false;
                         // Reset any mouse tracking left dangling by an exited or crashed
                         // foreground child (e.g., pager/git log) before the shell prompt

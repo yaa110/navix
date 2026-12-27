@@ -426,6 +426,13 @@ fn history_end_row(sb: &crate::term::scrollback::ScrollbackBuffer) -> usize {
     if active_prompt_start >= 0 {
         return (active_prompt_start as usize).min(len);
     }
+    if active_prompt_start == -2 {
+        // Shell integration is active but no prompt is on screen yet (for
+        // example a command is still producing output). Do not apply the
+        // legacy cursor-row fallback below: it would drop the newest output
+        // line whenever a layout save races with command output.
+        return len;
+    }
     let is_alt = sb.is_alt.load(Ordering::Acquire);
     let cursor_row = if is_alt {
         sb.main_cursor_row.load(Ordering::Acquire)
@@ -1598,6 +1605,38 @@ mod tests {
     }
 
     #[test]
+    fn test_saved_history_full_buffer_eviction_keeps_output_and_excludes_prompt() {
+        use std::sync::atomic::Ordering;
+
+        let mut grid = crate::term::TerminalGrid::new(20, 4, 8.0, 16.0, 4);
+        let mut handler = crate::term::vte::handler::TermHandler::new(grid);
+        let parser = navix_vte::parser::ParserState::new();
+        let _ = navix_vte::parse(
+            &parser,
+            b"old\r\n  App: X\r\n  CLI: Y\r\n\x1b]133;A;redraw=0\x07PROMPT>\r\n> \x1b]133;B\x07",
+            &mut handler,
+        );
+        // Writing the second prompt row evicts the oldest scrollback row. The
+        // prompt's absolute start must keep pointing at the first prompt row,
+        // not drift onto the command-started row or include prompt text.
+        grid = handler.grid;
+        let active_prompt = grid.active_prompt_start_row().expect("active prompt");
+        assert_eq!(active_prompt, 2);
+        let sb = grid.scrollback();
+        sb.active_prompt_start
+            .store(active_prompt as i64, Ordering::Release);
+        let lines = history_lines(&sb, 0);
+        assert!(
+            lines.iter().any(|line| line.contains("CLI: Y")),
+            "last output line must survive eviction: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("PROMPT>")),
+            "active prompt must be excluded: {lines:?}"
+        );
+    }
+
+    #[test]
     fn test_saved_history_excludes_active_prompt_rows() {
         use std::sync::atomic::Ordering;
 
@@ -1622,6 +1661,15 @@ mod tests {
         sb.active_prompt_start.store(2, Ordering::Release);
         sb.cursor_state.store(3, Ordering::Release);
         assert_eq!(history_lines(&sb, 0), vec![sgr("cmd"), sgr("out")]);
+
+        // With OSC 133 integration active but no prompt currently shown (e.g.
+        // a command is still writing output), keep every row including the
+        // newest non-blank cursor row.
+        sb.active_prompt_start.store(-2, Ordering::Release);
+        assert_eq!(
+            history_lines(&sb, 0),
+            vec![sgr("cmd"), sgr("out"), sgr("prompt>"), sgr("cont")]
+        );
 
         // Without shell-integration markers, exclude the live non-blank
         // cursor row (the prompt/input line) as a fallback.

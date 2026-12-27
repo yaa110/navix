@@ -117,7 +117,8 @@ pub fn hard(h: &mut TermHandler) {
     h.grid.alt = AlternateScreen::new(cols, rows);
     h.grid.state.viewport_top = 0;
     h.grid.prompt_active = false;
-    h.grid.prompt_start_row = None;
+    h.grid.prompt_seen = false;
+    h.grid.clear_prompt_start();
     h.grid.prompt_pending_start = false;
     h.grid.saved_main_col = 0;
     h.grid.saved_main_row = 0;

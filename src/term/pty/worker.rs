@@ -816,10 +816,7 @@ impl Runner {
         let active_prompt = if ctx.handler.grid.is_alt {
             sb.active_prompt_start.load(Ordering::Acquire)
         } else {
-            ctx.handler
-                .grid
-                .prompt_start_row
-                .map_or(-1, |row| row as i64)
+            ctx.handler.grid.published_active_prompt_start()
         };
         sb.active_prompt_start
             .store(active_prompt, Ordering::Release);
