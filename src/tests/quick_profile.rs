@@ -10,6 +10,7 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     assert!(main.show_decorations);
     assert!(main.show_controls);
     assert!(main.show_toolbar);
+    assert!(main.allows_window_drag());
     assert!(main.allows_floating_pane());
     assert!(main.allows_shortcuts_dialog());
     assert!(main.allows_action(Action::PaneOpenFloating));
@@ -22,6 +23,7 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     assert!(!quick.show_decorations);
     assert!(!quick.show_controls);
     assert!(!quick.show_toolbar);
+    assert!(!quick.allows_window_drag());
     assert!(!quick.allows_floating_pane());
     assert!(!quick.allows_shortcuts_dialog());
     assert!(!quick.allows_action(Action::PaneOpenFloating));

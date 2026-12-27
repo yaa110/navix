@@ -135,6 +135,25 @@ fn visibility_instant_and_focus_loss_guard() {
 }
 
 #[test]
+fn instant_focus_loss_without_animation_transitions_to_hidden() {
+    let t0 = Instant::now();
+    let geometry = NormalizedSize::default();
+    let min = (100.0, 70.0);
+    let mut model = VisibilityModel::new();
+    model.animation_enabled = false;
+
+    model.begin_show(t0, work(), geometry, QuickTerminalPosition::Top, min, false);
+    model.on_focus_gained();
+    assert_eq!(model.state, VisibilityState::Visible);
+
+    assert!(model.on_focus_lost(t0 + Duration::from_millis(100)));
+    assert_eq!(model.state, VisibilityState::Hidden);
+    assert_eq!(model.hide_reason, Some(HideReason::FocusLoss));
+    assert!(!model.should_restore_focus(model.hide_reason));
+    assert!(!model.tick(t0 + Duration::from_millis(100)));
+}
+
+#[test]
 fn focus_loss_is_deferred_during_showing_and_guard_then_applied() {
     let t0 = Instant::now();
     let geometry = NormalizedSize::default();

@@ -1657,7 +1657,7 @@ impl PointerButtonHandler {
                 bindings.toolbar_double_clicked = bindings
                     .toolbar_double_click
                     .check(logical_mouse_x, logical_mouse_y);
-                if !bindings.toolbar_double_clicked {
+                if !bindings.toolbar_double_clicked && ctx.profile.allows_window_drag() {
                     let _ = ctx.window.drag_window().map_err(|err| {
                         tracing::error!(error = %err, "failed to drag window");
                     });

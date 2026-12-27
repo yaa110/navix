@@ -89,6 +89,10 @@ impl WindowProfile {
         }
     }
 
+    pub fn allows_window_drag(&self) -> bool {
+        matches!(self.mode, AppMode::Main)
+    }
+
     pub fn allows_floating_pane(&self) -> bool {
         matches!(self.mode, AppMode::Main)
     }

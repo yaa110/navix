@@ -676,11 +676,19 @@ impl QuickRuntime {
             self.model.on_focus_gained();
             return;
         }
-        if self.resize.is_some() {
-            return;
-        }
+        // A focus loss must end any in-progress resize: the pointer release can
+        // be delivered to another window/app and would otherwise leave resize
+        // capture stuck, suppressing future auto-hide transitions.
+        self.resize = None;
         if self.model.on_focus_lost(now) {
-            ctx.window.request_redraw();
+            if self.model.state == VisibilityState::Hidden {
+                // With animations disabled `on_focus_lost` transitions
+                // directly to Hidden, so run the hide completion now instead
+                // of waiting for an animation tick that will never occur.
+                self.finish_hidden(ctx);
+            } else {
+                ctx.window.request_redraw();
+            }
         }
     }
 
