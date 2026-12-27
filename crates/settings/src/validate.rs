@@ -67,6 +67,7 @@ pub fn validate_scalar<H: Host>(kind: &FieldKind, input: &str) -> Result<String,
         FieldKind::Str { .. } | FieldKind::StringList | FieldKind::StringMap => {
             Ok(input.to_owned())
         },
+        FieldKind::KeyBinding => H::validate_key_binding(input),
         FieldKind::Enum { .. } | FieldKind::Nested(_) => {
             Err("edited through its own widget".to_owned())
         },

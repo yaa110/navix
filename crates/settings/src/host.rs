@@ -74,6 +74,16 @@ pub trait Host {
         None
     }
 
+    /// Validates and canonicalizes a config-syntax keyboard shortcut.
+    fn validate_key_binding(input: &str) -> Result<String, String> {
+        Ok(input.trim().to_owned())
+    }
+
+    /// Called after the settings editor persists the config file.
+    fn on_config_saved(_conf_path: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     /// Returns monospace font family names installed on the system.
     ///
     /// The error string is shown verbatim in the picker when loading fails.

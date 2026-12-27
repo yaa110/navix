@@ -5,7 +5,8 @@ use winit::keyboard::{KeyCode, ModifiersState};
 use crate::{
     gui::handlers::Action,
     manifest::{
-        Appearance, Config, Decorations, KeyBinding, Keymap, PaneBorderStyle, Spec, Theme,
+        Appearance, Config, Decorations, KeyBinding, Keymap, PaneBorderStyle, QuickTerminal,
+        QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition, Spec, Theme,
         ThemeSpec, Tint,
     },
 };
@@ -68,6 +69,134 @@ fn test_config_defaults() {
             Decorations::Custom
         }
     );
+}
+
+#[test]
+fn test_quick_terminal_config_defaults() {
+    let quick = Config::default().quick_terminal;
+    assert!(!quick.enabled);
+    assert_eq!(quick.shortcut.key, KeyCode::F12);
+    assert!(quick.shortcut.modifiers.is_empty());
+    assert_eq!(quick.shortcut.to_config_string(), "F12");
+    assert_eq!(quick.position, QuickTerminalPosition::Top);
+    assert_eq!(quick.tab_position, QuickTerminalTabPosition::Auto);
+    assert_eq!(quick.screen, QuickTerminalScreen::Mouse);
+    assert!(quick.animation);
+    assert_eq!(QuickTerminal::default().shortcut.key, KeyCode::F12);
+}
+
+#[test]
+fn test_quick_terminal_config_parses_all_fields_and_enums() {
+    use navix_schema::ConfigMeta as _;
+
+    let quick: QuickTerminal = serde_saphyr::from_str(
+        r#"
+enabled: true
+shortcut: Cmd+Shift+Space
+position: bottom
+tab_position: inherit
+screen: primary
+animation: false
+"#,
+    )
+    .unwrap();
+    assert!(quick.enabled);
+    assert_eq!(quick.shortcut.key, KeyCode::Space);
+    assert_eq!(quick.shortcut.to_config_string(), "Shift Cmd Space");
+    assert_eq!(quick.position, QuickTerminalPosition::Bottom);
+    assert_eq!(quick.tab_position, QuickTerminalTabPosition::Inherit);
+    assert_eq!(quick.screen, QuickTerminalScreen::Primary);
+    assert!(!quick.animation);
+
+    for (yaml, expected) in [
+        ("position: top\n", QuickTerminalPosition::Top),
+        ("position: bottom\n", QuickTerminalPosition::Bottom),
+    ] {
+        let q: QuickTerminal = serde_saphyr::from_str(yaml).unwrap();
+        assert_eq!(q.position, expected);
+    }
+    for (yaml, expected) in [
+        ("tab_position: none\n", QuickTerminalTabPosition::None),
+        ("tab_position: auto\n", QuickTerminalTabPosition::Auto),
+        ("tab_position: inherit\n", QuickTerminalTabPosition::Inherit),
+        ("tab_position: top\n", QuickTerminalTabPosition::Top),
+        ("tab_position: bottom\n", QuickTerminalTabPosition::Bottom),
+        ("tab_position: left\n", QuickTerminalTabPosition::Left),
+        ("tab_position: right\n", QuickTerminalTabPosition::Right),
+    ] {
+        let q: QuickTerminal = serde_saphyr::from_str(yaml).unwrap();
+        assert_eq!(q.tab_position, expected);
+    }
+    for (yaml, expected) in [
+        ("screen: mouse\n", QuickTerminalScreen::Mouse),
+        ("screen: primary\n", QuickTerminalScreen::Primary),
+    ] {
+        let q: QuickTerminal = serde_saphyr::from_str(yaml).unwrap();
+        assert_eq!(q.screen, expected);
+    }
+
+    assert!(serde_saphyr::from_str::<QuickTerminal>("position: middle\n").is_err());
+    assert!(serde_saphyr::from_str::<QuickTerminal>("screen: left\n").is_err());
+    assert!(serde_saphyr::from_str::<QuickTerminal>("tab_position: nowhere\n").is_err());
+
+    let paths: Vec<_> = QuickTerminal::fields()
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            "enabled",
+            "shortcut",
+            "position",
+            "tab_position",
+            "screen",
+            "animation"
+        ]
+    );
+    let shortcut_field = QuickTerminal::fields()
+        .into_iter()
+        .find(|f| f.path == "shortcut")
+        .unwrap();
+    assert!(matches!(
+        shortcut_field.kind,
+        navix_schema::FieldKind::KeyBinding
+    ));
+
+    let config_paths: Vec<_> = Config::fields().into_iter().map(|f| f.path).collect();
+    for expected in [
+        "quick_terminal.enabled",
+        "quick_terminal.shortcut",
+        "quick_terminal.position",
+        "quick_terminal.tab_position",
+        "quick_terminal.screen",
+        "quick_terminal.animation",
+    ] {
+        assert!(config_paths.contains(&expected), "missing {expected}");
+    }
+    assert!(
+        Config::categories()
+            .iter()
+            .any(|(title, fields)| *title == "Quick Terminal"
+                && fields.contains(&"quick_terminal.enabled"))
+    );
+}
+
+#[test]
+fn test_key_binding_parse_config_canonicalizes_and_rejects_invalid() {
+    assert_eq!(
+        KeyBinding::parse_config("F12").unwrap().to_config_string(),
+        "F12"
+    );
+    assert_eq!(
+        KeyBinding::parse_config("Cmd+Shift+Space")
+            .unwrap()
+            .to_config_string(),
+        "Shift Cmd Space"
+    );
+    assert!(KeyBinding::parse_config("None").unwrap().key == KeyCode::Unidentified);
+    assert!(KeyBinding::parse_config("").unwrap().key == KeyCode::Unidentified);
+    assert!(KeyBinding::parse_config("Cmd+NotAKey").is_err());
 }
 
 #[test]

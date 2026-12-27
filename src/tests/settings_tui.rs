@@ -151,7 +151,7 @@ fn test_host_bridges_manifest_registry_and_categories() {
     assert!(NavixHost::enum_variants("Appearance").is_some_and(|v| v.contains(&"dark")));
     assert!(NavixHost::enum_variants("NoSuchEnum").is_none());
     let cats = NavixHost::categories();
-    assert_eq!(cats.len(), 8);
+    assert_eq!(cats.len(), 9);
     assert!(cats.iter().any(|(t, _)| *t == "Theme Dark"));
 }
 

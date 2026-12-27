@@ -204,38 +204,8 @@ impl<'de> Deserialize<'de> for KeyBinding {
     where
         D: serde::Deserializer<'de>,
     {
-        let mut binding = KeyBinding::disabled();
-
         let keys = String::deserialize(deserializer)?;
-        if keys.is_empty() || keys == "None" {
-            return Ok(binding);
-        }
-
-        for key in keys.split_whitespace() {
-            match key {
-                "Meta" | "MetaLeft" | "MetaRight" | "Super" | "Cmd" | "Command" => {
-                    binding.modifiers.insert(ModifiersState::META)
-                },
-                "Alt" | "AltLeft" | "AltRight" | "Option" => {
-                    binding.modifiers.insert(ModifiersState::ALT)
-                },
-                "Ctrl" | "Control" | "ControlLeft" | "ControlRight" => {
-                    binding.modifiers.insert(ModifiersState::CONTROL)
-                },
-                "Shift" | "ShiftLeft" | "ShiftRight" => {
-                    binding.modifiers.insert(ModifiersState::SHIFT)
-                },
-                _ => {
-                    binding.key = Self::code(key).map_err(D::Error::custom)?;
-                },
-            }
-        }
-
-        if matches!(binding.key, KeyCode::Unidentified) {
-            return Err(D::Error::custom("no key is bound"));
-        }
-
-        Ok(binding)
+        Self::parse_config(&keys).map_err(D::Error::custom)
     }
 }
 
@@ -279,6 +249,44 @@ impl KeyMapping {
 }
 
 impl KeyBinding {
+    /// Parses config-syntax shortcut text such as `F12`, `Cmd+Shift+Space`,
+    /// or `None` into a [`KeyBinding`].
+    pub fn parse_config(keys: &str) -> Result<Self, String> {
+        let mut binding = Self::disabled();
+        let keys = keys.trim();
+        if keys.is_empty() || keys == "None" {
+            return Ok(binding);
+        }
+
+        for key in keys
+            .split(|c: char| c == '+' || c.is_whitespace())
+            .filter(|token| !token.is_empty())
+        {
+            match key {
+                "Meta" | "MetaLeft" | "MetaRight" | "Super" | "Cmd" | "Command" => {
+                    binding.modifiers.insert(ModifiersState::META);
+                },
+                "Alt" | "AltLeft" | "AltRight" | "Option" => {
+                    binding.modifiers.insert(ModifiersState::ALT);
+                },
+                "Ctrl" | "Control" | "ControlLeft" | "ControlRight" => {
+                    binding.modifiers.insert(ModifiersState::CONTROL);
+                },
+                "Shift" | "ShiftLeft" | "ShiftRight" => {
+                    binding.modifiers.insert(ModifiersState::SHIFT);
+                },
+                key => {
+                    binding.key = Self::code(key).map_err(|_| format!("unknown key `{key}`"))?;
+                },
+            }
+        }
+
+        if matches!(binding.key, KeyCode::Unidentified) {
+            return Err("no key is bound".to_owned());
+        }
+        Ok(binding)
+    }
+
     pub fn disabled() -> Self {
         Self {
             key: KeyCode::Unidentified,

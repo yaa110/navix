@@ -12,6 +12,7 @@ use navix_macros::ConfigMeta;
 use serde::Deserialize;
 use unicode_script::Script;
 
+use super::{QuickTerminal, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition};
 use crate::{
     color::Color,
     manifest::{Keymap, Kind, Spec, Theme},
@@ -47,6 +48,11 @@ pub struct Config {
     pub window: Window,
     #[config(display_name = "Tabs", description = "Tab creation and behavior")]
     pub tab: Tab,
+    #[config(
+        display_name = "Quick Terminal",
+        description = "Quake-style global overlay terminal"
+    )]
+    pub quick_terminal: QuickTerminal,
     #[config(
         display_name = "Panes",
         description = "Pane borders, padding and layout"
@@ -592,6 +598,7 @@ impl Default for Config {
                 new_position: TabPosition::default(),
                 restore_history: TabRestoreHistory::default(),
             },
+            quick_terminal: QuickTerminal::default(),
             pane: Pane {
                 border: PaneBorderStyle::default(),
                 focused_color: Tint::default(),
@@ -627,6 +634,9 @@ pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
         "TabBarPosition" => TabBarPosition::VARIANTS,
         "TabPosition" => TabPosition::VARIANTS,
         "TabRestoreHistory" => TabRestoreHistory::VARIANTS,
+        "QuickTerminalPosition" => QuickTerminalPosition::VARIANTS,
+        "QuickTerminalTabPosition" => QuickTerminalTabPosition::VARIANTS,
+        "QuickTerminalScreen" => QuickTerminalScreen::VARIANTS,
         "PaneBorderStyle" => PaneBorderStyle::VARIANTS,
         "PaneEqualizeMode" => PaneEqualizeMode::VARIANTS,
         "CursorShape" => CursorShape::VARIANTS,
@@ -654,6 +664,17 @@ impl Config {
             (
                 "Tabs",
                 vec!["tab.position", "tab.new_position", "tab.restore_history"],
+            ),
+            (
+                "Quick Terminal",
+                vec![
+                    "quick_terminal.enabled",
+                    "quick_terminal.shortcut",
+                    "quick_terminal.position",
+                    "quick_terminal.tab_position",
+                    "quick_terminal.screen",
+                    "quick_terminal.animation",
+                ],
             ),
             (
                 "Panes",

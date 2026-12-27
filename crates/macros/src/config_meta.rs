@@ -157,6 +157,7 @@ fn nested_inner_ty(ty: &syn::Type, ty_name: &str) -> Option<syn::Type> {
         "Terminal",
         "Window",
         "Tab",
+        "QuickTerminal",
         "Pane",
         "Cursor",
         "FontFamily",
@@ -243,6 +244,7 @@ fn kind_tokens(
         },
         "Duration" => quote!(::navix_schema::FieldKind::Duration),
         "Color" | "Tint" => quote!(::navix_schema::FieldKind::Color),
+        "KeyBinding" => quote!(::navix_schema::FieldKind::KeyBinding),
         _ if ty.contains("HashMap") => quote!(::navix_schema::FieldKind::StringMap),
         _ if ty.starts_with("Vec<") || ty.starts_with("Vec <") => {
             quote!(::navix_schema::FieldKind::StringList)

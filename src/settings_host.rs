@@ -18,7 +18,7 @@ use strum::IntoEnumIterator as _;
 use crate::{
     color::Color,
     gui::handlers::Action,
-    manifest::{Config, KeyMapping, KeymapSpec, Spec as _, Theme, enum_variants},
+    manifest::{Config, KeyBinding, KeyMapping, KeymapSpec, Spec as _, Theme, enum_variants},
 };
 
 /// Manifest-backed lookups for the `navix config` editor.
@@ -94,6 +94,12 @@ impl Host for NavixHost {
             "tab.position" => "top",
             "tab.new_position" => "next",
             "tab.restore_history" => "pinned",
+            "quick_terminal.enabled" => "false",
+            "quick_terminal.shortcut" => "F12",
+            "quick_terminal.position" => "top",
+            "quick_terminal.tab_position" => "auto",
+            "quick_terminal.screen" => "mouse",
+            "quick_terminal.animation" => "true",
             "pane.border" => "compact",
             "pane.focused_color" => "foreground",
             "pane.resize_step" => "16",
@@ -119,6 +125,16 @@ impl Host for NavixHost {
             _ => return None,
         };
         Some(val.to_owned())
+    }
+
+    fn validate_key_binding(input: &str) -> Result<String, String> {
+        KeyBinding::parse_config(input).map(|binding| {
+            if matches!(binding.key, winit::keyboard::KeyCode::Unidentified) {
+                "None".to_owned()
+            } else {
+                binding.to_config_string()
+            }
+        })
     }
 
     fn monospace_fonts() -> Result<Vec<String>, String> {

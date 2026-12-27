@@ -9,11 +9,12 @@ pub mod manifest {
     mod config;
     mod keymap;
     mod kind;
+    mod quick_terminal;
     mod spec;
     mod theme;
     mod theme_impl;
 
-    pub use self::{config::*, keymap::*, kind::*, spec::*, theme::*};
+    pub use self::{config::*, keymap::*, kind::*, quick_terminal::*, spec::*, theme::*};
 }
 
 pub mod gui {

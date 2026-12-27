@@ -37,6 +37,8 @@ pub enum FieldKind {
     Color,
     StringList,
     StringMap,
+    /// Config-syntax keyboard shortcut (`F12`, `Cmd Shift Space`, `None`).
+    KeyBinding,
     Nested(&'static str),
 }
 
