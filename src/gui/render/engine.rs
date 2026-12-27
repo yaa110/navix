@@ -86,6 +86,8 @@ pub struct Engine {
     /// `None` means "not yet sampled"; `Some(None)` means sampled when the
     /// file did not yet exist on disk.
     pub settings_config_mtime: Option<Option<std::time::SystemTime>>,
+    /// Active tab backscroll persistence policy, synced from config reloads.
+    pub tab_restore_history: crate::manifest::TabRestoreHistory,
     /// Last observed OSC 0/2 `title_gen` of the floating pane PTY.
     pub last_floating_title_gen: u64,
     /// Last title pushed to `ctx.window.set_title` to avoid redundant OS calls.
@@ -400,6 +402,7 @@ impl Engine {
             tab_double_click: (None, crate::click::DoubleClick::new()),
             pane_multi_click: std::cell::Cell::new(None),
             settings_config_mtime: None,
+            tab_restore_history: ctx.config.tab.restore_history,
             last_floating_title_gen: u64::MAX,
             last_window_title: env!("CARGO_PKG_NAME").to_owned(),
             floating_resize_throttle: Default::default(),
@@ -575,6 +578,7 @@ impl Engine {
 
     /// Notifies the renderer of a configuration update.
     pub fn update_config(&mut self, ctx: &Context) {
+        self.tab_restore_history = ctx.config.tab.restore_history;
         self.renderer.on_config(ctx, &self.device, &self.queue);
     }
 

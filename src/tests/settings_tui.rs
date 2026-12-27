@@ -179,6 +179,10 @@ fn test_host_defaults_and_keymap_round_trip() {
         NavixHost::default_value("keymap").as_deref(),
         Some("default")
     );
+    assert_eq!(
+        NavixHost::default_value("tab.restore_history").as_deref(),
+        Some("pinned")
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let conf_path = dir.path().join("config.yaml");

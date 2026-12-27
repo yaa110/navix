@@ -17,7 +17,7 @@
 - **Split & stacked panes**: Binary Space Partitioning (BSP) horizontal/vertical splits, linked-border mouse resizing, keyboard navigation, full-reflow pane zooming, pane stacking, and broadcast input across panes.
 - **Persistent floating pane**: A toggleable, draggable, resizable scratchpad pane that persists across all tabs.
 - **Per-pane search (Find)**: Isolated per-pane scrollback history search with an interactive find bar, match counter, case-sensitivity toggle (`Aa` / `Alt+C`), and next/previous/clear shortcuts.
-- **Background session restore**: Tabs, pinned state, pinned-tab scrollback history, and per-tab BSP pane layouts are persisted asynchronously on layout changes and restored on startup.
+- **Background session restore**: Tabs, pinned state, configurable scrollback history (`tab.restore_history: none | pinned | all`), and per-tab BSP pane layouts are persisted asynchronously on layout changes and restored on startup.
 - **Built-in Settings TUI**: Open settings right inside a singleton tab (`navix config`) with fuzzy search, live validation, inline sliders/toggles/color pickers, atomic YAML saves, and instant live reload.
 - **Native & custom menus**: Native macOS `NSMenu` right-click context menus (configurable via `window.context_menu: native | custom`) alongside custom GPU-rendered menus on Linux and macOS.
 - **Modern terminal emulation**: SIMD-accelerated `navix-vte` parser, TrueColor (24-bit RGB), 256-color, curly/double/colored underlines, strikethrough, synchronized output (`DEC 2026`), alternate screen, logical-line reflow on resize, and desktop notifications (Kitty `OSC 99` & iTerm2 `OSC 9`).

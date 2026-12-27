@@ -23,7 +23,7 @@ use crate::{
     term::scrollback::{Cell, WIDE_CONT},
 };
 
-/// Maximum number of logical history lines persisted per pane in a pinned tab.
+/// Maximum number of logical history lines persisted per pane.
 const MAX_SAVED_HISTORY_LINES: usize = 2000;
 
 /// Guard flag set while `restore_session` is reconstructing tabs and panes so
@@ -200,7 +200,7 @@ pub enum SavedLayout {
         #[serde(default)]
         active_stack: usize,
         /// Per-stacked-pane history filenames (relative to `session_history/`),
-        /// populated only for pinned tabs.
+        /// populated according to `tab.restore_history`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         history_files: Vec<Option<String>>,
         /// Per-stacked-pane saved working directories (from OSC 7).
@@ -233,14 +233,16 @@ fn history_dir(session_file: &Path) -> PathBuf {
 }
 
 /// Captures the current tab bar, per-tab BSP pane layouts (excluding transient
-/// Settings tabs), and for pinned tabs collects `Arc<ScrollbackBuffer>` handles
-/// so history serialization and disk I/O can run on the background saver thread.
+/// Settings tabs), and for tabs selected by `tab.restore_history` collects
+/// `Arc<ScrollbackBuffer>` handles so history serialization and disk I/O can
+/// run on the background saver thread.
 fn capture_session_snapshot(
     engine: &Engine,
 ) -> (
     SessionState,
     Vec<(String, Arc<crate::term::scrollback::ScrollbackBuffer>)>,
 ) {
+    let restore_history = engine.tab_restore_history;
     let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
     let selected_id = tab_bar.state.selected;
     let mut tabs = Vec::new();
@@ -272,7 +274,7 @@ fn capture_session_snapshot(
             pane_state,
             pane_state.bsp.root_id(),
             tab_idx,
-            tab.pinned,
+            restore_history.includes(tab.pinned),
             &mut leaf_order,
             &mut histories,
         );
@@ -485,7 +487,7 @@ pub fn save_session_async(engine: &Engine) {
     });
 }
 
-/// Saves the current session (and pinned-tab histories) atomically to disk,
+/// Saves the current session (and configured tab histories) atomically to disk,
 /// waiting for the background saver thread to flush so process exit never
 /// loses or races with pending layout saves.
 pub fn save_session(engine: &Engine) {
@@ -537,8 +539,9 @@ struct HistoryLoadJob {
 }
 
 /// Restores saved tabs and their BSP pane layouts immediately without blocking
-/// startup. Any pinned tabs with saved scrollback history are restored on a
-/// background thread while displaying a loading indicator on the tab.
+/// startup. Tabs selected by `tab.restore_history` with saved scrollback
+/// history are restored on a background thread while displaying a loading
+/// indicator on the tab.
 pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
     let _guard = RestoreGuard::new();
     let Some(path) = session_path() else {
@@ -548,6 +551,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
         return false;
     };
     let hdir = history_dir(&path);
+    let restore_history = ctx.config.tab.restore_history;
 
     let mut created_ids = Vec::with_capacity(state.tabs.len());
     let mut history_jobs: Vec<HistoryLoadJob> = Vec::new();
@@ -594,7 +598,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                 saved_tab.focused_leaf,
                 &mut leaf_history,
             );
-            if saved_tab.pinned {
+            if restore_history.includes(saved_tab.pinned) {
                 let mut job_panes = Vec::new();
                 for (leaf_id, files) in leaf_history {
                     if let Some(stack) = pane_state.stacks.get(&leaf_id) {
@@ -637,18 +641,26 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
         engine.tab_select(ctx, target_id);
     }
 
-    // Kick off a single background thread to load pinned-tab history files and
-    // push them to each PTY worker without blocking startup.
+    // Kick off a single background thread to load configured tab history files
+    // and push them to each PTY worker without blocking startup.
     if !history_jobs.is_empty() {
         let pool = Arc::clone(&ctx.pty_pool);
         let event_loop_proxy = ctx.event_loop_proxy.clone();
-        let _ = std::thread::Builder::new()
+        let done_flags: Vec<Arc<AtomicBool>> = history_jobs
+            .iter()
+            .map(|job| Arc::clone(&job.tab_done))
+            .collect();
+        let spawn_result = std::thread::Builder::new()
             .name("navix-history-restore".into())
             .spawn(move || {
                 for job in history_jobs {
                     let mut pane_flags = Vec::with_capacity(job.panes.len());
                     for (thread_idx, pty_id, file_path) in job.panes {
                         let Ok(raw) = fs::read_to_string(&file_path) else {
+                            tracing::warn!(
+                                path = %file_path.display(),
+                                "failed to read saved tab history; skipping pane"
+                            );
                             continue;
                         };
                         let lines: Vec<String> = raw.lines().map(str::to_owned).collect();
@@ -657,17 +669,18 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                             continue;
                         }
                         let pane_done = Arc::new(AtomicBool::new(false));
-                        if pool
-                            .preload_history(
-                                thread_idx,
-                                pty_id,
-                                lines,
-                                kitty_images,
-                                Arc::clone(&pane_done),
-                            )
-                            .is_ok()
-                        {
-                            pane_flags.push(pane_done);
+                        match pool.preload_history(
+                            thread_idx,
+                            pty_id,
+                            lines,
+                            kitty_images,
+                            Arc::clone(&pane_done),
+                        ) {
+                            Ok(()) => pane_flags.push(pane_done),
+                            Err(err) => tracing::warn!(
+                                error = %err,
+                                "failed to schedule saved tab history preload"
+                            ),
                         }
                     }
                     // Wait briefly for the PTY worker(s) to finish prepending
@@ -682,6 +695,13 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                     event_loop_proxy.wake_up();
                 }
             });
+        if let Err(err) = spawn_result {
+            tracing::warn!(error = %err, "failed to spawn tab history restore thread");
+            for done in done_flags {
+                done.store(true, Ordering::Release);
+            }
+            ctx.event_loop_proxy.wake_up();
+        }
     }
 
     engine

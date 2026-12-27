@@ -30,6 +30,8 @@ spec:
     position: top
     # last | next | previous | first
     new_position: next
+    # none | pinned | all
+    restore_history: pinned
 
   pane:
     # frame | outline | compact | borderless

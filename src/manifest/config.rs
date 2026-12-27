@@ -144,6 +144,32 @@ pub struct Tab {
         description = "Where new tabs are created"
     )]
     pub new_position: TabPosition,
+    #[config(
+        display_name = "Restore history",
+        description = "Restore scrollback history on startup (none, pinned, or all tabs)"
+    )]
+    pub restore_history: TabRestoreHistory,
+}
+
+/// Which tabs restore saved scrollback history on startup.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, ConfigMeta)]
+#[serde(rename_all = "lowercase")]
+pub enum TabRestoreHistory {
+    None,
+    #[default]
+    Pinned,
+    All,
+}
+
+impl TabRestoreHistory {
+    /// Returns whether a tab's scrollback history should be saved/restored.
+    pub fn includes(self, pinned: bool) -> bool {
+        match self {
+            Self::None => false,
+            Self::Pinned => pinned,
+            Self::All => true,
+        }
+    }
 }
 
 /// Position of the tab bar within the window.
@@ -564,6 +590,7 @@ impl Default for Config {
             tab: Tab {
                 position: TabBarPosition::default(),
                 new_position: TabPosition::default(),
+                restore_history: TabRestoreHistory::default(),
             },
             pane: Pane {
                 border: PaneBorderStyle::default(),
@@ -599,6 +626,7 @@ pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
         "Decorations" => Decorations::VARIANTS,
         "TabBarPosition" => TabBarPosition::VARIANTS,
         "TabPosition" => TabPosition::VARIANTS,
+        "TabRestoreHistory" => TabRestoreHistory::VARIANTS,
         "PaneBorderStyle" => PaneBorderStyle::VARIANTS,
         "PaneEqualizeMode" => PaneEqualizeMode::VARIANTS,
         "CursorShape" => CursorShape::VARIANTS,
@@ -623,7 +651,10 @@ impl Config {
                     "window.context_menu",
                 ],
             ),
-            ("Tabs", vec!["tab.position", "tab.new_position"]),
+            (
+                "Tabs",
+                vec!["tab.position", "tab.new_position", "tab.restore_history"],
+            ),
             (
                 "Panes",
                 vec![
@@ -938,6 +969,29 @@ mod tests {
                     ch as u32
                 );
             }
+        }
+    }
+
+    #[test]
+    fn tab_restore_history_defaults_and_parses_none_pinned_all() {
+        assert_eq!(TabRestoreHistory::default(), TabRestoreHistory::Pinned);
+        assert_eq!(Tab::default().restore_history, TabRestoreHistory::Pinned);
+
+        assert!(!TabRestoreHistory::None.includes(true));
+        assert!(!TabRestoreHistory::None.includes(false));
+        assert!(TabRestoreHistory::Pinned.includes(true));
+        assert!(!TabRestoreHistory::Pinned.includes(false));
+        assert!(TabRestoreHistory::All.includes(true));
+        assert!(TabRestoreHistory::All.includes(false));
+
+        for (yaml, expected) in [
+            ("restore_history: none\n", TabRestoreHistory::None),
+            ("restore_history: pinned\n", TabRestoreHistory::Pinned),
+            ("restore_history: all\n", TabRestoreHistory::All),
+            ("position: bottom\n", TabRestoreHistory::Pinned),
+        ] {
+            let tab: Tab = serde_saphyr::from_str(yaml).unwrap();
+            assert_eq!(tab.restore_history, expected, "yaml: {yaml:?}");
         }
     }
 

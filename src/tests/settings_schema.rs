@@ -26,6 +26,17 @@ fn test_every_leaf_has_description_and_category() {
             .any(|(t, paths)| *t == "Terminal" && paths.contains(&"terminal.scroll_speed")),
         "terminal.scroll_speed must appear in the Terminal settings category"
     );
+    assert!(
+        Config::fields()
+            .into_iter()
+            .any(|f| f.path == "tab.restore_history"),
+        "tab.restore_history must be exposed to the settings TUI"
+    );
+    assert!(
+        cats.iter()
+            .any(|(t, paths)| *t == "Tabs" && paths.contains(&"tab.restore_history")),
+        "tab.restore_history must appear in the Tabs settings category"
+    );
 }
 
 #[test]
@@ -34,6 +45,7 @@ fn test_enum_variants_cover_all_select_types() {
         "Appearance",
         "ContextMenuStyle",
         "Decorations",
+        "TabRestoreHistory",
         "TabPosition",
         "PaneBorderStyle",
         "PaneEqualizeMode",
@@ -46,6 +58,10 @@ fn test_enum_variants_cover_all_select_types() {
         assert!(!variants.is_empty(), "empty variants for {name}");
     }
     assert_eq!(enum_variants("Nope"), None);
+    assert_eq!(
+        enum_variants("TabRestoreHistory"),
+        Some(&["none", "pinned", "all"][..])
+    );
     // Enum-typed fields point at the registry via type_name.
     let appearance = Config::fields()
         .into_iter()

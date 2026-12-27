@@ -93,6 +93,7 @@ impl Host for NavixHost {
             },
             "tab.position" => "top",
             "tab.new_position" => "next",
+            "tab.restore_history" => "pinned",
             "pane.border" => "compact",
             "pane.focused_color" => "foreground",
             "pane.resize_step" => "16",
