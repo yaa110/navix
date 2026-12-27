@@ -123,7 +123,7 @@ impl Host for NavixHost {
             "terminal.ligatures" => "true",
             "terminal.copy_on_select" => "false",
             "terminal.middle_click_paste" => "false",
-            "terminal.always_close_without_confirm" => "false",
+            "terminal.close_confirmation" => "true",
             "terminal.cursor.shape" => "block",
             "terminal.cursor.blink" => "true",
             "terminal.cursor.blink_interval" => "530ms",

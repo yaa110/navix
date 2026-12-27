@@ -74,7 +74,7 @@ spec:
     # Paste clipboard contents on middle mouse button click
     middle_click_paste: false
     # Skip close confirmation for busy panes, tabs, and windows
-    always_close_without_confirm: false
+    close_confirmation: true
     # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
     # font_family:
     #   latin: Source Code Pro

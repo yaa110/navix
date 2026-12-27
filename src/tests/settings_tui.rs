@@ -254,8 +254,8 @@ fn test_host_defaults_and_keymap_round_trip() {
         Some("true")
     );
     assert_eq!(
-        NavixHost::default_value("terminal.always_close_without_confirm").as_deref(),
-        Some("false")
+        NavixHost::default_value("terminal.close_confirmation").as_deref(),
+        Some("true")
     );
     assert_eq!(NavixHost::validate_key_binding("F12").as_deref(), Ok("F12"));
     assert_eq!(

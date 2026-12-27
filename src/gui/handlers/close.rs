@@ -87,11 +87,11 @@ pub fn close_window(ctx: &Context, event_loop: &dyn ActiveEventLoop) {
 
 /// Busy-close confirmation policy shared by panes, tabs, and windows.
 pub(crate) fn should_confirm_close(
-    always_close_without_confirm: bool,
+    close_confirmation: bool,
     is_settings: bool,
     busy: bool,
 ) -> bool {
-    !always_close_without_confirm && !is_settings && busy
+    close_confirmation && !is_settings && busy
 }
 
 /// Coordinates guarded close requests and the busy-close dialog.
@@ -244,11 +244,7 @@ impl CloseHandler {
     ) -> bool {
         let is_settings = target_is_settings(engine, target);
         let busy = target_is_busy(engine, target);
-        if should_confirm_close(
-            ctx.config.terminal.always_close_without_confirm,
-            is_settings,
-            busy,
-        ) {
+        if should_confirm_close(ctx.config.terminal.close_confirmation, is_settings, busy) {
             if engine.toast.is_some() {
                 engine.hide_toast(ctx);
             }
@@ -338,11 +334,9 @@ impl CloseHandler {
     }
 
     fn persist_never_ask_again(ctx: &mut Context, conf_path: &str) {
-        ctx.config.terminal.always_close_without_confirm = true;
-        let edits = BTreeMap::from([(
-            "terminal.always_close_without_confirm".to_owned(),
-            "true".to_owned(),
-        )]);
+        ctx.config.terminal.close_confirmation = false;
+        let edits =
+            BTreeMap::from([("terminal.close_confirmation".to_owned(), "false".to_owned())]);
         if let Err(err) = navix_settings::save_config(conf_path, &edits) {
             error!(
                 error = %err,
@@ -549,9 +543,9 @@ mod tests {
 
     #[test]
     fn close_confirmation_policy_respects_busy_settings_and_opt_out() {
-        assert!(should_confirm_close(false, false, true));
-        assert!(!should_confirm_close(true, false, true));
-        assert!(!should_confirm_close(false, false, false));
-        assert!(!should_confirm_close(false, true, true));
+        assert!(should_confirm_close(true, false, true));
+        assert!(!should_confirm_close(false, false, true));
+        assert!(!should_confirm_close(true, false, false));
+        assert!(!should_confirm_close(true, true, true));
     }
 }

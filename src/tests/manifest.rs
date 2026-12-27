@@ -203,25 +203,24 @@ fn test_key_binding_parse_config_canonicalizes_and_rejects_invalid() {
 }
 
 #[test]
-fn test_terminal_close_confirmation_defaults_false_and_parses() {
+fn test_terminal_close_confirmation_defaults_true_and_parses() {
     use navix_schema::ConfigMeta as _;
 
     let config = Config::default();
-    assert!(!config.terminal.always_close_without_confirm);
+    assert!(config.terminal.close_confirmation);
 
-    let terminal: Terminal =
-        serde_saphyr::from_str("always_close_without_confirm: true\n").unwrap();
-    assert!(terminal.always_close_without_confirm);
+    let terminal: Terminal = serde_saphyr::from_str("close_confirmation: false\n").unwrap();
+    assert!(!terminal.close_confirmation);
 
     let config_paths: Vec<_> = Config::fields().into_iter().map(|f| f.path).collect();
     assert!(
-        config_paths.contains(&"terminal.always_close_without_confirm"),
-        "terminal.always_close_without_confirm must be exposed to settings"
+        config_paths.contains(&"terminal.close_confirmation"),
+        "terminal.close_confirmation must be exposed to settings"
     );
     let categories = Config::categories();
     assert!(
         categories.iter().any(|(title, fields)| *title == "Terminal"
-            && fields.contains(&"terminal.always_close_without_confirm")),
+            && fields.contains(&"terminal.close_confirmation")),
         "close confirmation setting must appear in the Terminal category"
     );
 }
