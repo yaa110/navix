@@ -325,13 +325,17 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                         if !is_secondary || !handler.grid.prompt_active {
                             handler.grid.prompt_active = true;
                             handler.grid.prompt_redraw = redraw;
-                            handler.grid.prompt_start_row = Some(handler.grid.cursor.row);
+                            handler.grid.prompt_start_row = None;
+                            handler.grid.prompt_pending_start = true;
                         }
                     },
-                    "B" => handler
-                        .shell
-                        .semantic_zones
-                        .push((handler.grid.cursor.row, SemanticZone::CommandStart)),
+                    "B" => {
+                        handler
+                            .shell
+                            .semantic_zones
+                            .push((handler.grid.cursor.row, SemanticZone::CommandStart));
+                        handler.grid.prompt_pending_start = false;
+                    },
                     "C" => {
                         handler
                             .shell
@@ -339,6 +343,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             .push((handler.grid.cursor.row, SemanticZone::CommandExecuted));
                         handler.grid.prompt_active = false;
                         handler.grid.prompt_start_row = None;
+                        handler.grid.prompt_pending_start = false;
                     },
                     "D" => {
                         handler
@@ -347,6 +352,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                             .push((handler.grid.cursor.row, SemanticZone::CommandFinished));
                         handler.grid.prompt_active = false;
                         handler.grid.prompt_start_row = None;
+                        handler.grid.prompt_pending_start = false;
                         // Reset any mouse tracking left dangling by an exited or crashed
                         // foreground child (e.g., pager/git log) before the shell prompt
                         // begins reading input.

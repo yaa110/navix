@@ -625,6 +625,28 @@ fn test_wrapped_selection_preserves_trailing_space() {
 }
 
 #[test]
+fn test_prompt_mark_before_leading_newline_preserves_previous_output_row() {
+    let grid = TerminalGrid::new(80, 24, 10.0, 20.0, 200);
+    let mut handler = TermHandler::new(grid);
+    let state = ParserState::default();
+
+    // A prompt marker emitted just before a leading prompt newline must not
+    // make the previous CLI output row look like part of the prompt.
+    let _ = navix_vte::parse(
+        &state,
+        b"  App: /Applications/Navix.app\r\n  CLI: /opt/homebrew/bin/navix\x1b]133;A;redraw=0\x07\r\nPROMPT> \x1b]133;B\x07",
+        &mut handler,
+    );
+    assert_eq!(handler.grid.prompt_start_row, Some(2));
+    let sb = handler.grid.scrollback();
+    assert_eq!(
+        sb.selected_text(1, 0, 1, 80).trim_end(),
+        "  CLI: /opt/homebrew/bin/navix"
+    );
+    assert_eq!(sb.selected_text(2, 0, 2, 80).trim_end(), "PROMPT>");
+}
+
+#[test]
 fn test_zsh_prompt_resize_does_not_duplicate_or_erase_history() {
     let grid = TerminalGrid::new(80, 24, 10.0, 20.0, 200);
     let mut handler = TermHandler::new(grid);

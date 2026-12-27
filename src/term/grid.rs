@@ -63,6 +63,10 @@ pub struct TerminalGrid {
     pub prompt_redraw: bool,
     /// Logical row where the active primary prompt began.
     pub prompt_start_row: Option<usize>,
+    /// True between an OSC 133;A prompt-start mark and the first printable
+    /// prompt cell. The first cell's row is the real prompt start, which keeps
+    /// leading prompt newlines from swallowing the previous output row.
+    pub prompt_pending_start: bool,
 }
 
 impl TerminalGrid {
@@ -101,6 +105,7 @@ impl TerminalGrid {
             prompt_active: false,
             prompt_redraw: true,
             prompt_start_row: None,
+            prompt_pending_start: false,
         }
     }
 
@@ -166,8 +171,18 @@ impl TerminalGrid {
         }
     }
 
+    fn mark_prompt_start_if_pending(&mut self) {
+        if self.prompt_pending_start {
+            self.prompt_pending_start = false;
+            if !self.is_alt {
+                self.prompt_start_row = Some(self.cursor.row);
+            }
+        }
+    }
+
     pub fn place_cell(&mut self, cell: Cell, w: usize, ul: u32, hyperlink_id: u32) {
         self.ensure_row();
+        self.mark_prompt_start_if_pending();
         if self.is_alt {
             if self.alt.state.pending_wrap {
                 if self.alt.state.auto_wrap {
@@ -223,6 +238,7 @@ impl TerminalGrid {
         hyperlink_id: u32,
     ) {
         self.ensure_row();
+        self.mark_prompt_start_if_pending();
         if self.is_alt {
             if self.alt.state.pending_wrap {
                 if self.alt.state.auto_wrap {
@@ -290,6 +306,9 @@ impl TerminalGrid {
     #[inline]
     pub fn write_ascii_slice(&mut self, bytes: &[u8], fg: u32, bg: u32, flags: u16) {
         self.ensure_row();
+        if !bytes.is_empty() {
+            self.mark_prompt_start_if_pending();
+        }
         if self.is_alt {
             self.alt.write_ascii_slice(bytes, fg, bg, flags);
             self.cursor.col = self.alt.state.cursor_col;
@@ -313,6 +332,9 @@ impl TerminalGrid {
     #[inline]
     pub fn write_str_fast(&mut self, s: &str, fg: u32, bg: u32, flags: u16) -> usize {
         self.ensure_row();
+        if !s.is_empty() {
+            self.mark_prompt_start_if_pending();
+        }
         if self.is_alt {
             let consumed = self.alt.write_str_fast(s, fg, bg, flags);
             self.cursor.col = self.alt.state.cursor_col;
@@ -850,6 +872,7 @@ impl TerminalGrid {
         self.is_alt = true;
         self.prompt_active = false;
         self.prompt_start_row = None;
+        self.prompt_pending_start = false;
         self.state.scrollback.is_alt.store(true, Ordering::Release);
         self.state.scrollback.reader.store(0, Ordering::Release);
         self.state.viewport_top = 0;

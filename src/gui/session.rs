@@ -1568,6 +1568,36 @@ mod tests {
     }
 
     #[test]
+    fn test_saved_history_keeps_output_before_prompt_mark_and_leading_newline() {
+        use std::sync::atomic::Ordering;
+
+        let grid = crate::term::TerminalGrid::new(40, 4, 8.0, 16.0, 100);
+        let mut handler = crate::term::vte::handler::TermHandler::new(grid);
+        let parser = navix_vte::parser::ParserState::new();
+        let _ = navix_vte::parse(
+            &parser,
+            b"  App: X\r\n  CLI: /opt/homebrew/bin/navix\x1b]133;A;redraw=0\x07\r\nPROMPT> \x1b]133;B\x07",
+            &mut handler,
+        );
+        let sb = handler.grid.scrollback();
+        sb.active_prompt_start.store(
+            handler.grid.prompt_start_row.expect("prompt row") as i64,
+            Ordering::Release,
+        );
+        let lines = history_lines(&sb, 0);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("CLI: /opt/homebrew/bin/navix")),
+            "CLI output line must be persisted: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("PROMPT>")),
+            "live prompt must stay out of saved history: {lines:?}"
+        );
+    }
+
+    #[test]
     fn test_saved_history_excludes_active_prompt_rows() {
         use std::sync::atomic::Ordering;
 
