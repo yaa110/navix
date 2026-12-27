@@ -158,6 +158,26 @@ impl ApplicationHandler for App {
         {
             return;
         }
+        #[cfg(target_os = "macos")]
+        while let Some(action) = crate::gui::native_menu::take_pending_action() {
+            if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut()) {
+                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let dirty = crate::gui::handlers::ActionHandler::handle(
+                        ctx,
+                        engine,
+                        event_loop,
+                        self.conf_path.as_str(),
+                        action,
+                    );
+                    if dirty {
+                        ctx.window.request_redraw();
+                    }
+                }));
+                if handled.is_err() {
+                    tracing::error!(?action, "deferred native menu action panicked");
+                }
+            }
+        }
         if let Some(ctx) = self.ctx.as_ref() {
             ctx.window.request_redraw();
         }
@@ -208,15 +228,20 @@ impl ApplicationHandler for App {
             } => {
                 let ctx = self.ctx.as_mut().expect("context not initialized");
                 let engine = self.engine.as_mut().expect("engine not initialized");
-                PointerButtonHandler::handle(
-                    ctx,
-                    engine,
-                    event_loop,
-                    self.conf_path.as_str(),
-                    state,
-                    button,
-                    position,
-                );
+                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    PointerButtonHandler::handle(
+                        ctx,
+                        engine,
+                        event_loop,
+                        self.conf_path.as_str(),
+                        state,
+                        button,
+                        position,
+                    );
+                }));
+                if handled.is_err() {
+                    tracing::error!("pointer button handler panicked; keeping window alive");
+                }
             },
             WindowEvent::ModifiersChanged(modifiers) => {
                 let ctx = self.ctx.as_mut().expect("context not initialized");

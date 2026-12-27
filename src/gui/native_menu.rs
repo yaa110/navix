@@ -1,4 +1,9 @@
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    panic::AssertUnwindSafe,
+    sync::{Mutex, OnceLock},
+};
 
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,
@@ -6,10 +11,11 @@ use objc2::{
     runtime::{AnyObject, NSObject},
     sel,
 };
-use objc2_app_kit::{NSApplication, NSImage, NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSImage, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
 use winit::{
     dpi::PhysicalPosition,
+    event_loop::EventLoopProxy,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 
@@ -18,6 +24,20 @@ use crate::gui::{
     handlers::Action,
     widgets::{MENU_WIDTH, MenuItem},
 };
+
+static PENDING_ACTIONS: OnceLock<Mutex<VecDeque<Action>>> = OnceLock::new();
+
+fn pending_actions() -> &'static Mutex<VecDeque<Action>> {
+    PENDING_ACTIONS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Pops the next action chosen from a deferred macOS native context menu.
+pub fn take_pending_action() -> Option<Action> {
+    pending_actions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pop_front()
+}
 
 struct MenuTargetIvars {
     selected: Cell<Option<usize>>,
@@ -49,20 +69,10 @@ impl NavixMenuTarget {
     }
 }
 
-/// Presents a native macOS `NSMenu` context menu at the given physical window
-/// position and returns the selected `Action`, if any.
-pub fn show_context_menu(
-    ctx: &Context,
-    position: PhysicalPosition<f64>,
+fn build_menu(
+    mtm: MainThreadMarker,
     items: &[MenuItem],
-) -> Option<Action> {
-    let mtm = MainThreadMarker::new()?;
-    let handle = ctx.window.window_handle().ok()?;
-    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-        return None;
-    };
-    let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
-
+) -> Option<(Retained<NSMenu>, Retained<NavixMenuTarget>, Vec<Action>)> {
     let target = NavixMenuTarget::new(mtm);
     let target_obj: &AnyObject = &target;
     let ns_menu = NSMenu::new(mtm);
@@ -115,32 +125,122 @@ pub fn show_context_menu(
     if actions.is_empty() {
         return None;
     }
+    Some((ns_menu, target, actions))
+}
 
-    // Use `popUpContextMenu:withEvent:forView:` with the active right-mouse-down
-    // NSEvent so AppKit presents the context menu immediately with native
-    // animation and click-or-drag tracking. Fall back to location-based popup
-    // only if no current event is available.
-    let app = NSApplication::sharedApplication(mtm);
-    if let Some(event) = app.currentEvent() {
-        NSMenu::popUpContextMenu_withEvent_forView(&ns_menu, &event, view);
-    } else {
-        let window_scale = ctx.window.scale_factor().max(1.0);
-        let x = position.x / window_scale;
-        let y_top = position.y / window_scale;
-        let y = if view.isFlipped() {
-            y_top
-        } else {
-            view.bounds().size.height - y_top
-        };
-        let location = NSPoint::new(x, y);
-        let _ = ns_menu.popUpMenuPositioningItem_atLocation_inView(None, location, Some(view));
+struct DeferredMenuIvars {
+    menu: Retained<NSMenu>,
+    item_target: Retained<NavixMenuTarget>,
+    view: Retained<NSView>,
+    actions: Vec<Action>,
+    x: f64,
+    y: f64,
+    proxy: EventLoopProxy,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = DeferredMenuIvars]
+    struct NavixDeferredMenu;
+
+    impl NavixDeferredMenu {
+        #[unsafe(method(fire:))]
+        fn fire(&self, _sender: Option<&AnyObject>) {
+            // This method is invoked from AppKit after the winit event callback
+            // has returned, so presenting the modal menu cannot re-enter winit.
+            // Guard the Objective-C boundary against any residual Rust panic.
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let ivars = self.ivars();
+                let location = NSPoint::new(ivars.x, ivars.y);
+                let _ = ivars.menu.popUpMenuPositioningItem_atLocation_inView(
+                    None,
+                    location,
+                    Some(&ivars.view),
+                );
+                if let Some(idx) = ivars.item_target.ivars().selected.get()
+                    && let Some(&action) = ivars.actions.get(idx)
+                {
+                    pending_actions()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push_back(action);
+                    ivars.proxy.wake_up();
+                }
+            }));
+            if result.is_err() {
+                tracing::error!("native context menu handler panicked");
+            }
+        }
     }
+);
 
-    target
-        .ivars()
-        .selected
-        .get()
-        .and_then(|idx| actions.get(idx).copied())
+impl NavixDeferredMenu {
+    fn new(mtm: MainThreadMarker, ivars: DeferredMenuIvars) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ivars);
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Schedules a native macOS `NSMenu` context menu for the next main-runloop
+/// turn. Presenting an `NSMenu` synchronously inside a winit event callback
+/// spins a nested AppKit event loop that re-enters winit and panics
+/// ("tried to handle event while another event is currently being handled").
+/// The selected action is queued and delivered through `proxy_wake_up`.
+pub fn defer_context_menu(
+    ctx: &Context,
+    position: PhysicalPosition<f64>,
+    items: &[MenuItem],
+) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Ok(handle) = ctx.window.window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return false;
+    };
+    let Some(view) = (unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) }) else {
+        return false;
+    };
+    let Some((menu, item_target, actions)) = build_menu(mtm, items) else {
+        return false;
+    };
+
+    let window_scale = ctx.window.scale_factor().max(1.0);
+    let x = position.x / window_scale;
+    let y_top = position.y / window_scale;
+    let y = if view.isFlipped() {
+        y_top
+    } else {
+        view.bounds().size.height - y_top
+    };
+
+    let deferred = NavixDeferredMenu::new(
+        mtm,
+        DeferredMenuIvars {
+            menu,
+            item_target,
+            view,
+            actions,
+            x,
+            y,
+            proxy: ctx.event_loop_proxy.clone(),
+        },
+    );
+    // `performSelector:withObject:afterDelay:` retains the receiver until the
+    // scheduled selector fires, keeping the menu and its target alive while
+    // avoiding the nested event loop during the current winit callback.
+    unsafe {
+        let _: () = msg_send![
+            &*deferred,
+            performSelector: sel!(fire:),
+            withObject: Option::<&AnyObject>::None,
+            afterDelay: 0.0f64
+        ];
+    }
+    true
 }
 
 /// Maps a context menu action to its macOS SF Symbol name.

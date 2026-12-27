@@ -1951,11 +1951,8 @@ impl PointerButtonHandler {
     ) -> bool {
         #[cfg(target_os = "macos")]
         if Self::use_native_context_menu(ctx) {
-            let mut dirty = engine.escape(ctx);
-            if let Some(action) = crate::gui::native_menu::show_context_menu(ctx, position, &items)
-            {
-                dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-            }
+            let dirty = engine.escape(ctx);
+            let _ = crate::gui::native_menu::defer_context_menu(ctx, position, &items);
             return dirty;
         }
 
