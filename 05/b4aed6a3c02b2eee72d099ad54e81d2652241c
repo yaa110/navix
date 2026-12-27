@@ -1,0 +1,32 @@
+src/gui/shaders/pane.wgsl
+  s_95b9d6083b27d1::t_251c4056ca19cd 228-234
+src/lib.rs
+  s_95b9d6083b27d1::t_fce0c4c2905963 295
+src/tests/shader.rs
+  s_95b9d6083b27d1::t_ac4c13ee08785c 1-36
+src/gui/shaders/tab.wgsl
+  s_95b9d6083b27d1::t_60c361cdac6a99 156-190
+  s_95b9d6083b27d1::t_cbece6b6f443eb 155
+src/gui/shaders/chrome.wgsl
+  s_95b9d6083b27d1::t_2c22ee8729dbf2 228-233,236-246,248-249,251-277,285,308-312
+  s_95b9d6083b27d1::t_91c6956655f734 119-129,133-137,145-150
+  s_95b9d6083b27d1::t_7ca3c6568a98b5 313
+src/gui/shaders/menu.wgsl
+  s_95b9d6083b27d1::t_0cc9a3e8cea558 87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "05b4aed6a3c02b2eee72d099ad54e81d2652241c",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
