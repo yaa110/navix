@@ -17,8 +17,8 @@ use crate::{
         },
         uniforms::TOOLBAR_HEIGHT,
         widgets::{
-            FLOATING_PANE_TOP_BAR_HEIGHT, MenuCacheKey, MenuItem, MenuStepperKind,
-            PANE_BORDER_HIT_AREA, TABS_LEFT_INSET_SHOW_BUTTONS, stepped_font_size,
+            FLOATING_PANE_TOP_BAR_HEIGHT, MENU_ITEM_HEIGHT, MENU_PADDING, MenuCacheKey, MenuItem,
+            MenuStepperKind, PANE_BORDER_HIT_AREA, TABS_LEFT_INSET_SHOW_BUTTONS, stepped_font_size,
             stepped_scale_factor,
         },
     },
@@ -1960,9 +1960,19 @@ impl PointerButtonHandler {
         }
 
         let _ = (event_loop, conf_path, position);
+        let bottom_tab_bar = matches!(
+            ctx.config.tab.position,
+            crate::manifest::TabBarPosition::Bottom
+        );
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
-        menu.set_items(cache_key, items)
-            .show(ctx, logical_mouse_x, logical_mouse_y);
+        menu.set_items(cache_key, items);
+        let anchor_y = custom_context_menu_anchor_y(
+            logical_mouse_y,
+            menu.height(),
+            ctx.screen.logical_height(),
+            bottom_tab_bar,
+        );
+        menu.show(ctx, logical_mouse_x, anchor_y);
         engine.menu_render(ctx);
         true
     }
@@ -2100,6 +2110,24 @@ fn macos_app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
         Some(app_dir.to_path_buf())
     } else {
         None
+    }
+}
+
+/// Computes the custom context menu's top Y. When the tab bar sits at the
+/// bottom, a menu triggered from that bar opens above it (over the button)
+/// instead of being clamped down over/under the tab bar.
+fn custom_context_menu_anchor_y(
+    mouse_y: f32,
+    menu_height: f32,
+    logical_height: f32,
+    bottom_tab_bar: bool,
+) -> f32 {
+    if bottom_tab_bar && mouse_y >= logical_height - TOOLBAR_HEIGHT {
+        let visible_height =
+            menu_height.min((logical_height - 2.0 * MENU_PADDING).max(MENU_ITEM_HEIGHT));
+        (logical_height - TOOLBAR_HEIGHT - visible_height - MENU_PADDING).max(MENU_PADDING)
+    } else {
+        mouse_y
     }
 }
 
@@ -2842,6 +2870,26 @@ mod mouse_selection_and_sgr_tests {
         assert_eq!(
             state.handle_button(&x10_sgr, 1, 1, 2, 0, false, 0, false, (16, 32)),
             None
+        );
+    }
+
+    #[test]
+    fn bottom_tab_bar_custom_context_menu_opens_above_toolbar() {
+        use super::custom_context_menu_anchor_y;
+
+        // Bottom bar on a 1000px-high window: toolbar occupies 959..1000.
+        let y = custom_context_menu_anchor_y(980.0, 120.0, 1000.0, true);
+        assert_eq!(y, 1000.0 - 41.0 - 120.0 - 8.0);
+        assert!(y + 120.0 < 1000.0 - 41.0, "menu must end above the tab bar");
+
+        // Terminal body clicks and top tab bars keep normal cursor anchoring.
+        assert_eq!(
+            custom_context_menu_anchor_y(500.0, 120.0, 1000.0, true),
+            500.0
+        );
+        assert_eq!(
+            custom_context_menu_anchor_y(980.0, 120.0, 1000.0, false),
+            980.0
         );
     }
 
