@@ -13,9 +13,14 @@ use winit::{
 };
 
 use crate::{
-    gui::{AppMode, Context, WindowProfile, render::Engine},
+    gui::{
+        AppMode, Context, WindowProfile,
+        render::{Engine, operators::TabOperator},
+        session::{clear_quick_session_data, flush_session_saver},
+    },
     manifest::{
         Config, KeyBinding, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition,
+        TabPosition,
     },
     quick_terminal::{
         animation::{SLIDE_DURATION, SlideAnimation},
@@ -29,6 +34,24 @@ use crate::{
         platform::{self, PlatformCapabilities},
     },
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyWindowAction {
+    None,
+    ExitMain,
+    ResetQuick,
+}
+
+/// Decides what closing the last shell should do for the active window mode.
+pub fn empty_window_action(mode: AppMode, closed_any: bool, is_empty: bool) -> EmptyWindowAction {
+    if !closed_any || !is_empty {
+        return EmptyWindowAction::None;
+    }
+    match mode {
+        AppMode::Main => EmptyWindowAction::ExitMain,
+        AppMode::Quick => EmptyWindowAction::ResetQuick,
+    }
+}
 
 const FOCUS_GUARD: Duration = Duration::from_millis(250);
 const ANIMATION_FRAME: Duration = Duration::from_millis(16);
@@ -399,6 +422,7 @@ impl QuickRuntime {
                         },
                     }
                 },
+                QuickEvent::ResetAndHide => self.reset_after_last_shell(ctx, engine),
                 QuickEvent::Shutdown | QuickEvent::ShutdownAndClean => {
                     event_loop.exit();
                     return true;
@@ -486,6 +510,9 @@ impl QuickRuntime {
         ctx.window.set_visible(true);
         ctx.window.focus_window();
         self.events.set_visible(true);
+        if _engine.tab_is_empty() {
+            _engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
+        }
         ctx.window.request_redraw();
     }
 
@@ -523,6 +550,39 @@ impl QuickRuntime {
     fn persist_geometry(&self) {
         if let Err(err) = save_geometry(&self.paths.geometry, self.geometry) {
             tracing::warn!(error = %err, path = %self.paths.geometry.display(), "failed to persist quick terminal geometry");
+        }
+    }
+
+    /// Clears Quick layout/history/Kitty data, hides the window, restores
+    /// focus, and keeps both geometry and the helper process alive.
+    pub fn reset_after_last_shell(&mut self, ctx: &mut Context, _engine: &mut Engine) {
+        let _ = flush_session_saver(Duration::from_secs(1));
+        if let Err(err) = clear_quick_session_data(&self.paths) {
+            tracing::warn!(error = %err, "failed to clear quick terminal session data");
+        }
+        self.persist_geometry();
+        self.model.animation = None;
+        self.model.state = VisibilityState::Hidden;
+        self.model.focus_guard_until = None;
+        self.resize = None;
+        self.events.set_visible(false);
+        ctx.window.set_visible(false);
+        if let Some(token) = self.saved_focus.take() {
+            platform::restore_focus(token);
+        }
+    }
+
+    /// Handles an OS close request for the Quick helper without exiting it.
+    pub fn on_close_requested(&mut self, ctx: &mut Context, _engine: &mut Engine) {
+        self.persist_geometry();
+        self.model.animation = None;
+        self.model.state = VisibilityState::Hidden;
+        self.model.focus_guard_until = None;
+        self.resize = None;
+        self.events.set_visible(false);
+        ctx.window.set_visible(false);
+        if let Some(token) = self.saved_focus.take() {
+            platform::restore_focus(token);
         }
     }
 

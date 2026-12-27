@@ -21,6 +21,7 @@ use crate::{
 pub struct Context {
     pub mode: AppMode,
     pub profile: WindowProfile,
+    pub quick_events: Option<crate::quick_terminal::events::QuickEventQueue>,
     pub config: Config,
     /// Dropped BEFORE `window` so all PTY worker threads (which hold an
     /// `Arc<Box<dyn Window>>` clone) join while the main thread still owns a
@@ -144,6 +145,7 @@ impl Context {
         Ok(Self {
             mode,
             profile,
+            quick_events: None,
             is_dark,
             shell: Self::create_shell(&conf),
             glyph_size: Self::measure_glyph(&conf, font_size, screen.scale_factor),

@@ -66,7 +66,7 @@ impl ApplicationHandler for App {
             return;
         }
 
-        let ctx = Context::new_with_mode(conf, event_loop, self.mode)
+        let mut ctx = Context::new_with_mode(conf, event_loop, self.mode)
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create context");
                 process::exit(1);
@@ -100,6 +100,7 @@ impl ApplicationHandler for App {
         if let Some(events) = self.quick_events.clone() {
             events.bind_proxy(ctx.event_loop_proxy.clone());
         }
+        ctx.quick_events = self.quick_events.clone();
         self.ctx = Some(ctx);
         self.engine = Some(engine);
 
@@ -234,6 +235,16 @@ impl ApplicationHandler for App {
                 )
             },
             WindowEvent::CloseRequested => {
+                if matches!(self.mode, AppMode::Quick) {
+                    if let (Some(runtime), Some(ctx), Some(engine)) = (
+                        self.quick_runtime.as_mut(),
+                        self.ctx.as_mut(),
+                        self.engine.as_mut(),
+                    ) {
+                        runtime.on_close_requested(ctx, engine);
+                    }
+                    return;
+                }
                 let ctx = self.ctx.as_ref().expect("context not initialized");
                 if let Some(engine) = self.engine.as_ref() {
                     crate::gui::session::save_session(engine);
@@ -247,7 +258,24 @@ impl ApplicationHandler for App {
                 let mut config_reloaded = false;
 
                 use crate::gui::render::operators::PaneOperator;
-                engine.close_exited_panes(ctx, event_loop);
+                let closed_any = engine.close_exited_panes(ctx, event_loop);
+                match crate::quick_terminal::runtime::empty_window_action(
+                    self.mode,
+                    closed_any,
+                    engine.tab_is_empty(),
+                ) {
+                    crate::quick_terminal::runtime::EmptyWindowAction::ExitMain => {
+                        crate::gui::handlers::close_window(ctx, event_loop);
+                        return;
+                    },
+                    crate::quick_terminal::runtime::EmptyWindowAction::ResetQuick => {
+                        if let Some(runtime) = self.quick_runtime.as_mut() {
+                            runtime.reset_after_last_shell(ctx, engine);
+                        }
+                        return;
+                    },
+                    crate::quick_terminal::runtime::EmptyWindowAction::None => {},
+                }
 
                 // Live-reload while the singleton settings tab is open: the
                 // `navix config` child writes the file, the parent notices the

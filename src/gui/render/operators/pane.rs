@@ -5,7 +5,6 @@ use winit::event_loop::ActiveEventLoop;
 
 use crate::gui::{
     Context,
-    handlers::close_window,
     render::{Engine, EventListener},
     widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult},
 };
@@ -506,7 +505,7 @@ impl PaneOperator for Engine {
         self.renderer.on_escape(ctx, &self.device, &self.queue);
     }
 
-    fn close_exited_panes(&mut self, ctx: &Context, event_loop: &dyn ActiveEventLoop) -> bool {
+    fn close_exited_panes(&mut self, ctx: &Context, _event_loop: &dyn ActiveEventLoop) -> bool {
         let mut closed_any = false;
 
         // Clean up exited floating pane PTY so it doesn't stay permanently dead.
@@ -576,7 +575,8 @@ impl PaneOperator for Engine {
         if closed_any {
             self.renderer.chrome.pipeline.bindings.update_tab_bar();
             if is_empty {
-                close_window(ctx, event_loop);
+                // The caller applies the mode policy: main exits, Quick resets
+                // and hides its detached helper while keeping it alive.
             } else {
                 let selected = self
                     .renderer

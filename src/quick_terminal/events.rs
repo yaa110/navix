@@ -14,6 +14,7 @@ pub enum QuickEvent {
     Show,
     Hide,
     Toggle,
+    ResetAndHide,
     Shutdown,
     ShutdownAndClean,
 }

@@ -60,6 +60,7 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
     let _ = fs::remove_file(&paths.socket);
     drop(guard);
     if cleanup.load(Ordering::Acquire) {
+        let _ = crate::gui::session::flush_session_saver(Duration::from_secs(1));
         let _ = paths.remove_all();
     }
     result

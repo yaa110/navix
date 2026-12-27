@@ -83,6 +83,7 @@ struct SaveJob {
     state: SessionState,
     histories: Vec<HistorySnapshot>,
     done: Option<mpsc::SyncSender<()>>,
+    flush_only: bool,
 }
 
 fn session_saver() -> &'static mpsc::Sender<SaveJob> {
@@ -95,7 +96,8 @@ fn session_saver() -> &'static mpsc::Sender<SaveJob> {
                 while let Ok(mut job) = rx.recv() {
                     // Coalesce bursty layout mutations: drain any queued jobs
                     // and persist only the latest snapshot, notifying every
-                    // synchronous caller once it lands on disk.
+                    // synchronous caller once it lands on disk. Flush markers
+                    // keep the barrier semantics stricter rather than weaker.
                     let mut waiters = Vec::new();
                     if let Some(done) = job.done.take() {
                         waiters.push(done);
@@ -104,9 +106,13 @@ fn session_saver() -> &'static mpsc::Sender<SaveJob> {
                         if let Some(done) = newer.done.take() {
                             waiters.push(done);
                         }
-                        job = newer;
+                        if !newer.flush_only {
+                            job = newer;
+                        }
                     }
-                    persist_session_job(&job.path, &job.state, &job.histories);
+                    if !job.flush_only {
+                        persist_session_job(&job.path, &job.state, &job.histories);
+                    }
                     for done in waiters {
                         let _ = done.send(());
                     }
@@ -677,6 +683,7 @@ pub fn save_session_async(engine: &Engine) {
         state,
         histories,
         done: None,
+        flush_only: false,
     });
 }
 
@@ -698,11 +705,63 @@ pub fn save_session(engine: &Engine) {
             state,
             histories,
             done: Some(tx),
+            flush_only: false,
         })
         .is_ok()
     {
         let _ = rx.recv();
     }
+}
+
+/// Waits for every session-save job queued before this call to finish.
+/// Returns false if the saver thread does not acknowledge within `timeout`.
+pub fn flush_session_saver(timeout: std::time::Duration) -> bool {
+    let (tx, rx) = mpsc::sync_channel(1);
+    if session_saver()
+        .send(SaveJob {
+            path: PathBuf::new(),
+            state: SessionState {
+                selected_tab: 0,
+                tabs: Vec::new(),
+            },
+            histories: Vec::new(),
+            done: Some(tx),
+            flush_only: true,
+        })
+        .is_err()
+    {
+        return false;
+    }
+    rx.recv_timeout(timeout).is_ok()
+}
+
+/// Removes Quick Terminal layout, scrollback history, and Kitty state while
+/// retaining geometry and runtime metadata.
+pub fn clear_quick_session_data(
+    paths: &crate::quick_terminal::paths::QuickPaths,
+) -> std::io::Result<()> {
+    match fs::remove_file(&paths.session) {
+        Ok(()) => {},
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+        Err(err) => return Err(err),
+    }
+    match fs::remove_dir_all(&paths.history_dir) {
+        Ok(()) => {},
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+        Err(err) => return Err(err),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn queue_session_save_for_test(path: PathBuf, state: SessionState) {
+    let _ = session_saver().send(SaveJob {
+        path,
+        state,
+        histories: Vec::new(),
+        done: None,
+        flush_only: false,
+    });
 }
 
 pub fn save_session_to_path(path: &Path, state: &SessionState) -> anyhow::Result<()> {
