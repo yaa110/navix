@@ -9,6 +9,11 @@ struct StateUniform {
     native_decorations: f32,
     custom_buttons: f32,
     show_toolbar: f32,
+    quick_border_rgba: vec4<f32>,
+    quick_border_edge: f32,
+    _quick_pad0: f32,
+    _quick_pad1: f32,
+    _quick_pad2: f32,
 };
 
 struct ButtonUniform {
@@ -372,4 +377,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_scrollbar(in: VertexOutput) -> @location(0) vec4<f32> {
     return apply_scrollbar(vec4<f32>(0.0), in.position.xy, state.resolution, state.scale_factor);
+}
+
+@fragment
+fn fs_quick_border(in: VertexOutput) -> @location(0) vec4<f32> {
+    let edge = state.quick_border_edge;
+    let thickness = max(1.0, state.scale_factor);
+    let half_thickness = thickness * 0.5;
+    let top_center = half_thickness;
+    let bottom_center = state.resolution.y - half_thickness;
+    let center_y = mix(bottom_center, top_center, step(1.5, edge));
+    let dist = abs(in.position.y - center_y) - half_thickness;
+    let mask = coverage(dist, 0.5) * step(0.5, edge);
+    let rgba = state.quick_border_rgba;
+    return vec4<f32>(rgba.rgb * rgba.a * mask, rgba.a * mask);
 }

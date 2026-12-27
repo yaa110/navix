@@ -180,6 +180,7 @@ impl ChromeRenderer {
 impl EventListener for ChromeRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
         let theme = ctx.config.theme(ctx.is_dark);
+        self.pipeline.bindings.update_quick_style(ctx);
         self.update_theme(queue, theme);
         self.update_appearance(queue, ctx.is_dark, theme);
 
@@ -213,6 +214,7 @@ impl EventListener for ChromeRenderer {
 
     fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
         let theme = ctx.config.theme(ctx.is_dark);
+        self.pipeline.bindings.update_quick_style(ctx);
         self.update_appearance(queue, ctx.is_dark, theme);
     }
 

@@ -23,6 +23,9 @@ pub struct StateUniform {
     pub native_decorations: f32,
     pub custom_buttons: f32,
     pub show_toolbar: f32,
+    quick_border_rgba: [f32; 4],
+    quick_border_edge: f32,
+    _quick_padding: [f32; 3],
 }
 
 impl StateUniform {
@@ -44,7 +47,31 @@ impl StateUniform {
             native_decorations: native_decorations.into(),
             custom_buttons: custom_buttons.into(),
             show_toolbar: show_toolbar.into(),
+            quick_border_rgba: [0.0; 4],
+            quick_border_edge: 0.0,
+            _quick_padding: [0.0; 3],
             _padding: [0.0; 2],
+        }
+    }
+
+    /// Sets the outer window corner radius (Quick Terminal uses square corners).
+    pub fn set_window_radius(&mut self, radius: f32) {
+        self.window_radius = radius;
+    }
+
+    /// Configures the Quick Terminal exposed-edge hairline border.
+    /// `edge`: `0.0` = none, `1.0` = bottom, `2.0` = top.
+    pub fn set_quick_border(&mut self, rgba: [f32; 4], edge: f32) {
+        self.quick_border_rgba = rgba;
+        self.quick_border_edge = edge;
+    }
+
+    /// Subtle theme-neutral hairline color with good contrast for dark/light modes.
+    pub fn quick_border_color(is_dark: bool) -> [f32; 4] {
+        if is_dark {
+            Color::new(255, 255, 255, 0.24).into()
+        } else {
+            Color::new(15, 23, 42, 0.28).into()
         }
     }
 

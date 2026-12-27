@@ -432,6 +432,9 @@ impl RedrawRequestedHandler {
             if menu.should_render() {
                 pass.draw_text(&engine.renderer.text.pipeline, &menu.buffer, 0..menu.count);
             }
+
+            pass.set_scissor_rect(0, 0, ctx.screen.width, ctx.screen.height);
+            pass.draw_quick_border(&engine.renderer.chrome.pipeline);
         }
 
         let screenshot_path = engine.pending_screenshot.take();

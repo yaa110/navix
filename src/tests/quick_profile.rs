@@ -14,6 +14,7 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     assert!(main.allows_shortcuts_dialog());
     assert!(main.allows_action(Action::PaneOpenFloating));
     assert!(main.allows_action(Action::KeyboardShortcuts));
+    assert!(!main.square_corners);
     assert_eq!(main.overflow_profile, OverflowProfile::Main);
     assert!(!main.auto_hide_on_focus_loss);
 
@@ -35,6 +36,7 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     assert!(!quick.allows_action(Action::WindowMinimize));
     assert!(quick.tabs_enabled);
     assert!(main.tabs_enabled);
+    assert!(quick.square_corners);
     assert_eq!(quick.overflow_profile, OverflowProfile::Quick);
     assert!(quick.auto_hide_on_focus_loss);
 }

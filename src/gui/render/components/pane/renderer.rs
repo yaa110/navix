@@ -224,11 +224,12 @@ impl PaneRenderer {
                         title_gap_w(0)
                     };
 
+                    let border_radius = self.pipeline.bindings.pane.border_radius;
                     let bcast_main_x = if broadcast_active {
                         let icon_x_in_rect = (rect.x + rect.w) * ctx.screen.scale_factor
                             - BROADCAST_ICON_SIZE * ctx.screen.scale_factor
                             - BROADCAST_ICON_PADDING * ctx.screen.scale_factor
-                            - 2.0 * PANE_BORDER_RADIUS * ctx.screen.scale_factor;
+                            - 2.0 * border_radius * ctx.screen.scale_factor;
                         let icon_x_in_box = icon_x_in_rect - box_x * ctx.screen.scale_factor;
                         (icon_x_in_box - BROADCAST_ICON_PADDING * 0.5 * ctx.screen.scale_factor)
                             .max(0.0)
@@ -445,12 +446,22 @@ impl EventListener for PaneRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
         let theme = ctx.config.theme(ctx.is_dark);
         self.pipeline.bindings.pane.inner_padding = ctx.config.pane.padding;
+        self.pipeline.bindings.pane.border_radius = if ctx.profile.square_corners {
+            0.0
+        } else {
+            PANE_BORDER_RADIUS
+        };
         self.update_appearance(queue, theme, &ctx.config.pane.focused_color, ctx.is_dark);
         self.update_border_style(queue, ctx.config.pane.border);
     }
 
     fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
         let theme = ctx.config.theme(ctx.is_dark);
+        self.pipeline.bindings.pane.border_radius = if ctx.profile.square_corners {
+            0.0
+        } else {
+            PANE_BORDER_RADIUS
+        };
         self.update_appearance(queue, theme, &ctx.config.pane.focused_color, ctx.is_dark);
     }
 

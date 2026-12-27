@@ -793,12 +793,13 @@ impl QuickRuntime {
             WindowEvent::PointerMoved { position, .. } => {
                 let scale = ctx.window.scale_factor().max(1.0);
                 let logical = (position.x / scale, position.y / scale);
+                let absolute = absolute_pointer_for_window(ctx, position, scale);
                 self.last_pointer_logical = Some(logical);
                 if self.resize.is_some() {
                     let Some(drag) = self.resize.as_mut() else {
                         return false;
                     };
-                    let (size, rect) = drag.session.update(logical);
+                    let (size, rect) = drag.session.update(absolute);
                     self.geometry = size;
                     self.model.target_rect = rect;
                     if let Some(work) = self.work_area {
@@ -827,6 +828,7 @@ impl QuickRuntime {
             } => {
                 let scale = ctx.window.scale_factor().max(1.0);
                 let logical = (position.x / scale, position.y / scale);
+                let absolute = absolute_pointer_for_window(ctx, position, scale);
                 match state {
                     ElementState::Pressed => {
                         if self.resize.is_some() {
@@ -846,7 +848,7 @@ impl QuickRuntime {
                             work,
                             self.settings.position,
                             self.min_size(ctx),
-                            logical,
+                            absolute,
                         );
                         self.resize = Some(ResizeDrag { session });
                         self.work_area = Some(work);
@@ -919,6 +921,33 @@ impl Drop for QuickRuntime {
     fn drop(&mut self) {
         self.persist_geometry();
     }
+}
+
+/// Converts a window-relative physical pointer position into absolute logical
+/// screen coordinates using the window's current outer position.
+pub fn absolute_pointer_logical(
+    window_origin: (f64, f64),
+    local_physical: (f64, f64),
+    scale_factor: f64,
+) -> (f64, f64) {
+    let scale = scale_factor.max(1.0);
+    (
+        (window_origin.0 + local_physical.0) / scale,
+        (window_origin.1 + local_physical.1) / scale,
+    )
+}
+
+fn absolute_pointer_for_window(
+    ctx: &Context,
+    position: &PhysicalPosition<f64>,
+    scale: f64,
+) -> (f64, f64) {
+    let origin = ctx
+        .window
+        .outer_position()
+        .map(|pos| (f64::from(pos.x), f64::from(pos.y)))
+        .unwrap_or((0.0, 0.0));
+    absolute_pointer_logical(origin, (position.x, position.y), scale)
 }
 
 fn read_config_mtime(path: &str) -> Option<SystemTime> {

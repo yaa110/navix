@@ -9,7 +9,10 @@ use crate::{
     quick_terminal::{
         animation::SLIDE_DURATION,
         geometry::{NormalizedSize, QuickResizeHandle, RectF64, WidthEdge, load_geometry},
-        runtime::{HideReason, ResizeSession, RuntimeSettings, VisibilityModel, VisibilityState},
+        runtime::{
+            HideReason, ResizeSession, RuntimeSettings, VisibilityModel, VisibilityState,
+            absolute_pointer_logical,
+        },
     },
 };
 
@@ -214,16 +217,23 @@ fn resize_session_updates_symmetric_geometry_and_persists() {
         work(),
         QuickTerminalPosition::Top,
         (100.0, 70.0),
-        (0.0, 360.0),
+        (200.0, 360.0),
     );
-    let (size, rect) = session.update((-50.0, 380.0));
+    // Dragging the left edge left by 50 logical px moves that edge to the
+    // pointer (x=150) while the right edge symmetrically mirrors the change.
+    let (size, rect) = session.update((150.0, 380.0));
     assert!((size.width - 0.7).abs() < 1e-9);
     assert!((size.height - 0.475).abs() < 1e-9);
+    assert_eq!(rect.x, 150.0);
     assert_eq!(rect.x + rect.width / 2.0, 500.0);
     assert_eq!(rect.y, 0.0);
     session.finish(size).unwrap();
     assert_eq!(load_geometry(&path), size);
     assert_eq!(NormalizedSize::default().width, 1.0);
+    assert_eq!(
+        absolute_pointer_logical((100.0, 50.0), (20.0, 30.0), 2.0),
+        (60.0, 40.0)
+    );
 }
 
 #[test]

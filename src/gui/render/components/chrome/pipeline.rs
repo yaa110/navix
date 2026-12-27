@@ -14,6 +14,7 @@ use crate::gui::{Context, render::components::chrome::ChromeBindings};
 pub struct ChromePipeline {
     pub render_pipeline: RenderPipeline,
     pub scrollbar_pipeline: RenderPipeline,
+    pub edge_border_pipeline: RenderPipeline,
     pub bind_group: BindGroup,
     pub bindings: ChromeBindings,
     pub buffers: Buffers,
@@ -195,9 +196,36 @@ impl ChromePipeline {
             cache: None,
         });
 
+        let edge_border_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("chrome.quick_border.pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fs_quick_border"),
+                targets: &[Some(ColorTargetState {
+                    format: config.format,
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         Self {
             render_pipeline,
             scrollbar_pipeline,
+            edge_border_pipeline,
             bind_group,
             bindings,
             buffers,

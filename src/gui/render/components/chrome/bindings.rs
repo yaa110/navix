@@ -1,17 +1,17 @@
 use crate::{
     gui::{
-        Context, Screen,
+        AppMode, Context, Screen,
         handlers::HitObject,
         uniforms::{
             ButtonUniform, NEW_TAB_GAP, NEW_TAB_SIZE_FIXED, NewTabUniform, OverflowUniform,
-            SIDEBAR_WIDTH, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform,
+            SIDEBAR_WIDTH, StateUniform, TOOLBAR_HEIGHT, ToolbarUniform, WINDOW_RADIUS,
         },
         widgets::{
             Scrollbar, TAB_HEIGHT, TABS_LEFT_INSET_HIDE_BUTTONS, TABS_LEFT_INSET_SHOW_BUTTONS,
             TabBar, TabBarBounds,
         },
     },
-    manifest::{Decorations, TabBarPosition, Theme},
+    manifest::{Decorations, QuickTerminalPosition, TabBarPosition, Theme},
     utils::click::DoubleClick,
 };
 
@@ -60,8 +60,29 @@ impl ChromeBindings {
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
         };
+        bindings.update_quick_style(ctx);
         bindings.update_tab_bar();
         bindings
+    }
+
+    /// Applies Quick Terminal's square-corner and exposed-edge border policy.
+    pub fn update_quick_style(&mut self, ctx: &Context) {
+        let radius = if ctx.profile.square_corners {
+            0.0
+        } else {
+            WINDOW_RADIUS
+        };
+        self.state.set_window_radius(radius);
+        if matches!(ctx.mode, AppMode::Quick) {
+            let edge = match ctx.config.quick_terminal.position {
+                QuickTerminalPosition::Top => 1.0,
+                QuickTerminalPosition::Bottom => 2.0,
+            };
+            self.state
+                .set_quick_border(StateUniform::quick_border_color(ctx.is_dark), edge);
+        } else {
+            self.state.set_quick_border([0.0; 4], 0.0);
+        }
     }
 
     /// Updates visibility flags for chrome elements.
