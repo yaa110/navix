@@ -29,6 +29,13 @@ pub enum Commands {
     },
     /// Print the Navix version.
     Version,
+    /// Internal detached helper for Quick Terminal.
+    #[command(hide = true)]
+    QuickTerminal {
+        /// Path to the configuration file.
+        #[arg(short, long, value_name = "PATH")]
+        config: Option<String>,
+    },
 }
 
 impl Args {

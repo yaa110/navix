@@ -34,6 +34,14 @@ fn main() -> ExitCode {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         },
+        Some(navix::cmd::Commands::QuickTerminal { config }) => {
+            let conf_path = config.unwrap_or(args.config);
+            if let Err(err) = navix::quick_terminal::process::run_helper(conf_path) {
+                eprintln!("failed to run quick terminal helper: {err}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        },
         None => {
             if let Err(err) = Terminal::run(args.config) {
                 eprintln!("failed to run the terminal: {err}");

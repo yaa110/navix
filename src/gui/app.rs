@@ -9,7 +9,7 @@ use winit::{
 
 use crate::{
     gui::{
-        Context,
+        AppMode, Context,
         handlers::{
             CloseRequestedHandler, FocusedHandler, KeyboardInputHandler, ModifiersChangedHandler,
             MouseWheelHandler, OccludedHandler, PointerButtonHandler, PointerMovedHandler,
@@ -31,6 +31,7 @@ pub struct App {
     engine: Option<Engine>,
     ctx: Option<Context>,
     conf_path: String,
+    mode: AppMode,
 }
 
 impl ApplicationHandler for App {
@@ -38,17 +39,32 @@ impl ApplicationHandler for App {
         if self.ctx.is_some() && self.engine.is_some() {
             return;
         }
-        let conf = Config::new(self.conf_path.as_str()).unwrap_or_else(|err| {
-            tracing::warn!(
-                error = %err, path = self.conf_path.as_str(),
-                "failed to read config, falling back to the default config"
-            );
-            let mut default_conf = Config::default();
-            default_conf.mutate();
-            default_conf
-        });
+        let conf = match Config::new(self.conf_path.as_str()) {
+            Ok(conf) => conf,
+            Err(err) if matches!(self.mode, AppMode::Quick) => {
+                tracing::warn!(
+                    error = %err, path = self.conf_path.as_str(),
+                    "failed to read quick terminal config, exiting helper"
+                );
+                event_loop.exit();
+                return;
+            },
+            Err(err) => {
+                tracing::warn!(
+                    error = %err, path = self.conf_path.as_str(),
+                    "failed to read config, falling back to the default config"
+                );
+                let mut default_conf = Config::default();
+                default_conf.mutate();
+                default_conf
+            },
+        };
+        if matches!(self.mode, AppMode::Quick) && !conf.quick_terminal.enabled {
+            event_loop.exit();
+            return;
+        }
 
-        let ctx = Context::new(conf, event_loop)
+        let ctx = Context::new_with_mode(conf, event_loop, self.mode)
             .map_err(|err| {
                 tracing::error!(error = %err, "failed to create context");
                 process::exit(1);
@@ -73,7 +89,9 @@ impl ApplicationHandler for App {
         }
 
         RedrawRequestedHandler::handle(ctx, engine);
-        ctx.window.set_visible(true);
+        if matches!(self.mode, AppMode::Main) {
+            ctx.window.set_visible(true);
+        }
     }
 
     fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
@@ -301,12 +319,18 @@ impl ApplicationHandler for App {
 }
 
 impl App {
-    /// Creates a new application instance with the specified configuration path.
+    /// Creates a new main-window application instance.
     pub fn new(conf_path: String) -> Self {
+        Self::new_with_mode(conf_path, AppMode::Main)
+    }
+
+    /// Creates an application instance for the requested window mode.
+    pub fn new_with_mode(conf_path: String, mode: AppMode) -> Self {
         Self {
             ctx: None,
             engine: None,
             conf_path,
+            mode,
         }
     }
 }

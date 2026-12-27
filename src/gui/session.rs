@@ -15,11 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     gui::{
-        Context,
+        AppMode, Context,
         render::{Engine, operators::TabOperator},
         widgets::PaneState,
     },
     manifest::TabPosition,
+    quick_terminal::paths::quick_paths,
     term::{
         scrollback::{Cell, CellExtra, WIDE_CONT},
         vte::state::KittyPlacement,
@@ -247,9 +248,21 @@ fn default_one() -> usize {
     1
 }
 
-/// Returns the default OS-specific session persistence path.
+/// Returns the default OS-specific session persistence path for the main app.
 pub fn session_path() -> Option<PathBuf> {
-    ProjectDirs::from("", "", "run.navix").map(|dirs| dirs.data_local_dir().join("session.yaml"))
+    session_path_for_mode(AppMode::Main)
+}
+
+/// Returns the session persistence path for the requested window mode.
+///
+/// Main uses the historical data-local `session.yaml`; Quick Terminal keeps
+/// its layout strictly under the isolated `quick_terminal/` root.
+pub fn session_path_for_mode(mode: AppMode) -> Option<PathBuf> {
+    match mode {
+        AppMode::Main => ProjectDirs::from("", "", "run.navix")
+            .map(|dirs| dirs.data_local_dir().join("session.yaml")),
+        AppMode::Quick => quick_paths().map(|paths| paths.session),
+    }
 }
 
 fn history_dir(session_file: &Path) -> PathBuf {
@@ -655,7 +668,7 @@ pub fn save_session_async(engine: &Engine) {
     if RESTORING_SESSION.load(Ordering::Acquire) {
         return;
     }
-    let Some(path) = session_path() else {
+    let Some(path) = session_path_for_mode(engine.mode) else {
         return;
     };
     let (state, histories) = capture_session_snapshot(engine);
@@ -674,7 +687,7 @@ pub fn save_session(engine: &Engine) {
     if RESTORING_SESSION.load(Ordering::Acquire) {
         return;
     }
-    let Some(path) = session_path() else {
+    let Some(path) = session_path_for_mode(engine.mode) else {
         return;
     };
     let (state, histories) = capture_session_snapshot(engine);
@@ -724,7 +737,7 @@ struct HistoryLoadJob {
 /// indicator on the tab.
 pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
     let _guard = RestoreGuard::new();
-    let Some(path) = session_path() else {
+    let Some(path) = session_path_for_mode(ctx.mode) else {
         return false;
     };
     let Some(state) = load_session_from_path(&path) else {

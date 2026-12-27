@@ -63,14 +63,20 @@ impl Context {
         let profile = WindowProfile::for_mode(mode, &conf);
         if matches!(mode, AppMode::Quick) {
             conf.tab.position = profile.tab_bar_position;
+            conf.window.decorations = Decorations::Hidden;
+            conf.window.toolbar = profile.tab_bar_visible;
         }
 
         let mut attrs = WindowAttributes::default()
             .with_title(env!("CARGO_PKG_NAME"))
             .with_transparent(true)
-            .with_resizable(true)
+            .with_resizable(matches!(mode, AppMode::Main))
             .with_visible(false)
-            .with_enabled_buttons(WindowButtons::all())
+            .with_enabled_buttons(if profile.show_controls {
+                WindowButtons::all()
+            } else {
+                WindowButtons::empty()
+            })
             .with_decorations(
                 matches!(conf.window.decorations, Decorations::Native) && profile.show_decorations,
             );
@@ -82,7 +88,7 @@ impl Context {
             // the window is shown. Size and position directly to the main
             // screen's visible frame instead so it opens immediately maximized
             // with zero animation.
-            if conf.window.maximized {
+            if conf.window.maximized && matches!(mode, AppMode::Main) {
                 if let Some((x, y, w, h)) = Self::macos_visible_frame() {
                     attrs = attrs
                         .with_position(winit::dpi::LogicalPosition::new(x, y))
@@ -100,7 +106,7 @@ impl Context {
                 x11::WindowAttributesX11,
             };
 
-            attrs = attrs.with_maximized(conf.window.maximized);
+            attrs = attrs.with_maximized(conf.window.maximized && matches!(mode, AppMode::Main));
             if let Some(icon) = Self::load_linux_window_icon() {
                 attrs = attrs.with_window_icon(Some(icon));
             }
@@ -178,6 +184,8 @@ impl Context {
         let profile = WindowProfile::for_mode(self.mode, &conf);
         if matches!(self.mode, AppMode::Quick) {
             conf.tab.position = profile.tab_bar_position;
+            conf.window.decorations = Decorations::Hidden;
+            conf.window.toolbar = profile.tab_bar_visible;
         }
         let is_dark = Self::determine_is_dark(self.window.as_ref().as_ref(), conf.appearance, None);
 

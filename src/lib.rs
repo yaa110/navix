@@ -291,6 +291,7 @@ mod tests {
     mod manifest;
     mod pty;
     mod queue;
+    mod quick_bootstrap;
     mod quick_primitives;
     mod quick_profile;
     mod ring;
