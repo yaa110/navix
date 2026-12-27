@@ -587,13 +587,30 @@ impl Runner {
                             .scrollback()
                             .is_closed
                             .load(Ordering::Acquire);
-                        ctx.handler.grid.prepend_history(&payload.lines);
+                        let old_first_row = ctx.handler.grid.scrollback().first_row();
+                        let prepend = ctx.handler.grid.prepend_history(&payload.lines);
+                        let mut shifted_existing = false;
+                        for placement in &mut ctx.handler.graphics.placements {
+                            if placement.is_alt {
+                                continue;
+                            }
+                            let old_logical = placement.anchor_row.saturating_sub(old_first_row);
+                            placement.anchor_row = prepend.added_rows + old_logical;
+                            shifted_existing = true;
+                        }
+                        if shifted_existing {
+                            ctx.handler.graphics.generation =
+                                ctx.handler.graphics.generation.wrapping_add(1);
+                        }
                         if let Some(kitty) = payload.kitty_images {
                             for img in kitty.images {
                                 ctx.handler.graphics.alloc_id(img.id);
                                 ctx.handler.graphics.insert_image(img);
                             }
-                            for placement in kitty.placements {
+                            for mut placement in kitty.placements {
+                                if !placement.resolve_restored_line(&prepend.line_spans) {
+                                    continue;
+                                }
                                 ctx.handler.graphics.add_placement(placement);
                             }
                         }
@@ -632,15 +649,19 @@ impl Runner {
                     .is_closed
                     .load(Ordering::Acquire);
                 let old_cursor_row = ctx.handler.grid.cursor.row;
+                let old_first_row = ctx.handler.grid.scrollback().first_row();
                 let had_main_images = !ctx.handler.grid.is_alt
                     && ctx.handler.graphics.placements.iter().any(|p| !p.is_alt);
                 ctx.handler.grid.resize(target_cols, target_rows);
                 if had_main_images {
                     let delta = ctx.handler.grid.cursor.row as isize - old_cursor_row as isize;
+                    let new_first_row = ctx.handler.grid.scrollback().first_row();
                     if delta != 0 {
                         for p in &mut ctx.handler.graphics.placements {
                             if !p.is_alt {
-                                p.anchor_row = (p.anchor_row as isize + delta).max(0) as usize;
+                                let old_logical = p.anchor_row.saturating_sub(old_first_row);
+                                let new_logical = (old_logical as isize + delta).max(0) as usize;
+                                p.anchor_row = new_first_row + new_logical;
                             }
                         }
                         ctx.handler.graphics.generation =

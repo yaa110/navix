@@ -1018,6 +1018,7 @@ impl TermRenderer {
                 .filter(|p| p.is_alt == snap.is_alt)
                 .collect();
             ordered.sort_by_key(|p| p.z_index);
+            let first_row = snap.sb.first_row();
 
             let [clip_l, clip_t, clip_r, clip_b] = clip_rect;
             for p in ordered {
@@ -1058,7 +1059,10 @@ impl TermRenderer {
                     },
                     _ => (eff_w, eff_h),
                 };
-                let rel_row = p.anchor_row as isize - snap.viewport_start as isize;
+                let Some(rel_row) = kitty_placement_rel_row(p, first_row, snap.viewport_start)
+                else {
+                    continue;
+                };
                 let dst_x0 =
                     (inner_x + p.anchor_col as f32 * glyph_wh.0 + p.cell_x_offset as f32).round();
                 let dst_y0 = (inner_y
@@ -2011,6 +2015,23 @@ impl TermRenderer {
     }
 }
 
+/// Resolves a Kitty placement's row relative to the current viewport.
+/// Main-screen anchors are absolute scrollback rows (stored before evictions,
+/// so they must be offset by `first_row`); alternate-screen anchors are already
+/// 0-based screen rows.
+fn kitty_placement_rel_row(
+    placement: &crate::term::vte::state::KittyPlacement,
+    first_row: usize,
+    viewport_start: usize,
+) -> Option<isize> {
+    if placement.is_alt {
+        Some(placement.anchor_row as isize)
+    } else {
+        let logical_anchor = placement.anchor_row.checked_sub(first_row)?;
+        Some(logical_anchor as isize - viewport_start as isize)
+    }
+}
+
 /// Clips background and glyph vertices emitted for a single pane strictly to
 /// `[left, right] × [top, bottom]` in physical pixels so a pane can never bleed
 /// or overwrite an adjacent split pane in the shared accumulation texture.
@@ -2143,6 +2164,45 @@ impl EventListener for TermRenderer {
 #[cfg(test)]
 mod clipping_tests {
     use super::*;
+
+    #[test]
+    fn kitty_placement_rows_follow_scrollback_eviction_and_alt_screen() {
+        let base = crate::term::vte::state::KittyPlacement {
+            image_id: 1,
+            placement_id: 0,
+            anchor_row: 100,
+            anchor_col: 0,
+            is_alt: false,
+            src_x: 0,
+            src_y: 0,
+            src_w: 0,
+            src_h: 0,
+            cell_x_offset: 0,
+            cell_y_offset: 0,
+            cols: 1,
+            rows: 1,
+            explicit_cols: 1,
+            explicit_rows: 1,
+            z_index: 0,
+            saved_line: None,
+            saved_row_in_line: 0,
+        };
+        // Main-screen anchors are absolute: after 20 rows were evicted, row
+        // 100 is logical row 80; with viewport_start 70 it renders at row 10.
+        assert_eq!(kitty_placement_rel_row(&base, 20, 70), Some(10));
+        assert_eq!(kitty_placement_rel_row(&base, 101, 70), None);
+
+        let alt = crate::term::vte::state::KittyPlacement {
+            anchor_row: 3,
+            is_alt: true,
+            ..base
+        };
+        assert_eq!(
+            kitty_placement_rel_row(&alt, 20, 70),
+            Some(3),
+            "alt-screen anchors are already screen-relative"
+        );
+    }
 
     #[test]
     fn incremental_row_redraw_clips_glyph_slivers_at_pane_bottom() {

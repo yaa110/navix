@@ -431,7 +431,8 @@ fn place_image(
             handler.grid.alt.state.cursor_col,
         )
     } else {
-        (handler.grid.cursor.row, handler.grid.cursor.col)
+        let first_row = handler.grid.scrollback().first_row();
+        (first_row + handler.grid.cursor.row, handler.grid.cursor.col)
     };
 
     let cell_w = handler.grid.cell_width.max(1.0);
@@ -482,6 +483,8 @@ fn place_image(
         explicit_cols: cols,
         explicit_rows: rows,
         z_index,
+        saved_line: None,
+        saved_row_in_line: 0,
     });
 
     if !no_cursor_move {
@@ -516,6 +519,18 @@ fn handle_delete(handler: &mut TermHandler, params: &KittyParams) {
         )
     } else {
         (handler.grid.cursor.row, handler.grid.cursor.col)
+    };
+    let first_row = if is_alt {
+        0
+    } else {
+        handler.grid.scrollback().first_row()
+    };
+    let placement_row = |p: &KittyPlacement| {
+        if p.is_alt {
+            Some(p.anchor_row)
+        } else {
+            p.anchor_row.checked_sub(first_row)
+        }
     };
     let viewport_top = if is_alt {
         0
@@ -555,7 +570,10 @@ fn handle_delete(handler: &mut TermHandler, params: &KittyParams) {
                 if p.is_alt != is_alt {
                     return true;
                 }
-                let in_row = cur_row >= p.anchor_row && cur_row < p.anchor_row + p.rows as usize;
+                let Some(row) = placement_row(p) else {
+                    return true;
+                };
+                let in_row = cur_row >= row && cur_row < row + p.rows as usize;
                 let in_col = cur_col >= p.anchor_col && cur_col < p.anchor_col + p.cols as usize;
                 !(in_row && in_col)
             });
@@ -567,7 +585,10 @@ fn handle_delete(handler: &mut TermHandler, params: &KittyParams) {
                 if p.is_alt != is_alt {
                     return true;
                 }
-                let in_row = ty >= p.anchor_row && ty < p.anchor_row + p.rows as usize;
+                let Some(row) = placement_row(p) else {
+                    return true;
+                };
+                let in_row = ty >= row && ty < row + p.rows as usize;
                 let in_col = tx >= p.anchor_col && tx < p.anchor_col + p.cols as usize;
                 !(in_row && in_col)
             });
@@ -587,7 +608,10 @@ fn handle_delete(handler: &mut TermHandler, params: &KittyParams) {
                 if p.is_alt != is_alt {
                     return true;
                 }
-                !(ty >= p.anchor_row && ty < p.anchor_row + p.rows as usize)
+                let Some(row) = placement_row(p) else {
+                    return true;
+                };
+                !(ty >= row && ty < row + p.rows as usize)
             });
         },
         b'z' => {

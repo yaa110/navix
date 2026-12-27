@@ -16,6 +16,14 @@ use crate::term::{
     scrollback::{self, Cell, CellExtra, LINE_NORMAL, ReflowContext, ScrollbackBuffer},
 };
 
+#[derive(Debug, Default)]
+pub struct PrependHistoryResult {
+    pub added_rows: usize,
+    /// Absolute row start and row count for each prepended input line after
+    /// wrapping at the current terminal width.
+    pub line_spans: Vec<(usize, usize)>,
+}
+
 pub struct TerminalGrid {
     pub state: GridState,
     pub cursor: CursorState,
@@ -1354,9 +1362,9 @@ impl TerminalGrid {
     /// Prepends plain-text history lines above any content already written to
     /// the scrollback buffer (e.g. a newly-spawned shell's first prompt),
     /// shifting cursor and prompt row indices accordingly.
-    pub fn prepend_history(&mut self, lines: &[String]) {
+    pub fn prepend_history(&mut self, lines: &[String]) -> PrependHistoryResult {
         if lines.is_empty() {
-            return;
+            return PrependHistoryResult::default();
         }
         use unicode_width::UnicodeWidthChar;
 
@@ -1364,9 +1372,12 @@ impl TerminalGrid {
         let rows = self.state.rows.max(1);
         let old_sb = Arc::clone(&self.state.scrollback);
         let new_sb = scrollback::ScrollbackBuffer::new(cols, rows, old_sb.capacity());
+        let mut line_spans = Vec::with_capacity(lines.len());
 
         let mut row_buf = Vec::with_capacity(cols);
         for line in lines {
+            let line_start_abs = new_sb.len() + new_sb.first_row();
+            let mut line_row_count = 0usize;
             row_buf.clear();
             let mut col = 0usize;
             let mut wrapped = false;
@@ -1405,6 +1416,7 @@ impl TerminalGrid {
                 if col + w > cols && !row_buf.is_empty() {
                     row_buf.resize(cols, Cell::BLANK);
                     new_sb.push_row(&row_buf[..cols], wrapped);
+                    line_row_count += 1;
                     row_buf.clear();
                     col = 0;
                     wrapped = true;
@@ -1433,9 +1445,11 @@ impl TerminalGrid {
             }
             row_buf.resize(cols, Cell::BLANK);
             new_sb.push_row(&row_buf[..cols], wrapped);
+            line_row_count += 1;
+            line_spans.push((line_start_abs, line_row_count));
         }
 
-        let added_rows = new_sb.len();
+        let added_rows: usize = line_spans.iter().map(|&(_, count)| count).sum();
         let old_len = old_sb.len();
         // Trim trailing empty screen-padding rows below the live cursor so the
         // restored history sits immediately above the live prompt at the bottom
@@ -1505,6 +1519,10 @@ impl TerminalGrid {
         });
         let reader = self.state.scrollback.reader.load(Ordering::Acquire).max(0) as usize;
         self.state.viewport_top = final_len.saturating_sub(rows).saturating_sub(reader);
+        PrependHistoryResult {
+            added_rows,
+            line_spans,
+        }
     }
 
     pub fn sync_alt_to_scrollback(&mut self) {

@@ -2010,6 +2010,84 @@ fn test_kitty_graphics_transmit_display_chunked_and_delete() {
 }
 
 #[test]
+fn test_kitty_placement_anchor_stays_stable_across_scrollback_eviction() {
+    // Capacity is intentionally tiny so printing the image's reserved rows
+    // evicts old scrollback rows while the placement is live.
+    let grid = TerminalGrid::new(20, 3, 8.0, 16.0, 5);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+
+    parser = navix_vte::parse(&parser, b"0\r\n1\r\n2\r\n3\r\n4\r\n5\r\n", &mut handler);
+    let sb_before = handler.grid.scrollback();
+    let first_row_before = sb_before.first_row();
+    assert!(first_row_before > 0, "test setup must have evicted rows");
+    let cursor_logical = handler.grid.cursor.row;
+    let expected_anchor = first_row_before + cursor_logical;
+
+    // Place a 1x1 image at the cursor without moving it.
+    parser = navix_vte::parse(
+        &parser,
+        b"\x1b_Ga=T,f=32,s=1,v=1,i=7,C=1;/wAA/w==\x1b\\",
+        &mut handler,
+    );
+    assert_eq!(handler.graphics.placements.len(), 1);
+    assert_eq!(handler.graphics.placements[0].anchor_row, expected_anchor);
+
+    // Advance through the scrollback capacity; `first_row` grows but the
+    // placement must remain anchored to the same scrollback row.
+    let _ = navix_vte::parse(&parser, b"\r\n6\r\n7\r\n8\r\n9\r\n10\r\n", &mut handler);
+    let sb_after = handler.grid.scrollback();
+    assert!(
+        sb_after.first_row() > first_row_before,
+        "test setup must evict additional rows"
+    );
+    assert_eq!(
+        handler.graphics.placements[0].anchor_row, expected_anchor,
+        "placement anchor must stay at its absolute scrollback row across eviction"
+    );
+}
+
+#[test]
+fn test_prepend_history_line_spans_map_restored_kitty_placement() {
+    let mut grid = TerminalGrid::new(3, 4, 8.0, 16.0, 100);
+    let prepend = grid.prepend_history(&["abcdef".into(), "".into(), "z".into()]);
+    assert_eq!(prepend.added_rows, 4);
+    assert_eq!(prepend.line_spans, vec![(0, 2), (2, 1), (3, 1)]);
+
+    let mut placement = crate::term::vte::state::KittyPlacement {
+        image_id: 1,
+        placement_id: 0,
+        anchor_row: 0,
+        anchor_col: 0,
+        is_alt: false,
+        src_x: 0,
+        src_y: 0,
+        src_w: 0,
+        src_h: 0,
+        cell_x_offset: 0,
+        cell_y_offset: 0,
+        cols: 1,
+        rows: 1,
+        explicit_cols: 1,
+        explicit_rows: 1,
+        z_index: 0,
+        saved_line: Some(1),
+        saved_row_in_line: 0,
+    };
+    assert!(placement.resolve_restored_line(&prepend.line_spans));
+    assert_eq!(placement.anchor_row, 2);
+    assert_eq!(placement.saved_line, None);
+
+    placement.saved_line = Some(0);
+    placement.saved_row_in_line = 1;
+    assert!(placement.resolve_restored_line(&prepend.line_spans));
+    assert_eq!(placement.anchor_row, 1);
+
+    placement.saved_line = Some(99);
+    assert!(!placement.resolve_restored_line(&prepend.line_spans));
+}
+
+#[test]
 fn test_kitty_graphics_erase_display_clears_active_screen_only() {
     let grid = TerminalGrid::new(40, 10, 8.0, 16.0, 100);
     let mut handler = TermHandler::new(grid);

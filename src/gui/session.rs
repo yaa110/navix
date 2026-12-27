@@ -20,7 +20,10 @@ use crate::{
         widgets::PaneState,
     },
     manifest::TabPosition,
-    term::scrollback::{Cell, CellExtra, WIDE_CONT},
+    term::{
+        scrollback::{Cell, CellExtra, WIDE_CONT},
+        vte::state::KittyPlacement,
+    },
 };
 
 /// Maximum number of logical history lines persisted per pane.
@@ -51,6 +54,28 @@ type HistorySnapshot = (
     Arc<crate::term::scrollback::ScrollbackBuffer>,
     Vec<CellExtra>,
 );
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HistoryRowPos {
+    line: usize,
+    row_in_line: usize,
+}
+
+struct SerializedHistory {
+    lines: Vec<String>,
+    row_map: Vec<HistoryRowPos>,
+}
+
+/// Splits a saved history file without dropping trailing blank lines. Blank
+/// rows can be part of a saved Kitty placement and must survive restoration.
+fn parse_saved_history(raw: &str) -> Vec<String> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    raw.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+        .collect()
+}
 
 struct SaveJob {
     path: PathBuf,
@@ -106,15 +131,16 @@ fn persist_session_job(path: &Path, state: &SessionState, histories: &[HistorySn
             continue;
         }
         let start = total.saturating_sub(MAX_SAVED_HISTORY_LINES);
-        let lines = history_lines_with_extras(sb, extras, start);
-        if lines.is_empty() {
+        let kitty = Arc::clone(&sb.kitty_images.read().unwrap_or_else(|e| e.into_inner()));
+        let history = serialize_history(sb, extras, &kitty.placements, start);
+        if history.lines.is_empty() {
             continue;
         }
         if fs::create_dir_all(&hdir).is_ok()
-            && fs::write(hdir.join(filename), lines.join("\n")).is_ok()
+            && fs::write(hdir.join(filename), history.lines.join("\n")).is_ok()
         {
             written.insert(filename.as_str());
-            save_pane_kitty_images(&hdir, filename, sb, start);
+            save_pane_kitty_images(&hdir, filename, sb, &kitty, &history, start);
         }
     }
 
@@ -407,16 +433,29 @@ fn history_lines(sb: &crate::term::scrollback::ScrollbackBuffer, start: usize) -
     history_lines_with_extras(sb, &[], start)
 }
 
+#[cfg(test)]
 fn history_lines_with_extras(
     sb: &crate::term::scrollback::ScrollbackBuffer,
     extras: &[CellExtra],
     start: usize,
 ) -> Vec<String> {
+    serialize_history(sb, extras, &[], start).lines
+}
+
+fn serialize_history(
+    sb: &crate::term::scrollback::ScrollbackBuffer,
+    extras: &[CellExtra],
+    placements: &[KittyPlacement],
+    start: usize,
+) -> SerializedHistory {
     let cols = sb.cols();
     let mut row_buf = vec![Cell::BLANK; cols];
     let end = history_end_row(sb);
     let read_main = sb.is_alt.load(Ordering::Acquire);
-    let mut lines: Vec<String> = Vec::with_capacity(end.saturating_sub(start));
+    let row_count = end.saturating_sub(start);
+    let mut lines: Vec<String> = Vec::with_capacity(row_count);
+    let mut line_rows: Vec<usize> = Vec::with_capacity(row_count);
+    let mut row_map: Vec<HistoryRowPos> = Vec::with_capacity(row_count);
 
     for r in start..end {
         row_buf.fill(Cell::BLANK);
@@ -426,6 +465,7 @@ fn history_lines_with_extras(
             sb.read_row(r, &mut row_buf)
         };
         let Some((wrapped, _)) = row else {
+            row_map.push(HistoryRowPos::default());
             continue;
         };
         let mut last_content = 0usize;
@@ -453,18 +493,61 @@ fn history_lines_with_extras(
             );
             row_text.push(cell.ch);
         }
-        if wrapped && let Some(prev) = lines.last_mut() {
-            prev.push_str(&row_text);
+        if wrapped && !lines.is_empty() {
+            let line = lines.len() - 1;
+            lines[line].push_str(&row_text);
+            let row_in_line = line_rows[line];
+            line_rows[line] += 1;
+            row_map.push(HistoryRowPos { line, row_in_line });
         } else {
             lines.push(row_text);
+            line_rows.push(1);
+            row_map.push(HistoryRowPos {
+                line: lines.len() - 1,
+                row_in_line: 0,
+            });
         }
     }
 
-    // Trim trailing blank lines.
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
+    // Trim trailing blank padding, but keep blank rows that lie inside a
+    // saved Kitty placement's extent so restoring it does not collapse the
+    // image onto the regenerated shell prompt.
+    let first_row = sb.first_row();
+    let mut min_keep_lines = 0usize;
+    for p in placements {
+        if p.is_alt {
+            continue;
+        }
+        let Some(logical_row) = p.anchor_row.checked_sub(first_row) else {
+            continue;
+        };
+        if logical_row < start || logical_row >= end {
+            continue;
+        }
+        let Some(pos) = row_map.get(logical_row - start).copied() else {
+            continue;
+        };
+        if pos.line >= lines.len() {
+            continue;
+        }
+        let rows_after_anchor_in_line =
+            line_rows[pos.line].saturating_sub(pos.row_in_line.saturating_add(1));
+        let remaining_rows = p.rows.max(1) as usize;
+        let rows_after_line = remaining_rows
+            .saturating_sub(1)
+            .saturating_sub(rows_after_anchor_in_line);
+        let required = pos
+            .line
+            .saturating_add(1)
+            .saturating_add(rows_after_line)
+            .min(lines.len());
+        min_keep_lines = min_keep_lines.max(required);
     }
-    lines
+    while lines.len() > min_keep_lines && lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+        line_rows.pop();
+    }
+    SerializedHistory { lines, row_map }
 }
 
 /// Appends an SGR sequence when `(fg, bg, underline_color, flags)` differs
@@ -760,7 +843,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
                             );
                             continue;
                         };
-                        let lines: Vec<String> = raw.lines().map(str::to_owned).collect();
+                        let lines = parse_saved_history(&raw);
                         let kitty_images = load_pane_kitty_images(&file_path);
                         if lines.is_empty() && kitty_images.is_none() {
                             continue;
@@ -836,6 +919,10 @@ struct SavedKittyPlacement {
     image_id: u32,
     placement_id: u32,
     rel_row: usize,
+    #[serde(default)]
+    rel_line: Option<usize>,
+    #[serde(default)]
+    row_in_line: usize,
     anchor_col: usize,
     src_x: u32,
     src_y: u32,
@@ -866,32 +953,46 @@ fn save_pane_kitty_images(
     hdir: &Path,
     history_filename: &str,
     sb: &crate::term::scrollback::ScrollbackBuffer,
+    data: &crate::term::vte::state::KittyFrameData,
+    history: &SerializedHistory,
     start_row: usize,
 ) {
-    if sb.kitty_gen.load(Ordering::Acquire) == 0 {
-        return;
-    }
-    let data = Arc::clone(&sb.kitty_images.read().unwrap_or_else(|e| e.into_inner()));
+    let first_row = sb.first_row();
     let placements: Vec<SavedKittyPlacement> = data
         .placements
         .iter()
-        .filter(|p| !p.is_alt && p.anchor_row >= start_row)
-        .map(|p| SavedKittyPlacement {
-            image_id: p.image_id,
-            placement_id: p.placement_id,
-            rel_row: p.anchor_row - start_row,
-            anchor_col: p.anchor_col,
-            src_x: p.src_x,
-            src_y: p.src_y,
-            src_w: p.src_w,
-            src_h: p.src_h,
-            cell_x_offset: p.cell_x_offset,
-            cell_y_offset: p.cell_y_offset,
-            cols: p.cols,
-            rows: p.rows,
-            explicit_cols: p.explicit_cols,
-            explicit_rows: p.explicit_rows,
-            z_index: p.z_index,
+        .filter_map(|p| {
+            if p.is_alt {
+                return None;
+            }
+            let logical_row = p.anchor_row.checked_sub(first_row)?;
+            if logical_row < start_row {
+                return None;
+            }
+            let rel_row = logical_row - start_row;
+            let pos = *history.row_map.get(rel_row)?;
+            if pos.line >= history.lines.len() {
+                return None;
+            }
+            Some(SavedKittyPlacement {
+                image_id: p.image_id,
+                placement_id: p.placement_id,
+                rel_row,
+                rel_line: Some(pos.line),
+                row_in_line: pos.row_in_line,
+                anchor_col: p.anchor_col,
+                src_x: p.src_x,
+                src_y: p.src_y,
+                src_w: p.src_w,
+                src_h: p.src_h,
+                cell_x_offset: p.cell_x_offset,
+                cell_y_offset: p.cell_y_offset,
+                cols: p.cols,
+                rows: p.rows,
+                explicit_cols: p.explicit_cols,
+                explicit_rows: p.explicit_rows,
+                z_index: p.z_index,
+            })
         })
         .collect();
     if placements.is_empty() {
@@ -995,6 +1096,8 @@ fn load_pane_kitty_images(history_file: &Path) -> Option<crate::term::vte::state
             explicit_cols: p.explicit_cols,
             explicit_rows: p.explicit_rows,
             z_index: p.z_index,
+            saved_line: p.rel_line,
+            saved_row_in_line: p.row_in_line,
         })
         .collect();
 
@@ -1211,6 +1314,123 @@ mod tests {
                 "restored flags at column {col}"
             );
         }
+    }
+
+    #[test]
+    fn test_history_keeps_blank_rows_occupied_by_kitty_placements() {
+        use std::sync::atomic::Ordering;
+
+        let cols = 20;
+        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let mut cmd = [Cell::BLANK; 20];
+        cmd[0].ch = 'r';
+        sb.push_row(&cmd, false);
+        sb.push_blanks(3, Cell::BLANK);
+        let mut prompt = [Cell::BLANK; 20];
+        prompt[0].ch = '$';
+        sb.push_row(&prompt, false);
+        sb.active_prompt_start.store(4, Ordering::Release);
+
+        let placement = KittyPlacement {
+            image_id: 1,
+            placement_id: 0,
+            anchor_row: 1,
+            anchor_col: 0,
+            is_alt: false,
+            src_x: 0,
+            src_y: 0,
+            src_w: 0,
+            src_h: 0,
+            cell_x_offset: 0,
+            cell_y_offset: 0,
+            cols: 1,
+            rows: 3,
+            explicit_cols: 1,
+            explicit_rows: 3,
+            z_index: 0,
+            saved_line: None,
+            saved_row_in_line: 0,
+        };
+        let history = serialize_history(&sb, &[], &[placement], 0);
+        // Command row + three image rows must survive even though the rows are
+        // blank and the active prompt row is excluded.
+        assert_eq!(history.lines.len(), 4);
+        assert_eq!(history.lines[3], "");
+        assert_eq!(
+            history.row_map[1],
+            HistoryRowPos {
+                line: 1,
+                row_in_line: 0,
+            }
+        );
+        // The trailing placeholders must also survive the text file encoding.
+        let encoded = history.lines.join("\n");
+        assert_eq!(parse_saved_history(&encoded), history.lines);
+    }
+
+    #[test]
+    fn test_saved_kitty_manifest_preserves_line_anchor() {
+        use std::sync::atomic::Ordering;
+
+        use crate::term::vte::state::{KittyFrameData, KittyImage};
+
+        let dir =
+            std::env::temp_dir().join(format!("navix_kitty_manifest_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let cols = 20;
+        let sb = crate::term::scrollback::ScrollbackBuffer::new(cols, 4, 100);
+        let mut cmd = [Cell::BLANK; 20];
+        cmd[0].ch = 'r';
+        sb.push_row(&cmd, false);
+        sb.push_blanks(3, Cell::BLANK);
+        let mut prompt = [Cell::BLANK; 20];
+        prompt[0].ch = '$';
+        sb.push_row(&prompt, false);
+        sb.active_prompt_start.store(4, Ordering::Release);
+
+        let placement = KittyPlacement {
+            image_id: 1,
+            placement_id: 0,
+            anchor_row: 1,
+            anchor_col: 0,
+            is_alt: false,
+            src_x: 0,
+            src_y: 0,
+            src_w: 0,
+            src_h: 0,
+            cell_x_offset: 0,
+            cell_y_offset: 0,
+            cols: 1,
+            rows: 3,
+            explicit_cols: 1,
+            explicit_rows: 3,
+            z_index: 0,
+            saved_line: None,
+            saved_row_in_line: 0,
+        };
+        let data = KittyFrameData {
+            images: vec![KittyImage {
+                id: 1,
+                number: 0,
+                width: 1,
+                height: 1,
+                rgba: Arc::new(vec![255, 0, 0, 255]),
+                last_used: 0,
+            }],
+            placements: vec![placement.clone()],
+        };
+        let history = serialize_history(&sb, &[], &[placement], 0);
+        let history_path = dir.join("t0.txt");
+        save_pane_kitty_images(&dir, "t0.txt", &sb, &data, &history, 0);
+
+        let loaded = load_pane_kitty_images(&history_path).expect("loaded kitty images");
+        assert_eq!(loaded.placements.len(), 1);
+        assert_eq!(loaded.placements[0].saved_line, Some(1));
+        assert_eq!(loaded.placements[0].saved_row_in_line, 0);
+        assert_eq!(loaded.placements[0].anchor_col, 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -27,7 +27,10 @@ pub struct KittyImage {
 pub struct KittyPlacement {
     pub image_id: u32,
     pub placement_id: u32,
-    /// Logical scrollback row (main screen) or 0-based screen row (alt screen).
+    /// Absolute scrollback row (main screen, including already-evicted rows) or
+    /// 0-based screen row (alt screen). Absolute main rows stay aligned with
+    /// their content when scrollback evicts old rows; subtract
+    /// `ScrollbackBuffer::first_row()` to get the current logical row.
     pub anchor_row: usize,
     pub anchor_col: usize,
     /// Whether this placement belongs to the alternate screen buffer.
@@ -49,6 +52,32 @@ pub struct KittyPlacement {
     pub explicit_rows: u32,
     /// Z-index (`< 0` renders behind text, `>= 0` renders above text).
     pub z_index: i32,
+    /// Saved-history logical line index awaiting resolution after history
+    /// preload. `None` for live placements.
+    #[doc(hidden)]
+    pub saved_line: Option<usize>,
+    /// Wrapped row offset within `saved_line` awaiting resolution.
+    #[doc(hidden)]
+    pub saved_row_in_line: usize,
+}
+
+impl KittyPlacement {
+    /// Maps a placement loaded from saved history from its logical history
+    /// line descriptor onto an absolute scrollback row after the history lines
+    /// have been prepended (and possibly rewrapped). Returns `false` when the
+    /// referenced line no longer exists.
+    pub fn resolve_restored_line(&mut self, line_spans: &[(usize, usize)]) -> bool {
+        let Some(line) = self.saved_line.take() else {
+            return true;
+        };
+        let Some(&(start_row, row_count)) = line_spans.get(line) else {
+            return false;
+        };
+        let offset = self.saved_row_in_line.min(row_count.saturating_sub(1));
+        self.anchor_row = start_row + offset;
+        self.saved_row_in_line = 0;
+        true
+    }
 }
 
 /// Snapshot published to `ScrollbackBuffer` for GPU rendering.
