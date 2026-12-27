@@ -464,11 +464,14 @@ pub fn cocoa_rect_to_top_left(
     }
 }
 
+pub type CocoaRect = (f64, f64, f64, f64);
+pub type CocoaScreenRects = (CocoaRect, CocoaRect);
+
 /// Picks the usable display work area. `screens` contains `(frame, visible)`
 /// tuples in Cocoa coordinates; `pointer` is in top-left global coordinates.
 pub fn pick_work_area(
     primary_height: f64,
-    screens: &[((f64, f64, f64, f64), (f64, f64, f64, f64))],
+    screens: &[CocoaScreenRects],
     screen: QuickTerminalScreen,
     pointer: Option<(f64, f64)>,
 ) -> Option<RectF64> {

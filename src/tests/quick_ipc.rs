@@ -220,8 +220,10 @@ fn shortcuts_dialog_contains_independent_quick_row_and_toggle_hook() {
     );
 
     for mapping in [KeyMapping::Direct, KeyMapping::Prefix, KeyMapping::None] {
-        let mut config = Config::default();
-        config.keymap = Keymap::with_mapping(mapping);
+        let config = Config {
+            keymap: Keymap::with_mapping(mapping),
+            ..Config::default()
+        };
         let entries = ShortcutsHandler::build_entries(&config);
         let quick = entries
             .iter()

@@ -144,8 +144,8 @@ pub fn read_request(stream: &mut UnixStream) -> io::Result<IpcRequest> {
 }
 
 pub fn write_response(stream: &mut UnixStream, response: &IpcResponse) -> io::Result<()> {
-    let mut bytes = serde_json::to_vec(response)
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+    let mut bytes =
+        serde_json::to_vec(response).map_err(|err| io::Error::other(err.to_string()))?;
     bytes.push(b'\n');
     stream.write_all(&bytes)?;
     stream.flush()
@@ -160,8 +160,8 @@ pub fn send_request(
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     let mut writer = stream.try_clone()?;
-    let mut payload = serde_json::to_vec(request)
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+    let mut payload =
+        serde_json::to_vec(request).map_err(|err| io::Error::other(err.to_string()))?;
     payload.push(b'\n');
     writer.write_all(&payload)?;
     writer.flush()?;

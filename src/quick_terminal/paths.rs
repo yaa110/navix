@@ -56,7 +56,7 @@ impl QuickPaths {
 /// used by the main Navix session.
 pub fn quick_paths() -> Option<QuickPaths> {
     ProjectDirs::from("", "", "run.navix")
-        .map(|dirs| QuickPaths::from_data_local(&dirs.data_local_dir()))
+        .map(|dirs| QuickPaths::from_data_local(dirs.data_local_dir()))
 }
 
 pub fn quick_paths_from_data_local(base: &Path) -> QuickPaths {

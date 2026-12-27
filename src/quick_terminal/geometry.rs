@@ -73,8 +73,7 @@ pub fn save_geometry(path: &Path, size: NormalizedSize) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let yaml = serde_saphyr::to_string(&size)
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+    let yaml = serde_saphyr::to_string(&size).map_err(|err| io::Error::other(err.to_string()))?;
     let tmp = path.with_extension(format!("yaml.tmp.{}", std::process::id()));
     fs::write(&tmp, yaml)?;
     fs::rename(tmp, path)?;

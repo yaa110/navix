@@ -33,6 +33,21 @@ spec:
     # none | pinned | all
     restore_history: pinned
 
+  # Quake-style global overlay terminal (disabled by default)
+  quick_terminal:
+    enabled: false
+    # Global show/hide shortcut; None disables the shortcut
+    shortcut: F12
+    # top | bottom
+    position: top
+    # none | auto | inherit | top | bottom | left | right
+    # auto places the tab bar opposite the anchored edge
+    tab_position: auto
+    # mouse | primary (falls back to primary display)
+    screen: mouse
+    # Slide animation (~120 ms); disabled on unsupported Wayland fallback
+    animation: true
+
   pane:
     # frame | outline | compact | borderless
     border: compact

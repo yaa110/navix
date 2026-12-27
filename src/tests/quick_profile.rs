@@ -109,7 +109,7 @@ fn quick_overflow_menu_contains_only_three_items() {
     let actions: Vec<_> = items
         .iter()
         .map(|item| match item {
-            MenuItem::Action { action, label, .. } => (action.clone(), *label),
+            MenuItem::Action { action, label, .. } => (*action, *label),
             other => panic!("unexpected quick overflow item: {other:?}"),
         })
         .collect();

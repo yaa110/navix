@@ -440,8 +440,22 @@ fn test_key_binding_modifiers() {
 #[test]
 fn test_example_manifests_parse_cleanly() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("example");
-    Config::new(root.join("config.yaml")).expect("example/config.yaml must parse");
+    let config = Config::new(root.join("config.yaml")).expect("example/config.yaml must parse");
+    let quick = config.quick_terminal;
+    assert!(!quick.enabled);
+    assert_eq!(quick.shortcut.to_config_string(), "F12");
+    assert_eq!(quick.position, QuickTerminalPosition::Top);
+    assert_eq!(quick.tab_position, QuickTerminalTabPosition::Auto);
+    assert_eq!(quick.screen, QuickTerminalScreen::Mouse);
+    assert!(quick.animation);
     ThemeSpec::new(root.join("theme.yaml")).expect("example/theme.yaml must parse");
     crate::manifest::KeymapSpec::new(root.join("keymap.yaml"))
         .expect("example/keymap.yaml must parse");
+
+    let readme =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+            .expect("README.md");
+    let lower = readme.to_lowercase();
+    assert!(lower.contains("quick terminal"));
+    assert!(lower.contains("tabs and panes"));
 }

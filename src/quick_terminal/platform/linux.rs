@@ -256,8 +256,7 @@ pub fn register_hotkey(
         .enumerate()
         .find_map(|(index, keysyms)| {
             keysyms
-                .iter()
-                .any(|&keysym| u32::from(keysym) == hotkey.keysym)
+                .contains(&hotkey.keysym)
                 .then_some(min_keycode.saturating_add(index as u8))
         })
         .ok_or_else(|| {
@@ -358,8 +357,10 @@ fn cardinal_property(conn: &RustConnection, window: XWindow, property: Atom) -> 
     Some(
         reply
             .value
-            .chunks_exact(4)
-            .map(|chunk| u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| u32::from_ne_bytes(*chunk))
             .collect(),
     )
 }
