@@ -1,8 +1,12 @@
 use wgpu::{Device, Queue, TextureFormat};
 
-use crate::gui::{
-    Context, Screen,
-    render::{EventListener, components::menu::MenuPipeline},
+use crate::{
+    color::Color,
+    gui::{
+        Context, Screen,
+        render::{EventListener, components::menu::MenuPipeline},
+        widgets::MenuCacheKey,
+    },
 };
 
 /// Specialized renderer for UI menus.
@@ -36,18 +40,46 @@ impl MenuRenderer {
 
     /// Synchronizes the menu uniform buffer with the CPU state.
     pub fn update_menu(&mut self, queue: &Queue) {
-        let cache_key = self.pipeline.bindings.menu.cache_key;
-        self.pipeline
-            .bindings
-            .menu
-            .uniform
-            .sync_corner_radii(cache_key);
+        let menu = &mut self.pipeline.bindings.menu;
+        let cache_key = menu.cache_key;
+        menu.uniform.sync_corner_radii(cache_key);
+        let hover = menu.hover_bounds();
+        let is_dark = menu.uniform.text_rgba[0] > 0.5;
+        if cache_key == MenuCacheKey::CloseConfirm
+            && let Some(layout) = menu.close_confirm_layout()
+        {
+            let cancel_hover = hover == Some(layout.cancel);
+            let confirm_hover = hover == Some(layout.confirm);
+            let cancel_fill = if is_dark {
+                dialog_color(255, 255, 255, if cancel_hover { 0.12 } else { 0.07 })
+            } else {
+                dialog_color(0, 0, 0, if cancel_hover { 0.09 } else { 0.055 })
+            };
+            let confirm_fill = if is_dark {
+                dialog_color(255, 255, 255, if confirm_hover { 0.48 } else { 0.39 })
+            } else {
+                dialog_color(0, 0, 0, if confirm_hover { 0.66 } else { 0.78 })
+            };
+            menu.uniform.secondary_button_bounds = layout.cancel;
+            menu.uniform.secondary_button_rgba = cancel_fill;
+            menu.uniform.primary_button_bounds = layout.confirm;
+            menu.uniform.primary_button_rgba = confirm_fill;
+        } else {
+            menu.uniform.secondary_button_bounds = [0.0; 4];
+            menu.uniform.secondary_button_rgba = [0.0; 4];
+            menu.uniform.primary_button_bounds = [0.0; 4];
+            menu.uniform.primary_button_rgba = [0.0; 4];
+        }
         queue.write_buffer(
             &self.pipeline.buffers.menu,
             0,
             bytemuck::cast_slice(&[self.pipeline.bindings.menu.uniform]),
         );
     }
+}
+
+fn dialog_color(red: u8, green: u8, blue: u8, alpha: f32) -> [f32; 4] {
+    Color::new(red, green, blue, alpha).into()
 }
 
 impl EventListener for MenuRenderer {

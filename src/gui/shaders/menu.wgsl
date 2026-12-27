@@ -20,6 +20,10 @@ struct MenuUniform {
     button_bounds: vec4<f32>,
     button_rgba: vec4<f32>,
     backdrop_rgba: vec4<f32>,
+    secondary_button_bounds: vec4<f32>,
+    secondary_button_rgba: vec4<f32>,
+    primary_button_bounds: vec4<f32>,
+    primary_button_rgba: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -102,6 +106,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let btn_dist = sd_rounded_box(pos - btn_center, btn.zw * 0.5, 6.0 * scale);
     let btn_mask = coverage(btn_dist, aa) * menu.button_rgba.a * visibility;
     color = composite(color, menu.button_rgba.rgb, btn_mask);
+
+    // Close-confirm pill buttons, rendered analytically so curved edges stay smooth.
+    let secondary = menu.secondary_button_bounds * scale;
+    let secondary_center = secondary.xy + secondary.zw * 0.5;
+    let secondary_dist = sd_rounded_box(
+        pos - secondary_center,
+        secondary.zw * 0.5,
+        secondary.w * 0.5,
+    );
+    let secondary_mask = coverage(secondary_dist, aa) * menu.secondary_button_rgba.a * visibility;
+    color = composite(color, menu.secondary_button_rgba.rgb, secondary_mask);
+
+    let primary = menu.primary_button_bounds * scale;
+    let primary_center = primary.xy + primary.zw * 0.5;
+    let primary_dist = sd_rounded_box(pos - primary_center, primary.zw * 0.5, primary.w * 0.5);
+    let primary_mask = coverage(primary_dist, aa) * menu.primary_button_rgba.a * visibility;
+    color = composite(color, menu.primary_button_rgba.rgb, primary_mask);
 
     // Hover
     let hover_bounds = menu.hover_bounds * scale;

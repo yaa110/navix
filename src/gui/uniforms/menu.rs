@@ -29,6 +29,12 @@ pub struct MenuUniform {
     /// Full-viewport dim backdrop behind modal dialogs (e.g. Shortcuts).
     /// Alpha 0 disables the backdrop.
     pub backdrop_rgba: [f32; 4],
+    /// Close-confirm secondary and primary pill buttons, rendered by the
+    /// analytic SDF shader for smooth anti-aliased curves.
+    pub secondary_button_bounds: [f32; 4],
+    pub secondary_button_rgba: [f32; 4],
+    pub primary_button_bounds: [f32; 4],
+    pub primary_button_rgba: [f32; 4],
 }
 
 impl MenuUniform {
@@ -50,6 +56,10 @@ impl MenuUniform {
             button_bounds: [0.0; 4],
             button_rgba: [0.0; 4],
             backdrop_rgba: [0.0; 4],
+            secondary_button_bounds: [0.0; 4],
+            secondary_button_rgba: [0.0; 4],
+            primary_button_bounds: [0.0; 4],
+            primary_button_rgba: [0.0; 4],
         }
     }
 

@@ -542,15 +542,6 @@ impl MenuText {
                 _ => {},
             }
         }
-        let hover = menu.hover_bounds();
-        let hovered = |rect: [f32; 4]| {
-            hover.is_some_and(|h| {
-                (h[0] - rect[0]).abs() < 0.01
-                    && (h[1] - rect[1]).abs() < 0.01
-                    && (h[2] - rect[2]).abs() < 0.01
-                    && (h[3] - rect[3]).abs() < 0.01
-            })
-        };
         let center_x = (menu.x + menu.width * 0.5) * sf;
 
         if let Some(title) = title {
@@ -620,25 +611,12 @@ impl MenuText {
             ));
         }
 
-        let cancel_hover = hovered(layout.cancel);
-        let confirm_hover = hovered(layout.confirm);
-        let cancel_fill = if is_dark {
-            dialog_color(255, 255, 255, if cancel_hover { 0.12 } else { 0.07 })
-        } else {
-            dialog_color(0, 0, 0, if cancel_hover { 0.09 } else { 0.055 })
-        };
-        let confirm_fill = if is_dark {
-            dialog_color(255, 255, 255, if confirm_hover { 0.48 } else { 0.39 })
-        } else {
-            dialog_color(0, 0, 0, if confirm_hover { 0.66 } else { 0.78 })
-        };
         Self::render_dialog_button(
             vertices,
             atlas,
             queue,
             font_system,
             layout.cancel,
-            cancel_fill,
             cancel_label,
             menu.uniform.text_rgba,
             sf,
@@ -649,7 +627,6 @@ impl MenuText {
             queue,
             font_system,
             layout.confirm,
-            confirm_fill,
             confirm_label,
             dialog_color(255, 255, 255, 1.0),
             sf,
@@ -663,21 +640,11 @@ impl MenuText {
         queue: &Queue,
         font_system: &mut FontSystem,
         rect: [f32; 4],
-        fill_color: [f32; 4],
         label: Option<&TextBuffer>,
         text_color: [f32; 4],
         sf: f32,
     ) {
         let [x, y, w, h] = rect;
-        Self::push_rounded_rect(
-            vertices,
-            x * sf,
-            y * sf,
-            w * sf,
-            h * sf,
-            h * 0.5 * sf,
-            fill_color,
-        );
         if let Some(label) = label {
             let label_w = Self::measure_width(label);
             let tx = (x + w * 0.5) * sf - label_w * 0.5;
