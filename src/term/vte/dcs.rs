@@ -121,14 +121,8 @@ fn handle_xtgettcap(handler: &mut TermHandler, payload: &[u8]) {
         }
         let val: Option<&[u8]> = hex_decode(cap_hex).and_then(|name| match name.as_str() {
             "TN" | "name" => Some(b"xterm-256color".as_slice()),
-            "RGB" => Some(b"8/8/8".as_slice()),
-            "Tc" => Some(b"".as_slice()),
-            "colors" | "Co" => Some(b"256".as_slice()),
-            "Smulx" => Some(b"\x1b[4:%p1%dm".as_slice()),
-            "Setulc" => Some(
-                b"\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m".as_slice(),
-            ),
-            _ => None,
+            "Co" => Some(b"256".as_slice()),
+            name => crate::term::vte::xtgettcap::get(name).map(str::as_bytes),
         });
         if let Some(v) = val {
             let resp = if v.is_empty() {

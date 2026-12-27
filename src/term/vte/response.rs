@@ -9,7 +9,9 @@ use crate::term::{
     },
 };
 
-const RESPONSE_QUEUE_CAP: usize = 48;
+// Batch capability probes (e.g. XTGETTCAP over all terminfo entries) can
+// enqueue hundreds of replies before the next read; keep ample headroom.
+const RESPONSE_QUEUE_CAP: usize = 1024;
 
 pub fn queue(handler: &mut TermHandler, data: &[u8]) {
     if handler.output.pending_responses.len() >= RESPONSE_QUEUE_CAP {
@@ -38,7 +40,7 @@ pub fn flush(handler: &mut TermHandler) -> Vec<Vec<u8>> {
 
 pub fn respond_da(handler: &mut TermHandler, full: bool) {
     if full {
-        queue(handler, b"\x1b[?62;22c");
+        queue(handler, b"\x1b[?62;22;52c");
     } else {
         queue(handler, b"\x1b[?1;0c");
     }
@@ -53,7 +55,8 @@ pub fn respond_da3(handler: &mut TermHandler) {
 }
 
 pub fn respond_xtversion(handler: &mut TermHandler) {
-    queue(handler, b"\x1bP>|navix\x1b\\");
+    let response = format!("\x1bP>|navix {}\x1b\\", env!("CARGO_PKG_VERSION"));
+    queue(handler, response.as_bytes());
 }
 
 pub fn respond_dsr(handler: &mut TermHandler, mode: u16) {
@@ -188,6 +191,7 @@ pub fn respond_decrqm(handler: &mut TermHandler, mode: u16, is_private: bool) {
                 | 2027
                 | 2031
                 | 2048
+                | 5522
         );
         if !recognized {
             0
@@ -239,32 +243,48 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
     match kind {
         0 => {
             let sgr = &handler.sgr;
-            let response = format!(
-                "\x1bP1$r{};{};{};{};{};{};{};{};{};{};{};{}m\x1b\\",
-                sgr_flag(sgr.flags, scrollback::FLAG_BOLD),
-                sgr_flag(sgr.flags, scrollback::FLAG_DIM),
-                sgr_flag(sgr.flags, scrollback::FLAG_ITALIC),
-                sgr_flag_or(
-                    sgr.flags,
-                    scrollback::FLAG_UNDERLINE
-                        | scrollback::FLAG_DOUBLE_UNDERLINE
-                        | scrollback::FLAG_CURLY_UNDERLINE
-                        | scrollback::FLAG_DOTTED_UNDERLINE
-                        | scrollback::FLAG_DASHED_UNDERLINE
-                ),
-                sgr_flag(sgr.flags, scrollback::FLAG_BLINK),
-                sgr_flag(sgr.flags, scrollback::FLAG_INVERSE),
-                sgr_flag(sgr.flags, scrollback::FLAG_HIDDEN),
-                sgr_flag(sgr.flags, scrollback::FLAG_STRIKETHROUGH),
-                decode_color(handler, sgr.fg),
-                decode_color(handler, sgr.bg),
-                if sgr.underline_color != 0 {
-                    decode_color(handler, sgr.underline_color)
-                } else {
-                    String::new()
-                },
-                sgr_flag(sgr.flags, scrollback::FLAG_OVERLINED),
-            );
+            // DECRQSS SGR replies use SGR parameter syntax (including
+            // colon-delimited truecolor values), not OSC `rgb:` notation.
+            let mut params = Vec::<String>::with_capacity(16);
+            params.push("0".to_owned());
+            for (flag, code) in [
+                (scrollback::FLAG_BOLD, "1"),
+                (scrollback::FLAG_DIM, "2"),
+                (scrollback::FLAG_ITALIC, "3"),
+                (scrollback::FLAG_BLINK, "5"),
+                (scrollback::FLAG_RAPID_BLINK, "6"),
+                (scrollback::FLAG_INVERSE, "7"),
+                (scrollback::FLAG_HIDDEN, "8"),
+                (scrollback::FLAG_STRIKETHROUGH, "9"),
+                (scrollback::FLAG_FRAMED, "51"),
+                (scrollback::FLAG_ENCIRCLED, "52"),
+                (scrollback::FLAG_OVERLINED, "53"),
+            ] {
+                if sgr.flags & flag != 0 {
+                    params.push(code.to_owned());
+                }
+            }
+            if sgr.flags & scrollback::FLAG_CURLY_UNDERLINE != 0 {
+                params.push("4:3".to_owned());
+            } else if sgr.flags & scrollback::FLAG_DOTTED_UNDERLINE != 0 {
+                params.push("4:4".to_owned());
+            } else if sgr.flags & scrollback::FLAG_DASHED_UNDERLINE != 0 {
+                params.push("4:5".to_owned());
+            } else if sgr.flags & scrollback::FLAG_DOUBLE_UNDERLINE != 0 {
+                params.push("4:2".to_owned());
+            } else if sgr.flags & scrollback::FLAG_UNDERLINE != 0 {
+                params.push("4".to_owned());
+            }
+            if let Some(color) = encode_sgr_color(sgr.fg, 38) {
+                params.push(color);
+            }
+            if let Some(color) = encode_sgr_color(sgr.bg, 48) {
+                params.push(color);
+            }
+            if let Some(color) = encode_sgr_color(sgr.underline_color, 58) {
+                params.push(color);
+            }
+            let response = format!("\x1bP1$r{}m\x1b\\", params.join(";"));
             queue_always(handler, response.as_bytes());
         },
         1 => {
@@ -296,37 +316,18 @@ pub fn respond_decrqss(handler: &mut TermHandler, kind: u16) {
     }
 }
 
-fn sgr_flag(flags: u16, mask: u16) -> u16 {
-    if flags & mask != 0 { 1 } else { 0 }
-}
-
-fn sgr_flag_or(flags: u16, mask: u16) -> &'static str {
-    if flags & mask != 0 { "1" } else { "0" }
-}
-
-pub fn decode_color(handler: &TermHandler, color: u32) -> String {
+fn encode_sgr_color(color: u32, base: u8) -> Option<String> {
     if color == 0 {
-        return String::new();
+        return None;
     }
     if color <= 256 {
         let index = (color - 1) as u8;
-        let entry = &handler.color.palette[index as usize];
-        return format!(
-            "rgb:{:04x}/{:04x}/{:04x}",
-            scale16(entry.r),
-            scale16(entry.g),
-            scale16(entry.b)
-        );
+        return Some(format!("{base}:5:{index}"));
     }
     let r = ((color >> 24) & 0xff) as u8;
     let g = ((color >> 16) & 0xff) as u8;
     let b = ((color >> 8) & 0xff) as u8;
-    format!(
-        "rgb:{:04x}/{:04x}/{:04x}",
-        scale16(r),
-        scale16(g),
-        scale16(b)
-    )
+    Some(format!("{base}:2::{r}:{g}:{b}"))
 }
 
 pub fn parse_rgb(payload: &str) -> Option<(u8, u8, u8)> {

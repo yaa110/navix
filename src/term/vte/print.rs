@@ -257,7 +257,7 @@ fn translate_char(handler: &mut TermHandler, c: char) -> char {
 
 pub fn dispatch_print(handler: &mut TermHandler, c: char) {
     handler.last_char = c;
-    if c == '\u{200B}' || c == '\u{FEFF}' {
+    if matches!(c as u32, 0x80..=0x9f) || c == '\u{200B}' || c == '\u{FEFF}' {
         return;
     }
     if attach_extender(handler, c) {
@@ -320,7 +320,7 @@ pub fn dispatch_print_bulk(handler: &mut TermHandler, s: &str) {
             };
             rest = chars.as_str();
             handler.last_char = c;
-            if c == '\u{200B}' || c == '\u{FEFF}' {
+            if matches!(c as u32, 0x80..=0x9f) || c == '\u{200B}' || c == '\u{FEFF}' {
                 continue;
             }
             if attach_extender(handler, c) {
@@ -345,7 +345,7 @@ pub fn dispatch_print_bulk(handler: &mut TermHandler, s: &str) {
 
     for c in s.chars() {
         handler.last_char = c;
-        if c == '\u{200B}' || c == '\u{FEFF}' {
+        if matches!(c as u32, 0x80..=0x9f) || c == '\u{200B}' || c == '\u{FEFF}' {
             continue;
         }
         if attach_extender(handler, c) {

@@ -85,10 +85,13 @@ pub fn is_extended_pictographic(c: char) -> bool {
 #[inline]
 fn char_width_class_slow(c: char) -> u8 {
     let cp = c as u32;
-    // ASCII and C1 controls keep the fast narrow path. C1 code points are
-    // printed as single-cell placeholders when encountered in UTF-8 text.
-    if cp < 0xa0 {
+    // ASCII keeps the fast narrow path. UTF-8-encoded C1 controls do not
+    // advance the cursor (matching xterm/Ghostty control handling).
+    if cp < 0x80 {
         return 1;
+    }
+    if cp <= 0x9f {
+        return 0;
     }
     // Skin tone modifiers attach to a preceding emoji but report width 2
     // when they appear standalone (handled by `char_col_width`).

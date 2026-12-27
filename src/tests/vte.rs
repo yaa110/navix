@@ -3041,10 +3041,117 @@ fn test_sixel_removed_from_da1_and_dcs_ignored() {
     let parser = ParserState::default();
     let parser = navix_vte::parse(&parser, b"\x1b[c", &mut handler);
     let resps = handler.flush_responses();
-    assert_eq!(resps, vec![b"\x1b[?62;22c".to_vec()]);
+    assert_eq!(resps, vec![b"\x1b[?62;22;52c".to_vec()]);
 
     // Unsupported Sixel DCS payloads are ignored without affecting the grid.
     let _ = navix_vte::parse(&parser, b"\x1bPq#0;2;0;0;0#1~-\x1b\\", &mut handler);
     assert_eq!(handler.grid.cursor.col, 0);
     assert!(handler.flush_responses().is_empty());
+}
+
+#[test]
+fn test_xtversion_includes_version() {
+    let grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let _ = navix_vte::parse(&parser, b"\x1b[>q", &mut handler);
+    assert_eq!(
+        handler.flush_responses(),
+        vec![format!("\x1bP>|navix {}\x1b\\", env!("CARGO_PKG_VERSION")).into_bytes()]
+    );
+}
+
+#[test]
+fn test_xtgettcap_reports_ms_and_terminfo_capabilities() {
+    let grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    // Query `Ms` (OSC 52 write capability) and `kcuu1` (up arrow), plus unknown `ZZ`.
+    let _ = navix_vte::parse(
+        &parser,
+        b"\x1bP+q4d73\x1b\\\x1bP+q6b63757531\x1b\\\x1bP+q5a5a\x1b\\",
+        &mut handler,
+    );
+    let resps = handler.flush_responses();
+    assert_eq!(resps.len(), 3, "responses: {resps:?}");
+    assert!(
+        resps[0].starts_with(b"\x1bP1+r4d73=") && resps[0].ends_with(b"\x1b\\"),
+        "Ms response: {:?}",
+        resps[0]
+    );
+    assert_eq!(
+        resps[1],
+        b"\x1bP1+r6b63757531=1B4F41\x1b\\".to_vec(),
+        "kcuu1 response: {:?}",
+        resps[1]
+    );
+    assert_eq!(resps[2], b"\x1bP0+r5a5a\x1b\\".to_vec());
+
+    // Query RGB and Sync too, confirming the table is broad and values are valid.
+    let _ = navix_vte::parse(
+        &parser,
+        b"\x1bP+q524742\x1b\\\x1bP+q53796e63\x1b\\",
+        &mut handler,
+    );
+    let resps = handler.flush_responses();
+    assert_eq!(resps[0], b"\x1bP1+r524742=38\x1b\\".to_vec());
+    assert!(
+        resps[1].starts_with(b"\x1bP1+r53796e63=") && resps[1].ends_with(b"\x1b\\"),
+        "Sync response: {:?}",
+        resps[1]
+    );
+}
+
+#[test]
+fn test_decrqss_sgr_reports_truecolor_in_sgr_format() {
+    let grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let parser = navix_vte::parse(&parser, b"\x1b[48:2:1:2:3m", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1bP$qm\x1b\\", &mut handler);
+    let resps = handler.flush_responses();
+    assert_eq!(resps, vec![b"\x1bP1$r0;48:2::1:2:3m\x1b\\".to_vec()]);
+
+    // Bold + foreground + background truecolor should round-trip as SGR params.
+    let parser = navix_vte::parse(&parser, b"\x1b[0;1;38:2:1:2:3;48:2:4:5:6m", &mut handler);
+    let _ = navix_vte::parse(&parser, b"\x1bP$qm\x1b\\", &mut handler);
+    assert_eq!(
+        handler.flush_responses(),
+        vec![b"\x1bP1$r0;1;38:2::1:2:3;48:2::4:5:6m\x1b\\".to_vec()]
+    );
+}
+
+#[test]
+fn test_bracketed_paste_mime_mode_5522_decrqm() {
+    let grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let parser = navix_vte::parse(&parser, b"\x1b[?5522$p", &mut handler);
+    assert_eq!(handler.flush_responses(), vec![b"\x1b[?5522;2$y".to_vec()]);
+    let _ = navix_vte::parse(&parser, b"\x1b[?5522h\x1b[?5522$p", &mut handler);
+    assert_eq!(handler.flush_responses(), vec![b"\x1b[?5522;1$y".to_vec()]);
+}
+
+#[test]
+fn test_utf8_c1_controls_do_not_advance_cursor() {
+    let grid = TerminalGrid::new(10, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let _ = navix_vte::parse(&parser, b"\xc2\x80\xc2\x9fA", &mut handler);
+    assert_eq!(handler.grid.cursor.col, 1);
+    assert_eq!(handler.grid.get_cell(0, 0).ch, 'A');
+}
+
+#[test]
+fn test_xtgettcap_batch_does_not_drop_responses() {
+    let grid = TerminalGrid::new(20, 4, 8.0, 16.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    // ucs-detect probes all capabilities in a single batch.
+    let mut query = Vec::new();
+    for _ in 0..256 {
+        query.extend_from_slice(b"\x1bP+q544E\x1b\\");
+    }
+    let _ = navix_vte::parse(&parser, &query, &mut handler);
+    assert_eq!(handler.flush_responses().len(), 256);
 }

@@ -260,6 +260,7 @@ pub mod term {
         pub mod response;
         pub mod sgr;
         pub mod types;
+        pub mod xtgettcap;
 
         pub mod state {
             mod clipboard;

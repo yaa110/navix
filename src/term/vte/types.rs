@@ -115,6 +115,7 @@ pub const MODE_ORIGIN_SCROLL: u64 = 1 << 23;
 pub const MODE_SEND_RECEIVE: u64 = 1 << 24;
 pub const MODE_CURSOR_KEYS: u64 = 1 << 25;
 pub const MODE_KEY_MODIFIER_REPORTING: u64 = 1 << 26;
+pub const MODE_BRACKETED_PASTE_MIME: u64 = 1 << 27;
 
 pub const MODE_BIT_TABLE: &[(u16, u64)] = &[
     (1, MODE_APP_CURSOR),
@@ -140,4 +141,5 @@ pub const MODE_BIT_TABLE: &[(u16, u64)] = &[
     (2031, MODE_COLOR_SCHEME_REPORT),
     (2048, MODE_INBAND_RESIZE),
     (2027, MODE_GRAPHEME_CLUSTER),
+    (5522, MODE_BRACKETED_PASTE_MIME),
 ];
