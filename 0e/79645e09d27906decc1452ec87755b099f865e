@@ -1,0 +1,38 @@
+example/config.yaml
+  s_95b9d6083b27d1::t_dfa1138b958ef5 3
+  s_95b9d6083b27d1::t_1313ba05bdda7a 2
+Cargo.toml
+  s_95b9d6083b27d1::t_96ba777407e4d5 20,53
+src/utils/log.rs
+  s_95b9d6083b27d1::t_dfa1138b958ef5 63
+src/gui/session.rs
+  s_95b9d6083b27d1::t_dccbf90adccb80 1097-1101
+  s_95b9d6083b27d1::t_8798b4a87277df 224
+  s_95b9d6083b27d1::t_b6275770ff15fc 1096
+crates/settings/Cargo.toml
+  s_95b9d6083b27d1::t_96ba777407e4d5 9
+src/cmd/args.rs
+  s_95b9d6083b27d1::t_dfa1138b958ef5 37
+Casks/navix.rb
+  s_95b9d6083b27d1::t_dfa1138b958ef5 17
+scripts/build-macos-app.sh
+  s_95b9d6083b27d1::t_dfa1138b958ef5 57
+Cargo.lock
+  s_95b9d6083b27d1::t_f547ce84154614 1753,1835
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0e79645e09d27906decc1452ec87755b099f865e",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
