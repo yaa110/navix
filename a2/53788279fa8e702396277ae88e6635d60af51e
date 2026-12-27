@@ -1,0 +1,33 @@
+src/gui/render/components/menu/text.rs
+  s_95b9d6083b27d1::t_f497dc109d1032 1518,1522-1525,1527-1539
+  s_95b9d6083b27d1::t_1d3cc85e472681 1526
+  s_95b9d6083b27d1::t_a2d67027f63809 341,345
+  s_95b9d6083b27d1::t_f06cdc2b82b0bc 511-512,514,516,548,551-554,558,560-562,564,566-578,581-582,584-585,592-593,597-600,602,604-623,625-658,660,668,672-675,677-682,692,701,727,734-735,742-776,781-828
+  s_95b9d6083b27d1::t_7fec53fdbeb0df 6,16-19,34-35,37,829
+src/gui/widgets/menu.rs
+  s_95b9d6083b27d1::t_1d3cc85e472681 372-374
+  s_95b9d6083b27d1::t_db66876c2f6245 796-809,812,815
+  s_95b9d6083b27d1::t_f6a2183bd58110 31-32,34-44,50-51,1039,1057,1071-1076
+  s_95b9d6083b27d1::t_40cb1978c670c7 169,367,369,376,381-385,387-388,392,395,398-399,412,488,992,997
+src/gui/uniforms/menu.rs
+  s_95b9d6083b27d1::t_0e9b903cb04558 64-65,72-74,81-82,93,95,166
+  s_95b9d6083b27d1::t_1d3cc85e472681 66-71,75-80
+src/gui/text/renderer.rs
+  s_95b9d6083b27d1::t_3de05ca38db23f 31-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a253788279fa8e702396277ae88e6635d60af51e",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
