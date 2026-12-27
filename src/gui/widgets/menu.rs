@@ -58,6 +58,7 @@ pub(crate) struct CloseConfirmLayout {
     pub checkbox_label_origin: [f32; 2],
     pub cancel: [f32; 4],
     pub confirm: [f32; 4],
+    pub cancel_disabled: bool,
 }
 
 /// Scale-factor stepper bounds and increment in the overflow menu.
@@ -392,6 +393,10 @@ impl Menu {
         ];
         let confirm_x = x + width - CLOSE_DIALOG_SIDE_PADDING - CLOSE_DIALOG_CONFIRM_WIDTH;
         let cancel_x = confirm_x - CLOSE_DIALOG_BUTTON_GAP - CLOSE_DIALOG_CANCEL_WIDTH;
+        let cancel_disabled = self
+            .items
+            .iter()
+            .any(|item| matches!(item, MenuItem::Checkbox { checked: true, .. }));
         Some(CloseConfirmLayout {
             icon_box,
             icon_origin,
@@ -422,6 +427,7 @@ impl Menu {
                 CLOSE_DIALOG_CONFIRM_WIDTH,
                 CLOSE_DIALOG_BUTTON_HEIGHT,
             ],
+            cancel_disabled,
         })
     }
 
@@ -432,7 +438,9 @@ impl Menu {
             self.hover_bounds = self.close_confirm_layout().and_then(|layout| {
                 if point_in_rect(layout.checkbox_row, logical_mouse_x, logical_mouse_y) {
                     Some(layout.checkbox_row)
-                } else if point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y) {
+                } else if !layout.cancel_disabled
+                    && point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y)
+                {
                     Some(layout.cancel)
                 } else if point_in_rect(layout.confirm, logical_mouse_x, logical_mouse_y) {
                     Some(layout.confirm)
@@ -508,7 +516,11 @@ impl Menu {
                     return HitObject::MenuCheckbox;
                 }
                 if point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y) {
-                    return HitObject::MenuDialogButton(DialogButton::Cancel);
+                    return if layout.cancel_disabled {
+                        HitObject::MenuSplitter
+                    } else {
+                        HitObject::MenuDialogButton(DialogButton::Cancel)
+                    };
                 }
                 if point_in_rect(layout.confirm, logical_mouse_x, logical_mouse_y) {
                     return HitObject::MenuDialogButton(DialogButton::Confirm);
@@ -809,7 +821,7 @@ impl MenuItem {
             MenuItem::Action {
                 action: Action::Quit,
                 label: "Quit",
-                icon: "\u{e175}",
+                icon: "\u{e140}",
             },
         ]
     }
@@ -1046,6 +1058,7 @@ mod tests {
         menu.visible_height = menu.height();
         menu.is_visible = true;
         let layout = menu.close_confirm_layout().expect("close dialog layout");
+        assert!(!layout.cancel_disabled);
         assert!(layout.cancel[0] + layout.cancel[2] < layout.confirm[0]);
         assert!(layout.confirm[0] + layout.confirm[2] <= menu.x + menu.width - 20.0 + f32::EPSILON);
         assert!((layout.cancel[1] - layout.confirm[1]).abs() < f32::EPSILON);
@@ -1063,6 +1076,46 @@ mod tests {
             menu.hit_test(cx, cy),
             HitObject::MenuDialogButton(DialogButton::Confirm)
         ));
+
+        // Checking "Never ask again" disables Cancel (and keeps its hit inert).
+        menu.set_items(
+            MenuCacheKey::CloseConfirm,
+            MenuItem::close_confirm_items("tab", true),
+        );
+        menu.set_width(CLOSE_DIALOG_WIDTH);
+        menu.x = 20.0;
+        menu.y = 30.0;
+        menu.visible_height = menu.height();
+        menu.is_visible = true;
+        let layout = menu
+            .close_confirm_layout()
+            .expect("checked close dialog layout");
+        assert!(layout.cancel_disabled);
+        let (cx, cy) = center(layout.cancel);
+        assert!(matches!(menu.hit_test(cx, cy), HitObject::MenuSplitter));
+        assert!(!menu.update_hover(cx, cy));
+        assert_eq!(menu.hover_bounds(), None);
+        let (cx, cy) = center(layout.confirm);
+        assert!(matches!(
+            menu.hit_test(cx, cy),
+            HitObject::MenuDialogButton(DialogButton::Confirm)
+        ));
+    }
+
+    #[test]
+    fn overflow_menu_uses_power_icon_for_quit() {
+        let quit = MenuItem::overflow_items(1.0, 15.0)
+            .into_iter()
+            .find_map(|item| match item {
+                MenuItem::Action {
+                    action: Action::Quit,
+                    icon,
+                    ..
+                } => Some(icon),
+                _ => None,
+            })
+            .expect("Quit action");
+        assert_eq!(quit, "\u{e140}");
     }
 
     #[test]

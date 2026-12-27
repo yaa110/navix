@@ -11,7 +11,7 @@ use crate::gui::{
         Engine,
         operators::{MenuOperator, TabOperator},
     },
-    widgets::{MENU_ITEM_HEIGHT, MenuCacheKey},
+    widgets::{DialogButton, MENU_ITEM_HEIGHT, MenuCacheKey},
 };
 
 /// Responds to physical keyboard input.
@@ -60,11 +60,21 @@ impl KeyboardInputHandler {
             if is_pressed && !event.repeat && !Self::is_modifier(key) {
                 match key {
                     KeyCode::Escape => {
-                        crate::gui::handlers::CloseHandler::cancel(ctx, engine);
+                        crate::gui::handlers::CloseHandler::dialog_button(
+                            ctx,
+                            engine,
+                            event_loop,
+                            conf_path,
+                            DialogButton::Cancel,
+                        );
                     },
                     KeyCode::Enter | KeyCode::NumpadEnter => {
-                        crate::gui::handlers::CloseHandler::confirm(
-                            ctx, engine, event_loop, conf_path,
+                        crate::gui::handlers::CloseHandler::dialog_button(
+                            ctx,
+                            engine,
+                            event_loop,
+                            conf_path,
+                            DialogButton::Confirm,
                         );
                     },
                     KeyCode::Space => {

@@ -725,16 +725,33 @@ impl MenuText {
         }
 
         // Footer: secondary Cancel + destructive Close, right-aligned.
-        let cancel_hover = hovered(layout.cancel);
-        let (cancel_border, cancel_fill) = if is_dark {
+        let cancel_disabled = layout.cancel_disabled;
+        let cancel_hover = !cancel_disabled && hovered(layout.cancel);
+        let (cancel_border, cancel_fill, cancel_text) = if cancel_disabled {
+            let mut text_color = menu.uniform.text_rgba;
+            text_color[3] *= 0.34;
+            let border = if is_dark {
+                dialog_color(255, 255, 255, 0.07)
+            } else {
+                dialog_color(0, 0, 0, 0.07)
+            };
+            let fill = if is_dark {
+                dialog_color(255, 255, 255, 0.025)
+            } else {
+                dialog_color(0, 0, 0, 0.02)
+            };
+            (border, fill, text_color)
+        } else if is_dark {
             (
                 dialog_color(255, 255, 255, if cancel_hover { 0.24 } else { 0.14 }),
                 dialog_color(255, 255, 255, if cancel_hover { 0.14 } else { 0.07 }),
+                menu.uniform.text_rgba,
             )
         } else {
             (
                 dialog_color(0, 0, 0, if cancel_hover { 0.20 } else { 0.12 }),
                 dialog_color(0, 0, 0, if cancel_hover { 0.09 } else { 0.04 }),
+                menu.uniform.text_rgba,
             )
         };
         Self::render_dialog_button(
@@ -746,7 +763,7 @@ impl MenuText {
             cancel_border,
             cancel_fill,
             cancel_label,
-            menu.uniform.text_rgba,
+            cancel_text,
             sf,
         );
 
