@@ -36,11 +36,9 @@ const ASCII_CACHE_START: usize = 0x20;
 const ASCII_CACHE_CHARS: usize = 96; // 0x20..0x80
 const ASCII_CACHE_LEN: usize = ASCII_CACHE_CHARS * 4;
 /// Extra downward nudge for the underline family (about two logical pixels at
-/// the default font size), rounded to physical pixels.
+/// the default font size), rounded to physical pixels and clamped inside the
+/// row cell so decorations never bleed into adjacent rows.
 const UNDERLINE_LOWER_EM: f32 = 0.125;
-/// Fraction of row height that underline strokes may extend into inter-row
-/// padding so they can sit lower without colliding with the next row's glyphs.
-const UNDERLINE_ROW_OVERFLOW: f32 = 0.05;
 const DECORATION_FLAGS: u16 = FLAG_UNDERLINE
     | FLAG_DOUBLE_UNDERLINE
     | FLAG_CURLY_UNDERLINE
@@ -209,13 +207,12 @@ impl DecorationLayout {
         let thickness = |ratio: f32| ((ratio * font_size).ceil().max(1.0)).min(row_height);
         let underline_thickness = thickness(m.underline_thickness);
         let max_underline_y = (row_height - underline_thickness).max(0.0);
-        let underline_padding = (row_height * UNDERLINE_ROW_OVERFLOW).round().max(0.0);
         // Match Ghostty's font-metric underline placement: round the font's
         // line box to whole pixels, round the baseline onto that cell grid,
         // then apply the font's underline offset. Nudge the underline family
-        // lower (rounded to physical pixels) and allow a small controlled
-        // overflow into inter-row padding so single/colored/dotted/dashed
-        // strokes can sit lower without colliding with the next row's glyphs.
+        // lower (rounded to physical pixels) but clamp every decoration inside
+        // its own row cell; partial incremental repaints only clear dirty row
+        // rectangles, so cross-row overflow would leave stale pixels behind.
         let face_height = (m.ascent - m.descent + m.leading) * font_size;
         let rounded_face_height = face_height.round();
         let face_baseline = m.leading * font_size * 0.5 - m.descent * font_size;
@@ -223,7 +220,7 @@ impl DecorationLayout {
         let top_to_baseline = rounded_face_height - cell_baseline;
         let metric_underline_y = (top_to_baseline - m.underline_offset * font_size).round();
         let underline_y = (metric_underline_y + (UNDERLINE_LOWER_EM * font_size).round())
-            .clamp(0.0, max_underline_y + underline_padding);
+            .clamp(0.0, max_underline_y);
 
         let strikeout_thickness = thickness(m.strikeout_thickness);
         let max_strikeout_y = (row_height - strikeout_thickness).max(0.0);
@@ -2365,21 +2362,21 @@ mod tests {
         // face_baseline = leading * font_size / 2 - descent * font_size
         // cell_baseline = round(face_baseline - (cell_height - face_height) / 2)
         // underline y = round((cell_height - cell_baseline) - underline_offset * font_size)
-        //             + round(0.125 * font_size), allowed a small overflow into row padding.
+        //             + round(0.125 * font_size), clamped inside the row cell.
         let cases = [
             // font_size, row_h, baseline, underline_y/t, strike_y/t,
             // overline_y, double(top,bottom), curly(y,h), dotted/dashed y/t
             (
-                15.0, 18.0, 14.3325, 18.0, 1.0, 10.0, 1.0, 0.0, 16.0, 18.0, 14.0, 5.0,
+                15.0, 18.0, 14.3325, 17.0, 1.0, 10.0, 1.0, 0.0, 15.0, 17.0, 13.0, 5.0,
             ),
             (
-                22.5, 27.0, 21.49875, 26.0, 2.0, 15.0, 2.0, 0.0, 22.0, 26.0, 21.0, 7.0,
+                22.5, 27.0, 21.49875, 25.0, 2.0, 15.0, 2.0, 0.0, 21.0, 25.0, 20.0, 7.0,
             ),
             (
-                30.0, 36.0, 28.665, 36.0, 2.0, 20.0, 2.0, 0.0, 32.0, 36.0, 29.0, 9.0,
+                30.0, 36.0, 28.665, 34.0, 2.0, 20.0, 2.0, 0.0, 30.0, 34.0, 27.0, 9.0,
             ),
             (
-                45.0, 54.0, 42.9975, 53.0, 3.0, 30.0, 3.0, 0.0, 47.0, 53.0, 42.0, 14.0,
+                45.0, 54.0, 42.9975, 51.0, 3.0, 30.0, 3.0, 0.0, 45.0, 51.0, 40.0, 14.0,
             ),
         ];
         for (
@@ -2447,6 +2444,29 @@ mod tests {
                 layout.dashed_height, ul_t,
                 "dashed height at {font_size}/{row_h}"
             );
+            // Incremental partial repaints clear only each dirty row's own
+            // cell rectangle. Any decoration crossing into the next row would
+            // leave stale pixels behind after the decoration is removed.
+            assert!(
+                layout.underline_y + layout.underline_thickness <= row_h,
+                "single underline must stay inside its row at {font_size}/{row_h}"
+            );
+            assert!(
+                layout.double_underline_bottom_y + layout.underline_thickness <= row_h,
+                "double underline must stay inside its row at {font_size}/{row_h}"
+            );
+            assert!(
+                layout.curly_y + layout.curly_height <= row_h,
+                "curly underline must stay inside its row at {font_size}/{row_h}"
+            );
+            assert!(
+                layout.dotted_y + layout.dotted_height <= row_h,
+                "dotted underline must stay inside its row at {font_size}/{row_h}"
+            );
+            assert!(
+                layout.dashed_y + layout.dashed_height <= row_h,
+                "dashed underline must stay inside its row at {font_size}/{row_h}"
+            );
         }
     }
 
@@ -2463,11 +2483,11 @@ mod tests {
         };
         let layout = DecorationLayout::new(20.0, 20.0, low);
         assert_eq!(layout.underline_thickness, 4.0);
-        assert_eq!(layout.underline_y, 17.0);
+        assert_eq!(layout.underline_y, 16.0);
         assert_eq!(layout.strikeout_thickness, 4.0);
         assert_eq!(layout.strikeout_y, 16.0);
-        assert_eq!(layout.double_underline_top_y, 9.0);
-        assert_eq!(layout.double_underline_bottom_y, 17.0);
+        assert_eq!(layout.double_underline_top_y, 8.0);
+        assert_eq!(layout.double_underline_bottom_y, 16.0);
         assert!(layout.curly_y >= 0.0 && layout.curly_y + layout.curly_height <= 20.0);
 
         // A tiny row must clamp thickness to the row instead of producing a zero-height quad.
@@ -2533,35 +2553,35 @@ mod tests {
 
         // Source Code Pro at 30px (15pt @2x): baseline is 28.665px, Ghostty's
         // font-metric rounding puts the underline at 32px, and Navix lowers
-        // the underline family by two logical pixels to 36px, allowing the 2px
-        // stroke to tuck into the row's lower padding.
+        // the underline family to the bottom of the row at 34px without
+        // crossing into the next row.
         let layout = DecorationLayout::new(30.0, 36.0, metrics);
-        assert_eq!(layout.underline_y, 36.0);
+        assert_eq!(layout.underline_y, 34.0);
         assert_eq!(layout.underline_thickness, 2.0);
         assert!(
             layout.underline_y - layout.baseline >= 5.0,
             "lowered underline must still sit clearly below the glyph baseline"
         );
-        assert_eq!(layout.underline_y + layout.underline_thickness, 38.0);
+        assert_eq!(layout.underline_y + layout.underline_thickness, 36.0);
         assert_eq!(layout.dotted_y, layout.underline_y);
         assert_eq!(layout.dashed_y, layout.underline_y);
-        assert_eq!(layout.double_underline_top_y, 32.0);
-        assert_eq!(layout.double_underline_bottom_y, 36.0);
-        assert!(layout.double_underline_bottom_y + layout.underline_thickness <= 38.0);
-        assert_eq!(layout.curly_y, 29.0);
-        assert_eq!(layout.curly_y + layout.curly_height, 38.0);
+        assert_eq!(layout.double_underline_top_y, 30.0);
+        assert_eq!(layout.double_underline_bottom_y, 34.0);
+        assert!(layout.double_underline_bottom_y + layout.underline_thickness <= 36.0);
+        assert_eq!(layout.curly_y, 27.0);
+        assert_eq!(layout.curly_y + layout.curly_height, 36.0);
 
-        // A row shorter than the font-metric underline position must still
-        // clamp every underline variant to the controlled row padding.
+        // A row shorter than the font-metric underline position must clamp
+        // every underline variant inside the cell bounds.
         let clamped = DecorationLayout::new(30.0, 20.0, metrics);
         assert_eq!(clamped.underline_thickness, 2.0);
-        assert_eq!(clamped.underline_y, 19.0);
-        assert_eq!(clamped.underline_y + clamped.underline_thickness, 21.0);
-        assert_eq!(clamped.double_underline_top_y, 15.0);
-        assert_eq!(clamped.double_underline_bottom_y, 19.0);
-        assert!(clamped.double_underline_bottom_y + clamped.underline_thickness <= 21.0);
-        assert_eq!(clamped.curly_y, 16.0);
-        assert!(clamped.curly_y + clamped.curly_height <= 21.0);
+        assert_eq!(clamped.underline_y, 18.0);
+        assert_eq!(clamped.underline_y + clamped.underline_thickness, 20.0);
+        assert_eq!(clamped.double_underline_top_y, 14.0);
+        assert_eq!(clamped.double_underline_bottom_y, 18.0);
+        assert!(clamped.double_underline_bottom_y + clamped.underline_thickness <= 20.0);
+        assert_eq!(clamped.curly_y, 15.0);
+        assert!(clamped.curly_y + clamped.curly_height <= 20.0);
     }
 
     #[test]
@@ -2603,7 +2623,7 @@ mod tests {
 
         let (_, v) = emit(FLAG_UNDERLINE, glyph_wh);
         assert_eq!(v.len(), 1);
-        assert_eq!(v[0].origin, [0.0, 118.0]);
+        assert_eq!(v[0].origin, [0.0, 117.0]);
         assert_eq!(v[0].size, [9.0, 1.0]);
         assert_eq!(v[0].flags, [0.0, 1.0, 0.0, 0.0]);
         assert_eq!(v[0].color, fg);
@@ -2615,20 +2635,20 @@ mod tests {
 
         let (_, v) = emit(FLAG_DOUBLE_UNDERLINE, glyph_wh);
         assert_eq!(v.len(), 2);
-        assert_eq!(v[0].origin, [0.0, 116.0]);
-        assert_eq!(v[1].origin, [0.0, 118.0]);
+        assert_eq!(v[0].origin, [0.0, 115.0]);
+        assert_eq!(v[1].origin, [0.0, 117.0]);
         assert_eq!(v[0].size, [9.0, 1.0]);
         assert_eq!(v[1].size, [9.0, 1.0]);
 
         let (_, v) = emit(FLAG_CURLY_UNDERLINE, glyph_wh);
         assert_eq!(v.len(), 1);
-        assert_eq!(v[0].origin, [0.0, 114.0]);
+        assert_eq!(v[0].origin, [0.0, 113.0]);
         assert_eq!(v[0].size, [9.0, 5.0]);
         assert_eq!(v[0].flags, [0.0, 2.0, 0.0, 0.0]);
 
         let (_, v) = emit(FLAG_DOTTED_UNDERLINE, glyph_wh);
         assert_eq!(v.len(), 1);
-        assert_eq!(v[0].origin, [0.0, 118.0]);
+        assert_eq!(v[0].origin, [0.0, 117.0]);
         assert_eq!(v[0].size, [9.0, 1.0]);
         assert_eq!(v[0].flags, [0.0, 3.0, 0.0, 9.0]);
 
@@ -2665,10 +2685,10 @@ mod tests {
 
         let (_, v) = emit(FLAG_DASHED_UNDERLINE, glyph_wh);
         assert_eq!(v.len(), 2);
-        assert_eq!(v[0].origin, [0.0, 118.0]);
+        assert_eq!(v[0].origin, [0.0, 117.0]);
         assert_eq!(v[0].size, [2.0, 1.0]);
         assert_eq!(v[0].flags, [0.0, 1.0, 0.0, 0.0]);
-        assert_eq!(v[1].origin, [6.0, 118.0]);
+        assert_eq!(v[1].origin, [6.0, 117.0]);
         assert_eq!(v[1].size, [3.0, 1.0]);
         assert_eq!(v[1].flags, [0.0, 1.0, 0.0, 0.0]);
 
@@ -2734,7 +2754,7 @@ mod tests {
                 9.0_f32,
                 18.0_f32,
                 DecorationLayout::new(15.0, 18.0, scp_decoration_metrics()),
-                18.0_f32,
+                17.0_f32,
                 1.0_f32,
                 &[(0.0, 2.0), (6.0, 5.0), (15.0, 5.0), (24.0, 3.0)][..],
             ),
@@ -2742,7 +2762,7 @@ mod tests {
                 18.0,
                 36.0,
                 DecorationLayout::new(30.0, 36.0, scp_decoration_metrics()),
-                36.0,
+                34.0,
                 2.0,
                 &[(0.0, 5.0), (12.0, 11.0), (30.0, 11.0), (48.0, 6.0)][..],
             ),
@@ -2750,7 +2770,7 @@ mod tests {
                 27.0,
                 54.0,
                 DecorationLayout::new(45.0, 54.0, scp_decoration_metrics()),
-                53.0,
+                51.0,
                 3.0,
                 &[(0.0, 8.0), (18.0, 17.0), (45.0, 17.0), (72.0, 9.0)][..],
             ),
@@ -2830,7 +2850,7 @@ mod tests {
         assert_eq!(wide.len(), 3);
         let expected_wide = [(0.0, 5.0), (12.0, 11.0), (30.0, 6.0)];
         for (dash, &(offset, width)) in wide.iter().zip(expected_wide.iter()) {
-            assert_eq!(dash.origin, [16.0 + offset, row_y.round() + 36.0]);
+            assert_eq!(dash.origin, [16.0 + offset, row_y.round() + 34.0]);
             assert_eq!(dash.size, [width, 2.0]);
         }
         assert_eq!(
@@ -2904,7 +2924,7 @@ mod tests {
             (58.0, 5.0, expected_blue),
             (67.0, 5.0, expected_blue),
         ]
-        .map(|(x, width, color)| (x, width, 136.0, 2.0, color));
+        .map(|(x, width, color)| (x, width, 134.0, 2.0, color));
         assert_eq!(
             actual, expected,
             "dash phase, duty cycle, and SGR 58 colors must stay normalized across the run"
@@ -2967,7 +2987,7 @@ mod tests {
             );
             assert_eq!(glyphs.len(), expected_segments.len());
             for (glyph, &(offset, width)) in glyphs.iter().zip(expected_segments.iter()) {
-                assert_eq!(glyph.origin, [10.0 + offset, 136.0]);
+                assert_eq!(glyph.origin, [10.0 + offset, 134.0]);
                 assert_eq!(glyph.size, [width, 2.0]);
                 assert_eq!(glyph.color, expected_color);
                 assert_eq!(glyph.flags, [0.0, 1.0, 0.0, 0.0]);
