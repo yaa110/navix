@@ -7,12 +7,12 @@ use winit::{event_loop::ActiveEventLoop, monitor::Fullscreen};
 use crate::{
     gui::{
         Context,
-        handlers::{RedrawRequestedHandler, SearchHandler, ShortcutsHandler, close_window},
+        handlers::{CloseHandler, RedrawRequestedHandler, SearchHandler, ShortcutsHandler},
         render::{
             Engine, EventListener,
             operators::{FloatingPaneOperator, PaneOperator, TabOperator},
         },
-        widgets::{PaneCloseResult, TabId},
+        widgets::{PaneCloseScope, TabId},
     },
     manifest::TabPosition,
     term::pty::{Selection, SelectionMode},
@@ -517,38 +517,25 @@ impl ActionHandler {
                 engine.pane_broadcast(ctx);
                 true
             },
-            Action::PaneClose(mouse_pos) => {
-                if matches!(engine.pane_close(ctx, mouse_pos), PaneCloseResult::CloseTab) {
-                    Self::close_tab_guarded(
-                        ctx,
-                        engine,
-                        event_loop,
-                        conf_path,
-                        None,
-                        Action::PaneClose(None),
-                    )
-                } else {
-                    true
-                }
-            },
+            Action::PaneClose(mouse_pos) => CloseHandler::request_pane_close(
+                ctx,
+                engine,
+                event_loop,
+                conf_path,
+                mouse_pos,
+                PaneCloseScope::Active,
+                Action::PaneClose(None),
+            ),
             Action::PaneCloseOthers(mouse_pos) => engine.pane_close_others(ctx, mouse_pos),
-            Action::PaneCloseStack(mouse_pos) => {
-                if matches!(
-                    engine.pane_stack_close(ctx, mouse_pos),
-                    PaneCloseResult::CloseTab
-                ) {
-                    Self::close_tab_guarded(
-                        ctx,
-                        engine,
-                        event_loop,
-                        conf_path,
-                        None,
-                        Action::PaneCloseStack(None),
-                    )
-                } else {
-                    true
-                }
-            },
+            Action::PaneCloseStack(mouse_pos) => CloseHandler::request_pane_close(
+                ctx,
+                engine,
+                event_loop,
+                conf_path,
+                mouse_pos,
+                PaneCloseScope::Stack,
+                Action::PaneCloseStack(None),
+            ),
             Action::PaneStackGotoNext => engine.pane_stack_activate(ctx, Direction::Down),
             Action::PaneStackGotoPrevious => engine.pane_stack_activate(ctx, Direction::Up),
             Action::PaneGotoDown => {
@@ -673,11 +660,7 @@ impl ActionHandler {
             },
             Action::PrefixInvalidCombination => false,
             Action::PrefixMode => false,
-            Action::Quit => {
-                crate::gui::session::save_session(engine);
-                close_window(ctx, event_loop);
-                false
-            },
+            Action::Quit => CloseHandler::request_window_close(ctx, engine, event_loop, conf_path),
             Action::Reset => {
                 let fp = &engine
                     .renderer
@@ -1040,7 +1023,7 @@ impl ActionHandler {
                 }
                 false
             },
-            Action::TabClose(id) => Self::close_tab_guarded(
+            Action::TabClose(id) => CloseHandler::request_tab_close(
                 ctx,
                 engine,
                 event_loop,
@@ -1126,59 +1109,5 @@ impl ActionHandler {
                 false
             },
         }
-    }
-
-    fn close_tab_guarded(
-        ctx: &mut Context,
-        engine: &mut Engine,
-        event_loop: &dyn ActiveEventLoop,
-        conf_path: &str,
-        id: Option<TabId>,
-        trigger: Action,
-    ) -> bool {
-        let target = id.unwrap_or_else(|| engine.tab_selected_id());
-        let closed_settings = engine
-            .renderer
-            .chrome
-            .pipeline
-            .bindings
-            .tab_bar
-            .find_settings()
-            .is_some_and(|sid| sid == target);
-
-        if engine.tab_is_pinned(target) && id.is_none() {
-            if engine.tab_pending_close_id() == Some(target) {
-                engine.tab_reset_pending_close();
-                engine.hide_toast(ctx);
-                engine.tab_close(ctx, target);
-            } else {
-                engine.tab_set_pending_close(target);
-                let shortcut = ctx
-                    .config
-                    .keymap
-                    .shortcut_for(trigger)
-                    .or_else(|| ctx.config.keymap.shortcut_for(Action::TabClose(None)));
-                let message = match shortcut {
-                    Some(key) => format!("Pinned tab — press {key} again to close"),
-                    None => "Pinned tab — press close shortcut again to close".to_owned(),
-                };
-                engine.show_toast(ctx, message, None);
-                return true;
-            }
-        } else {
-            engine.tab_close(ctx, target);
-        }
-
-        if engine.tab_is_empty() {
-            close_window(ctx, event_loop);
-        } else if closed_settings {
-            match ctx.reload_config(engine, conf_path) {
-                Ok(_) => Self::notify_quick_reload(ctx),
-                Err(err) => {
-                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed")
-                },
-            }
-        }
-        true
     }
 }

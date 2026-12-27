@@ -251,6 +251,10 @@ fn test_host_defaults_and_keymap_round_trip() {
         NavixHost::default_value("quick_terminal.hide_on_focus_loss").as_deref(),
         Some("true")
     );
+    assert_eq!(
+        NavixHost::default_value("terminal.always_close_without_confirm").as_deref(),
+        Some("false")
+    );
     assert_eq!(NavixHost::validate_key_binding("F12").as_deref(), Ok("F12"));
     assert_eq!(
         NavixHost::validate_key_binding("Cmd+Shift+Space").as_deref(),

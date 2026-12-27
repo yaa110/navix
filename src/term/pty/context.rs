@@ -5,6 +5,7 @@ use navix_vte::parser::ParserState;
 use crate::{
     collections::RingReadHalf,
     term::{
+        pty::PtyProcessInfo,
         scrollback::{CellExtra, ScrollbackBuffer},
         vte::handler::TermHandler,
     },
@@ -39,4 +40,5 @@ pub struct PtyContext {
     pub published_sync_gen: u64,
     /// Unsent input bytes buffered when the PTY write queue returns WouldBlock.
     pub pending_write: Vec<u8>,
+    pub process_info: Arc<PtyProcessInfo>,
 }

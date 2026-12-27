@@ -13,8 +13,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(target_os = "linux")]
 use crate::drivers::IoUringDriver;
 use crate::{
-    Driver, Error, Interest, PtyHandler, PtyId, PtyState, Reaper, Result, bivec::BiVec, device,
-    drivers::MioDriver, preempt::PreemptSet, ring_queue::RingQueue,
+    Driver, Error, Interest, Pid, PtyHandler, PtyId, PtyState, Reaper, Result, bivec::BiVec,
+    device, drivers::MioDriver, preempt::PreemptSet, ring_queue::RingQueue,
 };
 
 /// Core event loop managing PTY devices and asynchronous I/O operations.
@@ -146,6 +146,16 @@ impl EventLoop {
     /// thread (typically a pipe/eventfd). The event loop reads any pending
     /// bytes after every poll cycle so subsequent writes always generate a
     /// fresh edge — required for edge-triggered drivers like mio.
+    /// Returns the PTY master fd and child shell pid for `pty_id`.
+    ///
+    /// Used by the embedding terminal to classify the pane as busy on demand
+    /// (foreground process group lookup) without extra polling on the hot path.
+    pub fn pty_process(&self, pty_id: PtyId) -> Option<(RawFd, Pid)> {
+        let fd = self.pty_ids.lookup(&pty_id).copied()?;
+        let state = self.devices.get(&fd)?;
+        Some((fd, state.pid))
+    }
+
     pub fn set_waker(&mut self, fd: RawFd) -> Result<()> {
         self.waker_fd = Some(fd);
         self.driver.add(fd, Interest::READ)

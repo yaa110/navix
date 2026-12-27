@@ -88,6 +88,8 @@ pub enum MenuCacheKey {
     PinnedTabMenu,
     TabMenu,
     Shortcuts,
+    /// Busy-close confirmation dialog.
+    CloseConfirm,
     /// Floating per-pane search input bar.
     Search,
     /// Single-line auto-hiding toast bar (screenshots, ...).
@@ -117,6 +119,13 @@ pub struct Menu {
     pub uniform: MenuUniform,
 }
 
+/// Button rendered inside a modal dialog menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogButton {
+    Cancel,
+    Confirm,
+}
+
 /// Enumerates possible menu items.
 #[derive(Debug, Clone)]
 pub enum MenuItem {
@@ -126,6 +135,14 @@ pub enum MenuItem {
         label: &'static str,
         icon: &'static str,
     },
+    /// A button belonging to a modal dialog.
+    DialogButton {
+        button: DialogButton,
+        label: &'static str,
+        icon: &'static str,
+    },
+    /// A clickable checkbox row inside a modal dialog.
+    Checkbox { label: &'static str, checked: bool },
     /// Inline numeric stepper with `−` / `+` buttons and current value.
     Stepper {
         kind: MenuStepperKind,
@@ -302,7 +319,9 @@ impl Menu {
         self.hover_bounds = self
             .find_hit_item(logical_mouse_x, logical_mouse_y)
             .and_then(|(item, (top, bottom))| match item {
-                MenuItem::Action { .. } => Some([
+                MenuItem::Action { .. }
+                | MenuItem::DialogButton { .. }
+                | MenuItem::Checkbox { .. } => Some([
                     self.x + MENU_PADDING,
                     top,
                     self.width - MENU_PADDING * 2.0,
@@ -372,6 +391,8 @@ impl Menu {
         self.find_hit_item(logical_mouse_x, logical_mouse_y)
             .map(|(item, (top, bottom))| match item {
                 MenuItem::Action { action, .. } => HitObject::MenuAction(*action),
+                MenuItem::DialogButton { button, .. } => HitObject::MenuDialogButton(*button),
+                MenuItem::Checkbox { .. } => HitObject::MenuCheckbox,
                 MenuItem::Shortcut { target, .. } => HitObject::MenuShortcut(*target),
                 MenuItem::Stepper {
                     kind,
@@ -529,7 +550,10 @@ impl MenuItem {
     /// Returns the logical height of the menu item for a given menu type.
     pub fn height_for(&self, cache_key: MenuCacheKey) -> f32 {
         match self {
-            MenuItem::Action { .. } | MenuItem::Stepper { .. } => MENU_ITEM_HEIGHT,
+            MenuItem::Action { .. }
+            | MenuItem::DialogButton { .. }
+            | MenuItem::Checkbox { .. }
+            | MenuItem::Stepper { .. } => MENU_ITEM_HEIGHT,
             MenuItem::Shortcut { .. } => MENU_SHORTCUT_HEIGHT,
             MenuItem::Header { .. } => MENU_HEADER_HEIGHT,
             MenuItem::SectionHeader { .. } => MENU_SECTION_HEADER_HEIGHT,
@@ -638,6 +662,33 @@ impl MenuItem {
                 action: Action::Quit,
                 label: "Quit",
                 icon: "\u{e175}",
+            },
+        ]
+    }
+
+    /// Generates the busy-close confirmation dialog items.
+    pub fn close_confirm_items(noun: &str, never_ask_again: bool) -> Vec<Self> {
+        vec![
+            MenuItem::Header {
+                text: format!("Close busy {noun}?"),
+            },
+            MenuItem::Header {
+                text: "A process or full-screen application is still running.".to_owned(),
+            },
+            MenuItem::Checkbox {
+                label: "Never ask again",
+                checked: never_ask_again,
+            },
+            MenuItem::Splitter,
+            MenuItem::DialogButton {
+                button: DialogButton::Cancel,
+                label: "Cancel",
+                icon: "\u{e1b2}",
+            },
+            MenuItem::DialogButton {
+                button: DialogButton::Confirm,
+                label: "Close",
+                icon: "\u{e06c}",
             },
         ]
     }
@@ -793,6 +844,73 @@ mod tests {
         assert_eq!(stepped_font_size(72.0, 1), FONT_SIZE_MAX);
         assert_eq!(format_font_size(15.0), "15");
         assert_eq!(format_font_size(15.5), "15.5");
+    }
+
+    #[test]
+    fn close_confirm_menu_exposes_checkbox_and_buttons() {
+        let items = MenuItem::close_confirm_items("tab", false);
+        assert!(matches!(
+            items.first(),
+            Some(MenuItem::Header { text }) if text == "Close busy tab?"
+        ));
+        assert!(items.iter().any(|item| matches!(
+            item,
+            MenuItem::Checkbox {
+                label: "Never ask again",
+                checked: false
+            }
+        )));
+        let buttons: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::DialogButton { button, label, .. } => Some((*button, *label)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            buttons,
+            vec![
+                (DialogButton::Cancel, "Cancel"),
+                (DialogButton::Confirm, "Close")
+            ]
+        );
+
+        let checked = MenuItem::close_confirm_items("pane", true);
+        assert!(
+            checked
+                .iter()
+                .any(|item| matches!(item, MenuItem::Checkbox { checked: true, .. }))
+        );
+
+        let mut menu = Menu::new(true);
+        menu.set_items(
+            MenuCacheKey::CloseConfirm,
+            MenuItem::close_confirm_items("tab", false),
+        );
+        menu.x = 0.0;
+        menu.y = 0.0;
+        menu.visible_height = menu.height();
+        menu.is_visible = true;
+        let row_center = |index: usize| {
+            let top = MENU_PADDING
+                + menu.items[..index]
+                    .iter()
+                    .map(MenuItem::height)
+                    .sum::<f32>();
+            top + menu.items[index].height() * 0.5
+        };
+        assert!(matches!(
+            menu.hit_test(20.0, row_center(2)),
+            HitObject::MenuCheckbox
+        ));
+        assert!(matches!(
+            menu.hit_test(20.0, row_center(4)),
+            HitObject::MenuDialogButton(DialogButton::Cancel)
+        ));
+        assert!(matches!(
+            menu.hit_test(20.0, row_center(5)),
+            HitObject::MenuDialogButton(DialogButton::Confirm)
+        ));
     }
 
     #[test]

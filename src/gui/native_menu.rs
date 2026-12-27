@@ -114,7 +114,9 @@ fn build_menu(
                 let header = NSMenuItem::sectionHeaderWithTitle(&title, mtm);
                 ns_menu.addItem(&header);
             },
-            MenuItem::Stepper { .. }
+            MenuItem::DialogButton { .. }
+            | MenuItem::Checkbox { .. }
+            | MenuItem::Stepper { .. }
             | MenuItem::SearchInput { .. }
             | MenuItem::Shortcut { .. }
             | MenuItem::SectionHeader { .. }

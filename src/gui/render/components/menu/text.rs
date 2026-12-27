@@ -24,6 +24,7 @@ pub struct MenuText {
 
 enum CachedShape {
     Action(Box<CachedAction>),
+    Checkbox(Box<CachedCheckbox>),
     Stepper(Box<CachedStepper>),
     Header(TextBuffer),
     SectionHeader(TextBuffer),
@@ -46,6 +47,11 @@ struct CachedSearchInput {
 }
 
 struct CachedAction {
+    icon: TextBuffer,
+    label: TextBuffer,
+}
+
+struct CachedCheckbox {
     icon: TextBuffer,
     label: TextBuffer,
 }
@@ -293,7 +299,10 @@ impl MenuText {
                 }
 
                 match (item, shape) {
-                    (MenuItem::Action { .. }, CachedShape::Action(action)) => {
+                    (
+                        MenuItem::Action { .. } | MenuItem::DialogButton { .. },
+                        CachedShape::Action(action),
+                    ) => {
                         let icon_baseline =
                             item_top + (MENU_ITEM_HEIGHT + MENU_ICON_SIZE) * 0.5 * scale_factor;
                         let label_baseline = item_top
@@ -309,6 +318,29 @@ impl MenuText {
                         ));
                         vertices.extend(TextVertex::new(
                             &action.label,
+                            atlas,
+                            queue,
+                            font_system,
+                            (label_x, label_baseline),
+                            menu.uniform.text_rgba,
+                        ));
+                    },
+                    (MenuItem::Checkbox { .. }, CachedShape::Checkbox(checkbox)) => {
+                        let icon_baseline =
+                            item_top + (MENU_ITEM_HEIGHT + MENU_ICON_SIZE) * 0.5 * scale_factor;
+                        let label_baseline = item_top
+                            + (MENU_ITEM_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
+
+                        vertices.extend(TextVertex::new(
+                            &checkbox.icon,
+                            atlas,
+                            queue,
+                            font_system,
+                            (icon_x, icon_baseline),
+                            menu.uniform.text_rgba,
+                        ));
+                        vertices.extend(TextVertex::new(
+                            &checkbox.label,
                             atlas,
                             queue,
                             font_system,
@@ -372,7 +404,10 @@ impl MenuText {
                         let baseline = item_top
                             + (MENU_HEADER_HEIGHT + MENU_LABEL_CAP_HEIGHT) * 0.5 * scale_factor;
                         let mut header_color = menu.uniform.text_rgba;
-                        if menu.cache_key != MenuCacheKey::Toast {
+                        if !matches!(
+                            menu.cache_key,
+                            MenuCacheKey::Toast | MenuCacheKey::CloseConfirm
+                        ) {
                             header_color[3] *= 0.58;
                         }
                         vertices.extend(TextVertex::new(
@@ -1121,8 +1156,26 @@ impl MenuText {
         menu.items
             .iter()
             .map(|item| match item {
-                MenuItem::Action { icon, label, .. } => {
+                MenuItem::Action { icon, label, .. }
+                | MenuItem::DialogButton { icon, label, .. } => {
                     CachedShape::Action(Box::new(CachedAction {
+                        icon: Self::shape(
+                            font_system,
+                            icon,
+                            &FONT_ICON,
+                            MENU_ICON_SIZE * scale_factor,
+                        ),
+                        label: Self::shape(
+                            font_system,
+                            label,
+                            &FONT_UI,
+                            MENU_FONT_SIZE * scale_factor,
+                        ),
+                    }))
+                },
+                MenuItem::Checkbox { label, checked } => {
+                    let icon = if *checked { "\u{e16a}" } else { "\u{e167}" };
+                    CachedShape::Checkbox(Box::new(CachedCheckbox {
                         icon: Self::shape(
                             font_system,
                             icon,

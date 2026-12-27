@@ -82,6 +82,22 @@ pub enum PaneCloseResult {
     Merge,
 }
 
+/// Which pane(s) a close operation targets inside a stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneCloseScope {
+    Active,
+    Stack,
+    StackPane(usize),
+}
+
+/// Concrete pane close target resolved before a confirmation dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaneCloseTarget {
+    pub tab_id: crate::gui::widgets::TabId,
+    pub node_id: NodeId,
+    pub scope: PaneCloseScope,
+}
+
 impl PaneState {
     /// Creates a new pane state, initializing the BSP tree.
     pub fn new(ctx: &Context) -> Self {
@@ -726,6 +742,15 @@ impl PaneState {
         self.focused = id;
         self.sync_rects_inner(true);
         true
+    }
+
+    /// Closes a pane or stack using a target resolved before a modal prompt.
+    pub fn close_target(&mut self, node_id: NodeId, scope: PaneCloseScope) -> PaneCloseResult {
+        match scope {
+            PaneCloseScope::Active => self.close(Some(node_id)),
+            PaneCloseScope::Stack => self.close_stack(Some(node_id)),
+            PaneCloseScope::StackPane(index) => self.stack_close_at(node_id, index),
+        }
     }
 
     /// Closes a single pane within a stack or deletes the entire stack if only one pane remains.

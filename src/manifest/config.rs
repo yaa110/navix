@@ -338,6 +338,12 @@ pub struct Terminal {
         description = "Paste clipboard contents on middle mouse button click"
     )]
     pub middle_click_paste: bool,
+    /// Skip close confirmation for busy panes, tabs, and windows.
+    #[config(
+        display_name = "Always close without confirmation",
+        description = "Close panes, tabs, and windows immediately even when a process or full-screen application is running"
+    )]
+    pub always_close_without_confirm: bool,
     /// Determines cursor shape and settings.
     #[config(
         display_name = "Cursor",
@@ -527,6 +533,7 @@ impl Default for Terminal {
             ligatures: true,
             copy_on_select: false,
             middle_click_paste: false,
+            always_close_without_confirm: false,
             cursor: Cursor::default(),
         }
     }
@@ -615,6 +622,7 @@ impl Default for Config {
                 ligatures: true,
                 copy_on_select: false,
                 middle_click_paste: false,
+                always_close_without_confirm: false,
                 cursor: Cursor::default(),
             },
         }
@@ -704,6 +712,7 @@ impl Config {
                     "terminal.ligatures",
                     "terminal.copy_on_select",
                     "terminal.middle_click_paste",
+                    "terminal.always_close_without_confirm",
                     "terminal.cursor.shape",
                     "terminal.cursor.blink",
                     "terminal.cursor.blink_interval",

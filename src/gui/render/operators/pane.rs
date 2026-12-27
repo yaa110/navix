@@ -6,7 +6,7 @@ use winit::event_loop::ActiveEventLoop;
 use crate::gui::{
     Context,
     render::{Engine, EventListener},
-    widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult},
+    widgets::{PANE_BORDER_HIT_AREA, PaneCloseResult, PaneCloseTarget},
 };
 
 /// State for an ongoing pane border drag interaction.
@@ -40,6 +40,7 @@ pub trait PaneOperator {
     fn pane_broadcast(&mut self, ctx: &Context);
     fn pane_close_others(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool;
     fn pane_close(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> PaneCloseResult;
+    fn pane_close_target(&mut self, ctx: &Context, target: PaneCloseTarget) -> PaneCloseResult;
     fn pane_equalize(&mut self, ctx: &Context) -> bool;
     fn pane_focus(&mut self, ctx: &Context, id: NodeId) -> bool;
     fn pane_goto(&mut self, ctx: &Context, direction: Direction) -> bool;
@@ -313,6 +314,35 @@ impl PaneOperator for Engine {
                     .state
                     .selected,
             ) {
+                self.renderer.term.prune_dirty_tracker(pane);
+            }
+            self.renderer
+                .render_pane_chrome(ctx, &self.device, &self.queue);
+            crate::gui::session::save_session_async(self);
+        }
+        res
+    }
+
+    fn pane_close_target(&mut self, ctx: &Context, target: PaneCloseTarget) -> PaneCloseResult {
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+        let res = {
+            let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+            tab_bar
+                .panes
+                .get_mut(&target.tab_id)
+                .map(|pane_state| pane_state.close_target(target.node_id, target.scope))
+                .unwrap_or(PaneCloseResult::CloseTab)
+        };
+        if matches!(res, PaneCloseResult::Merge) {
+            if let Some(pane) = self
+                .renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tab_bar
+                .panes
+                .get(&target.tab_id)
+            {
                 self.renderer.term.prune_dirty_tracker(pane);
             }
             self.renderer

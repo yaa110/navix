@@ -6,8 +6,8 @@ use crate::{
     gui::handlers::Action,
     manifest::{
         Appearance, Config, Decorations, KeyBinding, Keymap, PaneBorderStyle, QuickTerminal,
-        QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition, Spec, Theme,
-        ThemeSpec, Tint,
+        QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition, Spec, Terminal,
+        Theme, ThemeSpec, Tint,
     },
 };
 
@@ -202,6 +202,30 @@ fn test_key_binding_parse_config_canonicalizes_and_rejects_invalid() {
     assert!(KeyBinding::parse_config("None").unwrap().key == KeyCode::Unidentified);
     assert!(KeyBinding::parse_config("").unwrap().key == KeyCode::Unidentified);
     assert!(KeyBinding::parse_config("Cmd+NotAKey").is_err());
+}
+
+#[test]
+fn test_terminal_close_confirmation_defaults_false_and_parses() {
+    use navix_schema::ConfigMeta as _;
+
+    let config = Config::default();
+    assert!(!config.terminal.always_close_without_confirm);
+
+    let terminal: Terminal =
+        serde_saphyr::from_str("always_close_without_confirm: true\n").unwrap();
+    assert!(terminal.always_close_without_confirm);
+
+    let config_paths: Vec<_> = Config::fields().into_iter().map(|f| f.path).collect();
+    assert!(
+        config_paths.contains(&"terminal.always_close_without_confirm"),
+        "terminal.always_close_without_confirm must be exposed to settings"
+    );
+    let categories = Config::categories();
+    assert!(
+        categories.iter().any(|(title, fields)| *title == "Terminal"
+            && fields.contains(&"terminal.always_close_without_confirm")),
+        "close confirmation setting must appear in the Terminal category"
+    );
 }
 
 #[test]

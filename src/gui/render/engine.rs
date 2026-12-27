@@ -76,6 +76,8 @@ pub struct Engine {
     pub tab_rename: Option<TabRenameState>,
     /// Active auto-hiding bottom-bar notification (`None` when no toast shown).
     pub toast: Option<ToastState>,
+    /// Pending close operation awaiting the busy-close confirmation dialog.
+    pub close_confirm: Option<crate::gui::handlers::CloseConfirmState>,
     /// Double-click detector for tabs: `(last_tab_id, detector)`.
     pub tab_double_click: (
         Option<crate::gui::widgets::TabId>,
@@ -401,6 +403,7 @@ impl Engine {
             search_cursor_epoch: std::time::Instant::now(),
             tab_rename: None,
             toast: None,
+            close_confirm: None,
             tab_double_click: (None, crate::click::DoubleClick::new()),
             pane_multi_click: std::cell::Cell::new(None),
             settings_config_mtime: None,
@@ -617,8 +620,8 @@ impl Engine {
     /// Dispatches an escape command to the renderer components.
     pub fn escape(&mut self, ctx: &Context) -> bool {
         let mut dirty = false;
-        if self.toast.take().is_some() {
-            // Toasts render through the menu overlay, hidden below.
+        if self.toast.take().is_some() || self.close_confirm.take().is_some() {
+            // Toasts and dialogs render through the menu overlay, hidden below.
             dirty = true;
         }
         dirty | self.renderer.on_escape(ctx, &self.device, &self.queue)

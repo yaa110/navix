@@ -455,6 +455,13 @@ impl Runner {
                         payload.cwd.as_deref(),
                     ) {
                         Ok(pty_id) => {
+                            if let Some((fd, shell_pid)) = event_loop.pty_process(pty_id) {
+                                payload.process_info.primary_fd.store(fd, Ordering::Release);
+                                payload
+                                    .process_info
+                                    .shell_pid
+                                    .store(shell_pid, Ordering::Release);
+                            }
                             let grid = TerminalGrid::new(
                                 payload.cols as usize,
                                 payload.rows as usize,
@@ -485,6 +492,7 @@ impl Runner {
                                     published_prompt_len: 0,
                                     published_sync_gen: 0,
                                     pending_write: Vec::new(),
+                                    process_info: Arc::clone(&payload.process_info),
                                 },
                             );
 
@@ -508,6 +516,8 @@ impl Runner {
                         self.dirty_since = None;
                     }
                     if let Some(ctx) = self.contexts.remove(&pty_id) {
+                        ctx.process_info.primary_fd.store(-1, Ordering::Release);
+                        ctx.process_info.shell_pid.store(0, Ordering::Release);
                         // Move the PtyContext to a background thread for Drop.
                         // The terminal grid + scrollback can be tens of MB; freeing
                         // them on the worker would block the run loop (and the

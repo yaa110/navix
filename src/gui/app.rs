@@ -270,11 +270,9 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
-                let ctx = self.ctx.as_ref().expect("context not initialized");
-                if let Some(engine) = self.engine.as_ref() {
-                    crate::gui::session::save_session(engine);
-                }
-                CloseRequestedHandler::handle(ctx, event_loop)
+                let ctx = self.ctx.as_mut().expect("context not initialized");
+                let engine = self.engine.as_mut().expect("engine not initialized");
+                CloseRequestedHandler::handle(ctx, engine, event_loop, self.conf_path.as_str());
             },
             WindowEvent::RedrawRequested => {
                 let conf_path = self.conf_path.clone();

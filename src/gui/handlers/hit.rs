@@ -2,7 +2,7 @@ use navix_bsp_tree::{NodeId, Split};
 
 use crate::gui::{
     handlers::{Action, ShortcutTarget},
-    widgets::{MenuStepperKind, TabId},
+    widgets::{DialogButton, MenuStepperKind, TabId},
 };
 
 /// Identifies which UI element was hit by a mouse interaction.
@@ -12,6 +12,8 @@ pub enum HitObject {
     MaximizeButton,
     MinimizeButton,
     MenuAction(Action),
+    MenuDialogButton(DialogButton),
+    MenuCheckbox,
     MenuShortcut(ShortcutTarget),
     MenuStep(MenuStepperKind, i8),
     MenuOutside,

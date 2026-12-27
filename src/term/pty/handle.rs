@@ -1,7 +1,10 @@
 use std::{
     cell::{Cell, RefCell},
     os::fd::RawFd,
-    sync::{Arc, RwLock},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicI32, AtomicU32, Ordering},
+    },
 };
 
 use navix_pty::PtyId;
@@ -133,6 +136,23 @@ impl CursorRenderState {
     }
 }
 
+/// Process identity shared with the owning PTY worker so the GUI can check
+/// whether the shell has a foreground job on demand.
+#[derive(Debug)]
+pub struct PtyProcessInfo {
+    pub(crate) primary_fd: AtomicI32,
+    pub(crate) shell_pid: AtomicU32,
+}
+
+impl Default for PtyProcessInfo {
+    fn default() -> Self {
+        Self {
+            primary_fd: AtomicI32::new(-1),
+            shell_pid: AtomicU32::new(0),
+        }
+    }
+}
+
 /// External thread's reference to a single pty.
 ///
 /// Writing input via [`write`] pushes bytes to a lock-free SPSC ring
@@ -160,6 +180,7 @@ pub struct PtyHandle {
     /// touching the worker thread's data.
     pub extra_table: Arc<RwLock<Vec<CellExtra>>>,
     pub(super) pool: Arc<ThreadPool>,
+    pub(super) process_info: Arc<PtyProcessInfo>,
     pub selection: Cell<Selection>,
     pub is_selecting: Cell<bool>,
     /// Per-pane isolated search state (query, matches, current index).
@@ -175,6 +196,31 @@ pub struct PtyHandle {
 }
 
 impl PtyHandle {
+    /// Returns true when the terminal is in alternate-screen mode or a
+    /// foreground job other than the shell owns the PTY. Called only on close
+    /// requests, so it stays off the hot rendering/IO paths.
+    pub fn is_busy(&self) -> bool {
+        let is_alt = self
+            .scrollback
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_alt
+            .load(Ordering::Acquire);
+        if is_alt {
+            return true;
+        }
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        let fd = self.process_info.primary_fd.load(Ordering::Acquire);
+        let shell_pid = self.process_info.shell_pid.load(Ordering::Acquire);
+        if fd < 0 || shell_pid == 0 {
+            return false;
+        }
+        let foreground_pgid = unsafe { libc::tcgetpgrp(fd) };
+        is_busy_state(false, foreground_pgid, shell_pid)
+    }
+
     /// Writes user input (keyboard, mouse escape sequences, paste) to the PTY.
     ///
     /// Data goes into the lock-free SPSC ring buffer first; that is the part
@@ -336,5 +382,29 @@ impl PtyHandle {
 impl Drop for PtyHandle {
     fn drop(&mut self) {
         let _ = self.pool.close(self);
+    }
+}
+
+fn is_busy_state(is_alt: bool, foreground_pgid: libc::pid_t, shell_pid: u32) -> bool {
+    if is_alt {
+        return true;
+    }
+    let Ok(shell_pid) = libc::pid_t::try_from(shell_pid) else {
+        return false;
+    };
+    shell_pid > 0 && foreground_pgid > 0 && foreground_pgid != shell_pid
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_state_detects_alt_screen_and_foreground_jobs() {
+        assert!(is_busy_state(true, 100, 100));
+        assert!(is_busy_state(false, 200, 100));
+        assert!(!is_busy_state(false, 100, 100));
+        assert!(!is_busy_state(false, -1, 100));
+        assert!(!is_busy_state(false, 200, 0));
     }
 }

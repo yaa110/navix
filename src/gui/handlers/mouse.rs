@@ -10,7 +10,7 @@ use winit::{
 use crate::{
     gui::{
         Context,
-        handlers::{Action, ActionHandler, HitObject, close_window},
+        handlers::{Action, ActionHandler, CloseHandler, HitObject, close_window},
         render::{
             Engine,
             operators::{FloatingPaneOperator, MenuOperator, PaneOperator, TabOperator},
@@ -1325,7 +1325,10 @@ impl PointerMovedHandler {
             dirty = menu.update_hover(x / scale_factor, y / scale_factor);
             let is_toggle = matches!(
                 menu.hit_test(x / scale_factor, y / scale_factor),
-                HitObject::SearchToggleCase | HitObject::ToastAction
+                HitObject::SearchToggleCase
+                    | HitObject::ToastAction
+                    | HitObject::MenuCheckbox
+                    | HitObject::MenuDialogButton(_)
             );
             if dirty {
                 engine.menu_update();
@@ -1367,7 +1370,9 @@ impl PointerButtonHandler {
         let shift_held = ctx.key_modifiers.shift_key();
         let menu_blocks_pty = {
             let menu = &engine.renderer.menu.pipeline.bindings.menu;
-            menu.is_visible && menu.contains(logical_mouse_x, logical_mouse_y)
+            menu.is_visible
+                && (menu.contains(logical_mouse_x, logical_mouse_y)
+                    || menu.cache_key == MenuCacheKey::CloseConfirm)
         };
         let mut pty_consumed_button = false;
         if menu_blocks_pty {
@@ -1408,7 +1413,7 @@ impl PointerButtonHandler {
         if is_pressed {
             match button {
                 ButtonSource::Mouse(MouseButton::Left) => {
-                    dirty |= Self::on_press(ctx, engine, position);
+                    dirty |= Self::on_press(ctx, engine, event_loop, conf_path, position);
                 },
                 ButtonSource::Mouse(MouseButton::Right)
                     if use_native_menu && !pty_consumed_button =>
@@ -1607,7 +1612,13 @@ impl PointerButtonHandler {
         }
     }
 
-    fn on_press(ctx: &Context, engine: &mut Engine, position: PhysicalPosition<f64>) -> bool {
+    fn on_press(
+        ctx: &mut Context,
+        engine: &mut Engine,
+        event_loop: &dyn ActiveEventLoop,
+        conf_path: &str,
+        position: PhysicalPosition<f64>,
+    ) -> bool {
         if engine.renderer.menu.pipeline.bindings.menu.is_visible {
             return false;
         }
@@ -1708,8 +1719,9 @@ impl PointerButtonHandler {
                 };
                 if let Some((idx, over_close)) = header_hit {
                     if over_close {
-                        engine.pane_stack_close_at(ctx, id, idx);
-                        return true;
+                        return CloseHandler::request_stack_pane_close(
+                            ctx, engine, event_loop, conf_path, id, idx,
+                        );
                     }
                     if engine.pane_stack_select_at(ctx, id, logical_mouse_y) {
                         return true;
@@ -1818,8 +1830,17 @@ impl PointerButtonHandler {
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 
-        let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
-        match menu.hit_test(logical_mouse_x, logical_mouse_y) {
+        let menu_hit = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.hit_test(logical_mouse_x, logical_mouse_y)
+        };
+        match menu_hit {
+            HitObject::MenuCheckbox => {
+                return CloseHandler::toggle_never_ask_again(ctx, engine);
+            },
+            HitObject::MenuDialogButton(button) => {
+                return CloseHandler::dialog_button(ctx, engine, event_loop, conf_path, button);
+            },
             HitObject::ToastAction => {
                 let action = engine.toast.as_ref().and_then(|t| t.action.clone());
                 engine.hide_toast(ctx);
@@ -1892,13 +1913,14 @@ impl PointerButtonHandler {
                 open_overflow_menu(ctx, engine);
                 true
             },
-            HitObject::TabCloseButton(id) => {
-                engine.tab_close(ctx, id);
-                if engine.tab_is_empty() {
-                    close_window(ctx, event_loop);
-                }
-                true
-            },
+            HitObject::TabCloseButton(id) => CloseHandler::request_tab_close(
+                ctx,
+                engine,
+                event_loop,
+                conf_path,
+                Some(id),
+                Action::TabClose(None),
+            ),
             HitObject::TabNewButton => {
                 engine.tab_create_new_button(ctx);
                 true
@@ -1985,6 +2007,26 @@ impl PointerButtonHandler {
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
         let logical_mouse_y = position.y as f32 / ctx.screen.scale_factor;
 
+        let menu_hit = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.hit_test(logical_mouse_x, logical_mouse_y)
+        };
+        let close_confirm_open = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.is_visible && menu.cache_key == MenuCacheKey::CloseConfirm
+        };
+        if close_confirm_open {
+            match menu_hit {
+                HitObject::MenuCheckbox => {
+                    return CloseHandler::toggle_never_ask_again(ctx, engine);
+                },
+                HitObject::MenuDialogButton(button) => {
+                    return CloseHandler::dialog_button(ctx, engine, event_loop, conf_path, button);
+                },
+                _ => return engine.escape(ctx),
+            }
+        }
+
         {
             let fp = &engine
                 .renderer
@@ -2012,8 +2054,7 @@ impl PointerButtonHandler {
             }
         }
 
-        let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
-        match menu.hit_test(logical_mouse_x, logical_mouse_y) {
+        match menu_hit {
             HitObject::MenuAction(action) => {
                 let mut dirty = engine.escape(ctx);
                 dirty |= ActionHandler::handle(ctx, engine, event_loop, conf_path, action);

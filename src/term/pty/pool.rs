@@ -14,7 +14,8 @@ use crate::{
     collections::RingBuffer,
     term::{
         pty::{
-            CreateRequestPayload, PtyHandle, PtyRequest, ResizeRequestPayload, Selection, Worker,
+            CreateRequestPayload, PtyHandle, PtyProcessInfo, PtyRequest, ResizeRequestPayload,
+            Selection, Worker,
         },
         scrollback::{CellExtra, ScrollbackBuffer},
     },
@@ -130,6 +131,7 @@ impl ThreadPool {
             64,
         ))));
         let extra_table_source: Arc<RwLock<Vec<CellExtra>>> = Arc::new(RwLock::new(Vec::new()));
+        let process_info = Arc::new(PtyProcessInfo::default());
 
         let capacity = Self::scrollback_capacity(scrollback_size, cols as usize, rows as usize);
 
@@ -164,6 +166,7 @@ impl ThreadPool {
             extra_table_source: Arc::clone(&extra_table_source),
             cell_width,
             cell_height,
+            process_info: Arc::clone(&process_info),
             parked_thread: thread::current(),
         });
 
@@ -191,6 +194,7 @@ impl ThreadPool {
                     scrollback: scrollback_source,
                     extra_table: extra_table_source,
                     pool: Arc::clone(self),
+                    process_info,
                     selection: Cell::new(Selection::new()),
                     is_selecting: Cell::new(false),
                     search: std::cell::RefCell::new(crate::term::pty::PaneSearchState::default()),

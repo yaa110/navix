@@ -10,7 +10,10 @@ use navix_pty::PtyId;
 
 use crate::{
     collections::RingReadHalf,
-    term::scrollback::{CellExtra, ScrollbackBuffer},
+    term::{
+        pty::PtyProcessInfo,
+        scrollback::{CellExtra, ScrollbackBuffer},
+    },
 };
 
 /// Command sent from the GUI thread to a worker thread.
@@ -55,6 +58,7 @@ pub struct CreateRequestPayload {
     pub scrollback_capacity: usize,
     pub cell_width: f32,
     pub cell_height: f32,
+    pub process_info: Arc<PtyProcessInfo>,
     pub parked_thread: Thread,
 }
 

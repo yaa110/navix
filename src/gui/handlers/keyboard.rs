@@ -51,6 +51,32 @@ impl KeyboardInputHandler {
             ctx.window.request_redraw();
         }
 
+        // Busy-close confirmation dialog is modal for keyboard input.
+        let close_confirm_open = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.is_visible && menu.cache_key == MenuCacheKey::CloseConfirm
+        };
+        if close_confirm_open {
+            if is_pressed && !event.repeat && !Self::is_modifier(key) {
+                match key {
+                    KeyCode::Escape => {
+                        crate::gui::handlers::CloseHandler::cancel(ctx, engine);
+                    },
+                    KeyCode::Enter | KeyCode::NumpadEnter => {
+                        crate::gui::handlers::CloseHandler::confirm(
+                            ctx, engine, event_loop, conf_path,
+                        );
+                    },
+                    KeyCode::Space => {
+                        crate::gui::handlers::CloseHandler::toggle_never_ask_again(ctx, engine);
+                    },
+                    _ => {},
+                }
+                ctx.window.request_redraw();
+            }
+            return;
+        }
+
         // In-place tab title renaming (started by double-clicking a tab).
         if engine.tab_rename.is_some() {
             if is_pressed && !Self::is_modifier(key) {
