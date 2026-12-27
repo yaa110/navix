@@ -29,6 +29,7 @@ pub struct WindowProfile {
     pub show_controls: bool,
     pub show_toolbar: bool,
     pub overflow_profile: OverflowProfile,
+    pub tabs_enabled: bool,
     pub tab_bar_visible: bool,
     pub tab_bar_position: TabBarPosition,
     pub auto_hide_on_focus_loss: bool,
@@ -49,6 +50,7 @@ impl WindowProfile {
             show_controls: true,
             show_toolbar: config.window.toolbar,
             overflow_profile: OverflowProfile::Main,
+            tabs_enabled: config.window.toolbar,
             tab_bar_visible: true,
             tab_bar_position: config.tab.position,
             auto_hide_on_focus_loss: false,
@@ -77,6 +79,7 @@ impl WindowProfile {
             show_controls: false,
             show_toolbar: false,
             overflow_profile: OverflowProfile::Quick,
+            tabs_enabled: true,
             tab_bar_visible,
             tab_bar_position,
             auto_hide_on_focus_loss: true,
@@ -94,9 +97,15 @@ impl WindowProfile {
     pub fn allows_action(&self, action: Action) -> bool {
         match self.mode {
             AppMode::Main => true,
-            AppMode::Quick => {
-                !matches!(action, Action::PaneOpenFloating | Action::KeyboardShortcuts)
-            },
+            AppMode::Quick => !matches!(
+                action,
+                Action::PaneOpenFloating
+                    | Action::KeyboardShortcuts
+                    | Action::Quit
+                    | Action::WindowFullscreen
+                    | Action::WindowMaximize
+                    | Action::WindowMinimize
+            ),
         }
     }
 }

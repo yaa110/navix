@@ -76,6 +76,11 @@ pub fn save_geometry(path: &Path, size: NormalizedSize) -> io::Result<()> {
     let yaml = serde_saphyr::to_string(&size).map_err(|err| io::Error::other(err.to_string()))?;
     let tmp = path.with_extension(format!("yaml.tmp.{}", std::process::id()));
     fs::write(&tmp, yaml)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+    }
     fs::rename(tmp, path)?;
     Ok(())
 }

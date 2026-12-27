@@ -42,6 +42,21 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         },
+        Some(navix::cmd::Commands::QuickTerminalCtl { action, config }) => {
+            let conf_path = config.unwrap_or(args.config);
+            use navix::{cmd::QuickTerminalCtl, quick_terminal::controller};
+            let result = match action {
+                QuickTerminalCtl::Toggle => controller::request_toggle(&conf_path),
+                QuickTerminalCtl::Show => controller::request_show(&conf_path),
+                QuickTerminalCtl::Hide => controller::request_hide(&conf_path),
+                QuickTerminalCtl::Reload => controller::request_reload(&conf_path),
+            };
+            if let Err(err) = result {
+                eprintln!("quick terminal control failed: {err}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        },
         None => {
             if let Err(err) = Terminal::run(args.config) {
                 eprintln!("failed to run the terminal: {err}");

@@ -486,15 +486,21 @@ pub fn pick_work_area(
     if matches!(screen, QuickTerminalScreen::Mouse)
         && let Some((pointer_x, pointer_y)) = pointer
     {
-        for (_, visible) in screens {
-            let rect =
-                cocoa_rect_to_top_left(visible.0, visible.1, visible.2, visible.3, primary_height);
-            if pointer_x >= rect.x
-                && pointer_x <= rect.x + rect.width
-                && pointer_y >= rect.y
-                && pointer_y <= rect.y + rect.height
+        for (frame, visible) in screens {
+            let frame_rect =
+                cocoa_rect_to_top_left(frame.0, frame.1, frame.2, frame.3, primary_height);
+            if pointer_x >= frame_rect.x
+                && pointer_x <= frame_rect.x + frame_rect.width
+                && pointer_y >= frame_rect.y
+                && pointer_y <= frame_rect.y + frame_rect.height
             {
-                return Some(rect);
+                return Some(cocoa_rect_to_top_left(
+                    visible.0,
+                    visible.1,
+                    visible.2,
+                    visible.3,
+                    primary_height,
+                ));
             }
         }
     }
@@ -504,6 +510,7 @@ pub fn pick_work_area(
 pub fn display_work_area(
     screen: QuickTerminalScreen,
     pointer: Option<(f64, f64)>,
+    _scale_factor: f64,
 ) -> Option<RectF64> {
     let mtm = MainThreadMarker::new()?;
     let ns_screens = NSScreen::screens(mtm);

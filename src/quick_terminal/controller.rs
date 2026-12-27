@@ -65,11 +65,40 @@ pub fn sync_from_config(conf_path: &str) -> anyhow::Result<()> {
     sync_config_with(&env, conf.quick_terminal.enabled)
 }
 
+fn uses_platform_autostart(env: &ControllerEnv) -> bool {
+    autostart::autostart_path().as_deref() == Some(env.autostart_path.as_path())
+}
+
+fn install_autostart(env: &ControllerEnv) -> anyhow::Result<()> {
+    if uses_platform_autostart(env) {
+        autostart::install(&env.paths, &env.exe, &env.conf_path)?;
+    } else {
+        autostart::install_at(&env.autostart_path, &env.exe, &env.conf_path)?;
+    }
+    Ok(())
+}
+
+fn uninstall_autostart(env: &ControllerEnv) -> anyhow::Result<()> {
+    if uses_platform_autostart(env) {
+        autostart::uninstall()?;
+    } else {
+        autostart::uninstall_at(&env.autostart_path)?;
+    }
+    Ok(())
+}
+
 /// Applies the enabled/disabled lifecycle policy using explicit paths.
 pub fn sync_config_with(env: &ControllerEnv, enabled: bool) -> anyhow::Result<()> {
     if enabled {
-        autostart::install_at(&env.autostart_path, &env.exe, &env.conf_path)?;
+        install_autostart(env)?;
         ensure_running_with(env)?;
+        // Notify an already-running helper about the new config without
+        // blocking startup/reload for another full timeout.
+        let _ = ipc::send_request(
+            &env.paths.socket,
+            &IpcRequest::ReloadConfig,
+            Duration::from_millis(500),
+        );
     } else {
         stop_and_clean_with(env)?;
     }
@@ -87,7 +116,7 @@ pub fn ensure_running_with(env: &ControllerEnv) -> anyhow::Result<()> {
     match ipc::send_request(
         &env.paths.socket,
         &IpcRequest::EnsureRunning,
-        Duration::from_millis(500),
+        Duration::from_millis(400),
     ) {
         Ok(response) if response.ok => return Ok(()),
         Ok(response) => {
@@ -117,37 +146,77 @@ pub fn ensure_running_with(env: &ControllerEnv) -> anyhow::Result<()> {
             });
         }
     }
-    let _child = command.spawn().map_err(|err| {
+    let mut child = command.spawn().map_err(|err| {
         anyhow::anyhow!(
             "failed to spawn quick terminal helper {}: {err}",
             env.exe.display()
         )
     })?;
+    // Reap the detached child if it exits while the main app is still alive,
+    // so disabling does not wait on a zombie process.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
 
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_millis(900);
     while Instant::now() < deadline {
-        if let Ok(response) = ipc::send_request(
+        match ipc::send_request(
             &env.paths.socket,
-            &IpcRequest::Ping,
-            Duration::from_millis(200),
-        ) && response.ok
-        {
-            return Ok(());
+            &IpcRequest::EnsureRunning,
+            Duration::from_millis(150),
+        ) {
+            Ok(response) if response.ok => return Ok(()),
+            Ok(response) => {
+                return Err(anyhow::anyhow!(
+                    "quick terminal helper reported an error: {}",
+                    response.error.unwrap_or_else(|| "unknown error".to_owned())
+                ));
+            },
+            Err(_) => std::thread::sleep(Duration::from_millis(25)),
         }
-        std::thread::sleep(Duration::from_millis(25));
     }
-    Ok(())
+    Err(anyhow::anyhow!(
+        "quick terminal helper did not become ready within 900ms"
+    ))
+}
+
+fn config_enabled(env: &ControllerEnv) -> bool {
+    Config::new(&env.conf_path).is_ok_and(|config| config.quick_terminal.enabled)
 }
 
 pub fn request_toggle(conf_path: &str) -> anyhow::Result<()> {
     let Some(env) = resolve_env(conf_path) else {
         return Ok(());
     };
+    if !config_enabled(&env) {
+        return Ok(());
+    }
     request_toggle_with(&env)
 }
 
 pub fn request_toggle_with(env: &ControllerEnv) -> anyhow::Result<()> {
     request_with_retry(env, IpcRequest::Toggle)
+}
+
+pub fn request_show(conf_path: &str) -> anyhow::Result<()> {
+    request_for_config(conf_path, IpcRequest::Show)
+}
+
+pub fn request_hide(conf_path: &str) -> anyhow::Result<()> {
+    let Some(env) = resolve_env(conf_path) else {
+        return Ok(());
+    };
+    request_with_retry(&env, IpcRequest::Hide)
+}
+
+fn request_for_config(conf_path: &str, request: IpcRequest) -> anyhow::Result<()> {
+    let Some(env) = resolve_env(conf_path) else {
+        return Ok(());
+    };
+    if !config_enabled(&env) {
+        return Ok(());
+    }
+    request_with_retry(&env, request)
 }
 
 pub fn request_reload(conf_path: &str) -> anyhow::Result<()> {
@@ -158,7 +227,7 @@ pub fn request_reload(conf_path: &str) -> anyhow::Result<()> {
 }
 
 fn request_with_retry(env: &ControllerEnv, request: IpcRequest) -> anyhow::Result<()> {
-    match ipc::send_request(&env.paths.socket, &request, Duration::from_millis(500)) {
+    match ipc::send_request(&env.paths.socket, &request, Duration::from_millis(400)) {
         Ok(response) if response.ok => return Ok(()),
         Ok(response) => {
             return Err(anyhow::anyhow!(
@@ -170,7 +239,7 @@ fn request_with_retry(env: &ControllerEnv, request: IpcRequest) -> anyhow::Resul
             ensure_running_with(env)?;
         },
     }
-    let response = ipc::send_request(&env.paths.socket, &request, Duration::from_millis(1000))?;
+    let response = ipc::send_request(&env.paths.socket, &request, Duration::from_millis(800))?;
     if response.ok {
         Ok(())
     } else {
@@ -189,27 +258,38 @@ pub fn stop_and_clean(conf_path: &str) -> anyhow::Result<()> {
 }
 
 pub fn stop_and_clean_with(env: &ControllerEnv) -> anyhow::Result<()> {
-    let pid = match ipc::send_request(
+    let confirmed_pid = match ipc::send_request(
         &env.paths.socket,
         &IpcRequest::ShutdownAndClean,
-        Duration::from_millis(500),
+        Duration::from_millis(400),
     ) {
         Ok(response) if response.ok => Some(response.pid),
-        _ => ipc::read_lock_pid(&env.paths.lock),
+        _ => None,
     };
-    if let Some(pid) = pid {
-        wait_for_pid_exit(pid, Duration::from_secs(2));
+    // Remove the login entry before waiting for the helper to exit, so a
+    // settings child killed by PTY SIGHUP can never leave a stale autostart.
+    uninstall_autostart(env)?;
+    let pid = confirmed_pid.or_else(|| ipc::read_lock_pid(&env.paths.lock));
+    if let Some(pid) = pid
+        && !wait_for_pid_exit(pid, Duration::from_secs(2))
+        && let Some(pid) = confirmed_pid
+        && pid_alive(pid)
+    {
+        terminate_pid(pid);
     }
-    let _ = autostart::uninstall_at(&env.autostart_path);
     env.paths.remove_all()?;
     Ok(())
 }
 
-fn wait_for_pid_exit(pid: u32, timeout: Duration) {
+fn wait_for_pid_exit(pid: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline && pid_alive(pid) {
+    while Instant::now() < deadline {
+        if !pid_alive(pid) {
+            return true;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
+    !pid_alive(pid)
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -221,6 +301,24 @@ fn pid_alive(pid: u32) -> bool {
     }
     let result = unsafe { libc::kill(pid, 0) };
     result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+fn terminate_pid(pid: u32) {
+    let Ok(pid) = i32::try_from(pid) else {
+        return;
+    };
+    if pid <= 0 {
+        return;
+    }
+    unsafe {
+        libc::kill(pid, libc::SIGTERM);
+    }
+    if !wait_for_pid_exit(pid as u32, Duration::from_millis(500)) {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+        let _ = wait_for_pid_exit(pid as u32, Duration::from_millis(200));
+    }
 }
 
 /// Processes one IPC request against the shared queue and returns its reply.
@@ -261,6 +359,7 @@ pub fn handle_ipc_request(
         },
         IpcRequest::ShutdownAndClean => {
             cleanup.store(true, std::sync::atomic::Ordering::Release);
+            events.request_cleanup();
             events.push(QuickEvent::ShutdownAndClean);
             IpcResponse::ok(visible)
         },

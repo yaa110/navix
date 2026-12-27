@@ -9,7 +9,7 @@ use crate::{
     quick_terminal::{
         animation::SLIDE_DURATION,
         geometry::{NormalizedSize, QuickResizeHandle, RectF64, WidthEdge, load_geometry},
-        runtime::{ResizeSession, RuntimeSettings, VisibilityModel, VisibilityState},
+        runtime::{HideReason, ResizeSession, RuntimeSettings, VisibilityModel, VisibilityState},
     },
 };
 
@@ -104,14 +104,18 @@ fn visibility_instant_and_focus_loss_guard() {
     assert!(!model.on_focus_lost(t0 + Duration::from_millis(50)));
     assert_eq!(model.state, VisibilityState::Visible);
 
-    // After the guard expires, focus loss starts hiding.
+    // After the guard expires, focus loss starts hiding and must not restore
+    // focus back to the app that was active before the Quick overlay.
     assert!(model.on_focus_lost(t0 + Duration::from_millis(300)));
     assert_eq!(model.state, VisibilityState::Hiding);
+    assert_eq!(model.hide_reason, Some(HideReason::FocusLoss));
+    assert!(!model.should_restore_focus(model.hide_reason));
     assert_eq!(model.current_y(t0 + Duration::from_millis(300)), 440.0);
     model.tick(t0 + Duration::from_millis(300) + SLIDE_DURATION);
     assert_eq!(model.state, VisibilityState::Hidden);
+    assert_eq!(model.take_hide_reason(), Some(HideReason::FocusLoss));
 
-    // Animation disabled hides immediately.
+    // Explicit user hide restores previous focus.
     model.begin_show(
         t0 + Duration::from_secs(1),
         work(),
@@ -123,6 +127,73 @@ fn visibility_instant_and_focus_loss_guard() {
     assert_eq!(model.state, VisibilityState::Visible);
     model.begin_hide(t0 + Duration::from_secs(1), false);
     assert_eq!(model.state, VisibilityState::Hidden);
+    assert_eq!(model.hide_reason, Some(HideReason::User));
+    assert!(model.should_restore_focus(model.hide_reason));
+}
+
+#[test]
+fn focus_loss_is_deferred_during_showing_and_guard_then_applied() {
+    let t0 = Instant::now();
+    let geometry = NormalizedSize::default();
+    let min = (100.0, 70.0);
+    let mut model = VisibilityModel::new();
+    model.animation_enabled = true;
+
+    model.begin_show(t0, work(), geometry, QuickTerminalPosition::Top, min, true);
+    assert_eq!(model.state, VisibilityState::Showing);
+    assert!(!model.on_focus_lost(t0 + Duration::from_millis(20)));
+    assert!(model.pending_focus_loss);
+    model.tick(t0 + SLIDE_DURATION);
+    assert_eq!(model.state, VisibilityState::Visible);
+    assert!(model.pending_focus_loss);
+    model.tick(t0 + Duration::from_millis(300));
+    assert_eq!(model.state, VisibilityState::Hiding);
+    assert_eq!(model.hide_reason, Some(HideReason::FocusLoss));
+    model.tick(t0 + Duration::from_millis(500));
+    assert_eq!(model.state, VisibilityState::Hidden);
+
+    // Focus loss during the post-show guard is remembered until expiry.
+    let t1 = t0 + Duration::from_secs(2);
+    model.animation_enabled = true;
+    model.begin_show(t1, work(), geometry, QuickTerminalPosition::Top, min, false);
+    assert_eq!(model.state, VisibilityState::Visible);
+    assert!(!model.on_focus_lost(t1 + Duration::from_millis(50)));
+    assert!(model.pending_focus_loss);
+    model.tick(t1 + Duration::from_millis(100));
+    assert_eq!(model.state, VisibilityState::Visible);
+    model.tick(t1 + Duration::from_millis(300));
+    assert_eq!(model.state, VisibilityState::Hiding);
+    assert_eq!(model.hide_reason, Some(HideReason::FocusLoss));
+
+    // Regaining focus before the guard expires cancels the deferred hide.
+    let t2 = t1 + Duration::from_secs(2);
+    model.begin_show(t2, work(), geometry, QuickTerminalPosition::Top, min, false);
+    assert!(!model.on_focus_lost(t2 + Duration::from_millis(50)));
+    model.on_focus_gained();
+    model.tick(t2 + Duration::from_millis(500));
+    assert_eq!(model.state, VisibilityState::Visible);
+    assert!(!model.pending_focus_loss);
+}
+
+#[test]
+fn show_is_idempotent_while_visible_or_showing() {
+    let t0 = Instant::now();
+    let geometry = NormalizedSize::default();
+    let min = (100.0, 70.0);
+    let mut model = VisibilityModel::new();
+    model.animation_enabled = true;
+    let first = model.begin_show(t0, work(), geometry, QuickTerminalPosition::Top, min, true);
+    let second = model.begin_show(
+        t0 + Duration::from_millis(20),
+        work(),
+        geometry,
+        QuickTerminalPosition::Bottom,
+        min,
+        true,
+    );
+    assert_eq!(first, second);
+    assert_eq!(first.y, 0.0);
+    assert_eq!(model.state, VisibilityState::Showing);
 }
 
 #[test]

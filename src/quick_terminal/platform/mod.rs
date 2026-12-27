@@ -167,7 +167,7 @@ pub fn platform_capabilities(is_wayland: bool, portal_available: bool) -> Platfo
             supports_animation: false,
             supports_global_shortcut: false,
             warning: Some(
-                "Wayland GlobalShortcuts portal unavailable: global shortcut registration is disabled, and Quick Terminal uses a borderless fallback window without anchoring or slide animation. Configure a compositor keybinding to the helper or use an X11 session."
+                "Wayland GlobalShortcuts portal unavailable: global shortcut registration is disabled, and Quick Terminal uses a borderless fallback window without anchoring or slide animation. Configure a compositor keybinding to `navix quick-terminal-ctl toggle` or use an X11 session."
                     .to_owned(),
             ),
         }

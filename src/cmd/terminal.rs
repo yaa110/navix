@@ -58,7 +58,15 @@ impl Terminal {
         })
         .or_else(|_| Log::init(LogOutput::Stderr));
         let res = (|| -> anyhow::Result<()> {
-            let event_loop = EventLoop::new()?;
+            let mut builder = EventLoop::builder();
+            #[cfg(target_os = "macos")]
+            if matches!(mode, AppMode::Quick) {
+                use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+                builder
+                    .with_activation_policy(ActivationPolicy::Accessory)
+                    .with_default_menu(false);
+            }
+            let event_loop = builder.build()?;
             event_loop.set_control_flow(ControlFlow::Wait);
             Ok(event_loop.run_app(Box::new(App::new_with_mode_and_events(
                 conf_path,

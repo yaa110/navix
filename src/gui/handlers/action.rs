@@ -265,6 +265,14 @@ impl<'de> Deserialize<'de> for Action {
 }
 
 impl ActionHandler {
+    fn notify_quick_reload(ctx: &Context) {
+        if matches!(ctx.mode, crate::gui::AppMode::Quick)
+            && let Some(events) = &ctx.quick_events
+        {
+            events.push(crate::quick_terminal::events::QuickEvent::ReloadConfig);
+        }
+    }
+
     /// Extends selection extent by (dc, dr). If `up` is true, moves in negative direction.
     fn extend_selection(ctx: &Context, engine: &Engine, dc: i64, dr: usize, up: bool) {
         use std::sync::atomic::Ordering;
@@ -409,15 +417,19 @@ impl ActionHandler {
                 ctx.window.request_redraw();
                 true
             },
-            Action::ConfigReload => ctx
-                .reload_config(engine, conf_path)
-                .map_err(|err| {
-                    tracing::error!(
-                        error = %err, path = conf_path,
-                        "failed to reload config"
-                    );
-                })
-                .unwrap_or(false),
+            Action::ConfigReload => {
+                let reloaded = ctx
+                    .reload_config(engine, conf_path)
+                    .map_err(|err| {
+                        tracing::error!(
+                            error = %err, path = conf_path,
+                            "failed to reload config"
+                        );
+                    })
+                    .unwrap_or(false);
+                Self::notify_quick_reload(ctx);
+                reloaded
+            },
             Action::CaptureScreenshot => {
                 let dir = directories::UserDirs::new()
                     .and_then(|dirs| dirs.desktop_dir().map(std::path::Path::to_path_buf))
@@ -1043,9 +1055,13 @@ impl ActionHandler {
                         .find_settings()
                         .is_none()
                     && !engine.tab_is_empty()
-                    && let Err(err) = ctx.reload_config(engine, conf_path)
                 {
-                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
+                    match ctx.reload_config(engine, conf_path) {
+                        Ok(_) => Self::notify_quick_reload(ctx),
+                        Err(err) => {
+                            tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed")
+                        },
+                    }
                 }
                 out
             },
@@ -1142,8 +1158,13 @@ impl ActionHandler {
 
         if engine.tab_is_empty() {
             close_window(ctx, event_loop);
-        } else if closed_settings && let Err(err) = ctx.reload_config(engine, conf_path) {
-            tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed");
+        } else if closed_settings {
+            match ctx.reload_config(engine, conf_path) {
+                Ok(_) => Self::notify_quick_reload(ctx),
+                Err(err) => {
+                    tracing::error!(error = %err, path = conf_path, "failed to reload config after settings tab closed")
+                },
+            }
         }
         true
     }

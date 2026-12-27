@@ -29,6 +29,7 @@ pub struct QuickEventQueue {
     inner: Arc<Mutex<EventQueueInner>>,
     visible: Arc<AtomicBool>,
     hotkey_error: Arc<Mutex<Option<String>>>,
+    cleanup_requested: Arc<AtomicBool>,
 }
 
 impl Default for QuickEventQueue {
@@ -46,6 +47,7 @@ impl QuickEventQueue {
             })),
             visible: Arc::new(AtomicBool::new(false)),
             hotkey_error: Arc::new(Mutex::new(None)),
+            cleanup_requested: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -92,5 +94,13 @@ impl QuickEventQueue {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    pub fn request_cleanup(&self) {
+        self.cleanup_requested.store(true, Ordering::Release);
+    }
+
+    pub fn is_cleanup_requested(&self) -> bool {
+        self.cleanup_requested.load(Ordering::Acquire)
     }
 }

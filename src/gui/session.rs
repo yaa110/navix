@@ -143,11 +143,13 @@ fn persist_session_job(path: &Path, state: &SessionState, histories: &[HistorySn
         if history.lines.is_empty() {
             continue;
         }
-        if fs::create_dir_all(&hdir).is_ok()
-            && fs::write(hdir.join(filename), history.lines.join("\n")).is_ok()
-        {
-            written.insert(filename.as_str());
-            save_pane_kitty_images(&hdir, filename, sb, &kitty, &history, start);
+        if fs::create_dir_all(&hdir).is_ok() {
+            let history_path = hdir.join(filename);
+            if fs::write(&history_path, history.lines.join("\n")).is_ok() {
+                set_owner_only_permissions(&history_path);
+                written.insert(filename.as_str());
+                save_pane_kitty_images(&hdir, filename, sb, &kitty, &history, start);
+            }
         }
     }
 
@@ -771,8 +773,17 @@ pub fn save_session_to_path(path: &Path, state: &SessionState) -> anyhow::Result
     let yaml = serde_saphyr::to_string(state)?;
     let tmp = path.with_extension(format!("yaml.tmp.{}", std::process::id()));
     fs::write(&tmp, yaml)?;
+    set_owner_only_permissions(&tmp);
     fs::rename(&tmp, path)?;
     Ok(())
+}
+
+fn set_owner_only_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
 }
 
 pub fn load_session_from_path(path: &Path) -> Option<SessionState> {
@@ -1092,6 +1103,7 @@ fn save_pane_kitty_images(
         )
         .is_ok()
         {
+            set_owner_only_permissions(&png_path);
             saved_images.push(SavedKittyImageMeta {
                 id: img.id,
                 number: img.number,
@@ -1110,7 +1122,10 @@ fn save_pane_kitty_images(
         placements,
     };
     if let Ok(json) = serde_json::to_string(&manifest) {
-        let _ = fs::write(kitty_manifest_path(&hdir.join(history_filename)), json);
+        let manifest_path = kitty_manifest_path(&hdir.join(history_filename));
+        if fs::write(&manifest_path, json).is_ok() {
+            set_owner_only_permissions(&manifest_path);
+        }
     }
 }
 

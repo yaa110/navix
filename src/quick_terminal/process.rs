@@ -54,13 +54,14 @@ pub fn run_helper(config_path: String) -> anyhow::Result<()> {
         Arc::clone(&stop),
     )?;
 
-    let result = Terminal::run_quick_with_events(config_path, events);
+    let result = Terminal::run_quick_with_events(config_path, events.clone());
     stop.store(true, Ordering::Release);
     let _ = listener_thread.join();
     let _ = fs::remove_file(&paths.socket);
     drop(guard);
-    if cleanup.load(Ordering::Acquire) {
-        let _ = crate::gui::session::flush_session_saver(Duration::from_secs(1));
+    let _ = crate::gui::session::flush_session_saver(Duration::from_secs(1));
+    if cleanup.load(Ordering::Acquire) || events.is_cleanup_requested() {
+        let _ = crate::quick_terminal::autostart::uninstall();
         let _ = paths.remove_all();
     }
     result
@@ -82,6 +83,14 @@ fn spawn_listener(
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                        let current_uid = unsafe { libc::getuid() };
+                        if !ipc::peer_uid(&stream).is_ok_and(|uid| uid == current_uid) {
+                            let _ = ipc::write_response(
+                                &mut stream,
+                                &IpcResponse::error("unauthorized IPC peer"),
+                            );
+                            continue;
+                        }
                         let response = match ipc::read_request(&mut stream) {
                             Ok(request) => handle_ipc_request(request, &events, &cleanup),
                             Err(err) => IpcResponse::error(format!("invalid IPC request: {err}")),

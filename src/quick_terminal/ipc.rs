@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, BufRead as _, BufReader, Seek as _, SeekFrom, Write as _},
+    io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
     os::unix::{
         fs::{OpenOptionsExt as _, PermissionsExt as _},
         io::AsRawFd as _,
@@ -122,23 +122,61 @@ pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// Returns the peer's effective UID for Unix-domain socket authentication.
+pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut uid = 0;
+        let mut gid = 0;
+        let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(uid)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let result = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut credentials as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(credentials.uid)
+    }
+}
+
 pub fn read_request(stream: &mut UnixStream) -> io::Result<IpcRequest> {
+    const MAX_REQUEST_BYTES: usize = 64 * 1024;
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut line = String::new();
-    let read = reader.read_line(&mut line)?;
+    let mut bytes = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(MAX_REQUEST_BYTES as u64 + 1)
+        .read_until(b'\n', &mut bytes)?;
     if read == 0 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "client closed before sending request",
         ));
     }
-    let line = line.trim();
-    if line.len() > 64 * 1024 {
+    if bytes.len() > MAX_REQUEST_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "IPC request is too large",
         ));
     }
+    let line = std::str::from_utf8(&bytes)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?
+        .trim();
     serde_json::from_str(line)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
 }

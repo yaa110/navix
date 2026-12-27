@@ -16,6 +16,7 @@ use x11rb::{
     connection::Connection as _,
     protocol::{
         Event,
+        randr::ConnectionExt as _,
         xproto::{
             self, Atom, AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, GrabMode,
             InputFocus, Keycode, ModMask, PropMode, Window as XWindow,
@@ -140,40 +141,94 @@ fn configure_x11_window(window: &dyn Window) -> Result<()> {
 }
 
 pub fn display_work_area(
-    _screen: QuickTerminalScreen,
-    _pointer: Option<(f64, f64)>,
+    screen: QuickTerminalScreen,
+    pointer: Option<(f64, f64)>,
+    scale_factor: f64,
 ) -> Option<RectF64> {
     if is_wayland_session() {
         return None;
     }
     let (conn, screen_num, root) = connect_x11()?;
-    let current_desktop = intern_atom(&conn, "_NET_CURRENT_DESKTOP")
-        .and_then(|atom| cardinal_property(&conn, root, atom))
-        .and_then(|values| values.first().copied())
-        .unwrap_or(0) as usize;
-    if let Some(atom) = intern_atom(&conn, "_NET_WORKAREA")
-        && let Some(values) = cardinal_property(&conn, root, atom)
-    {
-        let offset = current_desktop.saturating_mul(4);
-        if values.len() >= offset + 4 {
-            let width = values[offset + 2] as f64;
-            let height = values[offset + 3] as f64;
-            if width > 0.0 && height > 0.0 {
-                return Some(RectF64 {
-                    x: values[offset] as f64,
-                    y: values[offset + 1] as f64,
-                    width,
-                    height,
-                });
+    let scale = scale_factor.max(1.0);
+    let monitor_count = conn
+        .randr_get_monitors(root, true)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|reply| reply.monitors.len())
+        .unwrap_or(0);
+    let monitor_rect = selected_monitor_rect(&conn, root, screen, pointer);
+    if monitor_count <= 1 {
+        let current_desktop = intern_atom(&conn, "_NET_CURRENT_DESKTOP")
+            .and_then(|atom| cardinal_property(&conn, root, atom))
+            .and_then(|values| values.first().copied())
+            .unwrap_or(0) as usize;
+        if let Some(atom) = intern_atom(&conn, "_NET_WORKAREA")
+            && let Some(values) = cardinal_property(&conn, root, atom)
+        {
+            let offset = current_desktop.saturating_mul(4);
+            if values.len() >= offset + 4 {
+                let width = values[offset + 2] as f64;
+                let height = values[offset + 3] as f64;
+                if width > 0.0 && height > 0.0 {
+                    return Some(RectF64 {
+                        x: values[offset] as f64 / scale,
+                        y: values[offset + 1] as f64 / scale,
+                        width: width / scale,
+                        height: height / scale,
+                    });
+                }
             }
         }
     }
-    let screen = &conn.setup().roots[screen_num];
+    if let Some(rect) = monitor_rect {
+        return Some(RectF64 {
+            x: rect.x / scale,
+            y: rect.y / scale,
+            width: rect.width / scale,
+            height: rect.height / scale,
+        });
+    }
+    let root_screen = &conn.setup().roots[screen_num];
     Some(RectF64 {
         x: 0.0,
         y: 0.0,
-        width: screen.width_in_pixels as f64,
-        height: screen.height_in_pixels as f64,
+        width: f64::from(root_screen.width_in_pixels) / scale,
+        height: f64::from(root_screen.height_in_pixels) / scale,
+    })
+}
+
+fn selected_monitor_rect(
+    conn: &RustConnection,
+    root: XWindow,
+    screen: QuickTerminalScreen,
+    pointer: Option<(f64, f64)>,
+) -> Option<RectF64> {
+    let reply = conn.randr_get_monitors(root, true).ok()?.reply().ok()?;
+    let monitors = &reply.monitors;
+    if monitors.is_empty() {
+        return None;
+    }
+    let pointer_match = if matches!(screen, QuickTerminalScreen::Mouse)
+        && let Some((px, py)) = pointer
+    {
+        monitors.iter().find(|monitor| {
+            let x = f64::from(monitor.x);
+            let y = f64::from(monitor.y);
+            let width = f64::from(monitor.width);
+            let height = f64::from(monitor.height);
+            px >= x && px < x + width && py >= y && py < y + height
+        })
+    } else {
+        None
+    };
+    let monitor = pointer_match
+        .or_else(|| monitors.iter().find(|monitor| monitor.primary))
+        .unwrap_or(&monitors[0]);
+    Some(RectF64 {
+        x: f64::from(monitor.x),
+        y: f64::from(monitor.y),
+        width: f64::from(monitor.width),
+        height: f64::from(monitor.height),
     })
 }
 
@@ -301,9 +356,21 @@ pub fn register_hotkey(
     let join = thread::Builder::new()
         .name("navix-quick-hotkey".to_owned())
         .spawn(move || {
+            let mut last_release: Option<(u8, u32)> = None;
             while !stop_thread.load(Ordering::Acquire) {
                 match conn.poll_for_event() {
-                    Ok(Some(Event::KeyPress(_))) => queue.push(QuickEvent::Toggle),
+                    Ok(Some(Event::KeyRelease(release))) => {
+                        last_release = Some((release.detail, release.time));
+                    },
+                    Ok(Some(Event::KeyPress(press))) => {
+                        if last_release == Some((press.detail, press.time)) {
+                            // X11 auto-repeat emits Release+Press with the same timestamp.
+                            last_release = None;
+                        } else {
+                            last_release = None;
+                            queue.push(QuickEvent::Toggle);
+                        }
+                    },
                     Ok(Some(_)) => {},
                     Ok(None) => thread::sleep(Duration::from_millis(15)),
                     Err(_) => break,

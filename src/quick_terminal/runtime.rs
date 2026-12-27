@@ -1,7 +1,7 @@
 use std::{
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::Result;
@@ -95,6 +95,14 @@ pub enum VisibilityState {
     Hiding,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HideReason {
+    User,
+    FocusLoss,
+    Reset,
+    CloseRequested,
+}
+
 /// Pure visibility/animation/focus state machine for Quick Terminal.
 #[derive(Clone, Debug)]
 pub struct VisibilityModel {
@@ -104,6 +112,8 @@ pub struct VisibilityModel {
     pub animation: Option<SlideAnimation>,
     pub animation_enabled: bool,
     pub focus_guard_until: Option<Instant>,
+    pub pending_focus_loss: bool,
+    pub hide_reason: Option<HideReason>,
     pub settings: RuntimeSettings,
 }
 
@@ -128,6 +138,8 @@ impl VisibilityModel {
             animation: None,
             animation_enabled: settings.animation,
             focus_guard_until: None,
+            pending_focus_loss: false,
+            hide_reason: None,
             settings,
         }
     }
@@ -147,6 +159,12 @@ impl VisibilityModel {
         min_size: (f64, f64),
         animate: bool,
     ) -> RectF64 {
+        if matches!(
+            self.state,
+            VisibilityState::Showing | VisibilityState::Visible
+        ) {
+            return self.target_rect;
+        }
         let target_rect = anchor_rect(work, geometry, anchor, min_size);
         let offscreen_y = match anchor {
             QuickTerminalPosition::Top => work.y - target_rect.height,
@@ -157,6 +175,8 @@ impl VisibilityModel {
         self.target_rect = target_rect;
         self.offscreen_y = offscreen_y;
         self.focus_guard_until = Some(now + FOCUS_GUARD);
+        self.pending_focus_loss = false;
+        self.hide_reason = None;
 
         if self.state == VisibilityState::Hiding
             && animate
@@ -176,12 +196,18 @@ impl VisibilityModel {
     }
 
     pub fn begin_hide(&mut self, now: Instant, animate: bool) {
+        self.begin_hide_with_reason(now, animate, HideReason::User);
+    }
+
+    pub fn begin_hide_with_reason(&mut self, now: Instant, animate: bool, reason: HideReason) {
         if matches!(
             self.state,
             VisibilityState::Hidden | VisibilityState::Hiding
         ) {
             return;
         }
+        self.pending_focus_loss = false;
+        self.hide_reason = Some(reason);
         if animate && self.animation_enabled {
             let current_y = self.current_y(now);
             self.animation = Some(SlideAnimation::new(current_y, self.offscreen_y, now));
@@ -190,6 +216,10 @@ impl VisibilityModel {
             self.animation = None;
             self.state = VisibilityState::Hidden;
         }
+    }
+
+    pub fn take_hide_reason(&mut self) -> Option<HideReason> {
+        self.hide_reason.take()
     }
 
     pub fn toggle(
@@ -218,42 +248,73 @@ impl VisibilityModel {
             .unwrap_or(self.target_rect.y)
     }
 
-    /// Advances an active animation. Returns true when the state transitioned
-    /// to `Visible` or `Hidden`.
+    /// Advances an active animation or deferred focus-loss transition.
+    /// Returns true when the state changed.
     pub fn tick(&mut self, now: Instant) -> bool {
+        if self.state == VisibilityState::Visible
+            && self.pending_focus_loss
+            && self.focus_guard_until.is_none_or(|until| now >= until)
+        {
+            self.begin_hide_with_reason(now, self.animation_enabled, HideReason::FocusLoss);
+            return true;
+        }
+        let mut changed = false;
         if let Some(animation) = self.animation {
-            if !animation.is_done(now) {
-                return false;
-            }
-            let next = match self.state {
-                VisibilityState::Showing => VisibilityState::Visible,
-                VisibilityState::Hiding => VisibilityState::Hidden,
-                other => other,
-            };
-            self.animation = None;
-            if next != self.state {
-                self.state = next;
-                return true;
+            if animation.is_done(now) {
+                let next = match self.state {
+                    VisibilityState::Showing => VisibilityState::Visible,
+                    VisibilityState::Hiding => VisibilityState::Hidden,
+                    other => other,
+                };
+                self.animation = None;
+                if next != self.state {
+                    self.state = next;
+                    changed = true;
+                }
             }
         } else if self.state == VisibilityState::Showing {
             self.state = VisibilityState::Visible;
-            return true;
+            changed = true;
         } else if self.state == VisibilityState::Hiding {
             self.state = VisibilityState::Hidden;
-            return true;
+            changed = true;
         }
-        false
+        if self.state == VisibilityState::Visible
+            && self.pending_focus_loss
+            && self.focus_guard_until.is_none_or(|until| now >= until)
+        {
+            self.begin_hide_with_reason(now, self.animation_enabled, HideReason::FocusLoss);
+            changed = true;
+        }
+        changed
     }
 
     pub fn on_focus_lost(&mut self, now: Instant) -> bool {
-        if self.state != VisibilityState::Visible {
-            return false;
+        match self.state {
+            VisibilityState::Hidden | VisibilityState::Hiding => false,
+            VisibilityState::Showing => {
+                self.pending_focus_loss = true;
+                false
+            },
+            VisibilityState::Visible => {
+                if self.focus_guard_until.is_some_and(|until| now < until) {
+                    self.pending_focus_loss = true;
+                    return false;
+                }
+                self.pending_focus_loss = false;
+                self.begin_hide_with_reason(now, self.animation_enabled, HideReason::FocusLoss);
+                true
+            },
         }
-        if self.focus_guard_until.is_some_and(|until| now < until) {
-            return false;
-        }
-        self.begin_hide(now, self.animation_enabled);
-        true
+    }
+
+    pub fn on_focus_gained(&mut self) {
+        self.pending_focus_loss = false;
+        self.focus_guard_until = None;
+    }
+
+    pub fn should_restore_focus(&self, reason: Option<HideReason>) -> bool {
+        !matches!(reason, Some(HideReason::FocusLoss))
     }
 
     pub fn animation_deadline(&self) -> Option<Instant> {
@@ -332,6 +393,8 @@ pub struct QuickRuntime {
     last_pointer_logical: Option<(f64, f64)>,
     hotkey: Option<platform::HotkeyRegistration>,
     hotkey_shortcut: Option<KeyBinding>,
+    next_config_poll: Instant,
+    config_mtime: Option<Option<SystemTime>>,
 }
 
 impl QuickRuntime {
@@ -343,6 +406,7 @@ impl QuickRuntime {
         conf_path: String,
     ) -> Result<Self> {
         let geometry = load_geometry(&paths.geometry);
+        let config_mtime = Some(read_config_mtime(&conf_path));
         let caps = platform::capabilities();
         if let Some(warning) = &caps.warning {
             tracing::warn!("{warning}");
@@ -366,6 +430,8 @@ impl QuickRuntime {
             last_pointer_logical: None,
             hotkey: None,
             hotkey_shortcut: None,
+            next_config_poll: Instant::now() + Duration::from_millis(250),
+            config_mtime,
         };
         runtime.sync_hotkey(ctx);
         Ok(runtime)
@@ -433,6 +499,7 @@ impl QuickRuntime {
     }
 
     pub fn on_config_reloaded(&mut self, ctx: &Context, _engine: &mut Engine) {
+        self.config_mtime = Some(read_config_mtime(&self.conf_path));
         let disabled = self.model.apply_config(&ctx.config);
         self.settings = RuntimeSettings::from_config(&ctx.config);
         self.caps = platform::capabilities();
@@ -480,11 +547,18 @@ impl QuickRuntime {
         )
         .is_ok();
         if !sent {
+            self.events.request_cleanup();
             self.events.push(QuickEvent::ShutdownAndClean);
         }
     }
 
-    pub fn show(&mut self, ctx: &mut Context, _engine: &mut Engine, now: Instant) {
+    pub fn show(&mut self, ctx: &mut Context, engine: &mut Engine, now: Instant) {
+        if matches!(
+            self.model.state,
+            VisibilityState::Showing | VisibilityState::Visible
+        ) {
+            return;
+        }
         let work = self.resolve_work_area(ctx);
         let min = self.min_size(ctx);
         let animate =
@@ -510,8 +584,8 @@ impl QuickRuntime {
         ctx.window.set_visible(true);
         ctx.window.focus_window();
         self.events.set_visible(true);
-        if _engine.tab_is_empty() {
-            _engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
+        if engine.tab_is_empty() {
+            engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
         }
         ctx.window.request_redraw();
     }
@@ -542,9 +616,14 @@ impl QuickRuntime {
         self.persist_geometry();
         ctx.window.set_visible(false);
         self.events.set_visible(false);
-        if let Some(token) = self.saved_focus.take() {
+        let reason = self.model.take_hide_reason();
+        let token = self.saved_focus.take();
+        if self.model.should_restore_focus(reason)
+            && let Some(token) = token
+        {
             platform::restore_focus(token);
         }
+        self.model.pending_focus_loss = false;
     }
 
     fn persist_geometry(&self) {
@@ -564,6 +643,8 @@ impl QuickRuntime {
         self.model.animation = None;
         self.model.state = VisibilityState::Hidden;
         self.model.focus_guard_until = None;
+        self.model.pending_focus_loss = false;
+        self.model.hide_reason = Some(HideReason::Reset);
         self.resize = None;
         self.events.set_visible(false);
         ctx.window.set_visible(false);
@@ -578,6 +659,8 @@ impl QuickRuntime {
         self.model.animation = None;
         self.model.state = VisibilityState::Hidden;
         self.model.focus_guard_until = None;
+        self.model.pending_focus_loss = false;
+        self.model.hide_reason = Some(HideReason::CloseRequested);
         self.resize = None;
         self.events.set_visible(false);
         ctx.window.set_visible(false);
@@ -588,7 +671,7 @@ impl QuickRuntime {
 
     pub fn on_focus_changed(&mut self, ctx: &Context, focused: bool, now: Instant) {
         if focused {
-            self.model.focus_guard_until = None;
+            self.model.on_focus_gained();
             return;
         }
         if self.resize.is_some() {
@@ -601,45 +684,79 @@ impl QuickRuntime {
 
     pub fn on_about_to_wait(
         &mut self,
-        ctx: &Context,
-        _engine: &mut Engine,
+        ctx: &mut Context,
+        engine: &mut Engine,
         _event_loop: &dyn ActiveEventLoop,
         now: Instant,
     ) -> Option<Instant> {
-        if self.model.animation.is_none()
-            && !matches!(
+        let poll_deadline = self.poll_config(ctx, engine, now);
+        let had_animation = self.model.animation.is_some()
+            || matches!(
                 self.model.state,
                 VisibilityState::Showing | VisibilityState::Hiding
-            )
-        {
-            return None;
+            );
+        if had_animation {
+            let y = self.model.current_y(now);
+            ctx.window
+                .set_outer_position(LogicalPosition::new(self.model.target_rect.x, y).into());
         }
-        let y = self.model.current_y(now);
-        ctx.window
-            .set_outer_position(LogicalPosition::new(self.model.target_rect.x, y).into());
         let transitioned = self.model.tick(now);
         match self.model.state {
-            VisibilityState::Hidden => {
+            VisibilityState::Hidden if had_animation || transitioned => {
                 self.finish_hidden(ctx);
-                None
             },
-            VisibilityState::Visible => {
+            VisibilityState::Visible if had_animation => {
                 ctx.window.set_outer_position(
                     LogicalPosition::new(self.model.target_rect.x, self.model.target_rect.y).into(),
                 );
                 ctx.window.request_redraw();
-                None
             },
-            VisibilityState::Showing | VisibilityState::Hiding => {
-                ctx.window.request_redraw();
-                let _ = transitioned;
-                let end = self
-                    .model
-                    .animation_deadline()
-                    .unwrap_or(now + SLIDE_DURATION);
-                Some((now + ANIMATION_FRAME).min(end))
-            },
+            _ => {},
         }
+        let mut next = poll_deadline;
+        if matches!(
+            self.model.state,
+            VisibilityState::Showing | VisibilityState::Hiding
+        ) {
+            ctx.window.request_redraw();
+            let end = self
+                .model
+                .animation_deadline()
+                .unwrap_or(now + SLIDE_DURATION);
+            let deadline = (now + ANIMATION_FRAME).min(end);
+            next = Some(next.map_or(deadline, |current| current.min(deadline)));
+        } else if self.model.state == VisibilityState::Visible && self.model.pending_focus_loss {
+            let deadline = self
+                .model
+                .focus_guard_until
+                .unwrap_or(now + Duration::from_millis(16));
+            next = Some(next.map_or(deadline, |current| current.min(deadline)));
+        }
+        next
+    }
+
+    fn poll_config(
+        &mut self,
+        ctx: &mut Context,
+        engine: &mut Engine,
+        now: Instant,
+    ) -> Option<Instant> {
+        if now < self.next_config_poll {
+            return Some(self.next_config_poll);
+        }
+        self.next_config_poll = now + Duration::from_millis(250);
+        let mtime = read_config_mtime(&self.conf_path);
+        if self.config_mtime.as_ref() != Some(&mtime) {
+            self.config_mtime = Some(mtime);
+            let conf_path = self.conf_path.clone();
+            match ctx.reload_config(engine, &conf_path) {
+                Ok(_) => self.on_config_reloaded(ctx, engine),
+                Err(err) => {
+                    tracing::warn!(error = %err, path = conf_path.as_str(), "failed to reload quick terminal config");
+                },
+            }
+        }
+        Some(self.next_config_poll)
     }
 
     pub fn on_window_event(
@@ -654,8 +771,27 @@ impl QuickRuntime {
                 self.on_focus_changed(ctx, *focused, Instant::now());
                 false
             },
+            WindowEvent::ScaleFactorChanged { .. } => {
+                if matches!(
+                    self.model.state,
+                    VisibilityState::Visible | VisibilityState::Showing
+                ) {
+                    let work = self.resolve_work_area(ctx);
+                    let rect = anchor_rect(
+                        work,
+                        self.geometry,
+                        self.settings.position,
+                        self.min_size(ctx),
+                    );
+                    self.work_area = Some(work);
+                    self.model.target_rect = rect;
+                    self.apply_live_rect(ctx, rect);
+                    ctx.window.request_redraw();
+                }
+                false
+            },
             WindowEvent::PointerMoved { position, .. } => {
-                let scale = ctx.screen.scale_factor.max(1.0) as f64;
+                let scale = ctx.window.scale_factor().max(1.0);
                 let logical = (position.x / scale, position.y / scale);
                 self.last_pointer_logical = Some(logical);
                 if self.resize.is_some() {
@@ -689,7 +825,7 @@ impl QuickRuntime {
                 position,
                 ..
             } => {
-                let scale = ctx.screen.scale_factor.max(1.0) as f64;
+                let scale = ctx.window.scale_factor().max(1.0);
                 let logical = (position.x / scale, position.y / scale);
                 match state {
                     ElementState::Pressed => {
@@ -767,8 +903,11 @@ impl QuickRuntime {
 
     fn resolve_work_area(&self, ctx: &Context) -> RectF64 {
         if self.caps.supports_anchor
-            && let Some(work) =
-                platform::display_work_area(self.settings.screen, platform::pointer_location())
+            && let Some(work) = platform::display_work_area(
+                self.settings.screen,
+                platform::pointer_location(),
+                ctx.window.scale_factor().max(1.0),
+            )
         {
             return work;
         }
@@ -780,6 +919,12 @@ impl Drop for QuickRuntime {
     fn drop(&mut self) {
         self.persist_geometry();
     }
+}
+
+fn read_config_mtime(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
 }
 
 fn fallback_work_area(ctx: &Context) -> RectF64 {

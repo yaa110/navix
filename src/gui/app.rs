@@ -407,7 +407,7 @@ impl ApplicationHandler for App {
         let now = std::time::Instant::now();
         let runtime_deadline = if let (Some(runtime), Some(ctx), Some(engine)) = (
             self.quick_runtime.as_mut(),
-            self.ctx.as_ref(),
+            self.ctx.as_mut(),
             self.engine.as_mut(),
         ) {
             runtime.on_about_to_wait(ctx, engine, event_loop, now)

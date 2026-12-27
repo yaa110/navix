@@ -139,7 +139,7 @@ impl TabOperator for Engine {
     }
 
     fn tab_toggle_pin(&mut self, ctx: &Context, id: TabId) -> bool {
-        if !ctx.config.window.toolbar {
+        if !ctx.profile.tabs_enabled {
             return false;
         }
 
@@ -190,8 +190,7 @@ impl TabOperator for Engine {
         position: TabPosition,
         cwd: Option<&str>,
     ) {
-        if !ctx.config.window.toolbar && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
-        {
+        if !ctx.profile.tabs_enabled && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty() {
             return;
         }
 
@@ -228,8 +227,7 @@ impl TabOperator for Engine {
     ) -> bool {
         use std::sync::Arc;
 
-        if !ctx.config.window.toolbar && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty()
-        {
+        if !ctx.profile.tabs_enabled && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty() {
             return false;
         }
 
@@ -318,10 +316,10 @@ impl TabOperator for Engine {
     }
 
     fn tab_select_index(&mut self, ctx: &Context, index: usize) -> bool {
-        let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        if bindings.state.show_toolbar < 0.5 {
+        if !ctx.profile.tabs_enabled {
             return false;
         }
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
 
         let dirty = if bindings.tab_bar.select_index(index) {
             self.tab_refresh_select(ctx);
@@ -335,10 +333,10 @@ impl TabOperator for Engine {
     }
 
     fn tab_select_position(&mut self, ctx: &Context, position: TabPosition) -> bool {
-        let bindings = &mut self.renderer.chrome.pipeline.bindings;
-        if bindings.state.show_toolbar < 0.5 {
+        if !ctx.profile.tabs_enabled {
             return false;
         }
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
 
         let dirty = if bindings.tab_bar.select_position(position) {
             self.tab_refresh_select(ctx);
@@ -636,7 +634,7 @@ impl TabOperator for Engine {
     fn tab_close(&mut self, ctx: &Context, id: TabId) {
         self.renderer.on_escape(ctx, &self.device, &self.queue);
 
-        if !ctx.config.window.toolbar
+        if !ctx.profile.tabs_enabled
             && self.renderer.chrome.pipeline.bindings.tab_bar.tabs.len() > 1
         {
             return;

@@ -183,6 +183,38 @@ fn controller_disabled_cleans_without_spawning_and_is_idempotent() {
 }
 
 #[test]
+fn controller_enabled_sync_installs_autostart_and_notifies_running_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf = write_config(&dir, true);
+    let paths = QuickPaths::from_data_local(dir.path());
+    let socket = paths.socket.clone();
+    let listener = ipc::bind_socket(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            requests.push(ipc::read_request(&mut stream).unwrap());
+            ipc::write_response(&mut stream, &IpcResponse::ok(false)).unwrap();
+        }
+        requests
+    });
+    let auto = dir.path().join("run.navix.quick-terminal.entry");
+    let env = ControllerEnv {
+        paths: paths.clone(),
+        autostart_path: auto.clone(),
+        exe: dir.path().join("nonexistent-navix-binary"),
+        conf_path: Path::new(&conf).to_path_buf(),
+    };
+    controller::sync_config_with(&env, true).unwrap();
+    let requests = server.join().unwrap();
+    assert_eq!(
+        requests,
+        vec![IpcRequest::EnsureRunning, IpcRequest::ReloadConfig]
+    );
+    assert!(auto.exists());
+}
+
+#[test]
 fn settings_save_hook_syncs_controller() {
     let dir = tempfile::tempdir().unwrap();
     let conf = write_config(&dir, false);

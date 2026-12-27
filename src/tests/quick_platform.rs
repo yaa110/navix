@@ -175,6 +175,17 @@ mod macos_tests {
         assert_eq!(mouse.width, 1280.0);
         assert_eq!(mouse.height, 760.0);
 
+        // Pointer in the secondary display's top menu-strip area still belongs
+        // to that display's frame and selects its visible work area.
+        let top_strip = pick_work_area(
+            900.0,
+            &screens,
+            QuickTerminalScreen::Mouse,
+            Some((-200.0, 110.0)),
+        )
+        .unwrap();
+        assert_eq!(top_strip, mouse);
+
         let fallback = pick_work_area(
             900.0,
             &screens,

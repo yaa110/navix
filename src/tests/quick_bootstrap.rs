@@ -1,7 +1,7 @@
 use clap::Parser;
 
 use crate::{
-    cmd::{Args, Commands},
+    cmd::{Args, Commands, QuickTerminalCtl},
     gui::{
         AppMode,
         session::{
@@ -42,6 +42,15 @@ fn cli_parses_hidden_quick_terminal_subcommand_and_config() {
     assert!(matches!(
         args.command,
         Some(Commands::QuickTerminal { config: Some(path) }) if path == "/tmp/navix-quick.yaml"
+    ));
+
+    let args = Args::try_parse_from(["navix", "quick-terminal-ctl", "toggle"]).unwrap();
+    assert!(matches!(
+        args.command,
+        Some(Commands::QuickTerminalCtl {
+            action: QuickTerminalCtl::Toggle,
+            config: None
+        })
     ));
 }
 

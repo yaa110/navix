@@ -36,6 +36,23 @@ pub enum Commands {
         #[arg(short, long, value_name = "PATH")]
         config: Option<String>,
     },
+    /// Internal IPC client for Quick Terminal (compositor keybindings/fallback).
+    #[command(hide = true)]
+    QuickTerminalCtl {
+        #[arg(value_enum)]
+        action: QuickTerminalCtl,
+        /// Path to the configuration file.
+        #[arg(short, long, value_name = "PATH")]
+        config: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum QuickTerminalCtl {
+    Toggle,
+    Show,
+    Hide,
+    Reload,
 }
 
 impl Args {

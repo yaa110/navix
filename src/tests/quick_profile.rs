@@ -29,6 +29,12 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     assert!(quick.allows_action(Action::PaneSplitHorizontal(None)));
     assert!(quick.allows_action(Action::SettingsOpen));
     assert!(quick.allows_action(Action::CaptureScreenshot));
+    assert!(!quick.allows_action(Action::Quit));
+    assert!(!quick.allows_action(Action::WindowFullscreen));
+    assert!(!quick.allows_action(Action::WindowMaximize));
+    assert!(!quick.allows_action(Action::WindowMinimize));
+    assert!(quick.tabs_enabled);
+    assert!(main.tabs_enabled);
     assert_eq!(quick.overflow_profile, OverflowProfile::Quick);
     assert!(quick.auto_hide_on_focus_loss);
 }
@@ -100,6 +106,7 @@ fn quick_profile_resolves_all_tab_bar_positions() {
             quick.tab_bar_visible, expected_visible,
             "{anchor:?}/{requested:?}"
         );
+        assert!(quick.tabs_enabled, "{anchor:?}/{requested:?}");
     }
 }
 
