@@ -66,6 +66,7 @@ pub struct RuntimeSettings {
     pub tab_position: QuickTerminalTabPosition,
     pub screen: QuickTerminalScreen,
     pub animation: bool,
+    pub hide_on_focus_loss: bool,
 }
 
 impl RuntimeSettings {
@@ -78,6 +79,7 @@ impl RuntimeSettings {
             tab_position: quick.tab_position,
             screen: quick.screen,
             animation: quick.animation,
+            hide_on_focus_loss: quick.hide_on_focus_loss,
         }
     }
 }
@@ -148,6 +150,9 @@ impl VisibilityModel {
     pub fn apply_config(&mut self, config: &Config) -> bool {
         self.settings = RuntimeSettings::from_config(config);
         self.animation_enabled = self.settings.animation;
+        if !self.settings.hide_on_focus_loss {
+            self.pending_focus_loss = false;
+        }
         !self.settings.enabled
     }
 
@@ -254,6 +259,7 @@ impl VisibilityModel {
     pub fn tick(&mut self, now: Instant) -> bool {
         if self.state == VisibilityState::Visible
             && self.pending_focus_loss
+            && self.settings.hide_on_focus_loss
             && self.focus_guard_until.is_none_or(|until| now >= until)
         {
             self.begin_hide_with_reason(now, self.animation_enabled, HideReason::FocusLoss);
@@ -282,6 +288,7 @@ impl VisibilityModel {
         }
         if self.state == VisibilityState::Visible
             && self.pending_focus_loss
+            && self.settings.hide_on_focus_loss
             && self.focus_guard_until.is_none_or(|until| now >= until)
         {
             self.begin_hide_with_reason(now, self.animation_enabled, HideReason::FocusLoss);
@@ -291,6 +298,10 @@ impl VisibilityModel {
     }
 
     pub fn on_focus_lost(&mut self, now: Instant) -> bool {
+        if !self.settings.hide_on_focus_loss {
+            self.pending_focus_loss = false;
+            return false;
+        }
         match self.state {
             VisibilityState::Hidden | VisibilityState::Hiding => false,
             VisibilityState::Showing => {

@@ -47,6 +47,8 @@ spec:
     screen: mouse
     # Slide animation (~120 ms); disabled on unsupported Wayland fallback
     animation: true
+    # Hide when Quick Terminal loses focus (disable to stay open during sudo/Touch ID prompts)
+    hide_on_focus_loss: true
 
   pane:
     # frame | outline | compact | borderless

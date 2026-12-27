@@ -82,6 +82,7 @@ fn test_quick_terminal_config_defaults() {
     assert_eq!(quick.tab_position, QuickTerminalTabPosition::Auto);
     assert_eq!(quick.screen, QuickTerminalScreen::Mouse);
     assert!(quick.animation);
+    assert!(quick.hide_on_focus_loss);
     assert_eq!(QuickTerminal::default().shortcut.key, KeyCode::F12);
 }
 
@@ -97,6 +98,7 @@ position: bottom
 tab_position: inherit
 screen: primary
 animation: false
+hide_on_focus_loss: false
 "#,
     )
     .unwrap();
@@ -107,6 +109,7 @@ animation: false
     assert_eq!(quick.tab_position, QuickTerminalTabPosition::Inherit);
     assert_eq!(quick.screen, QuickTerminalScreen::Primary);
     assert!(!quick.animation);
+    assert!(!quick.hide_on_focus_loss);
 
     for (yaml, expected) in [
         ("position: top\n", QuickTerminalPosition::Top),
@@ -151,7 +154,8 @@ animation: false
             "position",
             "tab_position",
             "screen",
-            "animation"
+            "animation",
+            "hide_on_focus_loss"
         ]
     );
     let shortcut_field = QuickTerminal::fields()
@@ -171,6 +175,7 @@ animation: false
         "quick_terminal.tab_position",
         "quick_terminal.screen",
         "quick_terminal.animation",
+        "quick_terminal.hide_on_focus_loss",
     ] {
         assert!(config_paths.contains(&expected), "missing {expected}");
     }
@@ -448,6 +453,7 @@ fn test_example_manifests_parse_cleanly() {
     assert_eq!(quick.tab_position, QuickTerminalTabPosition::Auto);
     assert_eq!(quick.screen, QuickTerminalScreen::Mouse);
     assert!(quick.animation);
+    assert!(quick.hide_on_focus_loss);
     ThemeSpec::new(root.join("theme.yaml")).expect("example/theme.yaml must parse");
     crate::manifest::KeymapSpec::new(root.join("keymap.yaml"))
         .expect("example/keymap.yaml must parse");

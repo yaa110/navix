@@ -38,6 +38,11 @@ pub struct QuickTerminal {
         description = "Animate Quick Terminal sliding from/to its anchored edge"
     )]
     pub animation: bool,
+    #[config(
+        display_name = "Hide on focus loss",
+        description = "Hide Quick Terminal when it loses focus (disable to keep it visible during system authentication prompts or other focus changes)"
+    )]
+    pub hide_on_focus_loss: bool,
 }
 
 impl Default for QuickTerminal {
@@ -52,6 +57,7 @@ impl Default for QuickTerminal {
             tab_position: QuickTerminalTabPosition::Auto,
             screen: QuickTerminalScreen::Mouse,
             animation: true,
+            hide_on_focus_loss: true,
         }
     }
 }

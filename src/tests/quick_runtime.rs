@@ -263,6 +263,7 @@ fn runtime_settings_reflect_config_and_disable() {
     config.quick_terminal.tab_position = QuickTerminalTabPosition::Left;
     config.quick_terminal.screen = QuickTerminalScreen::Primary;
     config.quick_terminal.animation = false;
+    config.quick_terminal.hide_on_focus_loss = false;
     config.quick_terminal.shortcut = KeyBinding {
         key: KeyCode::F12,
         modifiers: ModifiersState::META | ModifiersState::SHIFT,
@@ -277,6 +278,7 @@ fn runtime_settings_reflect_config_and_disable() {
         tab_position: QuickTerminalTabPosition::Left,
         screen: QuickTerminalScreen::Primary,
         animation: false,
+        hide_on_focus_loss: false,
     };
     assert_eq!(RuntimeSettings::from_config(&config), expected);
 
@@ -288,4 +290,50 @@ fn runtime_settings_reflect_config_and_disable() {
     config.quick_terminal.enabled = false;
     assert!(model.apply_config(&config));
     assert!(!model.settings.enabled);
+}
+
+#[test]
+fn disabling_focus_loss_hide_keeps_visible_and_cancels_pending_hide() {
+    let t0 = Instant::now();
+    let geometry = NormalizedSize::default();
+    let min = (100.0, 70.0);
+    let mut config = Config::default();
+    config.quick_terminal.enabled = true;
+    config.quick_terminal.animation = false;
+    config.quick_terminal.hide_on_focus_loss = false;
+
+    let mut model = VisibilityModel::new();
+    let _ = model.apply_config(&config);
+    model.begin_show(t0, work(), geometry, QuickTerminalPosition::Top, min, false);
+    model.on_focus_gained();
+    assert!(!model.on_focus_lost(t0 + Duration::from_secs(1)));
+    assert_eq!(model.state, VisibilityState::Visible);
+    assert!(!model.pending_focus_loss);
+    // Manual toggle still hides when requested.
+    assert_eq!(
+        model.toggle(
+            t0 + Duration::from_secs(2),
+            work(),
+            geometry,
+            QuickTerminalPosition::Top,
+            min,
+            false
+        ),
+        VisibilityState::Hidden
+    );
+
+    // Reloading from hide-on-focus-loss=true to false cancels a pending hide.
+    let mut config = Config::default();
+    config.quick_terminal.enabled = true;
+    config.quick_terminal.animation = true;
+    let mut model = VisibilityModel::new();
+    let _ = model.apply_config(&config);
+    model.begin_show(t0, work(), geometry, QuickTerminalPosition::Top, min, true);
+    model.on_focus_lost(t0 + Duration::from_millis(20));
+    assert!(model.pending_focus_loss);
+    config.quick_terminal.hide_on_focus_loss = false;
+    let _ = model.apply_config(&config);
+    model.tick(t0 + Duration::from_secs(1));
+    assert_eq!(model.state, VisibilityState::Visible);
+    assert!(!model.pending_focus_loss);
 }

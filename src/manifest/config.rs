@@ -674,6 +674,7 @@ impl Config {
                     "quick_terminal.tab_position",
                     "quick_terminal.screen",
                     "quick_terminal.animation",
+                    "quick_terminal.hide_on_focus_loss",
                 ],
             ),
             (

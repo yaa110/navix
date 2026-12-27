@@ -100,6 +100,7 @@ impl Host for NavixHost {
             "quick_terminal.tab_position" => "auto",
             "quick_terminal.screen" => "mouse",
             "quick_terminal.animation" => "true",
+            "quick_terminal.hide_on_focus_loss" => "true",
             "pane.border" => "compact",
             "pane.focused_color" => "foreground",
             "pane.resize_step" => "16",
