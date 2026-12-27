@@ -14,6 +14,9 @@ pub struct ShortcutsHandler;
 impl ShortcutsHandler {
     /// Toggles the keyboard-shortcuts modal, populating it from the active keymap.
     pub(crate) fn open_or_toggle(ctx: &Context, engine: &mut Engine) -> bool {
+        if !ctx.profile.allows_shortcuts_dialog() {
+            return false;
+        }
         let already_open = {
             let menu = &engine.renderer.menu.pipeline.bindings.menu;
             menu.is_visible && menu.cache_key == MenuCacheKey::Shortcuts

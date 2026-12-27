@@ -38,6 +38,7 @@ pub struct ShortcutsState {
 
 /// Main rendering engine utilizing WGPU.
 pub struct Engine {
+    pub mode: crate::gui::AppMode,
     pub config: SurfaceConfiguration<Vec<TextureFormat>>,
     pub device: Device,
     pub queue: Queue,
@@ -382,6 +383,7 @@ impl Engine {
         surface.configure(&device, &config);
 
         Ok(Self {
+            mode: ctx.mode,
             renderer: Renderer::new(ctx, &device, &queue, &config),
             surface,
             device,

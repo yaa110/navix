@@ -9,7 +9,7 @@ use winit::{
 };
 
 use crate::{
-    gui::render::Engine,
+    gui::{AppMode, WindowProfile, render::Engine},
     manifest::{Appearance, Config, Decorations, Spec},
     term::{
         KeyboardEncoder,
@@ -19,6 +19,8 @@ use crate::{
 
 /// Shared state for the GUI and renderer.
 pub struct Context {
+    pub mode: AppMode,
+    pub profile: WindowProfile,
     pub config: Config,
     /// Dropped BEFORE `window` so all PTY worker threads (which hold an
     /// `Arc<Box<dyn Window>>` clone) join while the main thread still owns a
@@ -46,9 +48,22 @@ pub struct Screen {
 }
 
 impl Context {
-    /// Creates a new context, including the application window.
+    /// Creates a new main-window context, including the application window.
     pub fn new(conf: Config, event_loop: &dyn ActiveEventLoop) -> anyhow::Result<Self> {
+        Self::new_with_mode(conf, event_loop, AppMode::Main)
+    }
+
+    /// Creates a context for the requested window mode.
+    pub fn new_with_mode(
+        mut conf: Config,
+        event_loop: &dyn ActiveEventLoop,
+        mode: AppMode,
+    ) -> anyhow::Result<Self> {
         Self::apply_app_icon();
+        let profile = WindowProfile::for_mode(mode, &conf);
+        if matches!(mode, AppMode::Quick) {
+            conf.tab.position = profile.tab_bar_position;
+        }
 
         let mut attrs = WindowAttributes::default()
             .with_title(env!("CARGO_PKG_NAME"))
@@ -56,7 +71,9 @@ impl Context {
             .with_resizable(true)
             .with_visible(false)
             .with_enabled_buttons(WindowButtons::all())
-            .with_decorations(matches!(conf.window.decorations, Decorations::Native));
+            .with_decorations(
+                matches!(conf.window.decorations, Decorations::Native) && profile.show_decorations,
+            );
 
         #[cfg(target_os = "macos")]
         {
@@ -114,6 +131,8 @@ impl Context {
         Self::publish_theme_colors_for(&conf, is_dark);
 
         Ok(Self {
+            mode,
+            profile,
             is_dark,
             shell: Self::create_shell(&conf),
             glyph_size: Self::measure_glyph(&conf, font_size, screen.scale_factor),
@@ -155,7 +174,11 @@ impl Context {
 
     /// Reloads the configuration and updates the engine.
     pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> anyhow::Result<bool> {
-        let conf = Config::new(conf_path)?;
+        let mut conf = Config::new(conf_path)?;
+        let profile = WindowProfile::for_mode(self.mode, &conf);
+        if matches!(self.mode, AppMode::Quick) {
+            conf.tab.position = profile.tab_bar_position;
+        }
         let is_dark = Self::determine_is_dark(self.window.as_ref().as_ref(), conf.appearance, None);
 
         let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
@@ -184,6 +207,7 @@ impl Context {
             engine.renderer.term.clear_caches();
         }
         self.config = conf;
+        self.profile = profile;
         self.publish_theme_colors();
 
         engine.update_config(self);

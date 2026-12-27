@@ -2091,12 +2091,15 @@ fn macos_app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// Rebuilds and reopens the toolbar overflow menu at its current toolbar edge.
 fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
+    let items = match ctx.profile.overflow_profile {
+        crate::gui::OverflowProfile::Main => {
+            MenuItem::overflow_items(ctx.config.scale_factor, ctx.config.terminal.font_size)
+        },
+        crate::gui::OverflowProfile::Quick => MenuItem::quick_overflow_items(),
+    };
     let (menu_width, menu_height) = {
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
-        menu.set_items(
-            MenuCacheKey::OverflowMenu,
-            MenuItem::overflow_items(ctx.config.scale_factor, ctx.config.terminal.font_size),
-        );
+        menu.set_items(MenuCacheKey::OverflowMenu, items);
         (menu.width, menu.height())
     };
     let (anchor_x, anchor_y) = {

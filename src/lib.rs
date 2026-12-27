@@ -23,6 +23,7 @@ pub mod gui {
     mod fonts;
     #[cfg(target_os = "macos")]
     pub mod native_menu;
+    pub mod profile;
     pub mod session;
 
     pub mod widgets {
@@ -179,7 +180,7 @@ pub mod gui {
         pub use self::{display::*, engine::*, listener::*, renderer::*};
     }
 
-    pub use self::{app::*, context::*, fonts::*};
+    pub use self::{app::*, context::*, fonts::*, profile::*};
 }
 
 pub use navix_settings as settings;
@@ -288,6 +289,7 @@ mod tests {
     mod manifest;
     mod pty;
     mod queue;
+    mod quick_profile;
     mod ring;
     mod settings_reload;
     mod settings_schema;

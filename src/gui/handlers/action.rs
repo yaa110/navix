@@ -377,6 +377,9 @@ impl ActionHandler {
         conf_path: &str,
         action: Action,
     ) -> bool {
+        if !ctx.profile.allows_action(action) {
+            return false;
+        }
         if !matches!(
             action,
             Action::TabClose(None)

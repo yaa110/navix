@@ -638,6 +638,27 @@ impl MenuItem {
         ]
     }
 
+    /// Generates the restricted overflow menu for Quick Terminal.
+    pub fn quick_overflow_items() -> Vec<Self> {
+        vec![
+            MenuItem::Action {
+                action: Action::CaptureScreenshot,
+                label: "Capture Screen",
+                icon: "\u{e064}",
+            },
+            MenuItem::Action {
+                action: Action::ConfigReload,
+                label: "Reload Config",
+                icon: "\u{e144}",
+            },
+            MenuItem::Action {
+                action: Action::SettingsOpen,
+                label: "Settings",
+                icon: "\u{e245}",
+            },
+        ]
+    }
+
     /// Generates context menu items for the main viewport.
     pub fn context_items(logical_x: f32, logical_y: f32) -> Vec<Self> {
         vec![
