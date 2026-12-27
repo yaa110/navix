@@ -27,21 +27,21 @@ pub const MENU_STEPPER_GAP: f32 = 4.0;
 pub const MENU_STEPPER_RIGHT_PADDING: f32 = 10.0;
 
 /// Close-confirmation dialog geometry (logical pixels).
-pub const CLOSE_DIALOG_WIDTH: f32 = 440.0;
-pub const CLOSE_DIALOG_HEIGHT: f32 = 222.0;
-pub const CLOSE_DIALOG_BODY_LINE_HEIGHT: f32 = 20.0;
-const CLOSE_DIALOG_SIDE_PADDING: f32 = 24.0;
-const CLOSE_DIALOG_TITLE_BASELINE: f32 = 38.0;
-const CLOSE_DIALOG_BODY_BASELINE: f32 = 66.0;
-const CLOSE_DIALOG_CHECKBOX_ROW_TOP: f32 = 102.0;
-const CLOSE_DIALOG_CHECKBOX_ROW_HEIGHT: f32 = 30.0;
-const CLOSE_DIALOG_CHECKBOX_ROW_WIDTH: f32 = 160.0;
-const CLOSE_DIALOG_CHECKBOX_SIZE: f32 = 16.0;
-const CLOSE_DIALOG_CHECKBOX_GAP: f32 = 8.0;
+pub const CLOSE_DIALOG_WIDTH: f32 = 260.0;
+pub const CLOSE_DIALOG_HEIGHT: f32 = 152.0;
+pub const CLOSE_DIALOG_BODY_LINE_HEIGHT: f32 = 18.0;
+const CLOSE_DIALOG_SIDE_PADDING: f32 = 18.0;
+const CLOSE_DIALOG_TITLE_BASELINE: f32 = 29.0;
+const CLOSE_DIALOG_BODY_BASELINE: f32 = 50.0;
+const CLOSE_DIALOG_CHECKBOX_ROW_TOP: f32 = 79.0;
+const CLOSE_DIALOG_CHECKBOX_ROW_HEIGHT: f32 = 25.0;
+const CLOSE_DIALOG_CHECKBOX_ROW_WIDTH: f32 = 146.0;
+const CLOSE_DIALOG_CHECKBOX_SIZE: f32 = 14.0;
+const CLOSE_DIALOG_CHECKBOX_GAP: f32 = 7.0;
 const CLOSE_DIALOG_CHECKBOX_LABEL_WIDTH: f32 = 98.0;
-const CLOSE_DIALOG_BUTTON_TOP: f32 = 156.0;
-const CLOSE_DIALOG_BUTTON_HEIGHT: f32 = 42.0;
-const CLOSE_DIALOG_BUTTON_GAP: f32 = 12.0;
+const CLOSE_DIALOG_BUTTON_TOP: f32 = 112.0;
+const CLOSE_DIALOG_BUTTON_HEIGHT: f32 = 28.0;
+const CLOSE_DIALOG_BUTTON_GAP: f32 = 10.0;
 
 /// Computed geometry for the close-confirmation dialog, shared by hit testing
 /// and custom rendering.
@@ -407,9 +407,7 @@ impl Menu {
         let old = self.hover_bounds;
         if self.cache_key == MenuCacheKey::CloseConfirm {
             self.hover_bounds = self.close_confirm_layout().and_then(|layout| {
-                if point_in_rect(layout.checkbox_row, logical_mouse_x, logical_mouse_y) {
-                    Some(layout.checkbox_row)
-                } else if point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y) {
+                if point_in_rect(layout.cancel, logical_mouse_x, logical_mouse_y) {
                     Some(layout.cancel)
                 } else if point_in_rect(layout.confirm, logical_mouse_x, logical_mouse_y) {
                     Some(layout.confirm)
@@ -1038,7 +1036,9 @@ mod tests {
         let layout = menu.close_confirm_layout().expect("close dialog layout");
         assert!((layout.cancel[2] - layout.confirm[2]).abs() < f32::EPSILON);
         assert!(layout.cancel[0] + layout.cancel[2] < layout.confirm[0]);
-        assert!(layout.confirm[0] + layout.confirm[2] <= menu.x + menu.width - 20.0 + f32::EPSILON);
+        let left_margin = layout.cancel[0] - menu.x;
+        let right_margin = menu.x + menu.width - (layout.confirm[0] + layout.confirm[2]);
+        assert!((left_margin - right_margin).abs() < f32::EPSILON);
         assert!((layout.cancel[1] - layout.confirm[1]).abs() < f32::EPSILON);
         let center = |rect: [f32; 4]| (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
         let (cx, cy) = center(layout.checkbox_row);
@@ -1079,6 +1079,12 @@ mod tests {
             menu.hit_test(cx, cy),
             HitObject::MenuDialogButton(DialogButton::Confirm)
         ));
+
+        // The checkbox keeps the pointer cursor but has no visual hover state.
+        let (bx, by) = center(layout.checkbox_row);
+        assert!(matches!(menu.hit_test(bx, by), HitObject::MenuCheckbox));
+        assert!(menu.update_hover(bx, by));
+        assert_eq!(menu.hover_bounds(), None);
     }
 
     #[test]

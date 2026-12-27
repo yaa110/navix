@@ -58,7 +58,7 @@ impl MenuUniform {
         self.corner_radii = corner_radii_for(cache_key, self.radius);
         self.shadow_softness = match cache_key {
             MenuCacheKey::Shortcuts => 28.0,
-            MenuCacheKey::CloseConfirm => 34.0,
+            MenuCacheKey::CloseConfirm => 20.0,
             _ => 16.0,
         };
         let is_dark = self.text_rgba[0] > 0.5;
@@ -163,7 +163,7 @@ pub fn corner_radii_for(cache_key: MenuCacheKey, radius: f32) -> [f32; 4] {
     match cache_key {
         MenuCacheKey::Toast => [radius, 0.0, 0.0, 0.0],
         MenuCacheKey::Shortcuts => [12.0; 4],
-        MenuCacheKey::CloseConfirm => [24.0; 4],
+        MenuCacheKey::CloseConfirm => [20.0; 4],
         _ => [radius; 4],
     }
 }
