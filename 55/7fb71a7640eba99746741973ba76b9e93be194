@@ -1,0 +1,100 @@
+src/gui/render/operators/pane.rs
+  s_95b9d6083b27d1::t_f1bcfe528bf4c4 9
+src/gui/handlers/close.rs
+  s_95b9d6083b27d1::t_ab2cf6e3d0bea5 267
+  s_95b9d6083b27d1::t_68bf57567a8043 15
+  s_95b9d6083b27d1::t_48ba098db0c888 543-554
+  s_95b9d6083b27d1::t_d2a17cb9e215e8 1-3,6-14,16-45,51-57,84-129,131-210,212-266,268-542
+  s_95b9d6083b27d1::t_6f46fae006a539 130,211
+src/term/pty/handle.rs
+  s_95b9d6083b27d1::t_cea2637f956a45 183
+  s_95b9d6083b27d1::t_b2fce4f2eaeb2f 388-397
+  s_95b9d6083b27d1::t_1627b3253f5260 145,153-154,222,387,398-410
+  s_95b9d6083b27d1::t_9467a17d8fecb0 142-144
+  s_95b9d6083b27d1::t_5df40489663ed7 4-7,139-141,146-152,155,199-221,223
+src/term/pty/pool.rs
+  s_95b9d6083b27d1::t_0023bef990a614 134
+src/gui/widgets/menu.rs
+  s_95b9d6083b27d1::t_f6dbff94bf7d32 322-324
+  s_95b9d6083b27d1::t_2115b5141e6c20 866
+  s_95b9d6083b27d1::t_6f46fae006a539 879-883
+  s_95b9d6083b27d1::t_49f438c00bb257 850,852-865,867-877,914-915
+  s_95b9d6083b27d1::t_33b9ddfdbda289 553-556
+  s_95b9d6083b27d1::t_87096340843669 884-913
+  s_95b9d6083b27d1::t_8c8ddc706fc5e5 669-695
+  s_95b9d6083b27d1::t_d2b633ec2a08db 91-92,122-128,138-145,394-395,849,851,878
+src/term/pty/request.rs
+  s_95b9d6083b27d1::t_55cddfee370d76 13-16
+src/gui/render/engine.rs
+  s_95b9d6083b27d1::t_f49f659ba38b8c 79-80,406
+src/gui/render/components/menu/text.rs
+  s_95b9d6083b27d1::t_6f46fae006a539 407-410,1159-1160
+  s_95b9d6083b27d1::t_12df82e645a67f 54-58
+  s_95b9d6083b27d1::t_1af3fedbd5d0b0 27,302-305,328-350,1166-1182
+src/tests/settings_tui.rs
+  s_95b9d6083b27d1::t_bad65b628015a0 254-257
+src/term/pty/context.rs
+  s_95b9d6083b27d1::t_9439fa80dd4979 43
+src/gui/native_menu.rs
+  s_95b9d6083b27d1::t_812c6a4095545c 117-119
+src/gui/widgets/pane.rs
+  s_95b9d6083b27d1::t_ed2f05f5d3e9cd 747-755
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_efae8fab4c6cee 208,211-230
+  s_95b9d6083b27d1::t_62c7b66889d452 209-210
+  s_95b9d6083b27d1::t_c89f54da250677 207
+crates/pty/src/event_loop.rs
+  s_95b9d6083b27d1::t_6f46fae006a539 16-17
+  s_95b9d6083b27d1::t_22a5ec4606b924 149-158
+src/gui/app.rs
+  s_95b9d6083b27d1::t_67fd605fd8898c 273-275
+src/gui/handlers/keyboard.rs
+  s_95b9d6083b27d1::t_1d77ddf36c4ffc 60
+  s_95b9d6083b27d1::t_f67b3b1da62a3d 54-59,61-79
+src/gui/handlers/action.rs
+  s_95b9d6083b27d1::t_6f46fae006a539 663
+  s_95b9d6083b27d1::t_87c220ce80871f 1026
+  s_95b9d6083b27d1::t_cee7b042ed310b 10,15,520-528,530-538
+src/gui/uniforms/menu.rs
+  s_95b9d6083b27d1::t_74044450a5b574 145
+crates/pty/Cargo.toml
+  s_95b9d6083b27d1::t_ce4866a91ef45f 9
+src/settings_host.rs
+  s_95b9d6083b27d1::t_ae6e7f251fd21e 118
+src/term/pty/worker.rs
+  s_95b9d6083b27d1::t_32bc777c89295c 458-464
+src/gui/handlers/hit.rs
+  s_95b9d6083b27d1::t_bf91d38154da16 5,15-16
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_3f561f534e8bd0 715
+  s_95b9d6083b27d1::t_1c4bd144589225 625
+example/config.yaml
+  s_95b9d6083b27d1::t_0bedf40385955c 76-77
+src/gui/handlers/mouse.rs
+  s_95b9d6083b27d1::t_ba9a816758824d 1328-1331
+  s_95b9d6083b27d1::t_cafaa0d2819932 1722-1724
+  s_95b9d6083b27d1::t_3ed7553905ffae 1833-1836,2010-2029
+  s_95b9d6083b27d1::t_6043cf5d14f4ff 1416
+  s_95b9d6083b27d1::t_bb9372f5a4f7aa 1837,2057
+  s_95b9d6083b27d1::t_d272e1601cd8f7 1838-1840
+Cargo.toml
+  s_95b9d6083b27d1::t_2dd9645f7979df 20
+Cargo.lock
+  s_95b9d6083b27d1::t_da5266f22cb3c9 1775,1844
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "557fb71a7640eba99746741973ba76b9e93be194",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
