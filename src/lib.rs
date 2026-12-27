@@ -191,6 +191,7 @@ pub mod settings_host;
 
 mod utils {
     pub mod click;
+    pub mod clipboard;
     pub mod color;
     pub mod log;
 

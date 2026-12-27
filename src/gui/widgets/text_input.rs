@@ -130,26 +130,21 @@ impl TextInput {
         if primary && !mods.alt_key() && !shift {
             match key {
                 KeyCode::KeyC => {
-                    if let Some(sel) = self.selected_text()
-                        && let Ok(mut cb) = arboard::Clipboard::new()
-                    {
-                        let _ = cb.set_text(sel.to_owned());
+                    if let Some(sel) = self.selected_text() {
+                        let _ = crate::utils::clipboard::write_text(sel);
                     }
                     return TextInputOutcome::CursorChanged;
                 },
                 KeyCode::KeyX => {
                     if let Some(sel) = self.selected_text().map(str::to_owned) {
-                        if let Ok(mut cb) = arboard::Clipboard::new() {
-                            let _ = cb.set_text(sel);
-                        }
+                        let _ = crate::utils::clipboard::write_text(&sel);
                         self.delete_selection();
                         return TextInputOutcome::TextChanged;
                     }
                     return TextInputOutcome::CursorChanged;
                 },
                 KeyCode::KeyV => {
-                    if let Ok(mut cb) = arboard::Clipboard::new()
-                        && let Ok(clip) = cb.get_text()
+                    if let Some(clip) = crate::utils::clipboard::read_text()
                         && self.insert_str(&clip)
                     {
                         return TextInputOutcome::TextChanged;

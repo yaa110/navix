@@ -475,9 +475,7 @@ impl ActionHandler {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .selected_text_with_extras(sr, sc, er, ec, &extras);
-                if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                    let _ = clipboard.set_text(text);
-                }
+                let _ = crate::utils::clipboard::write_text(&text);
                 false
             },
             Action::FontSizeDecrease | Action::FontSizeIncrease | Action::FontSizeReset => {
@@ -642,10 +640,7 @@ impl ActionHandler {
             Action::PaneSwapUp => engine.pane_swap(ctx, Direction::Up),
             Action::PaneZoom(mouse_pos) => engine.pane_zoom(ctx, mouse_pos),
             Action::Paste => {
-                let clipboard_text = arboard::Clipboard::new()
-                    .ok()
-                    .and_then(|mut c| c.get_text().ok())
-                    .unwrap_or_default();
+                let clipboard_text = crate::utils::clipboard::read_text().unwrap_or_default();
                 if !clipboard_text.is_empty() {
                     let fp_visible = engine
                         .renderer

@@ -81,33 +81,55 @@ impl Shell {
         })
     }
 
-    /// Detects the default user shell deterministically.
-    ///
-    /// Resolution order:
-    /// 1. `$SHELL` environment variable (if path exists)
-    /// 2. `getpwuid(getuid())->pw_shell` from `/etc/passwd`
-    /// 3. `"/bin/sh"` fallback
-    fn detect_shell() -> String {
-        if let Ok(shell) = std::env::var("SHELL")
-            && !shell.is_empty()
-            && Path::new(&shell).exists()
-        {
-            return shell;
-        }
+    fn valid_shell_path(path: &str) -> bool {
+        !path.is_empty() && Path::new(path).is_file()
+    }
 
+    fn passwd_shell() -> Option<String> {
         let uid = unsafe { libc::getuid() };
         let pwd = unsafe { libc::getpwuid(uid) };
-        if !pwd.is_null() && !unsafe { *pwd }.pw_shell.is_null() {
-            let shell_ptr = unsafe { *pwd }.pw_shell;
-            let c_str = unsafe { CStr::from_ptr(shell_ptr) };
-            if let Ok(s) = c_str.to_str()
-                && !s.is_empty()
-                && Path::new(s).exists()
-            {
-                return s.to_owned();
+        if pwd.is_null() || unsafe { *pwd }.pw_shell.is_null() {
+            return None;
+        }
+        let shell_ptr = unsafe { *pwd }.pw_shell;
+        let c_str = unsafe { CStr::from_ptr(shell_ptr) };
+        c_str
+            .to_str()
+            .ok()
+            .filter(|s| Self::valid_shell_path(s))
+            .map(str::to_owned)
+    }
+
+    fn env_shell() -> Option<String> {
+        std::env::var("SHELL")
+            .ok()
+            .filter(|s| Self::valid_shell_path(s))
+    }
+
+    /// Detects the default user shell deterministically.
+    ///
+    /// On Linux the account login shell from `/etc/passwd` is authoritative:
+    /// desktop/OrbStack-like launchers can inherit a stale `$SHELL` (often
+    /// `/bin/sh` or a host-only path). On macOS prefer `$SHELL`, then passwd.
+    /// Finally fall back to `/bin/bash` when available on Linux, otherwise
+    /// `/bin/sh`.
+    fn detect_shell() -> String {
+        #[cfg(target_os = "linux")]
+        if let Some(shell) = Self::passwd_shell() {
+            return shell;
+        }
+        if let Some(shell) = Self::env_shell() {
+            return shell;
+        }
+        if let Some(shell) = Self::passwd_shell() {
+            return shell;
+        }
+        #[cfg(target_os = "linux")]
+        for candidate in ["/bin/bash", "/usr/bin/bash", "/bin/sh", "/usr/bin/sh"] {
+            if Self::valid_shell_path(candidate) {
+                return candidate.to_owned();
             }
         }
-
         "/bin/sh".to_owned()
     }
 

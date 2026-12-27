@@ -245,10 +245,8 @@ impl PtyHandle {
             data.clone()
         };
         drop(sb);
-        if !text.is_empty()
-            && let Ok(mut clipboard) = arboard::Clipboard::new()
-        {
-            let _ = clipboard.set_text(text);
+        if !text.is_empty() {
+            let _ = crate::utils::clipboard::write_text(&text);
         }
         true
     }

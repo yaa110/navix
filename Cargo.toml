@@ -55,7 +55,7 @@ navix-vte = {path = "crates/vte", version = "1.0"}
 
 [dependencies]
 anyhow.workspace = true
-arboard = "3.7"
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 bytemuck = {version = "1.25", features = ["latest_stable_rust"]}
 clap = {version = "4.6", features = ["derive"]}
 cosmic-text = "0.19"

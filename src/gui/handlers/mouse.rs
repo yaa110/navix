@@ -1811,9 +1811,8 @@ impl PointerButtonHandler {
         }
         if let Some(text) = copy_text
             && !text.is_empty()
-            && let Ok(mut clip) = arboard::Clipboard::new()
         {
-            let _ = clip.set_text(text);
+            let _ = crate::utils::clipboard::write_text(&text);
         }
 
         let logical_mouse_x = position.x as f32 / ctx.screen.scale_factor;
