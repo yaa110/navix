@@ -1,0 +1,41 @@
+src/term/vte/response.rs
+  s_95b9d6083b27d1::t_23b1a524059c59 41
+src/tests/vte.rs
+  s_95b9d6083b27d1::t_bd45acf5e9b62c 2967-2975,2987-2996
+  s_95b9d6083b27d1::t_db574ac0d61698 2963,3050
+  s_95b9d6083b27d1::t_00aa4cf87c4543 2964-2966,2976-2986,2997-3024,3032-3049
+  s_95b9d6083b27d1::t_a601b130a9a9b2 3025-3031
+src/term/vte/print.rs
+  s_95b9d6083b27d1::t_9c35fa846b9449 32-33,37-39,57-58,69-76,112,121-137,166,187,196-204,221-224
+  s_95b9d6083b27d1::t_3dc276a862f982 23-30
+  s_95b9d6083b27d1::t_cb20c77aaf50c1 18-22,34-35,40,59-65,239-243
+  s_95b9d6083b27d1::t_fc57fe448ddd2d 244
+src/term/scrollback/width_tables.rs
+  s_95b9d6083b27d1::t_b9dc72eec796c9 1-6,350-352,549-551,595-597,689-691,805-807,936
+  s_95b9d6083b27d1::t_cd068f12c3e51e 7-349,353-548,552-594,598-688,692-804,808-935
+  s_95b9d6083b27d1::t_cb20c77aaf50c1 937-1095
+src/term/vte/dcs.rs
+  s_95b9d6083b27d1::t_23b1a524059c59 1,56-57
+src/lib.rs
+  s_95b9d6083b27d1::t_94813ae2d63246 234
+src/term/scrollback/cell.rs
+  s_95b9d6083b27d1::t_517e2687f6be05 90
+  s_95b9d6083b27d1::t_94813ae2d63246 45-80,87-89,91-95,98-100,103-107,109,136,139,155-160
+  s_95b9d6083b27d1::t_cb20c77aaf50c1 81-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "afffe0d2e200754041521d36120f133e4fcdc30f",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
