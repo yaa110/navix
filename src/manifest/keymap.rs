@@ -310,11 +310,9 @@ impl KeyBinding {
             parts.push("Shift");
         }
         if self.modifiers.meta_key() {
-            parts.push(if cfg!(target_os = "macos") {
-                "Cmd"
-            } else {
-                "Meta"
-            });
+            // Config syntax canonicalizes the Meta modifier as "Cmd" on every
+            // platform; "Meta"/"Super" remain accepted parsing aliases.
+            parts.push("Cmd");
         }
         let key_str = format!("{:?}", self.key);
         parts.push(key_str.as_str());
