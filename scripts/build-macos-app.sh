@@ -39,6 +39,7 @@ if [ -f "${ICON_PNG}" ]; then
     png2icns "${RESOURCES_DIR}/Navix.icns" "${ICON_PNG}" >/dev/null
   fi
 fi
+ICON_ICNS="${RESOURCES_DIR}/Navix.icns"
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -83,6 +84,9 @@ HELPER_RESOURCES_DIR="${HELPER_APP}/Contents/Resources"
 mkdir -p "${HELPER_MACOS_DIR}" "${HELPER_RESOURCES_DIR}"
 cp "${BIN_PATH}" "${HELPER_MACOS_DIR}/navix"
 chmod 755 "${HELPER_MACOS_DIR}/navix"
+if [ -f "${ICON_ICNS}" ]; then
+  cp "${ICON_ICNS}" "${HELPER_RESOURCES_DIR}/Navix.icns"
+fi
 
 cat > "${HELPER_APP}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -95,6 +99,8 @@ cat > "${HELPER_APP}/Contents/Info.plist" <<EOF
   <string>Navix Quick Terminal</string>
   <key>CFBundleExecutable</key>
   <string>navix</string>
+  <key>CFBundleIconFile</key>
+  <string>Navix</string>
   <key>CFBundleIdentifier</key>
   <string>run.navix.quick-terminal</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -116,3 +122,9 @@ cat > "${HELPER_APP}/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# Bind Info.plist and resources to the app bundle so LaunchServices and System
+# Settings recognize the helper as an app instead of a bare Unix executable.
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "${APP_BUNDLE}"
+fi

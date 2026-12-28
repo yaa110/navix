@@ -178,6 +178,8 @@ fn autostart_renders_and_installs_in_temp_dir() {
     let conf = Path::new("/tmp/navix & co/navix.yaml");
     let plist = autostart::render_launch_agent_plist(exe, conf);
     assert!(plist.contains("run.navix.quick-terminal"));
+    assert!(plist.contains("<key>AssociatedBundleIdentifiers</key>"));
+    assert!(plist.contains("<string>run.navix</string>"));
     assert!(plist.contains("quick-terminal"));
     assert!(plist.contains("Navix &amp; Co"));
     assert!(plist.contains("--config"));

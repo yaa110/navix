@@ -107,27 +107,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          ARCHIVE="navix-${TAG}-${{ matrix.target }}.tar.gz"
-          STAGE="dist/stage"
-          mkdir -p "${STAGE}"
+          mkdir -p dist
           if [ "${{ matrix.macos_app }}" = "true" ]; then
-            bash scripts/build-macos-app.sh "${PWD}" "${STAGE}/Navix.app" "target/${{ matrix.target }}/release/navix"
+            # macOS apps are bundled and signed on the macOS packaging job.
+            cp "target/${{ matrix.target }}/release/navix" "dist/navix-${{ matrix.target }}"
           else
+            TAG="${GITHUB_REF_NAME}"
+            ARCHIVE="navix-${TAG}-${{ matrix.target }}.tar.gz"
+            STAGE="dist/stage"
+            mkdir -p "${STAGE}"
             cp "target/${{ matrix.target }}/release/navix" "${STAGE}/navix"
-          fi
-          cp LICENSE README.md "${STAGE}/"
-          if [ "${{ matrix.linux_assets }}" = "true" ]; then
-            cp assets/navix.desktop assets/icon-256.png "${STAGE}/"
-          fi
-          tar -C "${STAGE}" -czf "dist/${ARCHIVE}" .
-          if command -v shasum >/dev/null 2>&1; then
-            (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
-          else
-            (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+            cp LICENSE README.md "${STAGE}/"
+            if [ "${{ matrix.linux_assets }}" = "true" ]; then
+              cp assets/navix.desktop assets/icon-256.png "${STAGE}/"
+            fi
+            tar -C "${STAGE}" -czf "dist/${ARCHIVE}" .
+            if command -v shasum >/dev/null 2>&1; then
+              (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+            else
+              (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+            fi
           fi
 
       - uses: actions/upload-artifact@v7
+        if: matrix.macos_app
+        with:
+          name: macos-binary-${{ matrix.target }}
+          path: dist/navix-${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !matrix.macos_app }}
         with:
           name: release-${{ matrix.target }}
           path: |
@@ -143,15 +152,15 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: release-aarch64-apple-darwin
-          path: artifacts
+          name: macos-binary-aarch64-apple-darwin
+          path: binaries
 
       - uses: actions/download-artifact@v8
         with:
-          name: release-x86_64-apple-darwin
-          path: artifacts
+          name: macos-binary-x86_64-apple-darwin
+          path: binaries
 
-      - name: Build per-architecture macOS DMG installers
+      - name: Build signed macOS archives and DMG installers
         shell: bash
         run: |
           set -euo pipefail
@@ -159,22 +168,26 @@ jobs:
           mkdir -p dist
 
           for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
-            ARCHIVE="artifacts/navix-${TAG}-${TARGET}.tar.gz"
-            EXTRACT_DIR="$(mktemp -d)"
-            tar -xzf "${ARCHIVE}" -C "${EXTRACT_DIR}"
+            STAGE="$(mktemp -d)"
+            bash scripts/build-macos-app.sh "${PWD}" "${STAGE}/Navix.app" "binaries/navix-${TARGET}"
+            codesign --force --deep --sign - "${STAGE}/Navix.app"
+            cp LICENSE README.md "${STAGE}/"
 
-            codesign --force --deep --sign - "${EXTRACT_DIR}/Navix.app"
+            ARCHIVE="navix-${TAG}-${TARGET}.tar.gz"
+            tar -C "${STAGE}" -czf "dist/${ARCHIVE}" .
+            (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
 
             DMG="navix-${TARGET}.dmg"
-            bash scripts/build-macos-dmg.sh "${EXTRACT_DIR}/Navix.app" "dist/${DMG}" "Navix"
+            bash scripts/build-macos-dmg.sh "${STAGE}/Navix.app" "dist/${DMG}" "Navix"
             (cd dist && shasum -a 256 "${DMG}" > "${DMG}.sha256")
-            rm -rf "${EXTRACT_DIR}"
+            rm -rf "${STAGE}"
           done
 
       - uses: actions/upload-artifact@v7
         with:
-          name: release-macos-dmg
+          name: release-macos
           path: |
+            dist/*.tar.gz
             dist/*.dmg
             dist/*.sha256
 

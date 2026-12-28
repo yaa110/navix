@@ -53,6 +53,10 @@ pub fn render_launch_agent_plist(exe: &Path, conf_path: &Path) -> String {
 <dict>\n\
 \t<key>Label</key>\n\
 \t<string>{LABEL}</string>\n\
+\t<key>AssociatedBundleIdentifiers</key>\n\
+\t<array>\n\
+\t\t<string>run.navix</string>\n\
+\t</array>\n\
 \t<key>ProgramArguments</key>\n\
 \t<array>\n\
 \t\t<string>{exe}</string>\n\
