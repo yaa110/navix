@@ -119,6 +119,58 @@ impl MouseWheelHandler {
     }
 }
 
+/// Adds a fractional row delta to `pending` and returns the whole rows to
+/// report, leaving the fractional remainder for the next event. Truncates
+/// toward zero like Ghostty's `ScrollAmount.accumulate`.
+fn accumulate_scroll_rows(pending: &mut f32, rows: f32) -> i32 {
+    if !rows.is_finite() || rows == 0.0 {
+        return 0;
+    }
+    if !pending.is_finite() {
+        *pending = 0.0;
+    }
+    let total = *pending + rows;
+    let whole = total.trunc();
+    *pending = total - whole;
+    whole as i32
+}
+
+fn mouse_tracking_scroll_steps(
+    delta: MouseScrollDelta,
+    cell_height_px: f32,
+    scroll_speed: f32,
+    pending: &mut f32,
+) -> i32 {
+    match delta {
+        MouseScrollDelta::LineDelta(_, dy) => {
+            if cfg!(target_os = "macos") {
+                // macOS reports wheel clicks as line deltas that can be
+                // fractional (slow clicks ~0.1) or accelerated (>1).
+                let scaled = dy * scroll_speed;
+                let magnitude = scaled.abs().round().clamp(1.0, 24.0);
+                if scaled < 0.0 {
+                    -(magnitude as i32)
+                } else {
+                    magnitude as i32
+                }
+            } else {
+                // Wayland/X11 high-resolution wheels emit fractional line
+                // deltas; accumulate them so tiny ticks do not each become
+                // a full wheel press.
+                accumulate_scroll_rows(pending, dy * scroll_speed)
+            }
+        },
+        MouseScrollDelta::PixelDelta(p) => {
+            // winit supplies physical pixels; normalize by the physical cell
+            // height. Factor 1x matches Ghostty's default precision multiplier
+            // (and our non-TUI smooth-scroll path).
+            let rows = p.y as f32 / cell_height_px.max(1.0) * scroll_speed;
+            accumulate_scroll_rows(pending, rows)
+        },
+        _ => 0,
+    }
+}
+
 fn scroll_pty_wheel(
     ctx: &Context,
     engine: &Engine,
@@ -146,27 +198,16 @@ fn scroll_pty_wheel(
     if encoder.mouse_tracking_mode > 0 && !ctx.key_modifiers.shift_key() {
         // Mouse tracking on: TUI apps (Helix, Neovim, tmux, htop) already apply
         // their own per-event line multiplier (typically 3 lines per wheel
-        // event). Never clamp sub-row trackpad deltas up to 1 event per tick or
-        // multiply discrete wheel notches by 3x.
-        let steps = match delta {
-            MouseScrollDelta::LineDelta(_, dy) => {
-                (dy * scroll_speed).abs().round().clamp(1.0, 24.0) as usize
-            },
-            MouseScrollDelta::PixelDelta(_) => {
-                // Standard ~2.5 wheel events per cell height of pixel travel
-                // (accumulated smoothly across 120Hz trackpad ticks), matching
-                // Ghostty/Alacritty responsiveness in Helix/Neovim/tmux while
-                // letting the app apply its own `scroll-lines` setting.
-                let accum = pty.scroll_accum.get() + raw_dy * 2.5 * scroll_speed;
-                let whole = accum.trunc() as i32;
-                pty.scroll_accum.set(accum - whole as f32);
-                whole.unsigned_abs().min(24) as usize
-            },
-            _ => 0,
-        };
-        if steps > 0 {
-            let btn = if raw_dy > 0.0 { 4u8 } else { 5u8 };
-            for _ in 0..steps {
+        // event). Match Ghostty's precision default of one wheel report per
+        // cell height of finger travel, accumulating fractional deltas across
+        // high-frequency events instead of multiplying them by 2.5x.
+        let cell_height_px = (ctx.glyph_size.1 * scale_factor).max(1.0);
+        let mut pending = pty.scroll_accum.get();
+        let steps = mouse_tracking_scroll_steps(delta, cell_height_px, scroll_speed, &mut pending);
+        pty.scroll_accum.set(pending);
+        if steps != 0 {
+            let btn = if steps > 0 { 4u8 } else { 5u8 };
+            for _ in 0..steps.unsigned_abs().min(24) {
                 send_mouse_wheel_event(ctx, engine, x, y, btn, mods);
             }
         }
@@ -180,21 +221,14 @@ fn scroll_pty_wheel(
         .is_alt
         .load(Ordering::Acquire)
     {
-        // Alt screen, no mouse tracking: send navigation keys.
-        let steps = match delta {
-            MouseScrollDelta::LineDelta(_, dy) => {
-                (dy * scroll_speed).abs().round().clamp(1.0, 24.0) as usize
-            },
-            MouseScrollDelta::PixelDelta(_) => {
-                let accum = pty.scroll_accum.get() + raw_dy * scroll_speed;
-                let whole = accum.trunc() as i32;
-                pty.scroll_accum.set(accum - whole as f32);
-                whole.unsigned_abs().min(24) as usize
-            },
-            _ => 0,
-        };
-        for _ in 0..steps {
-            if raw_dy > 0.0 {
+        // Alt screen, no mouse tracking: send navigation keys using the same
+        // normalized accumulation as mouse reporting.
+        let cell_height_px = (ctx.glyph_size.1 * scale_factor).max(1.0);
+        let mut pending = pty.scroll_accum.get();
+        let steps = mouse_tracking_scroll_steps(delta, cell_height_px, scroll_speed, &mut pending);
+        pty.scroll_accum.set(pending);
+        for _ in 0..steps.unsigned_abs().min(24) {
+            if steps > 0 {
                 if mods & 8 != 0 {
                     pty.write(b"\x1b[5~");
                 } else {
@@ -233,5 +267,80 @@ fn scroll_pty_wheel(
             ctx.window.request_redraw();
         },
         _ => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
+
+    use super::mouse_tracking_scroll_steps;
+
+    #[test]
+    fn precision_scroll_reports_one_wheel_event_per_cell_height() {
+        let cell_height = 40.0_f32;
+        let mut pending = 0.0_f32;
+
+        // One full cell height must produce exactly one TUI wheel report, not
+        // 2.5 reports as the old hardcoded multiplier did.
+        let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, cell_height as f64));
+        assert_eq!(
+            mouse_tracking_scroll_steps(delta, cell_height, 1.0, &mut pending),
+            1
+        );
+        assert!(pending.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn precision_scroll_accumulates_fractional_events_and_reverses_cleanly() {
+        let cell_height = 40.0_f32;
+        let mut pending = 0.0_f32;
+        let quarter =
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, (cell_height / 4.0) as f64));
+
+        assert_eq!(
+            mouse_tracking_scroll_steps(quarter, cell_height, 1.0, &mut pending),
+            0
+        );
+        assert_eq!(
+            mouse_tracking_scroll_steps(quarter, cell_height, 1.0, &mut pending),
+            0
+        );
+        assert_eq!(
+            mouse_tracking_scroll_steps(quarter, cell_height, 1.0, &mut pending),
+            0
+        );
+        assert_eq!(
+            mouse_tracking_scroll_steps(quarter, cell_height, 1.0, &mut pending),
+            1
+        );
+        assert!(pending.abs() < f32::EPSILON);
+
+        // Opposite direction undoes a pending fraction instead of emitting a
+        // spurious event.
+        assert_eq!(
+            mouse_tracking_scroll_steps(quarter, cell_height, 1.0, &mut pending),
+            0
+        );
+        let reverse =
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -(cell_height / 4.0) as f64));
+        assert_eq!(
+            mouse_tracking_scroll_steps(reverse, cell_height, 1.0, &mut pending),
+            0
+        );
+        assert!(pending.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn precision_scroll_respects_configured_speed_multiplier() {
+        let cell_height = 40.0_f32;
+        let mut pending = 0.0_f32;
+        let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 20.0));
+
+        assert_eq!(
+            mouse_tracking_scroll_steps(delta, cell_height, 2.0, &mut pending),
+            1
+        );
+        assert!(pending.abs() < f32::EPSILON);
     }
 }
