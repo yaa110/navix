@@ -1,0 +1,29 @@
+Cargo.toml
+  s_95b9d6083b27d1::t_0bc0323bf1b6d9 20
+src/gui/context.rs
+  s_95b9d6083b27d1::t_83f4a3341b093e 234-238
+  s_95b9d6083b27d1::t_ede4f80293bc6f 67-68,70-74,435
+  s_95b9d6083b27d1::t_0fcc96a4853d02 69,416
+  s_95b9d6083b27d1::t_5125abec52557d 27,412-415,417-434
+src/gui/text/atlas.rs
+  s_95b9d6083b27d1::t_3b438edbc42288 50-53,55-57,167,174-179,193
+  s_95b9d6083b27d1::t_53da52daac6749 54
+  s_95b9d6083b27d1::t_afb6093c2a130e 537
+  s_95b9d6083b27d1::t_ad499eb9a70fdb 538-548
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fcd599c56d0ab3b82338d48b4e7611986c869ca4",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": null
+    }
+  }
+}
