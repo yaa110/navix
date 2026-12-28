@@ -25,7 +25,22 @@ impl TextRenderer {
         let mut font_system = FontSystem::new();
 
         let db = font_system.db_mut();
-        db.load_font_data(include_bytes!("../../../fonts/inter/normal.ttf").into());
+        // The UI always uses the embedded Inter faces, not same-family system
+        // installations.
+        let system_ids: Vec<_> = db
+            .faces()
+            .filter(|face| {
+                face.families
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case("Inter 18pt"))
+            })
+            .map(|face| face.id)
+            .collect();
+        for id in system_ids {
+            db.remove_face(id);
+        }
+        db.load_font_data(include_bytes!("../../../fonts/inter/Inter_18pt-Regular.ttf").into());
+        db.load_font_data(include_bytes!("../../../fonts/inter/Inter_18pt-Medium.ttf").into());
         db.load_font_data(include_bytes!("../../../fonts/lucide/lucide.ttf").into());
 
         // Warm the UI font match and shaper cache once at startup so the first

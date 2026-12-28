@@ -4361,7 +4361,12 @@ mod tests {
                 include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-BoldItalic.ttf")
                     .into(),
             );
-            db.load_font_data(include_bytes!("../../../../../fonts/inter/normal.ttf").into());
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/inter/Inter_18pt-Regular.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/inter/Inter_18pt-Medium.ttf").into(),
+            );
         }
 
         let frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];

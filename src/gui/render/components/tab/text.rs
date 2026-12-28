@@ -5,7 +5,7 @@ use lru::LruCache;
 use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
 use crate::gui::{
-    FONT_ICON, FONT_UI,
+    FONT_ICON, FONT_UI, FONT_UI_MEDIUM,
     text::{Atlas, TextVertex},
     uniforms::TabUniform,
     widgets::{
@@ -231,13 +231,23 @@ impl TabText {
             let right_reserved = (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
             let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
             let max_title_px = max_title_w.floor() as u32;
-            let cache_key = format!("t:{max_title_px}:{}", tab.title);
+            let title_font = if is_selected {
+                &FONT_UI_MEDIUM
+            } else {
+                &FONT_UI
+            };
+            let cache_key = format!(
+                "t:{}:{max_title_px}:{}",
+                if is_selected { "m" } else { "r" },
+                tab.title
+            );
             let buf = self.cache.get_or_insert_ref(&cache_key, || {
                 Self::build_fitted_title(
                     font_system,
                     &tab.title,
                     TAB_FONT_SIZE * scale_factor,
                     max_title_w,
+                    title_font,
                 )
             });
 
@@ -362,17 +372,28 @@ impl TabText {
                     (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
                 let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
                 let max_title_px = max_title_w.floor() as u32;
-                let cache_key = format!("t:{max_title_px}:{}", tab.title);
+                let is_selected = tab_bar.is_selected(tab.id);
+                let title_font = if is_selected {
+                    &FONT_UI_MEDIUM
+                } else {
+                    &FONT_UI
+                };
+                let cache_key = format!(
+                    "t:{}:{max_title_px}:{}",
+                    if is_selected { "m" } else { "r" },
+                    tab.title
+                );
                 let buf = self.cache.get_or_insert_ref(&cache_key, || {
                     Self::build_fitted_title(
                         font_system,
                         &tab.title,
                         TAB_FONT_SIZE * scale_factor,
                         max_title_w,
+                        title_font,
                     )
                 });
 
-                let color = if tab_bar.is_selected(tab.id) {
+                let color = if is_selected {
                     uniform.title_selected_rgba
                 } else if tab_bar.is_hovered(tab.id) {
                     uniform.title_hover_rgba
@@ -572,11 +593,12 @@ impl TabText {
         title: &str,
         font_size: f32,
         max_width: f32,
+        font: &Attrs<'_>,
     ) -> TextBuffer {
         if max_width <= 0.0 || title.is_empty() {
-            return Self::build_cache(font_system, "", font_size, &FONT_UI);
+            return Self::build_cache(font_system, "", font_size, font);
         }
-        let full = Self::build_cache(font_system, title, font_size, &FONT_UI);
+        let full = Self::build_cache(font_system, title, font_size, font);
         let full_w = full.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
         if full_w <= max_width {
             return full;
@@ -595,7 +617,7 @@ impl TabText {
                 title.len()
             };
             let candidate = format!("{}…", &title[..end_byte]);
-            let buf = Self::build_cache(font_system, &candidate, font_size, &FONT_UI);
+            let buf = Self::build_cache(font_system, &candidate, font_size, font);
             let w = buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
             if w <= max_width {
                 best = Some(buf);
@@ -605,12 +627,12 @@ impl TabText {
             }
         }
         best.unwrap_or_else(|| {
-            let ell = Self::build_cache(font_system, "…", font_size, &FONT_UI);
+            let ell = Self::build_cache(font_system, "…", font_size, font);
             let w = ell.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
             if w <= max_width {
                 ell
             } else {
-                Self::build_cache(font_system, "", font_size, &FONT_UI)
+                Self::build_cache(font_system, "", font_size, font)
             }
         })
     }
@@ -670,15 +692,24 @@ impl TabText {
 mod tests {
     use super::*;
 
+    fn ui_font_system() -> FontSystem {
+        let mut db = fontdb::Database::new();
+        db.load_font_data(
+            include_bytes!("../../../../../fonts/inter/Inter_18pt-Regular.ttf").to_vec(),
+        );
+        db.load_font_data(
+            include_bytes!("../../../../../fonts/inter/Inter_18pt-Medium.ttf").to_vec(),
+        );
+        FontSystem::new_with_locale_and_db("en-US".to_string(), db)
+    }
+
     #[test]
     fn long_tab_title_truncates_with_ellipsis_within_max_width() {
-        let mut fs = FontSystem::new();
-        let db = fs.db_mut();
-        db.load_font_data(include_bytes!("../../../../../fonts/inter/normal.ttf").into());
+        let mut fs = ui_font_system();
 
         let long = "/Users/developer/Projects/very/deep/nested/directory/name/for/testing/overflow";
         let max_w = 120.0;
-        let fitted = TabText::build_fitted_title(&mut fs, long, 26.0, max_w);
+        let fitted = TabText::build_fitted_title(&mut fs, long, 26.0, max_w, &FONT_UI);
         let width = fitted.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
         assert!(
             width <= max_w,
@@ -691,8 +722,27 @@ mod tests {
         );
 
         // Zero width produces empty buffer cleanly.
-        let empty = TabText::build_fitted_title(&mut fs, long, 26.0, 0.0);
+        let empty = TabText::build_fitted_title(&mut fs, long, 26.0, 0.0, &FONT_UI);
         let empty_text: String = empty.lines.iter().map(|l| l.text()).collect();
         assert!(empty_text.is_empty());
+    }
+
+    #[test]
+    fn selected_tab_uses_medium_face_and_others_use_regular() {
+        let mut fs = ui_font_system();
+        let regular = TabText::build_fitted_title(&mut fs, "shell", 24.0, 200.0, &FONT_UI);
+        let medium = TabText::build_fitted_title(&mut fs, "shell", 24.0, 200.0, &FONT_UI_MEDIUM);
+        let face_name = |font_system: &FontSystem, buf: &TextBuffer| {
+            buf.layout_runs()
+                .next()
+                .and_then(|run| run.glyphs.first())
+                .and_then(|glyph| font_system.db().face(glyph.font_id))
+                .map(|face| face.post_script_name.clone())
+        };
+        assert_eq!(
+            face_name(&fs, &regular).as_deref(),
+            Some("Inter18pt-Regular")
+        );
+        assert_eq!(face_name(&fs, &medium).as_deref(), Some("Inter18pt-Medium"));
     }
 }
