@@ -40,7 +40,7 @@ use crate::{
     },
     keymap_editor::{KeymapEditor, KeymapOutcome, crossterm_key_to_config},
     palette::Palette,
-    save::save_config,
+    save::{save_config, save_config_with_removals},
     theme_picker::{fuzzy_rank_themes, render_theme_picker},
     validate::{validate_pending_edit, validate_scalar},
 };
@@ -111,6 +111,8 @@ struct App<H: Host> {
     file_values: BTreeMap<String, String>,
     /// Pending edits (dotted path → YAML snippet string).
     edited: BTreeMap<String, String>,
+    /// Fields reset to their built-in default; persisted by deleting the key.
+    unset: BTreeSet<String>,
     /// Validation errors (dotted path → message).
     errors: BTreeMap<String, String>,
     /// Visible field indices after fuzzy filtering.
@@ -181,6 +183,7 @@ impl<H: Host> App<H> {
             cats,
             file_values,
             edited: BTreeMap::new(),
+            unset: BTreeSet::new(),
             errors: BTreeMap::new(),
             visible: Vec::new(),
             rows: Vec::new(),
@@ -264,7 +267,19 @@ impl<H: Host> App<H> {
     /// Display value: pending edit, else file value (ignoring legacy `data/...`
     /// default paths), else host built-in default, else dim placeholder.
     fn shown(&self, path: &str) -> (String, bool) {
+        if self.unset.contains(path) {
+            return (
+                H::default_value(path).unwrap_or_else(|| "(unset)".to_owned()),
+                true,
+            );
+        }
         if let Some(v) = self.edited.get(path) {
+            if is_font_default_edit(path, v) {
+                return (
+                    H::default_value(path).unwrap_or_else(|| "default".to_owned()),
+                    true,
+                );
+            }
             return (v.clone(), true);
         }
         if let Some(v) = self.file_values.get(path)
@@ -281,18 +296,32 @@ impl<H: Host> App<H> {
 
     /// Returns true when `path` is currently using its built-in default value.
     fn is_using_default(&self, path: &str) -> bool {
-        if self.edited.contains_key(path) {
-            return false;
+        if self.unset.contains(path) {
+            return true;
         }
-        let has_explicit = self
-            .file_values
+        if let Some(value) = self.edited.get(path) {
+            return is_font_default_edit(path, value);
+        }
+        !self.has_explicit_file_value(path) && H::default_value(path).is_some()
+    }
+
+    fn has_explicit_file_value(&self, path: &str) -> bool {
+        self.file_values
             .get(path)
-            .is_some_and(|v| !v.trim().is_empty() && !is_legacy_default_path(path, v));
-        !has_explicit && H::default_value(path).is_some()
+            .is_some_and(|v| !v.trim().is_empty() && !is_legacy_default_path(path, v))
+    }
+
+    fn set_edit(&mut self, path: &str, value: String) {
+        self.unset.remove(path);
+        self.errors.remove(path);
+        self.edited.insert(path.to_owned(), value);
     }
 
     /// Returns the explicit custom keymap path (if any), excluding built-in defaults.
     fn explicit_keymap_path(&self) -> Option<String> {
+        if self.unset.contains("keymap") {
+            return None;
+        }
         let raw = self
             .edited
             .get("keymap")
@@ -309,9 +338,12 @@ impl<H: Host> App<H> {
     }
 
     fn is_dirty(&self, path: &str) -> bool {
+        if self.unset.contains(path) {
+            return self.has_explicit_file_value(path);
+        }
         self.edited
             .get(path)
-            .is_some_and(|v| Some(v) != self.file_values.get(path))
+            .is_some_and(|v| !edit_matches_file(path, v, self.file_values.get(path)))
     }
 
     fn move_sel(&mut self, d: i32) {
@@ -340,13 +372,24 @@ impl<H: Host> App<H> {
             }
             return;
         }
-        if save_config(&self.conf_path, &self.edited).is_ok() {
+        if save_config_with_removals(&self.conf_path, &self.edited, &self.unset).is_ok() {
             self.saved = true;
             self.errors.clear();
+            self.unset.clear();
             self.file_values = load_values(&self.conf_path);
-            // Drop edits now identical to the file (e.g. reset-to-same).
-            self.edited
-                .retain(|p, v| Some(&*v) != self.file_values.get(p));
+            // Drop edits now identical to the file (e.g. selecting the
+            // Default font, which persists YAML `null`).
+            let synced: Vec<String> = self
+                .edited
+                .iter()
+                .filter(|(path, value)| {
+                    edit_matches_file(path, value, self.file_values.get(path.as_str()))
+                })
+                .map(|(path, _)| path.clone())
+                .collect();
+            for path in synced {
+                self.edited.remove(&path);
+            }
             self.palette = self.compute_palette();
             let _ = H::on_config_saved(&self.conf_path);
         }
@@ -355,14 +398,26 @@ impl<H: Host> App<H> {
     fn reset_field(&mut self, path: &str) {
         self.edited.remove(path);
         self.errors.remove(path);
+        if H::default_value(path).is_some() {
+            if self.has_explicit_file_value(path) {
+                self.unset.insert(path.to_owned());
+            } else {
+                self.unset.remove(path);
+            }
+        } else {
+            self.unset.remove(path);
+        }
     }
 
     fn reset_category(&mut self, ci: usize) {
         if let Some(cat) = self.cats.get(ci) {
-            for i in &cat.fields {
-                let p = self.fields[*i].path;
-                self.edited.remove(p);
-                self.errors.remove(p);
+            let paths: Vec<&'static str> = cat
+                .fields
+                .iter()
+                .filter_map(|i| self.fields.get(*i).map(|f| f.path))
+                .collect();
+            for p in paths {
+                self.reset_field(p);
             }
         }
     }
@@ -395,8 +450,7 @@ impl<H: Host> App<H> {
         match &meta.kind {
             FieldKind::Bool => {
                 let next = if cur == "true" { "false" } else { "true" };
-                self.edited.insert(path, next.to_owned());
-                self.errors.remove(meta.path);
+                self.set_edit(&path, next.to_owned());
             },
             FieldKind::Enum { .. } => {
                 self.mode = Mode::EnumPopup;
@@ -459,8 +513,7 @@ impl<H: Host> App<H> {
         let val = self.buffer.trim().to_owned();
         match validate_scalar::<H>(&meta.kind, &val) {
             Ok(canonical) => {
-                self.edited.insert(meta.path.to_owned(), canonical);
-                self.errors.remove(meta.path);
+                self.set_edit(meta.path, canonical);
                 self.mode = Mode::Browse;
             },
             Err(e) => {
@@ -499,9 +552,7 @@ impl<H: Host> App<H> {
             return;
         };
         if let Some(meta) = self.field_at_sel() {
-            let path = meta.path.to_owned();
-            self.edited.insert(path.clone(), choice);
-            self.errors.remove(path.as_str());
+            self.set_edit(meta.path, choice);
         }
         self.mode = Mode::Browse;
     }
@@ -510,9 +561,7 @@ impl<H: Host> App<H> {
         let opts = self.color_options();
         if let Some(choice) = opts.get(self.popup_sel).cloned() {
             if let Some(meta) = self.field_at_sel() {
-                let path = meta.path.to_owned();
-                self.edited.insert(path.clone(), choice);
-                self.errors.remove(path.as_str());
+                self.set_edit(meta.path, choice);
             }
             self.mode = Mode::Browse;
         } else {
@@ -522,9 +571,7 @@ impl<H: Host> App<H> {
             match validate_scalar::<H>(&probe, &hex) {
                 Ok(canonical) if canonical.starts_with('#') => {
                     if let Some(meta) = self.field_at_sel() {
-                        let path = meta.path.to_owned();
-                        self.edited.insert(path.clone(), canonical);
-                        self.errors.remove(path.as_str());
+                        self.set_edit(meta.path, canonical);
                     }
                     self.mode = Mode::Browse;
                 },
@@ -542,10 +589,8 @@ impl<H: Host> App<H> {
 
     fn close_list_editor(&mut self) {
         if let Some(meta) = self.field_at_sel() {
-            let path = meta.path.to_owned();
             let text = serde_saphyr::to_string(&self.scratch).unwrap_or_default();
-            self.edited.insert(path.clone(), text.trim().to_owned());
-            self.errors.remove(path.as_str());
+            self.set_edit(meta.path, text.trim().to_owned());
         }
         self.mode = Mode::Browse;
         self.scratch_edit = false;
@@ -553,11 +598,9 @@ impl<H: Host> App<H> {
 
     fn close_map_editor(&mut self) {
         if let Some(meta) = self.field_at_sel() {
-            let path = meta.path.to_owned();
             let map: BTreeMap<String, String> = self.scratch_map.iter().cloned().collect();
             let text = serde_saphyr::to_string(&map).unwrap_or_default();
-            self.edited.insert(path.clone(), text.trim().to_owned());
-            self.errors.remove(path.as_str());
+            self.set_edit(meta.path, text.trim().to_owned());
         }
         self.mode = Mode::Browse;
         self.scratch_edit = false;
@@ -654,10 +697,8 @@ impl<H: Host> App<H> {
                                 && let Some(choice) = self.font_options.get(self.popup_sel).cloned()
                                 && let Some(meta) = self.field_at_sel()
                             {
-                                let path = meta.path.to_owned();
                                 let value = font_edit_value(&choice).to_owned();
-                                self.edited.insert(path.clone(), value);
-                                self.errors.remove(path.as_str());
+                                self.set_edit(meta.path, value);
                             }
                             self.mode = Mode::Browse;
                             self.font_error = None;
@@ -891,8 +932,7 @@ impl<H: Host> App<H> {
                     1
                 };
                 let next = cur.saturating_add(i128::from(dir) * step).clamp(lo, hi);
-                self.edited.insert(meta.path.to_owned(), next.to_string());
-                self.errors.remove(meta.path);
+                self.set_edit(meta.path, next.to_string());
             },
             FieldKind::Float { min, max } => {
                 let lo = min.unwrap_or(0.0);
@@ -901,9 +941,7 @@ impl<H: Host> App<H> {
                 let step = if (hi - lo) <= 4.0 { 0.1 } else { 1.0 };
                 let next = ((cur + f64::from(dir) * step) * 100.0).round() / 100.0;
                 let clamped = next.clamp(lo, hi);
-                self.edited
-                    .insert(meta.path.to_owned(), format!("{clamped:.1}"));
-                self.errors.remove(meta.path);
+                self.set_edit(meta.path, format!("{clamped:.1}"));
             },
             _ => {},
         }
@@ -946,9 +984,7 @@ impl<H: Host> App<H> {
                 if let Some(&chosen) = matches.get(self.theme_sel)
                     && let Some(meta) = self.field_at_sel()
                 {
-                    let path = meta.path.to_owned();
-                    self.edited.insert(path.clone(), chosen.to_owned());
-                    self.errors.remove(path.as_str());
+                    self.set_edit(meta.path, chosen.to_owned());
                 }
                 self.mode = Mode::Browse;
             },
@@ -999,8 +1035,7 @@ impl<H: Host> App<H> {
             return;
         }
         if matches!(code, KeyCode::Backspace | KeyCode::Delete) && mods.is_empty() {
-            self.edited.insert(path.clone(), "None".to_owned());
-            self.errors.remove(&path);
+            self.set_edit(&path, "None".to_owned());
             self.mode = Mode::Browse;
             return;
         }
@@ -1011,8 +1046,7 @@ impl<H: Host> App<H> {
         };
         match H::validate_key_binding(&raw) {
             Ok(canonical) => {
-                self.edited.insert(path.clone(), canonical.clone());
-                self.errors.remove(&path);
+                self.set_edit(&path, canonical);
                 self.mode = Mode::Browse;
             },
             Err(err) => {
@@ -1047,6 +1081,7 @@ impl<H: Host> App<H> {
                                 self.saved = true;
                                 self.file_values = load_values(&self.conf_path);
                                 self.edited.remove("keymap");
+                                self.unset.remove("keymap");
                                 let _ = H::on_config_saved(&self.conf_path);
                                 if !editor.status.starts_with("Saved ") {
                                     editor.status = format!("✓ Saved to {saved_path}");
@@ -1117,10 +1152,17 @@ impl<H: Host> App<H> {
 
         // Modern header bar with title badge, search pill, and dirty status pill.
         let dirty = self
-            .edited
+            .unset
             .iter()
-            .filter(|(path, v)| Some(*v) != self.file_values.get(*path))
-            .count();
+            .filter(|path| self.has_explicit_file_value(path))
+            .count()
+            + self
+                .edited
+                .iter()
+                .filter(|(path, value)| {
+                    !edit_matches_file(path, value, self.file_values.get(path.as_str()))
+                })
+                .count();
         let header_chunks = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Min(30), Constraint::Length(32)])
@@ -1883,6 +1925,24 @@ fn is_font_family_path(path: &str) -> bool {
     path.starts_with("terminal.font_family.")
 }
 
+/// Picker choices use the literal string `"default"`; saving an unset
+/// `Option<String>` writes YAML `null`, which loads back as an empty scalar.
+fn is_font_default_edit(path: &str, value: &str) -> bool {
+    is_font_family_path(path) && value.trim().eq_ignore_ascii_case("null")
+}
+
+fn file_font_value_is_default(value: &str) -> bool {
+    let value = value.trim();
+    value.is_empty() || value.eq_ignore_ascii_case("null") || value == "~"
+}
+
+fn edit_matches_file(path: &str, edit: &str, file: Option<&String>) -> bool {
+    if is_font_default_edit(path, edit) {
+        return file.is_none_or(|value| file_font_value_is_default(value));
+    }
+    file.is_some_and(|value| value == edit)
+}
+
 fn font_picker_options(fonts: &[String]) -> Vec<String> {
     let mut out = vec!["default".to_owned()];
     let mut seen = HashSet::from(["default".to_owned()]);
@@ -2103,6 +2163,157 @@ mod key_capture_tests {
 }
 
 #[cfg(test)]
+mod font_default_tests {
+    use std::fs;
+
+    use anyhow::Result;
+    use navix_schema::{FieldKind, FieldMeta};
+    use tempfile::TempDir;
+
+    use super::{App, Mode};
+    use crate::{Host, ThemePreview};
+
+    const PATH: &str = "terminal.font_family.latin";
+
+    struct FontHost;
+
+    impl Host for FontHost {
+        fn enum_variants(_type_name: &str) -> Option<&'static [&'static str]> {
+            None
+        }
+
+        fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
+            vec![("Terminal", vec![PATH])]
+        }
+
+        fn theme_names() -> &'static [&'static str] {
+            &[]
+        }
+
+        fn theme_preview(_name: &str) -> ThemePreview {
+            ThemePreview::default()
+        }
+
+        fn default_value(path: &str) -> Option<String> {
+            (path == PATH).then(|| "default".to_owned())
+        }
+
+        fn on_config_saved(_conf_path: &str) -> Result<()> {
+            Ok(())
+        }
+
+        fn monospace_fonts() -> Result<Vec<String>, String> {
+            Ok(vec!["Menlo".to_owned()])
+        }
+    }
+
+    struct ThemeHost;
+
+    impl Host for ThemeHost {
+        fn enum_variants(_type_name: &str) -> Option<&'static [&'static str]> {
+            None
+        }
+
+        fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
+            vec![("Theme Dark", vec!["theme.dark"])]
+        }
+
+        fn theme_names() -> &'static [&'static str] {
+            &["One Dark Two", "Monokai CE Spectrum"]
+        }
+
+        fn theme_preview(_name: &str) -> ThemePreview {
+            ThemePreview::default()
+        }
+
+        fn default_value(path: &str) -> Option<String> {
+            (path == "theme.dark").then(|| "One Dark Two".to_owned())
+        }
+    }
+
+    #[test]
+    fn resetting_saved_theme_restores_default_and_saves_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("navix.yaml");
+        fs::write(
+            &path,
+            "version: \"1.0\"\nkind: Config\nspec:\n  theme:\n    dark: Monokai CE Spectrum\n",
+        )
+        .unwrap();
+        let fields = [FieldMeta {
+            path: "theme.dark",
+            display_name: "Dark theme",
+            description: "Theme used in dark mode",
+            kind: FieldKind::Str {
+                placeholder: "",
+                secret: false,
+            },
+        }];
+        let mut app = App::<ThemeHost>::new(
+            path.to_str().unwrap(),
+            &fields,
+            &[("Theme Dark", vec!["theme.dark"])],
+        );
+
+        assert_eq!(app.shown("theme.dark").0, "Monokai CE Spectrum");
+        app.reset_field("theme.dark");
+
+        assert_eq!(app.shown("theme.dark").0, "One Dark Two");
+        assert!(app.is_dirty("theme.dark"));
+
+        app.do_save();
+
+        assert_eq!(app.shown("theme.dark").0, "One Dark Two");
+        assert!(!app.is_dirty("theme.dark"));
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("Monokai CE Spectrum"), "{raw}");
+    }
+
+    fn app_for(dir: &TempDir) -> App<FontHost> {
+        let path = dir.path().join("navix.yaml");
+        fs::write(
+            &path,
+            "version: \"1.0\"\nkind: Config\nspec:\n  terminal:\n    font_family:\n      latin: Menlo\n",
+        )
+        .unwrap();
+        let fields = [FieldMeta {
+            path: PATH,
+            display_name: "Latin font",
+            description: "Primary monospace font",
+            kind: FieldKind::Str {
+                placeholder: "",
+                secret: false,
+            },
+        }];
+        App::<FontHost>::new(path.to_str().unwrap(), &fields, &[("Terminal", vec![PATH])])
+    }
+
+    #[test]
+    fn selecting_default_font_shows_default_and_saves_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_for(&dir);
+
+        app.start_edit();
+        assert_eq!(app.mode, Mode::FontPicker);
+        app.popup_sel = 0;
+        app.mode = Mode::Browse;
+        app.edited.insert(
+            PATH.to_owned(),
+            super::font_edit_value("default").to_owned(),
+        );
+
+        assert_eq!(app.shown(PATH).0, "default");
+        assert!(app.is_dirty(PATH));
+
+        app.do_save();
+
+        assert_eq!(app.shown(PATH).0, "default");
+        assert!(!app.is_dirty(PATH));
+        assert!(!app.edited.contains_key(PATH));
+    }
+}
+
+#[cfg(test)]
 mod palette_tests {
     use super::{font_edit_value, font_picker_options, is_dark_rgb};
 
@@ -2126,8 +2337,8 @@ mod palette_tests {
 
     #[test]
     fn test_is_dark_rgb_distinguishes_dark_and_light_theme_backgrounds() {
-        // Monokai CE Spectrum (#222222) and Dracula (#282a36) -> dark
-        assert!(is_dark_rgb(0x22, 0x22, 0x22));
+        // One Dark Two (#21252b) and Dracula (#282a36) -> dark
+        assert!(is_dark_rgb(0x21, 0x25, 0x2b));
         assert!(is_dark_rgb(0x28, 0x2a, 0x36));
         // Atom One Light (#f9f9f9) and Catppuccin Latte (#eff1f5) -> light
         assert!(!is_dark_rgb(0xf9, 0xf9, 0xf9));

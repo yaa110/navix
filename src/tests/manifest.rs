@@ -239,6 +239,21 @@ fn test_config_theme_selection() {
 }
 
 #[test]
+fn test_default_dark_theme_is_one_dark_two() {
+    assert_eq!(Theme::default_dark_name(), "One Dark Two");
+    let default = Theme::default_dark();
+    let one_dark_two = Theme::load("One Dark Two");
+    assert_eq!(
+        default.surface.primary.background,
+        one_dark_two.surface.primary.background
+    );
+    assert_eq!(
+        default.surface.primary.foreground,
+        one_dark_two.surface.primary.foreground
+    );
+}
+
+#[test]
 fn test_keymap_direct_action() {
     let mut keymap = Keymap::default();
 

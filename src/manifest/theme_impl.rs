@@ -65,12 +65,12 @@ impl Theme {
 
     /// Returns the default dark theme.
     pub fn default_dark() -> Self {
-        Theme::Builtin(&THEME_MONOKAI_CE_SPECTRUM)
+        Theme::Builtin(&THEME_ONE_DARK_TWO)
     }
 
     /// Built-in name of the default dark theme.
     pub fn default_dark_name() -> &'static str {
-        "Monokai CE Spectrum"
+        "One Dark Two"
     }
 }
 
