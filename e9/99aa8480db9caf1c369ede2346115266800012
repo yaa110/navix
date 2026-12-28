@@ -1,0 +1,24 @@
+Cargo.toml
+  s_95b9d6083b27d1::t_0bc0323bf1b6d9 20
+src/gui/text/atlas.rs
+  s_95b9d6083b27d1::t_3b438edbc42288 50-53,55-57,167,174-179,193
+  s_95b9d6083b27d1::t_53da52daac6749 54
+  s_95b9d6083b27d1::t_ad499eb9a70fdb 538-548
+  s_95b9d6083b27d1::t_afb6093c2a130e 537
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e999aa8480db9caf1c369ede2346115266800012",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
