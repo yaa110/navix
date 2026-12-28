@@ -1,0 +1,37 @@
+src/gui/handlers/wheel.rs
+  s_95b9d6083b27d1::t_f35736dded4aac 204-207,224-231
+  s_95b9d6083b27d1::t_a53d2753835c4d 122-137
+  s_95b9d6083b27d1::t_b7aec28590b760 171-172,272-346
+  s_95b9d6083b27d1::t_eb9581cd4aa7cd 138-140,168-170
+  s_95b9d6083b27d1::t_3a73be0099f1b8 173
+  s_95b9d6083b27d1::t_3de2c95f972fff 201-203
+  s_95b9d6083b27d1::t_ad3fed25924dee 208-210
+Cargo.lock
+  s_95b9d6083b27d1::t_358fa05274ae64 1775
+Cargo.toml
+  s_a931ea90fc773d::t_876c6f63a974bd 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "542bd428fa8112fdd200bc3b5d37472db0c1ecf0",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    },
+    "s_a931ea90fc773d": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d45ed4a96ffeKWMbG9jYcOSOKi",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
