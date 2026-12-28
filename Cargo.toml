@@ -17,7 +17,7 @@ license.workspace = true
 name = "navix"
 readme = "README.md"
 repository.workspace = true
-version = "1.6.2"
+version = "1.6.3"
 
 [workspace]
 members = [
@@ -99,6 +99,8 @@ x11rb = { version = "0.13", features = ["randr"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = {version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSEvent", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "libc"]}
+objc2-core-foundation = {version = "0.3", default-features = false, features = ["CFString", "CFURL"]}
+objc2-core-text = {version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor"]}
 objc2-foundation = {version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSGeometry", "NSString", "NSURL"]}
 
 [build-dependencies]

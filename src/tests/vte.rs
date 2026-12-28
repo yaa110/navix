@@ -3150,3 +3150,105 @@ fn test_xtgettcap_batch_does_not_drop_responses() {
     let _ = navix_vte::parse(&parser, &query, &mut handler);
     assert_eq!(handler.flush_responses().len(), 256);
 }
+
+#[test]
+fn test_javanese_ha_tali_cluster_advances_exactly_two_cells() {
+    let grid = TerminalGrid::new(20, 2, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let parser = ParserState::default();
+    let _ = navix_vte::parse(
+        &parser,
+        "\u{a9b2}\u{a9ba}\", 31% used".as_bytes(),
+        &mut handler,
+    );
+
+    let row = handler
+        .grid
+        .scrollback()
+        .with_row(0, |cells| cells.to_vec())
+        .expect("row 0");
+    assert_eq!(row[0].ch, '\u{a9b2}');
+    assert_eq!(row[1].ch, WIDE_CONT, "cluster must consume two grid cells");
+    assert_eq!(row[2].ch, '"', "following quote must start on cell 2");
+    assert_eq!(row[3].ch, ',');
+    assert_eq!(
+        handler.grid.cursor.col, 13,
+        "cursor must advance by grid width (2 + 11 ASCII), ignoring fallback font advance"
+    );
+    let extra = Cell::extra(&handler.grid.extra_table, &row[0]).expect("vowel suffix");
+    assert_eq!(&extra.suffix[..extra.suffix_len as usize], &['\u{a9ba}']);
+}
+
+#[test]
+fn test_javanese_wide_clusters_keep_ucs_detect_frame_borders_aligned() {
+    // Width-2 Javanese graphemes exercising one spacing mark, stacked
+    // spacing marks, and virama conjuncts (including the final entries of
+    // ucs-detect's width-2 Javanese table).
+    let graphemes = [
+        "ꦏꦾ",
+        "ꦏꦾꦴ",
+        "ꦏ꧀ꦠ",
+        "ꦏ꧀ꦠꦶ",
+        "ꦲꦺ",
+        "ꦲꦺꦴ",
+        "ꦢꦿ",
+        "ꦢꦿꦺ",
+        "ꦥꦿ",
+        "ꦥꦿꦺ",
+        "ꦱꦿ",
+        "ꦱꦿꦺ",
+        "ꦠꦿ",
+        "ꦠꦿꦺ",
+        "ꦲꦺꦴ",
+        "ꦏꦾ",
+        "ꦏꦾꦴ",
+        "ꦏ꧀ꦠ",
+        "ꦏ꧀ꦠꦶ",
+        "ꦲꦺ",
+        "ꦲꦺꦴ",
+        "ꦢꦿ",
+        "ꦢꦿꦺ",
+        "ꦥꦿ",
+        "ꦥꦿꦺ",
+        "ꦱꦿ",
+        "ꦱꦿꦺ",
+        "ꦠꦿ",
+        "\u{a9b2}\u{a9ba}",
+        "\u{a9b2}\u{a9ba}\u{a9b4}",
+    ];
+    let width = 80usize;
+    let cols = (width - 1) / 5;
+    assert_eq!(cols, 15);
+    assert_eq!(graphemes.len(), cols * 2);
+
+    let grid = TerminalGrid::new(width, 4, 10.0, 20.0, 1000);
+    let mut handler = TermHandler::new(grid);
+    let mut parser = ParserState::default();
+    for row in graphemes.chunks(cols) {
+        let mut line = String::from("║ ");
+        for (index, grapheme) in row.iter().enumerate() {
+            if index > 0 {
+                line.push_str(" · ");
+            }
+            line.push_str(grapheme);
+        }
+        line.push_str(" ║\r\n");
+        parser = navix_vte::parse(&parser, line.as_bytes(), &mut handler);
+    }
+
+    assert_eq!(handler.grid.cursor.col, 0);
+    let sb = handler.grid.scrollback();
+    let mut row = vec![Cell::BLANK; width];
+    for row_index in 0..2 {
+        sb.read_row(row_index, &mut row).expect("frame row");
+        assert_eq!(
+            row[cols * 5].ch,
+            '║',
+            "right frame border drifted on row {row_index}"
+        );
+        assert!(
+            row[cols * 5 + 1..].iter().all(|cell| cell.ch == ' '),
+            "unexpected wrapping past the right frame border on row {row_index}"
+        );
+    }
+}

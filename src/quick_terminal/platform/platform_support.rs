@@ -2,15 +2,6 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::manifest::KeyBinding;
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "linux")]
-pub use self::linux::*;
-#[cfg(target_os = "macos")]
-pub use self::macos::*;
-
 pub const X11_SHIFT_MASK: u16 = 1 << 0;
 pub const X11_LOCK_MASK: u16 = 1 << 1;
 pub const X11_CONTROL_MASK: u16 = 1 << 2;

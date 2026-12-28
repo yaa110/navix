@@ -12,11 +12,11 @@ use std::{
 
 use cosmic_text::{
     Attrs, Buffer, CacheKey, CacheKeyFlags, Family, Font, FontSystem, Metrics, Shaping, Style,
-    Weight,
+    Weight, harfrust,
 };
-use fontdb::Query;
+use fontdb::{ID as FontId, Query};
 use lru::LruCache;
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHasher};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 use tracing::{debug, warn};
 use wgpu::Queue;
 
@@ -30,9 +30,9 @@ use crate::{
             BgVertex, GlyphVertex,
             blocks::{BlockElement, blend_shade, block_element, cell_bounds},
         },
-        text::{Atlas, Glyph},
+        text::{Atlas, Glyph, SystemFallback},
     },
-    manifest::Theme,
+    manifest::{FontFamily, Theme},
     term::{
         bidi,
         bidi::BidiMap,
@@ -91,6 +91,10 @@ pub struct TermShaper {
     /// without invoking `cosmic_text::Buffer::shape_until_scroll` / HarfRust
     /// `hb_ot_shape_plan_t::new`.
     fallback_fonts: [Vec<CachedFallbackFont>; 4],
+    /// Dynamic operating-system fallback resolver (CoreText on macOS,
+    /// Fontconfig on Linux), used only after primary/default shaping yields
+    /// `.notdef` (`glyph_id == 0`).
+    os_fallback: SystemFallback,
     /// Tracks `scaled_font_size.to_bits()` so font size / DPI changes
     /// invalidate `glyph_key_cache` automatically.
     last_font_size_bits: u32,
@@ -109,6 +113,7 @@ impl Default for TermShaper {
                 FxBuildHasher,
             ),
             fallback_fonts: array::from_fn(|_| Vec::new()),
+            os_fallback: SystemFallback::default(),
             last_font_size_bits: 0,
         }
     }
@@ -124,6 +129,7 @@ struct CachedFallbackFont {
 struct CachedAscii {
     glyph: Glyph,
     baseline_y: f32,
+    constrain_width: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -358,13 +364,35 @@ struct CellCacheKey {
 struct CachedCell {
     cache_key: CacheKey,
     baseline_y: f32,
+    constrain_width: bool,
+}
+
+#[derive(Clone, Copy)]
+struct CachedRowGlyph {
+    logical_col: usize,
+    cache_key: CacheKey,
+    is_color: bool,
+    constrain_width: bool,
 }
 
 #[derive(Clone)]
 struct CachedGlyphs {
-    /// (logical_col, cache_key, is_color)
-    glyphs: Vec<(usize, CacheKey, bool)>,
+    glyphs: Vec<CachedRowGlyph>,
     baseline_y: f32,
+}
+
+struct ShapedFallbackGlyph {
+    /// Byte offset into the fallback cluster text.
+    cluster: usize,
+    cache_key: CacheKey,
+}
+
+struct RawLayoutGlyph {
+    start: usize,
+    end: usize,
+    glyph_id: u16,
+    font_id: FontId,
+    cache_key: CacheKey,
 }
 
 #[derive(Clone, Copy)]
@@ -882,69 +910,82 @@ impl TermShaper {
                     continue;
                 }
                 let style_flags = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
-                let resolved: Option<(Glyph, f32)> = if let Some(idx) =
-                    ascii_cache_index(cell.ch, style_flags)
-                {
-                    if let Some(hit) = self.ascii_cache[idx] {
-                        Some((hit.glyph, hit.baseline_y))
-                    } else {
-                        let fs = font_system.get_or_insert_with(|| {
-                            ctx.config.terminal.font_family.font_system().borrow_mut()
-                        });
-                        let attrs = lazy_base_attrs
-                            .get_or_insert_with(|| ctx.config.terminal.font_family.attrs());
-                        if let Some(shaped) =
-                            Self::shape_cell(fs, metrics, cell.ch, style_flags, attrs, queue, atlas)
-                            && let Some(meta) = atlas.get(queue, fs, shaped.cache_key)
-                        {
-                            let entry = CachedAscii {
-                                glyph: meta,
-                                baseline_y: shaped.baseline_y,
-                            };
-                            self.sync_atlas_gen(atlas);
-                            self.ascii_cache[idx] = Some(entry);
-                            if self.primary_baseline_y.is_none() {
-                                self.primary_baseline_y = Some(shaped.baseline_y);
-                            }
-                            Some((meta, shaped.baseline_y))
+                let resolved: Option<(Glyph, f32, bool)> =
+                    if let Some(idx) = ascii_cache_index(cell.ch, style_flags) {
+                        if let Some(hit) = self.ascii_cache[idx] {
+                            Some((hit.glyph, hit.baseline_y, hit.constrain_width))
                         } else {
-                            None
+                            let fs = font_system.get_or_insert_with(|| {
+                                ctx.config.terminal.font_family.font_system().borrow_mut()
+                            });
+                            let attrs = lazy_base_attrs
+                                .get_or_insert_with(|| ctx.config.terminal.font_family.attrs());
+                            if let Some(shaped) =
+                                self.shape_cell(fs, metrics, cell.ch, style_flags, attrs)
+                                && let Some(meta) = atlas.get(queue, fs, shaped.cache_key)
+                            {
+                                let entry = CachedAscii {
+                                    glyph: meta,
+                                    baseline_y: shaped.baseline_y,
+                                    constrain_width: shaped.constrain_width,
+                                };
+                                self.sync_atlas_gen(atlas);
+                                self.ascii_cache[idx] = Some(entry);
+                                if self.primary_baseline_y.is_none() {
+                                    self.primary_baseline_y = Some(shaped.baseline_y);
+                                }
+                                Some((meta, shaped.baseline_y, shaped.constrain_width))
+                            } else {
+                                None
+                            }
                         }
-                    }
-                } else {
-                    let key = CellCacheKey {
-                        ch: cell.ch,
-                        flags: style_flags,
-                    };
-                    if let Some(&hit) = self.cell_cache.get(&key) {
-                        hit.map(|h| (h.glyph, primary_baseline.unwrap_or(h.baseline_y)))
                     } else {
-                        let fs = font_system.get_or_insert_with(|| {
-                            ctx.config.terminal.font_family.font_system().borrow_mut()
-                        });
-                        let attrs = lazy_base_attrs
-                            .get_or_insert_with(|| ctx.config.terminal.font_family.attrs());
-                        let entry = self.resolve_cell_direct(
-                            fs,
-                            metrics,
-                            cell.ch,
-                            style_flags,
-                            attrs,
-                            queue,
-                            atlas,
-                        );
-                        self.sync_atlas_gen(atlas);
-                        // Cache BOTH hits and misses (`None`) so unsupported codepoints
-                        // never re-scan all installed system fonts on future frames.
-                        self.cell_cache.put(key, entry);
-                        entry.map(|h| (h.glyph, primary_baseline.unwrap_or(h.baseline_y)))
-                    }
-                };
+                        let key = CellCacheKey {
+                            ch: cell.ch,
+                            flags: style_flags,
+                        };
+                        if let Some(&hit) = self.cell_cache.get(&key) {
+                            hit.map(|h| {
+                                (
+                                    h.glyph,
+                                    primary_baseline.unwrap_or(h.baseline_y),
+                                    h.constrain_width,
+                                )
+                            })
+                        } else {
+                            let fs = font_system.get_or_insert_with(|| {
+                                ctx.config.terminal.font_family.font_system().borrow_mut()
+                            });
+                            let attrs = lazy_base_attrs
+                                .get_or_insert_with(|| ctx.config.terminal.font_family.attrs());
+                            let entry = self.resolve_cell_direct(
+                                fs,
+                                metrics,
+                                cell.ch,
+                                style_flags,
+                                attrs,
+                                queue,
+                                atlas,
+                            );
+                            self.sync_atlas_gen(atlas);
+                            // Cache BOTH hits and misses (`None`) so unsupported codepoints
+                            // never re-scan all installed system fonts on future frames.
+                            self.cell_cache.put(key, entry);
+                            entry.map(|h| {
+                                (
+                                    h.glyph,
+                                    primary_baseline.unwrap_or(h.baseline_y),
+                                    h.constrain_width,
+                                )
+                            })
+                        }
+                    };
 
-                if let Some((meta, baseline_y)) = resolved {
-                    let is_wide = cells.get(col + 1).is_some_and(|next| next.ch == WIDE_CONT);
+                if let Some((meta, baseline_y, constrain_width)) = resolved {
+                    let grid_w = Self::cluster_grid_width(cells, col);
+                    let is_wide = grid_w > 1;
                     let narrow_width_limit =
-                        Self::narrow_symbol_width_limit(cells, col, glyph_wh.0);
+                        Self::narrow_width_limit(cells, col, glyph_wh.0, grid_w, constrain_width);
                     Self::emit_glyph_quad(
                         meta,
                         baseline_y,
@@ -972,28 +1013,15 @@ impl TermShaper {
             }
             buf.shape_until_scroll(&mut font_system, false);
 
-            let mut glyphs = Vec::new();
+            let mut raw_glyphs = Vec::new();
             let mut baseline_y = 0.0f32;
             if let Some(run) = buf.layout_runs().next() {
                 baseline_y = run.line_y;
                 for glyph in run.glyphs.iter() {
-                    if glyph.x.is_nan()
-                        || glyph.y.is_nan()
-                        || glyph.x.is_infinite()
-                        || glyph.y.is_infinite()
-                    {
-                        warn!(
-                            "Skipping invalid layout glyph position: x={}, y={}, text={:?}",
-                            glyph.x, glyph.y, global_text
-                        );
-                        continue;
-                    }
-                    let phys = glyph.physical((0.0, 0.0), 1.0);
-                    let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
-                    glyphs.push((logical_col, phys.cache_key, false));
+                    Self::collect_layout_glyph(&mut raw_glyphs, &global_text, 0, glyph);
                 }
             }
-            if glyphs.is_empty() {
+            if raw_glyphs.is_empty() {
                 debug!("Row-level shaping produced no glyphs; falling back to per-span shaping");
                 for ((start, end), attrs) in span_ranges.iter().zip(span_attrs_list.iter()) {
                     if *end <= *start {
@@ -1011,33 +1039,36 @@ impl TermShaper {
                             baseline_y = run.line_y;
                         }
                         for glyph in run.glyphs.iter() {
-                            if glyph.x.is_nan()
-                                || glyph.y.is_nan()
-                                || glyph.x.is_infinite()
-                                || glyph.y.is_infinite()
-                            {
-                                continue;
-                            }
-                            let phys = glyph.physical((0.0, 0.0), 1.0);
-                            let logical_col = *global_byte_to_logical
-                                .get(&(*start + glyph.start))
-                                .unwrap_or(&0);
-                            glyphs.push((logical_col, phys.cache_key, false));
+                            Self::collect_layout_glyph(
+                                &mut raw_glyphs,
+                                &global_text,
+                                *start,
+                                glyph,
+                            );
                         }
                     }
                 }
             }
-            for (logical_col, key, is_color) in glyphs.iter_mut() {
-                if let Some(meta) = atlas.get(queue, &mut font_system, *key) {
-                    *is_color = meta.is_color;
-                    if let Some(cell) = cells.get(*logical_col)
+            let mut glyphs = self.resolve_raw_glyphs(
+                &mut font_system,
+                metrics,
+                &raw_glyphs,
+                &global_text,
+                &global_byte_to_logical,
+                cells,
+                &ctx.config.terminal.font_family,
+            );
+            for glyph in glyphs.iter_mut() {
+                if let Some(meta) = atlas.get(queue, &mut font_system, glyph.cache_key) {
+                    glyph.is_color = meta.is_color;
+                    if let Some(cell) = cells.get(glyph.logical_col)
                         && cell.flags & FLAG_DIM == 0
                     {
                         let style_flags = cell.flags & (FLAG_BOLD | FLAG_ITALIC);
                         self.record_fallback_font(
                             style_bucket(style_flags),
                             &mut font_system,
-                            *key,
+                            glyph.cache_key,
                             meta.is_color,
                         );
                     }
@@ -1174,6 +1205,7 @@ impl TermShaper {
                     .map(|meta| CachedAscii {
                         glyph: meta,
                         baseline_y: cached.baseline_y,
+                        constrain_width: cached.constrain_width,
                     })
             });
         }
@@ -1181,7 +1213,9 @@ impl TermShaper {
         // L3: direct CMAP lookup on primary + already-discovered fallback fonts.
         let style_idx = style_bucket(style_flags);
         if let Some(baseline_y) = self.primary_baseline_y {
-            let mut matched: Option<CacheKey> = None;
+            let styled = Self::styled_attrs(base_attrs, style_flags);
+            let primary_font_id = Self::primary_font_id(font_system, &styled);
+            let mut matched: Option<(CacheKey, bool)> = None;
             for entry in &self.fallback_fonts[style_idx] {
                 let gid = entry.font.as_swash().charmap().map(ch);
                 if gid != 0 {
@@ -1193,22 +1227,24 @@ impl TermShaper {
                         entry.weight,
                         entry.flags,
                     );
-                    matched = Some(ck);
+                    matched = Some((ck, primary_font_id != Some(entry.font.id())));
                     break;
                 }
             }
-            if let Some(cache_key) = matched {
+            if let Some((cache_key, constrain_width)) = matched {
                 if let Some(meta) = atlas.get(queue, font_system, cache_key) {
                     self.glyph_key_cache.put(
                         key,
                         Some(CachedCell {
                             cache_key,
                             baseline_y,
+                            constrain_width,
                         }),
                     );
                     return Some(CachedAscii {
                         glyph: meta,
                         baseline_y,
+                        constrain_width,
                     });
                 }
                 // Whitespace/control chars mapped to an empty glyph need no
@@ -1222,15 +1258,7 @@ impl TermShaper {
         }
 
         // L4: discover fallback font via cosmic_text once, then cache it.
-        let shaped = Self::shape_cell(
-            font_system,
-            metrics,
-            ch,
-            style_flags,
-            base_attrs,
-            queue,
-            atlas,
-        );
+        let shaped = self.shape_cell(font_system, metrics, ch, style_flags, base_attrs);
         if let Some(shaped) = shaped {
             self.glyph_key_cache.put(key, Some(shaped));
             if let Some(meta) = atlas.get(queue, font_system, shaped.cache_key) {
@@ -1238,6 +1266,7 @@ impl TermShaper {
                 Some(CachedAscii {
                     glyph: meta,
                     baseline_y: shaped.baseline_y,
+                    constrain_width: shaped.constrain_width,
                 })
             } else {
                 None
@@ -1248,15 +1277,13 @@ impl TermShaper {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn shape_cell(
+        &mut self,
         font_system: &mut FontSystem,
         metrics: Metrics,
         ch: char,
         flags: u16,
         base_attrs: &Attrs<'_>,
-        queue: &Queue,
-        atlas: &mut Atlas,
     ) -> Option<CachedCell> {
         let attrs = Self::styled_attrs(base_attrs, flags);
 
@@ -1266,17 +1293,253 @@ impl TermShaper {
         buf.set_text(&text, &attrs, Shaping::Advanced, None);
         buf.shape_until_scroll(font_system, false);
 
-        let run = buf.layout_runs().next()?;
-        let glyph = run.glyphs.first()?;
-        if glyph.x.is_nan() || glyph.y.is_nan() || glyph.x.is_infinite() || glyph.y.is_infinite() {
-            return None;
+        let primary_font_id = Self::primary_font_id(font_system, &attrs);
+        let (primary_cache_key, glyph_font_id, missing, baseline_y) = {
+            let run = buf.layout_runs().next()?;
+            let glyph = run.glyphs.first()?;
+            if glyph.x.is_nan()
+                || glyph.y.is_nan()
+                || glyph.x.is_infinite()
+                || glyph.y.is_infinite()
+            {
+                return None;
+            }
+            let phys = glyph.physical((0.0, 0.0), 1.0);
+            (
+                phys.cache_key,
+                glyph.font_id,
+                glyph.glyph_id == 0,
+                run.line_y,
+            )
+        };
+        let constrain_width = primary_font_id != Some(glyph_font_id);
+
+        if !missing {
+            return Some(CachedCell {
+                cache_key: primary_cache_key,
+                baseline_y,
+                constrain_width,
+            });
         }
-        let phys = glyph.physical((0.0, 0.0), 1.0);
-        let _meta = atlas.get(queue, font_system, phys.cache_key)?;
+
+        // The primary/bundled fallback chain could not encode this codepoint.
+        // Try the OS fallback before anything reaches the atlas. Only if the
+        // OS cannot provide a real glyph do we keep the primary `.notdef`.
+        if let Some(cache_key) = self.shape_os_fallback_single(font_system, metrics, &text, flags) {
+            return Some(CachedCell {
+                cache_key,
+                baseline_y,
+                constrain_width: true,
+            });
+        }
         Some(CachedCell {
-            cache_key: phys.cache_key,
-            baseline_y: run.line_y,
+            cache_key: primary_cache_key,
+            baseline_y,
+            constrain_width,
         })
+    }
+
+    fn primary_font_id(font_system: &FontSystem, attrs: &Attrs<'_>) -> Option<FontId> {
+        let query = Query {
+            families: slice::from_ref(&attrs.family),
+            weight: attrs.weight,
+            stretch: attrs.stretch,
+            style: attrs.style,
+        };
+        font_system.db().query(&query)
+    }
+
+    fn shape_os_fallback_single(
+        &mut self,
+        font_system: &mut FontSystem,
+        metrics: Metrics,
+        text: &str,
+        flags: u16,
+    ) -> Option<CacheKey> {
+        let glyphs = self.shape_os_fallback(font_system, metrics, text, flags)?;
+        glyphs.into_iter().next().map(|glyph| glyph.cache_key)
+    }
+
+    fn shape_os_fallback(
+        &mut self,
+        font_system: &mut FontSystem,
+        metrics: Metrics,
+        text: &str,
+        flags: u16,
+    ) -> Option<Vec<ShapedFallbackGlyph>> {
+        let generation = self.os_fallback.generation();
+        let face_id = self.os_fallback.resolve(font_system, text)?;
+        if self.os_fallback.generation() != generation {
+            // A previously unresolved codepoint now has an OS face; drop
+            // stale `.notdef`/row caches so the base codepoint can resolve too.
+            self.cache.clear();
+            self.cell_cache.clear();
+            self.glyph_key_cache.clear();
+        }
+        Self::shape_with_face(font_system, face_id, metrics, text, flags)
+    }
+
+    fn collect_layout_glyph(
+        raw_glyphs: &mut Vec<RawLayoutGlyph>,
+        global_text: &str,
+        byte_base: usize,
+        glyph: &cosmic_text::LayoutGlyph,
+    ) {
+        if glyph.x.is_nan() || glyph.y.is_nan() || glyph.x.is_infinite() || glyph.y.is_infinite() {
+            warn!(
+                "Skipping invalid layout glyph position: x={}, y={}, text={:?}",
+                glyph.x, glyph.y, global_text
+            );
+            return;
+        }
+        raw_glyphs.push(RawLayoutGlyph {
+            start: byte_base + glyph.start,
+            end: byte_base + glyph.end,
+            glyph_id: glyph.glyph_id,
+            font_id: glyph.font_id,
+            cache_key: glyph.physical((0.0, 0.0), 1.0).cache_key,
+        });
+    }
+
+    fn is_configured_font_family(
+        font_system: &FontSystem,
+        font_id: FontId,
+        font_family: &FontFamily,
+    ) -> bool {
+        let Some(face) = font_system.db().face(font_id) else {
+            return false;
+        };
+        let latin = font_family.latin.as_deref().unwrap_or("Source Code Pro");
+        let perso = font_family
+            .perso_arabic
+            .as_deref()
+            .unwrap_or("Vazir Code FD-WOL");
+        let cjk = font_family.cjk.as_deref();
+        face.families.iter().any(|(name, _)| {
+            name.eq_ignore_ascii_case(latin)
+                || name.eq_ignore_ascii_case(perso)
+                || cjk.is_some_and(|cjk| name.eq_ignore_ascii_case(cjk))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_raw_glyphs(
+        &mut self,
+        font_system: &mut FontSystem,
+        metrics: Metrics,
+        raw_glyphs: &[RawLayoutGlyph],
+        global_text: &str,
+        global_byte_to_logical: &FxHashMap<usize, usize>,
+        cells: &[Cell],
+        font_family: &FontFamily,
+    ) -> Vec<CachedRowGlyph> {
+        let mut missing_ranges = Vec::new();
+        let mut seen_ranges = FxHashSet::default();
+        for glyph in raw_glyphs {
+            if glyph.glyph_id == 0 && seen_ranges.insert((glyph.start, glyph.end)) {
+                missing_ranges.push((glyph.start, glyph.end));
+            }
+        }
+
+        let mut replacements: FxHashMap<(usize, usize), Option<Vec<ShapedFallbackGlyph>>> =
+            FxHashMap::default();
+        for &(start, end) in &missing_ranges {
+            let logical_col = *global_byte_to_logical.get(&start).unwrap_or(&0);
+            let style_flags = cells
+                .get(logical_col)
+                .map_or(0, |cell| cell.flags & (FLAG_BOLD | FLAG_ITALIC));
+            let replacement = global_text
+                .get(start..end)
+                .filter(|text| !text.is_empty())
+                .and_then(|cluster_text| {
+                    self.shape_os_fallback(font_system, metrics, cluster_text, style_flags)
+                });
+            replacements.insert((start, end), replacement);
+        }
+
+        let mut glyphs = Vec::with_capacity(raw_glyphs.len());
+        let mut emitted_ranges = FxHashSet::default();
+        for glyph in raw_glyphs {
+            let range = (glyph.start, glyph.end);
+            if let Some(Some(fallback_glyphs)) = replacements.get(&range) {
+                if !emitted_ranges.insert(range) {
+                    continue;
+                }
+                let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
+                for fallback_glyph in fallback_glyphs {
+                    let col = *global_byte_to_logical
+                        .get(&(glyph.start + fallback_glyph.cluster))
+                        .unwrap_or(&logical_col);
+                    glyphs.push(CachedRowGlyph {
+                        logical_col: col,
+                        cache_key: fallback_glyph.cache_key,
+                        is_color: false,
+                        constrain_width: true,
+                    });
+                }
+                continue;
+            }
+            let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
+            glyphs.push(CachedRowGlyph {
+                logical_col,
+                cache_key: glyph.cache_key,
+                is_color: false,
+                constrain_width: !Self::is_configured_font_family(
+                    font_system,
+                    glyph.font_id,
+                    font_family,
+                ),
+            });
+        }
+        glyphs
+    }
+
+    fn shape_with_face(
+        font_system: &mut FontSystem,
+        face_id: fontdb::ID,
+        metrics: Metrics,
+        text: &str,
+        flags: u16,
+    ) -> Option<Vec<ShapedFallbackGlyph>> {
+        let weight = if flags & FLAG_BOLD != 0 {
+            Weight::BOLD
+        } else {
+            Weight::NORMAL
+        };
+        let italic = flags & FLAG_ITALIC != 0;
+        let font = font_system.get_font(face_id, weight)?;
+        let face_style = font_system.db().face(face_id)?.style;
+        let mut cache_flags = CacheKeyFlags::empty();
+        if italic && !matches!(face_style, Style::Italic | Style::Oblique) {
+            cache_flags |= CacheKeyFlags::FAKE_ITALIC;
+        }
+
+        let mut buffer = harfrust::UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        let glyph_buffer = font.shaper().shape(buffer, &[]);
+        let mut glyphs = Vec::new();
+        for info in glyph_buffer.glyph_infos() {
+            if info.glyph_id == 0 {
+                continue;
+            }
+            let Ok(glyph_id) = u16::try_from(info.glyph_id) else {
+                continue;
+            };
+            let (cache_key, _, _) = CacheKey::new(
+                face_id,
+                glyph_id,
+                metrics.font_size,
+                (0.0, 0.0),
+                weight,
+                cache_flags,
+            );
+            glyphs.push(ShapedFallbackGlyph {
+                cluster: info.cluster as usize,
+                cache_key,
+            });
+        }
+        (!glyphs.is_empty()).then_some(glyphs)
     }
 
     /// Returns true for symbol blocks and private-use codepoints that often
@@ -1316,6 +1579,40 @@ impl TermShaper {
             .get(col + 1)
             .is_some_and(|next| Self::is_overflow_whitespace(next.ch));
         if can_overflow { None } else { Some(cell_w) }
+    }
+
+    /// Grid width of the cluster anchored at `col` (`1` or `2` cells), using
+    /// the terminal's Unicode/Mode 2027 width state rather than font advances.
+    fn cluster_grid_width(cells: &[Cell], col: usize) -> usize {
+        if cells.get(col + 1).is_some_and(|next| next.ch == WIDE_CONT) {
+            return 2;
+        }
+        cells
+            .get(col)
+            .filter(|cell| cell.ch != WIDE_CONT)
+            .map_or(1, |cell| scrollback::char_col_width(cell.ch))
+            .clamp(1, 2)
+    }
+
+    /// Width cap for non-color glyphs emitted at `col`.
+    ///
+    /// Fallback fonts can have advances/raster widths much wider than a grid
+    /// cell (e.g. Noto Sans Javanese with Latin-relative metrics). Constrain
+    /// those glyphs to the cluster's grid width so they cannot paint over the
+    /// next cells/sidebar. Nerd Font symbol/PUA overflow into trailing
+    /// whitespace stays supported via `narrow_symbol_width_limit`.
+    fn narrow_width_limit(
+        cells: &[Cell],
+        col: usize,
+        cell_w: f32,
+        grid_w: usize,
+        constrain_width: bool,
+    ) -> Option<f32> {
+        let cell = cells.get(col)?;
+        if Self::is_symbol_or_pua(cell.ch) {
+            return Self::narrow_symbol_width_limit(cells, col, cell_w);
+        }
+        constrain_width.then_some(cell_w * grid_w as f32)
     }
 
     /// Emit a single glyph quad aligned to the terminal cell grid:
@@ -1417,7 +1714,14 @@ impl TermShaper {
             draw_w = draw_w.min(limit);
         }
         let draw_h = (src_h * scale).min(max_h).max(1.0);
-        let gx = (cell_x + meta.offset[0] as f32 * scale).round();
+        let raw_gx = (cell_x + meta.offset[0] as f32 * scale).round();
+        let gx = if width_limit.is_some() {
+            // Width-limited glyphs must stay strictly inside their grid cell
+            // box even when the raster has a negative horizontal bearing.
+            raw_gx.clamp(cell_x, (cell_x + box_w - draw_w).max(cell_x))
+        } else {
+            raw_gx
+        };
         let raw_gy = if width_limit.is_some() {
             // Keep a width-clamped icon centered around its natural raster
             // position instead of drifting upward with the scaled baseline.
@@ -1862,8 +2166,8 @@ impl TermShaper {
         let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
         let baseline_y = primary_baseline_y.unwrap_or(cached.baseline_y);
 
-        for (logical_col, cache_key, _is_color) in cached.glyphs.iter() {
-            let abs_col = *logical_col;
+        for glyph in cached.glyphs.iter() {
+            let abs_col = glyph.logical_col;
             let visual_col = bidi_map.logical_to_visual_col(abs_col);
             let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
             let cell_selected =
@@ -1893,13 +2197,13 @@ impl TermShaper {
                 continue;
             }
 
-            let Some(meta) = atlas.get(queue, font_system, *cache_key) else {
+            let Some(meta) = atlas.get(queue, font_system, glyph.cache_key) else {
                 continue;
             };
-            let is_wide = cells
-                .get(abs_col + 1)
-                .is_some_and(|next| next.ch == WIDE_CONT);
-            let narrow_width_limit = Self::narrow_symbol_width_limit(cells, abs_col, glyph_wh.0);
+            let grid_w = Self::cluster_grid_width(cells, abs_col);
+            let is_wide = grid_w > 1;
+            let narrow_width_limit =
+                Self::narrow_width_limit(cells, abs_col, glyph_wh.0, grid_w, glyph.constrain_width);
             Self::emit_glyph_quad(
                 meta,
                 baseline_y,
@@ -2271,6 +2575,7 @@ impl TermShaper {
         for list in &mut self.fallback_fonts {
             list.clear();
         }
+        self.os_fallback.clear();
         self.last_font_size_bits = 0;
     }
 
@@ -2295,15 +2600,9 @@ impl TermShaper {
                 if self.ascii_cache[idx].is_some() {
                     continue;
                 }
-                if let Some(cached) = Self::shape_cell(
-                    &mut font_system,
-                    metrics,
-                    ch,
-                    flags,
-                    &base_attrs,
-                    queue,
-                    atlas,
-                ) && let Some(meta) = atlas.get(queue, &mut font_system, cached.cache_key)
+                if let Some(cached) =
+                    self.shape_cell(&mut font_system, metrics, ch, flags, &base_attrs)
+                    && let Some(meta) = atlas.get(queue, &mut font_system, cached.cache_key)
                 {
                     if flags == 0 && ch == 'M' {
                         self.primary_baseline_y = Some(cached.baseline_y);
@@ -2319,6 +2618,7 @@ impl TermShaper {
                     self.ascii_cache[idx] = Some(CachedAscii {
                         glyph: meta,
                         baseline_y: cached.baseline_y,
+                        constrain_width: cached.constrain_width,
                     });
                 }
             }
@@ -4511,5 +4811,187 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn minimal_primary_font_system() -> FontSystem {
+        let mut db = fontdb::Database::new();
+        db.load_font_data(
+            include_bytes!("../../../../../fonts/source-code-pro/normal.ttf").to_vec(),
+        );
+        FontSystem::new_with_locale_and_db("en-US".to_string(), db)
+    }
+
+    #[test]
+    fn os_fallback_shapes_missing_cell_instead_of_primary_notdef() {
+        let mut font_system = minimal_primary_font_system();
+        let mut shaper = TermShaper::default();
+        let attrs = Attrs::new().family(Family::Name("Source Code Pro"));
+        let metrics = Metrics::new(15.0, 18.0);
+        let ch = 'ꦏ';
+
+        let shaped = shaper
+            .shape_cell(&mut font_system, metrics, ch, 0, &attrs)
+            .expect("shape_cell must return a cell");
+        if shaped.cache_key.glyph_id == 0 {
+            // Host has no OS fallback font for this script; skip.
+            return;
+        }
+        assert_ne!(
+            shaped.cache_key.glyph_id, 0,
+            "OS fallback must replace the primary .notdef"
+        );
+        let face = font_system
+            .db()
+            .face(shaped.cache_key.font_id)
+            .expect("fallback face must exist in fontdb");
+        assert_ne!(face.post_script_name, "SourceCodePro-Regular");
+        assert!(
+            face.families
+                .iter()
+                .any(|(name, _)| name.to_ascii_lowercase().contains("javanese")),
+            "expected a Javanese-capable OS face, got {:?}",
+            face.families
+        );
+
+        let face_count = font_system.db().faces().count();
+        let cached = shaper
+            .shape_cell(&mut font_system, metrics, ch, 0, &attrs)
+            .expect("cached fallback shape");
+        assert_eq!(cached.cache_key, shaped.cache_key);
+        assert_eq!(
+            font_system.db().faces().count(),
+            face_count,
+            "cached fallback must not reload the font file or duplicate faces"
+        );
+    }
+
+    #[test]
+    fn os_fallback_replaces_duplicate_missing_cluster_glyphs_once() {
+        let mut font_system = minimal_primary_font_system();
+        let mut shaper = TermShaper::default();
+        let attrs = Attrs::new().family(Family::Name("Source Code Pro"));
+        let metrics = Metrics::new(15.0, 18.0);
+        let cluster = "\u{a9b2}\u{a9ba}";
+
+        let mut buf = Buffer::new(&mut font_system, metrics);
+        buf.set_text(cluster, &attrs, Shaping::Advanced, None);
+        buf.shape_until_scroll(&mut font_system, false);
+        let mut raw_glyphs = Vec::new();
+        for run in buf.layout_runs() {
+            for glyph in run.glyphs.iter() {
+                TermShaper::collect_layout_glyph(&mut raw_glyphs, cluster, 0, glyph);
+            }
+        }
+        assert!(
+            raw_glyphs.len() >= 2 && raw_glyphs.iter().all(|glyph| glyph.glyph_id == 0),
+            "primary font should produce duplicate .notdef glyphs for one cluster"
+        );
+
+        let Some(face_id) = shaper.os_fallback.resolve(&mut font_system, cluster) else {
+            return;
+        };
+        let expected = TermShaper::shape_with_face(&mut font_system, face_id, metrics, cluster, 0)
+            .expect("resolved OS face should shape the cluster");
+
+        let mut byte_to_logical = FxHashMap::default();
+        let mut byte = 0;
+        for ch in cluster.chars() {
+            byte_to_logical.insert(byte, 0usize);
+            byte += ch.len_utf8();
+        }
+        let cells = [Cell {
+            ch: '\u{a9b2}',
+            ..Cell::BLANK
+        }];
+        let glyphs = shaper.resolve_raw_glyphs(
+            &mut font_system,
+            metrics,
+            &raw_glyphs,
+            cluster,
+            &byte_to_logical,
+            &cells,
+            &FontFamily::default(),
+        );
+        assert_eq!(
+            glyphs.len(),
+            expected.len(),
+            "one missing cluster must be replaced once, not once per duplicate .notdef"
+        );
+        assert!(glyphs.iter().all(|glyph| {
+            glyph.cache_key.glyph_id != 0
+                && glyph.cache_key.font_id == face_id
+                && glyph.constrain_width
+        }));
+    }
+
+    #[test]
+    fn wide_fallback_cluster_fits_grid_width_without_overlapping_neighbors() {
+        let fg = [1.0; 4];
+        let cell_w = 18.0_f32;
+        let cell_h = 36.0_f32;
+        let x = 20.0_f32;
+        let meta = Glyph::for_test([0.0; 4], [-20, 24], [54, 30], false);
+        let base = Cell {
+            ch: '\u{a9b2}',
+            ..Cell::BLANK
+        };
+        let cont = Cell {
+            ch: WIDE_CONT,
+            ..Cell::BLANK
+        };
+
+        for (cells, grid_w, is_wide) in [
+            (vec![base], 1usize, false),
+            (vec![base, cont], 2usize, true),
+        ] {
+            assert_eq!(TermShaper::cluster_grid_width(&cells, 0), grid_w);
+            let limit = TermShaper::narrow_width_limit(&cells, 0, cell_w, grid_w, true);
+            assert_eq!(limit, Some(cell_w * grid_w as f32));
+            let mut out = Vec::new();
+            TermShaper::emit_glyph_quad(
+                meta,
+                28.0,
+                x,
+                0.0,
+                (cell_w, cell_h),
+                is_wide,
+                limit,
+                fg,
+                &mut out,
+            );
+            assert_eq!(out.len(), 1);
+            let quad = out[0];
+            assert!(quad.origin[0] >= x, "glyph leaked left of its cluster box");
+            assert!(
+                quad.origin[0] + quad.size[0] <= x + cell_w * grid_w as f32 + 0.01,
+                "glyph width {} overflowed {} grid cells (is_wide={is_wide})",
+                quad.size[0],
+                grid_w
+            );
+        }
+    }
+
+    #[test]
+    fn configured_fonts_keep_ligature_overflow_but_fallback_glyphs_constrain() {
+        let source_code = Cell {
+            ch: '-',
+            ..Cell::BLANK
+        };
+        let javanese = Cell {
+            ch: '\u{a9b2}',
+            ..Cell::BLANK
+        };
+        let cell_w = 18.0_f32;
+        let cells = [source_code, javanese];
+        assert_eq!(
+            TermShaper::narrow_width_limit(&cells, 0, cell_w, 1, false),
+            None,
+            "primary-font ligatures may keep their natural multi-cell width"
+        );
+        assert_eq!(
+            TermShaper::narrow_width_limit(&cells, 1, cell_w, 1, true),
+            Some(cell_w),
+            "fallback glyphs must be constrained to their cluster cell"
+        );
     }
 }

@@ -65,10 +65,12 @@ pub mod gui {
         mod atlas;
         mod bindings;
         mod drawer;
+        mod fallback;
         mod pipeline;
         mod renderer;
         mod vertex;
 
+        pub(crate) use self::fallback::SystemFallback;
         pub use self::{atlas::*, bindings::*, drawer::*, pipeline::*, renderer::*, vertex::*};
     }
 
@@ -187,7 +189,32 @@ pub mod gui {
 
 pub use navix_settings as settings;
 
-pub mod quick_terminal;
+pub mod quick_terminal {
+    pub mod animation;
+    pub mod autostart;
+    pub mod controller;
+    pub mod events;
+    pub mod geometry;
+    pub mod ipc;
+    pub mod paths;
+
+    pub mod platform {
+        #[cfg(target_os = "linux")]
+        mod linux;
+        #[cfg(target_os = "macos")]
+        mod macos;
+        mod platform_support;
+
+        #[cfg(target_os = "linux")]
+        pub use self::linux::*;
+        #[cfg(target_os = "macos")]
+        pub use self::macos::*;
+        pub use self::platform_support::*;
+    }
+
+    pub mod process;
+    pub mod runtime;
+}
 
 pub mod settings_host;
 
