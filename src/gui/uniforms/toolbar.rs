@@ -116,29 +116,14 @@ impl ToolbarUniform {
         .into()
     }
 
-    /// Returns the toolbar background color. Uses the default toolbar color
-    /// unless the active theme's background matches it, in which case a darker
-    /// shade is used to preserve contrast.
-    pub fn color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        let default = if is_dark {
-            Color::new(25, 25, 25, 1.0)
+    /// Returns the tab-bar/toolbar background color for the active appearance.
+    /// This is intentionally fixed (not derived from the terminal theme) so
+    /// normal and quick terminals share the same tab-bar background.
+    pub fn color(is_dark: bool, _theme: &Theme) -> [f32; 4] {
+        if is_dark {
+            Color::new(0x25, 0x25, 0x26, 1.0)
         } else {
-            Color::new(245, 245, 245, 1.0)
-        };
-        let bg = &theme.surface.primary.background;
-        const EPS: f32 = 8.0 / 255.0;
-        let same_as_default = (bg.red - default.red).abs() <= EPS
-            && (bg.green - default.green).abs() <= EPS
-            && (bg.blue - default.blue).abs() <= EPS;
-
-        if same_as_default {
-            if is_dark {
-                Color::new(15, 15, 15, 1.0)
-            } else {
-                Color::new(232, 232, 232, 1.0)
-            }
-        } else {
-            default
+            Color::new(0xed, 0xed, 0xed, 1.0)
         }
         .into()
     }

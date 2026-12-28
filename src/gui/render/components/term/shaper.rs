@@ -373,6 +373,17 @@ struct CachedRowGlyph {
     cache_key: CacheKey,
     is_color: bool,
     constrain_width: bool,
+    /// Shaper-relative horizontal layout origin (logical advance position, em-scaled),
+    /// excluding HarfBuzz `x_offset`.
+    layout_x: f32,
+    /// Horizontal advance reported by the shaper in physical pixels.
+    advance: f32,
+    /// Integer physical x origin used to build `cache_key` (includes `x_offset`).
+    phys_x: i32,
+    /// Integer physical y origin used to build `cache_key` (includes `y_offset`).
+    phys_y: i32,
+    /// Resolved BiDi embedding level from cosmic-text / HarfBuzz layout.
+    level: unicode_bidi::Level,
 }
 
 #[derive(Clone)]
@@ -385,6 +396,10 @@ struct ShapedFallbackGlyph {
     /// Byte offset into the fallback cluster text.
     cluster: usize,
     cache_key: CacheKey,
+    layout_x: f32,
+    advance: f32,
+    x_offset: f32,
+    y_offset: f32,
 }
 
 struct RawLayoutGlyph {
@@ -393,6 +408,23 @@ struct RawLayoutGlyph {
     glyph_id: u16,
     font_id: FontId,
     cache_key: CacheKey,
+    layout_x: f32,
+    advance: f32,
+    phys_x: i32,
+    phys_y: i32,
+    level: unicode_bidi::Level,
+}
+
+/// Horizontal fit for a contiguous BiDi run. The shaper lays the run out
+/// naturally; RTL/Arabic runs are translated and stretched (positions and
+/// glyph widths together, preserving cursive joins) into the grid cells
+/// allocated to that run by the row's BiDi map.
+#[derive(Clone, Copy)]
+struct RunPlacement {
+    alloc_x: f32,
+    scale_x: f32,
+    natural_min: f32,
+    shaped: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -598,16 +630,28 @@ impl TermShaper {
         let cache_hit = !fast_cells && self.cache.contains(&row_key);
 
         // Accumulators for row-level rich-text shaping (only populated when !fast_cells).
-        let mut global_text = String::new();
-        let mut global_byte_to_logical: FxHashMap<usize, usize> = FxHashMap::default();
-        let mut span_ranges: Vec<(usize, usize)> = Vec::new();
-        let mut span_attrs_list: Vec<Attrs<'_>> = Vec::new();
-        let mut decoration_spans: Vec<(usize, usize, [f32; 4])> = Vec::new();
         let base_attrs = if !fast_cells {
             Some(ctx.config.terminal.font_family.attrs())
         } else {
             None
         };
+        // Force the paragraph base direction to LTR so cosmic-text's BiDi visual
+        // order matches `bidi::map_row` (terminal rows always use an LTR base).
+        // A leading LRM has zero advance and does not affect shaping/joining.
+        let mut global_text = if !fast_cells && has_rtl {
+            "\u{200e}".to_owned()
+        } else {
+            String::new()
+        };
+        let lrm_prefix_len = global_text.len();
+        let mut global_byte_to_logical: FxHashMap<usize, usize> = FxHashMap::default();
+        let mut span_ranges: Vec<(usize, usize)> = Vec::new();
+        let mut span_attrs_list: Vec<Attrs<'_>> = Vec::new();
+        if lrm_prefix_len > 0 {
+            span_ranges.push((0, lrm_prefix_len));
+            span_attrs_list.push(base_attrs.as_ref().expect("base_attrs").clone());
+        }
+        let mut decoration_spans: Vec<(usize, usize, [f32; 4])> = Vec::new();
 
         let mut col = range_start;
         while col < end {
@@ -1049,6 +1093,10 @@ impl TermShaper {
                     }
                 }
             }
+            // Drop the synthetic LRM glyph used to pin the paragraph base direction.
+            if lrm_prefix_len > 0 {
+                raw_glyphs.retain(|glyph| glyph.start >= lrm_prefix_len);
+            }
             let mut glyphs = self.resolve_raw_glyphs(
                 &mut font_system,
                 metrics,
@@ -1404,12 +1452,18 @@ impl TermShaper {
             );
             return;
         }
+        let physical = glyph.physical((0.0, 0.0), 1.0);
         raw_glyphs.push(RawLayoutGlyph {
             start: byte_base + glyph.start,
             end: byte_base + glyph.end,
             glyph_id: glyph.glyph_id,
             font_id: glyph.font_id,
-            cache_key: glyph.physical((0.0, 0.0), 1.0).cache_key,
+            cache_key: physical.cache_key,
+            layout_x: glyph.x,
+            advance: glyph.w,
+            phys_x: physical.x,
+            phys_y: physical.y,
+            level: glyph.level,
         });
     }
 
@@ -1482,11 +1536,27 @@ impl TermShaper {
                     let col = *global_byte_to_logical
                         .get(&(glyph.start + fallback_glyph.cluster))
                         .unwrap_or(&logical_col);
+                    let layout_x = glyph.layout_x + fallback_glyph.layout_x;
+                    let x_pos = layout_x + fallback_glyph.x_offset;
+                    let y_pos = -fallback_glyph.y_offset;
+                    let (cache_key, phys_x, phys_y) = CacheKey::new(
+                        fallback_glyph.cache_key.font_id,
+                        fallback_glyph.cache_key.glyph_id,
+                        f32::from_bits(fallback_glyph.cache_key.font_size_bits),
+                        (x_pos, y_pos),
+                        fallback_glyph.cache_key.font_weight,
+                        fallback_glyph.cache_key.flags,
+                    );
                     glyphs.push(CachedRowGlyph {
                         logical_col: col,
-                        cache_key: fallback_glyph.cache_key,
+                        cache_key,
                         is_color: false,
                         constrain_width: true,
+                        layout_x,
+                        advance: fallback_glyph.advance,
+                        phys_x,
+                        phys_y,
+                        level: glyph.level,
                     });
                 }
                 continue;
@@ -1501,6 +1571,11 @@ impl TermShaper {
                     glyph.font_id,
                     font_family,
                 ),
+                layout_x: glyph.layout_x,
+                advance: glyph.advance,
+                phys_x: glyph.phys_x,
+                phys_y: glyph.phys_y,
+                level: glyph.level,
             });
         }
         glyphs
@@ -1526,29 +1601,48 @@ impl TermShaper {
             cache_flags |= CacheKeyFlags::FAKE_ITALIC;
         }
 
+        let upem = font.metrics().units_per_em as f32;
+        if !upem.is_finite() || upem <= 0.0 {
+            return None;
+        }
+        let unit_scale = metrics.font_size / upem;
         let mut buffer = harfrust::UnicodeBuffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
         let glyph_buffer = font.shaper().shape(buffer, &[]);
         let mut glyphs = Vec::new();
-        for info in glyph_buffer.glyph_infos() {
+        let mut cursor_x = 0.0f32;
+        for (info, pos) in glyph_buffer
+            .glyph_infos()
+            .iter()
+            .zip(glyph_buffer.glyph_positions().iter())
+        {
+            let advance = pos.x_advance as f32 * unit_scale;
+            let layout_x = cursor_x;
+            cursor_x += advance;
             if info.glyph_id == 0 {
                 continue;
             }
             let Ok(glyph_id) = u16::try_from(info.glyph_id) else {
                 continue;
             };
+            let x_offset = pos.x_offset as f32 * unit_scale;
+            let y_offset = pos.y_offset as f32 * unit_scale;
             let (cache_key, _, _) = CacheKey::new(
                 face_id,
                 glyph_id,
                 metrics.font_size,
-                (0.0, 0.0),
+                (layout_x + x_offset, -y_offset),
                 weight,
                 cache_flags,
             );
             glyphs.push(ShapedFallbackGlyph {
                 cluster: info.cluster as usize,
                 cache_key,
+                layout_x,
+                advance,
+                x_offset,
+                y_offset,
             });
         }
         (!glyphs.is_empty()).then_some(glyphs)
@@ -2155,6 +2249,152 @@ impl TermShaper {
         true
     }
 
+    /// Computes per-glyph horizontal placement for shaped rows.
+    ///
+    /// Consecutive glyphs with the same BiDi embedding level form one shaped
+    /// run. RTL / Perso-Arabic runs are fitted into the grid cells allocated to
+    /// that run by the row BiDi map by scaling the shaper's relative positions
+    /// and glyph widths together (preserving cursive connections). Otherwise a
+    /// glyph stays on the existing monospace cell-grid path. Glyphs in trailing
+    /// blank cells are filtered out so they do not inflate run extents.
+    fn complex_run_placements(
+        glyphs: &[CachedRowGlyph],
+        cells: &[Cell],
+        bidi_map: &BidiMap,
+        pane_x: f32,
+        glyph_wh: (f32, f32),
+    ) -> Vec<Option<RunPlacement>> {
+        let mut placements = vec![None; glyphs.len()];
+        let content_cols = cells
+            .iter()
+            .rposition(|c| c.ch != ' ' && c.ch != '\0' && c.ch != WIDE_CONT)
+            .map_or(0, |i| i + 1);
+        if content_cols == 0 {
+            return placements;
+        }
+
+        let mut i = 0usize;
+        while i < glyphs.len() {
+            if glyphs[i].logical_col >= content_cols {
+                i += 1;
+                continue;
+            }
+            let level = glyphs[i].level;
+            let start = i;
+            i += 1;
+            while i < glyphs.len()
+                && glyphs[i].logical_col < content_cols
+                && glyphs[i].level == level
+            {
+                i += 1;
+            }
+            let group = &glyphs[start..i];
+            if group.is_empty() {
+                continue;
+            }
+
+            let mut natural_min = f32::INFINITY;
+            let mut natural_max = f32::NEG_INFINITY;
+            let mut fallback_min = f32::INFINITY;
+            let mut fallback_max = f32::NEG_INFINITY;
+            let mut vis_start = usize::MAX;
+            let mut vis_end = 0usize;
+            let mut shaped = level.is_rtl();
+            for glyph in group {
+                let g_start = glyph.layout_x;
+                let g_end = glyph.layout_x + glyph.advance;
+                fallback_min = fallback_min.min(g_start);
+                fallback_max = fallback_max.max(g_end);
+                if glyph.advance.abs() > f32::EPSILON {
+                    natural_min = natural_min.min(g_start);
+                    natural_max = natural_max.max(g_end);
+                }
+                let col = glyph.logical_col;
+                let visual = bidi_map.logical_to_visual_col(col);
+                let grid_w = Self::cluster_grid_width(cells, col);
+                vis_start = vis_start.min(visual);
+                vis_end = vis_end.max(visual + grid_w);
+                if cells
+                    .get(col)
+                    .is_some_and(|cell| is_perso_arabic_char(cell.ch))
+                {
+                    shaped = true;
+                }
+            }
+            if !natural_min.is_finite() || !natural_max.is_finite() {
+                natural_min = fallback_min;
+                natural_max = fallback_max;
+            }
+            if !natural_min.is_finite() {
+                natural_min = 0.0;
+                natural_max = 0.0;
+            }
+            if vis_start == usize::MAX {
+                continue;
+            }
+            let alloc_x = pane_x + vis_start as f32 * glyph_wh.0;
+            let alloc_w = vis_end.saturating_sub(vis_start) as f32 * glyph_wh.0;
+            let natural_w = (natural_max - natural_min).max(0.0);
+            let scale_x = if shaped && natural_w > f32::EPSILON && alloc_w > 0.0 {
+                alloc_w / natural_w
+            } else {
+                1.0
+            };
+            let placement = RunPlacement {
+                alloc_x,
+                scale_x,
+                natural_min,
+                shaped,
+            };
+            for slot in &mut placements[start..i] {
+                *slot = Some(placement);
+            }
+        }
+        placements
+    }
+
+    /// Emits a glyph at its shaper-derived position (including HarfBuzz
+    /// `x_offset` / `y_offset`) with an optional horizontal run scale. Unlike
+    /// the monospace cell path this does not vertically shrink or clamp the
+    /// glyph to the row box, so Arabic/Persian dots and diacritics keep their
+    /// true vertical metrics.
+    fn emit_positioned_glyph_quad(
+        meta: Glyph,
+        placement: RunPlacement,
+        glyph: &CachedRowGlyph,
+        baseline_y: f32,
+        row_y: f32,
+        fg_color: [f32; 4],
+        out: &mut Vec<GlyphVertex>,
+    ) {
+        let src_w = meta.size[0] as f32;
+        let src_h = meta.size[1] as f32;
+        if src_w <= 0.0 || src_h <= 0.0 {
+            return;
+        }
+        let scale_x = placement.scale_x;
+        let draw_w = (src_w * scale_x).max(0.01);
+        let draw_h = src_h;
+        let gx = placement.alloc_x
+            + (glyph.phys_x as f32 + meta.offset[0] as f32 - placement.natural_min) * scale_x;
+        let gy = row_y + baseline_y + glyph.phys_y as f32 - meta.offset[1] as f32;
+        if !gx.is_finite() || !gy.is_finite() || !draw_w.is_finite() || !draw_h.is_finite() {
+            return;
+        }
+        let (color, flags) = if meta.is_color {
+            ([1.0, 1.0, 1.0, fg_color[3]], [1.0, 0.0, 0.0, 0.0])
+        } else {
+            (fg_color, [0.0, 0.0, 0.0, 0.0])
+        };
+        out.push(GlyphVertex {
+            origin: [gx, gy],
+            size: [draw_w, draw_h],
+            uv: meta.uv,
+            color,
+            flags,
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_cached_glyphs(
         cached: &CachedGlyphs,
@@ -2177,8 +2417,13 @@ impl TermShaper {
         let sel_fg: [f32; 4] = (&theme.surface.selection.foreground).into();
         let sel_bg: [f32; 4] = (&theme.surface.selection.background).into();
         let baseline_y = primary_baseline_y.unwrap_or(cached.baseline_y);
+        let placements =
+            Self::complex_run_placements(&cached.glyphs, cells, bidi_map, pane_x, glyph_wh);
 
-        for glyph in cached.glyphs.iter() {
+        for (glyph_idx, glyph) in cached.glyphs.iter().enumerate() {
+            let Some(placement) = placements.get(glyph_idx).copied().flatten() else {
+                continue;
+            };
             let abs_col = glyph.logical_col;
             let visual_col = bidi_map.logical_to_visual_col(abs_col);
             let cell = cells.get(abs_col).copied().unwrap_or(Cell::BLANK);
@@ -2212,6 +2457,12 @@ impl TermShaper {
             let Some(meta) = atlas.get(queue, font_system, glyph.cache_key) else {
                 continue;
             };
+            if placement.shaped {
+                Self::emit_positioned_glyph_quad(
+                    meta, placement, glyph, baseline_y, row_y, fg, out,
+                );
+                continue;
+            }
             let grid_w = Self::cluster_grid_width(cells, abs_col);
             let is_wide = grid_w > 1;
             let narrow_width_limit =
@@ -5059,5 +5310,264 @@ mod tests {
             Some(cell_w),
             "fallback glyphs must be constrained to their cluster cell"
         );
+    }
+
+    fn test_font_id() -> FontId {
+        static ID: std::sync::OnceLock<FontId> = std::sync::OnceLock::new();
+        *ID.get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-Regular.ttf")
+                    .to_vec(),
+            );
+            db.faces().next().expect("bundled font face").id
+        })
+    }
+
+    fn test_cached_glyph(
+        logical_col: usize,
+        layout_x: f32,
+        advance: f32,
+        phys_x: i32,
+        phys_y: i32,
+        level: unicode_bidi::Level,
+    ) -> CachedRowGlyph {
+        let (cache_key, _, _) = CacheKey::new(
+            test_font_id(),
+            0,
+            12.0,
+            (0.0, 0.0),
+            Weight::NORMAL,
+            CacheKeyFlags::empty(),
+        );
+        CachedRowGlyph {
+            logical_col,
+            cache_key,
+            is_color: false,
+            constrain_width: false,
+            layout_x,
+            advance,
+            phys_x,
+            phys_y,
+            level,
+        }
+    }
+
+    fn row_cells(text: &str, cols: usize) -> Vec<Cell> {
+        let mut cells = vec![Cell::BLANK; cols];
+        for (i, ch) in text.chars().take(cols).enumerate() {
+            cells[i].ch = ch;
+        }
+        cells
+    }
+
+    #[test]
+    fn rtl_run_placement_keeps_cursive_joins_continuous_across_cells() {
+        let text = "به نویکس";
+        let cols = 12;
+        let cells = row_cells(text, cols);
+        let bidi = bidi::map_row(&cells);
+        let cell_w = 16.8_f32;
+        let row_y = 40.0_f32;
+        let baseline_y = 26.88_f32;
+        let advances = [15.0_f32, 9.0, 15.0, 15.0, 17.0, 36.0, 14.0, 8.0];
+        let mut layout_x = 0.0f32;
+        let mut glyphs = Vec::new();
+        // cosmic-text with the LRM-forced LTR base emits an RTL run in
+        // left-to-right visual order (increasing x, decreasing logical col).
+        for (visual, advance) in advances.iter().copied().enumerate() {
+            let logical = bidi.visual_to_logical_col(visual);
+            glyphs.push(test_cached_glyph(
+                logical,
+                layout_x,
+                advance,
+                layout_x as i32,
+                0,
+                unicode_bidi::Level::rtl(),
+            ));
+            layout_x += advance;
+        }
+        let placements =
+            TermShaper::complex_run_placements(&glyphs, &cells, &bidi, 10.0, (cell_w, 33.6));
+        let expected_width = text.chars().count() as f32 * cell_w;
+        let expected_scale = expected_width / layout_x;
+        let first = placements[0].expect("first glyph placed");
+        assert!(first.shaped, "Persian run must use shaped placement");
+        assert!((first.alloc_x - 10.0).abs() < 0.01);
+        assert!(
+            (first.scale_x - expected_scale).abs() < 1e-4,
+            "scale {} != {}",
+            first.scale_x,
+            expected_scale
+        );
+        assert!(
+            placements.iter().all(|p| {
+                p.is_some_and(|p| {
+                    p.shaped
+                        && (p.alloc_x - first.alloc_x).abs() < 0.01
+                        && (p.scale_x - first.scale_x).abs() < 1e-5
+                })
+            }),
+            "all connected glyphs must stay in one shaped run"
+        );
+
+        // Emit quads with synthetic glyph boxes equal to advances: respecting
+        // shaper advances * scaled, every consecutive connected glyph must be
+        // flush (no cell-snapped gaps).
+        let mut prev_right: Option<f32> = None;
+        for (glyph, placement) in glyphs.iter().zip(placements.iter()) {
+            let placement = placement.unwrap();
+            let advance = glyph.advance;
+            let meta = Glyph::for_test([0.0; 4], [0, 0], [advance.round() as u32, 12], false);
+            let mut out = Vec::new();
+            TermShaper::emit_positioned_glyph_quad(
+                meta, placement, glyph, baseline_y, row_y, [1.0; 4], &mut out,
+            );
+            assert_eq!(out.len(), 1);
+            let quad = out[0];
+            if let Some(prev) = prev_right {
+                assert!(
+                    (quad.origin[0] - prev).abs() < 0.05,
+                    "gap/overlap between connected glyphs: next={} prev_right={}",
+                    quad.origin[0],
+                    prev
+                );
+            }
+            prev_right = Some(quad.origin[0] + quad.size[0]);
+            // The first glyph starts at the allocated left edge and the last
+            // glyph's right edge lands exactly on the allocated right edge.
+        }
+        let last = placements.last().unwrap().unwrap();
+        let last_glyph = glyphs.last().unwrap();
+        let last_meta = Glyph::for_test(
+            [0.0; 4],
+            [0, 0],
+            [last_glyph.advance.round() as u32, 12],
+            false,
+        );
+        let mut last_out = Vec::new();
+        TermShaper::emit_positioned_glyph_quad(
+            last_meta,
+            last,
+            last_glyph,
+            baseline_y,
+            row_y,
+            [1.0; 4],
+            &mut last_out,
+        );
+        let right = last_out[0].origin[0] + last_out[0].size[0];
+        assert!(
+            (right - (10.0 + expected_width)).abs() < 0.1,
+            "run must fill its allocated cell span: right={right}"
+        );
+        // Leave row_y used explicitly to mirror live emission coordinates.
+        assert!(last_out[0].origin[1] >= 0.0 && row_y > 0.0);
+    }
+
+    #[test]
+    fn shaped_glyph_keeps_offsets_and_does_not_clamp_diacritics_to_row() {
+        let placement = RunPlacement {
+            alloc_x: 100.0,
+            scale_x: 1.1,
+            natural_min: 10.0,
+            shaped: true,
+        };
+        // A mark glyph with HarfBuzz x/y offsets baked into phys position and
+        // raster placement, sitting above the row box (like tanween on ا).
+        let glyph = test_cached_glyph(0, 10.0, 0.0, 10 + 19, -8, unicode_bidi::Level::rtl());
+        let meta = Glyph::for_test([0.0; 4], [1, 24], [7, 8], false);
+        let row_y = 50.0_f32;
+        let baseline_y = 26.88_f32;
+        let mut out = Vec::new();
+        TermShaper::emit_positioned_glyph_quad(
+            meta, placement, &glyph, baseline_y, row_y, [1.0; 4], &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        let quad = out[0];
+        // x includes x_offset (+19) relative to natural_min, scaled by run scale.
+        assert!((quad.origin[0] - (100.0 + (29.0 + 1.0 - 10.0) * 1.1)).abs() < 0.01);
+        // y includes y_offset (phys_y=-8) and placement.top=24 without being
+        // shifted/clamped down into the row box (it legitimately starts above
+        // row_y) and without vertical shrinking.
+        let expected_y = row_y + baseline_y - 8.0 - 24.0;
+        assert!((quad.origin[1] - expected_y).abs() < 0.01);
+        assert!(quad.origin[1] < row_y, "diacritic was clamped into its row");
+        assert_eq!(quad.size[1], 8.0);
+        assert!((quad.size[0] - 7.0 * 1.1).abs() < 0.01);
+    }
+
+    #[test]
+    fn mixed_latin_rtl_runs_preserve_latin_grid_and_fit_rtl_span() {
+        let text = "Hello به نویکس world";
+        let cols = 30;
+        let cells = row_cells(text, cols);
+        let bidi = bidi::map_row(&cells);
+        let cell_w = 16.8_f32;
+        let pane_x = 20.0_f32;
+        let mut glyphs = Vec::new();
+        // Build glyphs in visual order matching cosmic-text + LRM output.
+        let mut visual = 0usize;
+        let mut rtl_cursor = 6.0 * cell_w;
+        while visual < 20 {
+            let logical = bidi.visual_to_logical_col(visual);
+            let ch = cells[logical].ch;
+            let (level, advance, layout_x) = if (6..14).contains(&visual) {
+                let adv = match ch {
+                    'س' => 35.5,
+                    'ک' => 14.2,
+                    'ی' => 8.4,
+                    'و' => 13.2,
+                    'ن' => 7.5,
+                    ' ' => 16.8,
+                    'ه' => 13.6,
+                    _ => 7.5,
+                };
+                let x = rtl_cursor;
+                rtl_cursor += adv;
+                (unicode_bidi::Level::rtl(), adv, x)
+            } else {
+                (unicode_bidi::Level::ltr(), cell_w, visual as f32 * cell_w)
+            };
+            glyphs.push(test_cached_glyph(
+                logical,
+                layout_x,
+                advance,
+                layout_x as i32,
+                0,
+                level,
+            ));
+            visual += 1;
+        }
+        let placements =
+            TermShaper::complex_run_placements(&glyphs, &cells, &bidi, pane_x, (cell_w, 33.6));
+        let rtl: Vec<_> = glyphs
+            .iter()
+            .zip(placements.iter())
+            .filter(|(g, _)| g.level.is_rtl())
+            .collect();
+        assert_eq!(
+            rtl.len(),
+            8,
+            "RTL phrase including internal space is one run"
+        );
+        let first = placements
+            .iter()
+            .enumerate()
+            .find(|(i, _)| glyphs[*i].level.is_rtl())
+            .and_then(|(_, p)| *p)
+            .unwrap();
+        assert!(first.shaped);
+        assert!((first.alloc_x - (pane_x + 6.0 * cell_w)).abs() < 0.01);
+        let natural_w: f32 = rtl.iter().map(|(g, _)| g.advance).sum();
+        let expected_scale = 8.0 * cell_w / natural_w;
+        assert!((first.scale_x - expected_scale).abs() < 1e-4);
+        // Latin glyphs stay on the legacy cell path (scale_x == 1, not shaped).
+        for (glyph, placement) in glyphs.iter().zip(placements.iter()) {
+            if !glyph.level.is_rtl() {
+                let p = placement.unwrap();
+                assert!(!p.shaped, "Latin cells must keep monospace alignment");
+                assert_eq!(p.scale_x, 1.0);
+            }
+        }
     }
 }

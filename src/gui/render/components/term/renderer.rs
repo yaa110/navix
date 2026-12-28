@@ -658,15 +658,15 @@ impl TermRenderer {
                 scale_factor,
                 padding,
             );
-            clip_pane_vertices(
+            let glyph_outer_top = (content.y * scale_factor).round();
+            let glyph_outer_bottom = ((content.y + content.h) * scale_factor).round();
+            clip_pane_vertices_with_glyph_vertical_bounds(
                 &mut self.vertices.bg,
                 bg_start_idx,
                 &mut self.vertices.glyph,
                 glyph_start_idx,
-                clip_left,
-                clip_top,
-                clip_right,
-                clip_bottom,
+                [clip_left, clip_top, clip_right, clip_bottom],
+                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
             );
 
             // Progress bar and cursor are rendered in the overlay pass.
@@ -834,15 +834,15 @@ impl TermRenderer {
                 scale_factor,
                 fp_padding,
             );
-            clip_pane_vertices(
+            let glyph_outer_top = (fp_body_y * scale_factor).round();
+            let glyph_outer_bottom = ((fp_body_y + fp_body_h) * scale_factor).round();
+            clip_pane_vertices_with_glyph_vertical_bounds(
                 &mut self.vertices.bg,
                 fp_content_bg_start,
                 &mut self.vertices.glyph,
                 fp_glyph_start,
-                clip_left,
-                clip_top,
-                clip_right,
-                clip_bottom,
+                [clip_left, clip_top, clip_right, clip_bottom],
+                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
             );
 
             // Progress bar and cursor for the floating pane (overlay pass).
@@ -1574,15 +1574,15 @@ impl TermRenderer {
                 },
             }
 
-            clip_pane_vertices(
+            let glyph_outer_top = (content.y * scale_factor).round();
+            let glyph_outer_bottom = ((content.y + content.h) * scale_factor).round();
+            clip_pane_vertices_with_glyph_vertical_bounds(
                 &mut self.vertices.bg,
                 bg_start_idx,
                 &mut self.vertices.glyph,
                 glyph_start_idx,
-                clip_left,
-                clip_top,
-                clip_right,
-                clip_bottom,
+                [clip_left, clip_top, clip_right, clip_bottom],
+                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
             );
         }
 
@@ -1749,15 +1749,15 @@ impl TermRenderer {
                 },
             }
 
-            clip_pane_vertices(
+            let glyph_outer_top = (fp_body_y * scale_factor).round();
+            let glyph_outer_bottom = ((fp_body_y + fp_body_h) * scale_factor).round();
+            clip_pane_vertices_with_glyph_vertical_bounds(
                 &mut self.vertices.bg,
                 fp_content_bg_start,
                 &mut self.vertices.glyph,
                 glyph_start_idx,
-                clip_left,
-                clip_top,
-                clip_right,
-                clip_bottom,
+                [clip_left, clip_top, clip_right, clip_bottom],
+                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
             );
         }
 
@@ -2122,6 +2122,7 @@ fn inner_viewport_clip_bounds(
 /// Clips background and glyph vertices emitted for a single pane strictly to
 /// `[left, right] × [top, bottom]` in physical pixels so a pane can never bleed
 /// or overwrite an adjacent split pane in the shared accumulation texture.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn clip_pane_vertices(
     bg: &mut [BgVertex],
@@ -2133,25 +2134,47 @@ fn clip_pane_vertices(
     right: f32,
     bottom: f32,
 ) {
+    clip_pane_vertices_with_glyph_vertical_bounds(
+        bg,
+        bg_start,
+        glyph,
+        glyph_start,
+        [left, top, right, bottom],
+        [left, top, right, bottom],
+    );
+}
+
+/// Clips background vertices to the inner viewport and glyph vertices to a
+/// (possibly vertically expanded) viewport. Expanding only the vertical glyph
+/// bounds lets Arabic/Persian diacritics and dots in the first/last row draw
+/// into the pane's own padding instead of being shaved at the inner cell edge,
+/// while all other glyphs (and all backgrounds) keep the strict inner clip.
+#[allow(clippy::too_many_arguments)]
+fn clip_pane_vertices_with_glyph_vertical_bounds(
+    bg: &mut [BgVertex],
+    bg_start: usize,
+    glyph: &mut Vec<GlyphVertex>,
+    glyph_start: usize,
+    bg_bounds: [f32; 4],
+    glyph_bounds: [f32; 4],
+) {
     // Snap clip bounds to integer physical pixels so fractional scale factors
     // never leave sub-pixel slivers on row boundaries.
-    let left = left.round();
-    let top = top.round();
-    let right = right.round();
-    let bottom = bottom.round();
+    let [bg_left, bg_top, bg_right, bg_bottom] = bg_bounds.map(f32::round);
+    let [glyph_left, glyph_top, glyph_right, glyph_bottom] = glyph_bounds.map(f32::round);
 
     for v in &mut bg[bg_start..] {
-        let x0 = v.origin[0].max(left);
-        let x1 = (v.origin[0] + v.size[0]).min(right);
-        let y0 = v.origin[1].max(top);
-        let y1 = (v.origin[1] + v.size[1]).min(bottom);
+        let x0 = v.origin[0].max(bg_left);
+        let x1 = (v.origin[0] + v.size[0]).min(bg_right);
+        let y0 = v.origin[1].max(bg_top);
+        let y1 = (v.origin[1] + v.size[1]).min(bg_bottom);
         v.origin[0] = x0;
         v.origin[1] = y0;
         v.size[0] = (x1 - x0).max(0.0);
         v.size[1] = (y1 - y0).max(0.0);
     }
 
-    // Glyph quads must be clipped to the same bounds (with UVs adjusted to the
+    // Glyph quads must be clipped to the pane bounds (with UVs adjusted to the
     // visible sub-rect), not merely culled when fully outside. Otherwise a
     // partially visible row at the pane edge bleeds clipped glyph slivers into
     // the separator below it on incremental redraws.
@@ -2163,13 +2186,13 @@ fn clip_pane_vertices(
         let gy0 = g.origin[1];
         let gx1 = gx0 + g.size[0];
         let gy1 = gy0 + g.size[1];
-        if gx1 <= left || gx0 >= right || gy1 <= top || gy0 >= bottom {
+        if gx1 <= glyph_left || gx0 >= glyph_right || gy1 <= glyph_top || gy0 >= glyph_bottom {
             continue;
         }
-        let cx0 = gx0.max(left);
-        let cy0 = gy0.max(top);
-        let cx1 = gx1.min(right);
-        let cy1 = gy1.min(bottom);
+        let cx0 = gx0.max(glyph_left);
+        let cy0 = gy0.max(glyph_top);
+        let cx1 = gx1.min(glyph_right);
+        let cy1 = gy1.min(glyph_bottom);
         if cx1 <= cx0 || cy1 <= cy0 || g.size[0] <= 0.0 || g.size[1] <= 0.0 {
             continue;
         }
