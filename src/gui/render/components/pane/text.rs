@@ -4,21 +4,24 @@ use std::{
     num::NonZeroUsize,
 };
 
-use cosmic_text::{Buffer as TextBuffer, FontSystem, Metrics, Shaping};
+use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
 use navix_bsp_tree::NodeId;
 use rustc_hash::FxHashMap;
 use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
-use crate::gui::{
-    Context, FONT_UI,
-    text::{Atlas, TextVertex},
-    uniforms::PaneUniform,
-    widgets::{
-        FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
-        FLOATING_PANE_TOP_BAR_HEIGHT, FloatingPane, PANE_BORDER_THICKNESS, PANE_OUTER_GAP,
-        PANE_STACK_OFFSET, PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, Pane, PaneState,
+use crate::{
+    gui::{
+        Context, FONT_UI, FONT_UI_MEDIUM,
+        text::{Atlas, TextVertex},
+        uniforms::PaneUniform,
+        widgets::{
+            FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
+            FLOATING_PANE_TOP_BAR_HEIGHT, FloatingPane, PANE_BORDER_THICKNESS, PANE_OUTER_GAP,
+            PANE_STACK_OFFSET, PANE_TITLE_FONT_SIZE, PANE_TITLE_GAP_PADDING, Pane, PaneState,
+        },
     },
+    manifest::PaneBorderStyle,
 };
 
 const PANE_TITLE: &str = env!("CARGO_PKG_NAME");
@@ -77,9 +80,10 @@ impl PaneText {
     pub fn measure_width(&mut self, font_system: &mut FontSystem, scale_factor: f32) -> f32 {
         self.invalidate_cache(scale_factor);
         let font_size = PANE_TITLE_FONT_SIZE * scale_factor;
+        let key = format!("r:{PANE_TITLE}");
 
-        let cached = self.cache.get_or_insert_ref(PANE_TITLE, || {
-            CachedTitle::new(font_system, font_size, PANE_TITLE)
+        let cached = self.cache.get_or_insert_ref(&key, || {
+            CachedTitle::new(font_system, font_size, PANE_TITLE, &FONT_UI)
         });
 
         self.title_width = cached.width;
@@ -95,17 +99,27 @@ impl PaneText {
         font_system: &mut FontSystem,
         scale_factor: f32,
         pane_state: &PaneState,
+        border: PaneBorderStyle,
     ) -> FxHashMap<(NodeId, usize), f32> {
         self.invalidate_cache(scale_factor);
         let font_size = PANE_TITLE_FONT_SIZE * scale_factor;
         let fallback = pane_state.shell_name();
         let mut widths = FxHashMap::default();
         for (&node_id, stack) in &pane_state.stacks {
+            let is_focused = pane_state.focused == node_id;
+            let stacked = stack.panes.len() > 1;
             for (i, pane) in stack.panes.iter().enumerate() {
                 let title = pane_display_title(pane, fallback);
-                let cached = self
-                    .cache
-                    .get_or_insert_ref(&title, || CachedTitle::new(font_system, font_size, &title));
+                let medium = pane_title_uses_medium(border, stacked, i == stack.active, is_focused);
+                let key = if medium {
+                    format!("m:{title}")
+                } else {
+                    format!("r:{title}")
+                };
+                let cached = self.cache.get_or_insert_ref(&key, || {
+                    let font = if medium { &FONT_UI_MEDIUM } else { &FONT_UI };
+                    CachedTitle::new(font_system, font_size, &title, font)
+                });
                 widths.insert((node_id, i), cached.width);
             }
         }
@@ -122,7 +136,6 @@ impl PaneText {
         pane_state: &PaneState,
         uniform: &PaneUniform,
     ) {
-        use crate::manifest::PaneBorderStyle;
         let border = match uniform.border_style {
             x if x < 0.5 => PaneBorderStyle::Frame,
             x if x < 1.5 => PaneBorderStyle::Outline,
@@ -257,9 +270,17 @@ impl PaneText {
                         );
                     }
 
-                    // 2. Clean title text.
-                    let cached = self.cache.get_or_insert_ref(&pane_title, || {
-                        CachedTitle::new(font_system, font_size, &pane_title)
+                    // 2. Clean title text. The selected pane in a stack uses
+                    // the medium UI face.
+                    let medium = pane_title_uses_medium(border, true, is_active, is_focused);
+                    let title_key = if medium {
+                        format!("m:{pane_title}")
+                    } else {
+                        format!("r:{pane_title}")
+                    };
+                    let cached = self.cache.get_or_insert_ref(&title_key, || {
+                        let font = if medium { &FONT_UI_MEDIUM } else { &FONT_UI };
+                        CachedTitle::new(font_system, font_size, &pane_title, font)
                     });
                     let title_width = cached.width;
                     let title_x = bx_px + 18.0 * sf;
@@ -291,7 +312,7 @@ impl PaneText {
                     let badge_str = format!("({}/{num_panes})", i + 1);
                     let badge_key = format!("__stack_badge__:{badge_str}");
                     let badge_cached = self.cache.get_or_insert_ref(&badge_key, || {
-                        CachedTitle::new(font_system, badge_font_size, &badge_str)
+                        CachedTitle::new(font_system, badge_font_size, &badge_str, &FONT_UI)
                     });
                     let badge_x = title_x + title_width + 7.0 * sf;
                     let badge_y = sy_px + (strip_h_px + badge_cap_h) * 0.5;
@@ -332,7 +353,7 @@ impl PaneText {
                         }
                         let close_key = "__stack_close__";
                         let close_cached = self.cache.get_or_insert_ref(close_key, || {
-                            CachedTitle::new(font_system, close_font_size, "×")
+                            CachedTitle::new(font_system, close_font_size, "×", &FONT_UI)
                         });
                         let cx = btn_x + (btn_sz - close_cached.width) * 0.5;
                         let cy = sy_px + (strip_h_px + close_cap_h) * 0.5;
@@ -359,8 +380,15 @@ impl PaneText {
                         .map(|pane| pane_display_title(pane, pane_state.shell_name()))
                         .unwrap_or_else(|| pane_state.shell_name().to_owned());
 
-                    let cached = self.cache.get_or_insert_ref(&pane_title, || {
-                        CachedTitle::new(font_system, font_size, &pane_title)
+                    let medium = pane_title_uses_medium(border, false, true, is_focused);
+                    let title_key = if medium {
+                        format!("m:{pane_title}")
+                    } else {
+                        format!("r:{pane_title}")
+                    };
+                    let cached = self.cache.get_or_insert_ref(&title_key, || {
+                        let font = if medium { &FONT_UI_MEDIUM } else { &FONT_UI };
+                        CachedTitle::new(font_system, font_size, &pane_title, font)
                     });
 
                     let title_x = (PANE_BORDER_THICKNESS + PANE_TITLE_GAP_PADDING + 8.0)
@@ -507,7 +535,7 @@ impl PaneText {
         };
         let cache_key = format!("__fp__:{display_title}");
         let title_buf = self.cache.get_or_insert_ref(&cache_key, || {
-            CachedTitle::new(font_system, title_size, &display_title)
+            CachedTitle::new(font_system, title_size, &display_title, &FONT_UI)
         });
 
         let close_right = FLOATING_PANE_CLOSE_MARGIN + FLOATING_PANE_CLOSE_RADIUS * 2.0;
@@ -539,9 +567,9 @@ impl PaneText {
 }
 
 impl CachedTitle {
-    fn new(font_system: &mut FontSystem, font_size: f32, title: &str) -> Self {
+    fn new(font_system: &mut FontSystem, font_size: f32, title: &str, font: &Attrs<'_>) -> Self {
         let mut buf = TextBuffer::new(font_system, Metrics::new(font_size, font_size * 1.2));
-        buf.set_text(title, &FONT_UI, Shaping::Advanced, None);
+        buf.set_text(title, font, Shaping::Advanced, None);
         buf.shape_until_scroll(font_system, false);
         let width = buf
             .layout_runs()
@@ -549,6 +577,19 @@ impl CachedTitle {
             .map(|glyph| glyph.x + glyph.w)
             .fold(0.0f32, f32::max);
         CachedTitle { buffer: buf, width }
+    }
+}
+
+fn pane_title_uses_medium(
+    border: PaneBorderStyle,
+    stacked: bool,
+    is_active: bool,
+    is_focused: bool,
+) -> bool {
+    if stacked {
+        is_active
+    } else {
+        matches!(border, PaneBorderStyle::Frame) && is_focused
     }
 }
 
@@ -579,13 +620,47 @@ fn truncate_pane_title(title: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod pane_title_tests {
-    use super::pane_display_title;
-    use crate::gui::widgets::Pane;
+    use super::{pane_display_title, pane_title_uses_medium};
+    use crate::{gui::widgets::Pane, manifest::PaneBorderStyle};
 
     #[test]
     fn test_untitled_pane_falls_back_to_shell_name() {
         let pane = Pane { pty: None };
         assert_eq!(pane_display_title(&pane, "fish"), "fish");
         assert_eq!(pane_display_title(&pane, ""), "");
+    }
+
+    #[test]
+    fn medium_title_applies_to_framed_active_pane_and_selected_stack_pane() {
+        assert!(pane_title_uses_medium(
+            PaneBorderStyle::Frame,
+            false,
+            true,
+            true
+        ));
+        assert!(!pane_title_uses_medium(
+            PaneBorderStyle::Frame,
+            false,
+            true,
+            false
+        ));
+        assert!(!pane_title_uses_medium(
+            PaneBorderStyle::Outline,
+            false,
+            true,
+            true
+        ));
+        assert!(pane_title_uses_medium(
+            PaneBorderStyle::Compact,
+            true,
+            true,
+            false
+        ));
+        assert!(!pane_title_uses_medium(
+            PaneBorderStyle::Frame,
+            true,
+            false,
+            true
+        ));
     }
 }

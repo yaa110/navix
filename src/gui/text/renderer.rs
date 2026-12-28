@@ -3,13 +3,16 @@ use navix_bsp_tree::NodeId;
 use rustc_hash::FxHashMap;
 use wgpu::{Device, Queue, TextureFormat};
 
-use crate::gui::{
-    Context, Screen,
-    fonts::{FONT_ICON, FONT_UI},
-    render::{EventListener, components::floating_pane::FloatingPaneRenderer},
-    text::{Atlas, TextPipeline},
-    uniforms::{PaneUniform, TabUniform},
-    widgets::{Menu, PaneState, TabBar},
+use crate::{
+    gui::{
+        Context, Screen,
+        fonts::{FONT_ICON, FONT_UI},
+        render::{EventListener, components::floating_pane::FloatingPaneRenderer},
+        text::{Atlas, TextPipeline},
+        uniforms::{PaneUniform, TabUniform},
+        widgets::{Menu, PaneState, TabBar},
+    },
+    manifest::PaneBorderStyle,
 };
 
 /// High-level text renderer coordinating the atlas and text pipelines.
@@ -152,11 +155,14 @@ impl TextRenderer {
         &mut self,
         scale_factor: f32,
         pane_state: &PaneState,
+        border_style: PaneBorderStyle,
     ) -> FxHashMap<(NodeId, usize), f32> {
-        self.pipeline
-            .bindings
-            .pane
-            .measure_widths(&mut self.font_system, scale_factor, pane_state)
+        self.pipeline.bindings.pane.measure_widths(
+            &mut self.font_system,
+            scale_factor,
+            pane_state,
+            border_style,
+        )
     }
 
     /// Measures the width of a pane title.

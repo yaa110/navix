@@ -131,9 +131,11 @@ impl Renderer {
                 fp.height.to_bits(),
             ],
         );
-        let title_widths = self
-            .text
-            .measure_pane_title_widths(ctx.screen.scale_factor, pane_state);
+        let title_widths = self.text.measure_pane_title_widths(
+            ctx.screen.scale_factor,
+            pane_state,
+            ctx.config.pane.border,
+        );
         self.pane
             .render(ctx, device, queue, pane_state, &title_widths);
         self.text
@@ -178,9 +180,11 @@ impl Renderer {
         );
         let chrome_changed = self.last_pane_chrome != Some(chrome_fp);
         if chrome_changed {
-            let title_widths = self
-                .text
-                .measure_pane_title_widths(ctx.screen.scale_factor, pane_state);
+            let title_widths = self.text.measure_pane_title_widths(
+                ctx.screen.scale_factor,
+                pane_state,
+                ctx.config.pane.border,
+            );
             self.pane
                 .render(ctx, device, queue, pane_state, &title_widths);
             self.text
