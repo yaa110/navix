@@ -1,0 +1,30 @@
+src/tests/quick_ipc.rs
+  s_95b9d6083b27d1::t_768907dd843406 181-182
+scripts/build-macos-app.sh
+  s_95b9d6083b27d1::t_ab0b385d8e5e65 87-89,102-103
+  s_95b9d6083b27d1::t_353a8da9c13d7a 125-130
+src/quick_terminal/autostart.rs
+  s_95b9d6083b27d1::t_19076c0678d4a2 56-59
+Cargo.toml
+  s_95b9d6083b27d1::t_333aaf7a9e1b21 20
+.github/workflows/release.yml
+  s_95b9d6083b27d1::t_cf9f2d92edb4a1 120,124,155-156,160-161,163,171-174,176-178,181,183,188,190
+  s_95b9d6083b27d1::t_c836c983c56aa1 121-123
+  s_95b9d6083b27d1::t_28f634e72d06ff 125-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "16449b4d57e3dfe0053c0a6147cc676555084b70",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
