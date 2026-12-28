@@ -119,7 +119,7 @@ impl Host for NavixHost {
             "terminal.font_family.perso_arabic"
             | "terminal.font_family.latin"
             | "terminal.font_family.cjk" => "default",
-            "terminal.font_size" => "15.0",
+            "terminal.font_size" => "14.0",
             "terminal.ligatures" => "true",
             "terminal.copy_on_select" => "false",
             "terminal.middle_click_paste" => "false",

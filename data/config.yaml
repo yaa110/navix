@@ -17,7 +17,7 @@ spec:
       shape: beam
       thickness: 2.0
       unfocused: hollow
-    font_size: 15.0
+    font_size: 14.0
   toolbar_position: top
   window:
     decorations: custom

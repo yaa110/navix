@@ -254,6 +254,10 @@ fn test_host_defaults_and_keymap_round_trip() {
         Some("true")
     );
     assert_eq!(
+        NavixHost::default_value("terminal.font_size").as_deref(),
+        Some("14.0")
+    );
+    assert_eq!(
         NavixHost::default_value("terminal.close_confirmation").as_deref(),
         Some("true")
     );

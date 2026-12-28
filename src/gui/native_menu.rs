@@ -71,6 +71,22 @@ impl NavixMenuTarget {
     }
 }
 
+/// `NSMenuItemImageVisibilityVisible` from the macOS 27 AppKit SDK.
+const NS_MENU_ITEM_IMAGE_VISIBILITY_VISIBLE: isize = 1;
+
+/// macOS 27 hides menu-item symbol images by default. Opt this item back in
+/// when the setter exists, while remaining compatible with older macOS versions
+/// where the property is unavailable.
+fn force_menu_item_image_visible(item: &NSMenuItem) {
+    let selector = sel!(setPreferredImageVisibility:);
+    let responds: bool = unsafe { msg_send![item, respondsToSelector: selector] };
+    if responds {
+        let _: () = unsafe {
+            msg_send![item, setPreferredImageVisibility: NS_MENU_ITEM_IMAGE_VISIBILITY_VISIBLE]
+        };
+    }
+}
+
 fn build_menu(
     mtm: MainThreadMarker,
     items: &[MenuItem],
@@ -104,6 +120,7 @@ fn build_menu(
                         NSImage::imageWithSystemSymbolName_accessibilityDescription(&sym_name, None)
                     {
                         ns_item.setImage(Some(&image));
+                        force_menu_item_image_visible(&ns_item);
                     }
                 }
                 ns_menu.addItem(&ns_item);
