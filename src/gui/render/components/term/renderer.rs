@@ -753,19 +753,24 @@ impl TermRenderer {
         if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(fp_snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
-            let fp_bg_start = self.vertices.bg.len();
             let fp_glyph_start = self.vertices.glyph.len();
             let fp_left = (fp_body_x * scale_factor).round();
             let fp_top = (fp_body_y * scale_factor).round();
             let fp_w = ((fp_body_x + fp_body_w) * scale_factor).round() - fp_left;
             let fp_h = ((fp_body_y + fp_body_h) * scale_factor).round() - fp_top;
-            let mut opaque_bg = bg_rgba;
-            opaque_bg[3] = 1.0;
-            self.vertices.bg.push(BgVertex {
-                origin: [fp_left, fp_top],
-                size: [fp_w.max(0.0), fp_h.max(0.0)],
-                color: opaque_bg,
-            });
+            // The backdrop fills the floating body up to the top-bar edge
+            // (including padding) so the underlying pane never shows through
+            // the gap. Only cell backgrounds/glyphs emitted afterwards are
+            // clipped to the inner viewport.
+            let fp_content_bg_start = push_floating_pane_backdrop(
+                &mut self.vertices.bg,
+                fp_body_x,
+                fp_body_y,
+                fp_body_w,
+                fp_body_h,
+                scale_factor,
+                bg_rgba,
+            );
 
             let inner_x = (fp_body_x * scale_factor + fp_padding).round();
             let inner_y = (fp_body_y * scale_factor + fp_padding).round();
@@ -831,7 +836,7 @@ impl TermRenderer {
             );
             clip_pane_vertices(
                 &mut self.vertices.bg,
-                fp_bg_start,
+                fp_content_bg_start,
                 &mut self.vertices.glyph,
                 fp_glyph_start,
                 clip_left,
@@ -1590,9 +1595,6 @@ impl TermRenderer {
         {
             let inner_x = (fp_body_x * scale_factor + fp_padding).round();
             let inner_y = (fp_body_y * scale_factor + fp_padding).round();
-            let fp_left = fp_body_x * scale_factor;
-            let fp_top = fp_body_y * scale_factor;
-            let fp_right = (fp_body_x + fp_body_w) * scale_factor;
             let fp_bottom = (fp_body_y + fp_body_h) * scale_factor;
             let (clip_left, clip_top, clip_right, clip_bottom) = inner_viewport_clip_bounds(
                 fp_body_x,
@@ -1604,6 +1606,7 @@ impl TermRenderer {
             );
             let bg_start_idx = self.vertices.bg.len();
             let glyph_start_idx = self.vertices.glyph.len();
+            let mut fp_content_bg_start = bg_start_idx;
             let sel = fp_pty.selection.get();
             let sel_ref = if sel.active { Some(&sel) } else { None };
 
@@ -1686,13 +1689,17 @@ impl TermRenderer {
                     self.row_pool.truncate(64);
                 },
                 DirtyResult::All | DirtyResult::Scroll { .. } => {
-                    let mut opaque_bg = bg_rgba;
-                    opaque_bg[3] = 1.0;
-                    self.vertices.bg.push(BgVertex {
-                        origin: [fp_left, fp_top],
-                        size: [(fp_right - fp_left).max(0.0), (fp_bottom - fp_top).max(0.0)],
-                        color: opaque_bg,
-                    });
+                    // Keep the body backdrop full-size (including padding);
+                    // clip only the terminal cell vertices that follow.
+                    fp_content_bg_start = push_floating_pane_backdrop(
+                        &mut self.vertices.bg,
+                        fp_body_x,
+                        fp_body_y,
+                        fp_body_w,
+                        fp_body_h,
+                        scale_factor,
+                        bg_rgba,
+                    );
                     let (snapshot, needs_extra, fp_contended) = snap.sb.read_rows_batched(
                         snap.viewport_start,
                         snap.visible_rows,
@@ -1744,7 +1751,7 @@ impl TermRenderer {
 
             clip_pane_vertices(
                 &mut self.vertices.bg,
-                bg_start_idx,
+                fp_content_bg_start,
                 &mut self.vertices.glyph,
                 glyph_start_idx,
                 clip_left,
@@ -2066,6 +2073,32 @@ fn kitty_placement_rel_row(
         let logical_anchor = placement.anchor_row.checked_sub(first_row)?;
         Some(logical_anchor as isize - viewport_start as isize)
     }
+}
+
+/// Pushes the opaque backdrop covering the entire floating pane body (from
+/// directly below the top bar through its padding) and returns the index where
+/// terminal cell vertices begin. The backdrop must stay outside inner-viewport
+/// clipping so underlying panes never show through the padding gap.
+fn push_floating_pane_backdrop(
+    bg: &mut Vec<BgVertex>,
+    body_x: f32,
+    body_y: f32,
+    body_w: f32,
+    body_h: f32,
+    scale_factor: f32,
+    mut color: [f32; 4],
+) -> usize {
+    let left = (body_x * scale_factor).round();
+    let top = (body_y * scale_factor).round();
+    let width = ((body_x + body_w) * scale_factor).round() - left;
+    let height = ((body_y + body_h) * scale_factor).round() - top;
+    color[3] = 1.0;
+    bg.push(BgVertex {
+        origin: [left, top],
+        size: [width.max(0.0), height.max(0.0)],
+        color,
+    });
+    bg.len()
 }
 
 /// Returns the physical inner terminal viewport bounds for a pane body after
@@ -2452,5 +2485,60 @@ mod clipping_tests {
         assert_eq!(glyph[0].origin, [210.0, 50.0]);
         assert_eq!(glyph[0].size, [6.0, 30.0]);
         assert_eq!(glyph[0].uv, [0.0, 0.0, 0.15, 1.0]);
+    }
+
+    #[test]
+    fn floating_pane_backdrop_stays_unclipped_so_padding_gap_is_opaque() {
+        // Floating body starts directly below the top bar (logical y=30).
+        let (body_x, body_y, body_w, body_h) = (10.0, 30.0, 100.0, 80.0);
+        let scale = 2.0;
+        let padding = 4.0 * scale;
+        let bounds = inner_viewport_clip_bounds(body_x, body_y, body_w, body_h, scale, padding);
+
+        let mut bg = Vec::new();
+        let content_start = push_floating_pane_backdrop(
+            &mut bg,
+            body_x,
+            body_y,
+            body_w,
+            body_h,
+            scale,
+            [0.1, 0.2, 0.3, 0.0],
+        );
+        bg.push(BgVertex {
+            origin: [bounds.0, bounds.1],
+            size: [500.0, 500.0],
+            color: [0.4; 4],
+        });
+        let mut glyph = vec![GlyphVertex {
+            origin: [bounds.2 - 2.0, bounds.1],
+            size: [20.0, 20.0],
+            uv: [0.0, 0.0, 1.0, 1.0],
+            color: [1.0; 4],
+            flags: [0.0; 4],
+        }];
+
+        clip_pane_vertices(
+            &mut bg,
+            content_start,
+            &mut glyph,
+            0,
+            bounds.0,
+            bounds.1,
+            bounds.2,
+            bounds.3,
+        );
+
+        assert_eq!(bg[0].origin, [20.0, 60.0]);
+        assert_eq!(bg[0].size, [200.0, 160.0]);
+        assert_eq!(bg[0].color, [0.1, 0.2, 0.3, 1.0]);
+        assert_eq!(bg[1].origin, [bounds.0, bounds.1]);
+        assert_eq!(
+            bg[1].size,
+            [bounds.2 - bounds.0, bounds.3 - bounds.1],
+            "terminal cell backgrounds still clip to the inner viewport"
+        );
+        assert_eq!(glyph[0].origin, [bounds.2 - 2.0, bounds.1]);
+        assert_eq!(glyph[0].size, [2.0, 20.0]);
     }
 }
