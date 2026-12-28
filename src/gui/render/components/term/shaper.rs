@@ -1214,7 +1214,6 @@ impl TermShaper {
         let style_idx = style_bucket(style_flags);
         if let Some(baseline_y) = self.primary_baseline_y {
             let styled = Self::styled_attrs(base_attrs, style_flags);
-            let primary_font_id = Self::primary_font_id(font_system, &styled);
             let mut matched: Option<(CacheKey, bool)> = None;
             for entry in &self.fallback_fonts[style_idx] {
                 let gid = entry.font.as_swash().charmap().map(ch);
@@ -1227,7 +1226,10 @@ impl TermShaper {
                         entry.weight,
                         entry.flags,
                     );
-                    matched = Some((ck, primary_font_id != Some(entry.font.id())));
+                    matched = Some((
+                        ck,
+                        !Self::is_primary_face(font_system, entry.font.id(), &styled),
+                    ));
                     break;
                 }
             }
@@ -1293,7 +1295,6 @@ impl TermShaper {
         buf.set_text(&text, &attrs, Shaping::Advanced, None);
         buf.shape_until_scroll(font_system, false);
 
-        let primary_font_id = Self::primary_font_id(font_system, &attrs);
         let (primary_cache_key, glyph_font_id, missing, baseline_y) = {
             let run = buf.layout_runs().next()?;
             let glyph = run.glyphs.first()?;
@@ -1312,7 +1313,7 @@ impl TermShaper {
                 run.line_y,
             )
         };
-        let constrain_width = primary_font_id != Some(glyph_font_id);
+        let constrain_width = !Self::is_primary_face(font_system, glyph_font_id, &attrs);
 
         if !missing {
             return Some(CachedCell {
@@ -1339,14 +1340,25 @@ impl TermShaper {
         })
     }
 
-    fn primary_font_id(font_system: &FontSystem, attrs: &Attrs<'_>) -> Option<FontId> {
-        let query = Query {
-            families: slice::from_ref(&attrs.family),
-            weight: attrs.weight,
-            stretch: attrs.stretch,
-            style: attrs.style,
+    fn is_primary_face(font_system: &FontSystem, font_id: FontId, attrs: &Attrs<'_>) -> bool {
+        let Some(face) = font_system.db().face(font_id) else {
+            return false;
         };
-        font_system.db().query(&query)
+        match &attrs.family {
+            Family::Name(name) => face
+                .families
+                .iter()
+                .any(|(family, _)| family.eq_ignore_ascii_case(name)),
+            _ => {
+                let query = Query {
+                    families: slice::from_ref(&attrs.family),
+                    weight: attrs.weight,
+                    stretch: attrs.stretch,
+                    style: attrs.style,
+                };
+                font_system.db().query(&query) == Some(font_id)
+            },
+        }
     }
 
     fn shape_os_fallback_single(
@@ -3376,6 +3388,7 @@ mod tests {
                 .shape_cell(&mut font_system, metrics, 'M', flags, &base_attrs)
                 .expect("bundled JetBrains Mono style must shape");
             assert_eq!(shaped.cache_key.font_weight, expected_weight);
+            assert!(!shaped.constrain_width);
             let face = font_system
                 .db()
                 .face(shaped.cache_key.font_id)
