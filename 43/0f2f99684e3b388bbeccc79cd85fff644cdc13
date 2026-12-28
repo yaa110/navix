@@ -1,0 +1,38 @@
+src/gui/context.rs
+  s_95b9d6083b27d1::t_e660c1f38d2c1e 428
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_65ba5af2346468 1001-1008
+  s_95b9d6083b27d1::t_aa31ba5778971f 981,990-991,995-1000,1009-1013,1015,1017-1020,1028-1030
+  s_95b9d6083b27d1::t_6238b574452e2e 746,749,1021-1027
+  s_95b9d6083b27d1::t_64706ff8ed8c59 1014,1016
+  s_95b9d6083b27d1::t_0dd2e1cc65a466 743-745,747-748,915-918,1031-1032
+docs/text-shaping-and-atlas.md
+  s_95b9d6083b27d1::t_6a656c71ae027d 18
+Cargo.toml
+  s_95b9d6083b27d1::t_7b609cdcafbc7a 20
+src/gui/render/components/term/shaper.rs
+  s_95b9d6083b27d1::t_bcbb4de7c7636b 756,766
+  s_95b9d6083b27d1::t_51233ed589ddc1 1428
+  s_95b9d6083b27d1::t_64706ff8ed8c59 4342-4343,4347
+  s_95b9d6083b27d1::t_a7c92253454453 736-737,2645,4341,4344-4346,4348
+README.md
+  s_95b9d6083b27d1::t_a235eaa388e18c 27
+example/config.yaml
+  s_95b9d6083b27d1::t_dd02ca7f8cd072 78,81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "430f2f99684e3b388bbeccc79cd85fff644cdc13",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
