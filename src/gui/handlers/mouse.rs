@@ -17,6 +17,7 @@ use winit::{
     dpi::PhysicalPosition,
     event::{ButtonSource, ElementState, MouseButton},
     event_loop::ActiveEventLoop,
+    keyboard::ModifiersState,
 };
 
 #[cfg(target_os = "macos")]
@@ -911,10 +912,25 @@ pub(super) fn mouse_mods(ctx: &Context) -> u8 {
     m
 }
 
+/// Returns whether the platform's URL-opening modifier is held:
+/// `<Cmd>` on macOS and `<Ctrl>` elsewhere.
+fn url_open_modifier_held_for(mods: ModifiersState, macos: bool) -> bool {
+    if macos {
+        mods.meta_key()
+    } else {
+        mods.control_key()
+    }
+}
+
+fn url_open_modifier_held(mods: ModifiersState) -> bool {
+    url_open_modifier_held_for(mods, cfg!(target_os = "macos"))
+}
+
 /// Detects an `http://` or `https://` URL under `(logical_mouse_x, logical_mouse_y)`
-/// when `<Shift>` is held over a non-alt-screen pane (history buffer only).
+/// when the platform URL-opening modifier is held over a non-alt-screen pane
+/// (history buffer only): `<Cmd>` on macOS, `<Ctrl>` else.
 ///
-/// Zero-cost when `<Shift>` is not held or a menu is open. Returns `true` if
+/// Zero-cost when the modifier is not held or a menu is open. Returns `true` if
 /// `engine.renderer.term.hovered_url` changed and a redraw is needed.
 pub fn update_hovered_url(
     ctx: &Context,
@@ -924,7 +940,7 @@ pub fn update_hovered_url(
 ) -> bool {
     use std::sync::atomic::Ordering;
 
-    let next = if !ctx.key_modifiers.shift_key()
+    let next = if !url_open_modifier_held(ctx.key_modifiers)
         || engine.renderer.menu.pipeline.bindings.menu.is_visible
     {
         None
@@ -1571,22 +1587,26 @@ impl PointerButtonHandler {
         let mut click_row_buf = vec![Cell::BLANK; sb_cols];
         let has_click_row = sb.read_row(logical_row, &mut click_row_buf).is_some();
 
-        // Shift+Click on an `http://` or `https://` URL in the history buffer
-        // opens it in the OS browser instead of extending selection.
-        let clicked_url =
-            if shift_held && !is_alt && encoder.mouse_tracking_mode == 0 && has_click_row {
-                let extra_table = pty.extra_table.read().unwrap_or_else(|e| e.into_inner());
-                let hyperlinks = sb.hyperlinks.read().unwrap_or_else(|e| e.into_inner());
-                url::detect_hyperlink_or_url_at_col(
-                    &click_row_buf,
-                    &extra_table,
-                    &hyperlinks,
-                    logical_col,
-                )
-                .map(|d| d.url)
-            } else {
-                None
-            };
+        // Cmd+Click on macOS or Ctrl+Click elsewhere on an `http://` or
+        // `https://` URL in the history buffer opens it in the OS browser
+        // instead of extending selection.
+        let clicked_url = if url_open_modifier_held(ctx.key_modifiers)
+            && !is_alt
+            && encoder.mouse_tracking_mode == 0
+            && has_click_row
+        {
+            let extra_table = pty.extra_table.read().unwrap_or_else(|e| e.into_inner());
+            let hyperlinks = sb.hyperlinks.read().unwrap_or_else(|e| e.into_inner());
+            url::detect_hyperlink_or_url_at_col(
+                &click_row_buf,
+                &extra_table,
+                &hyperlinks,
+                logical_col,
+            )
+            .map(|d| d.url)
+        } else {
+            None
+        };
         drop(sb);
 
         let now = Instant::now();
@@ -2324,6 +2344,24 @@ fn restart_application(
                 None,
             );
         },
+    }
+}
+
+#[cfg(test)]
+mod url_modifier_tests {
+    use winit::keyboard::ModifiersState;
+
+    use super::url_open_modifier_held_for;
+
+    #[test]
+    fn url_open_modifier_is_command_on_macos_and_control_elsewhere() {
+        assert!(url_open_modifier_held_for(ModifiersState::META, true));
+        assert!(!url_open_modifier_held_for(ModifiersState::CONTROL, true));
+        assert!(!url_open_modifier_held_for(ModifiersState::SHIFT, true));
+
+        assert!(url_open_modifier_held_for(ModifiersState::CONTROL, false));
+        assert!(!url_open_modifier_held_for(ModifiersState::META, false));
+        assert!(!url_open_modifier_held_for(ModifiersState::SHIFT, false));
     }
 }
 

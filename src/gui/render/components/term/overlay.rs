@@ -14,9 +14,10 @@ use crate::{
 /// duration, then invisible for the same duration.
 pub const BLINK_HALF_PERIOD_MS: u128 = 600;
 
-/// Actively hovered URL (Shift+Hover over an `http://` or `https://` link in
-/// the history buffer). Rendered in the lightweight cursor overlay pass so it
-/// never mutates scrollback cells or forces an `accum_texture` rebuild.
+/// Actively hovered URL (`Cmd`+hover on macOS, `Ctrl`+hover elsewhere over an
+/// `http://` or `https://` link in the history buffer). Rendered in the
+/// lightweight cursor overlay pass so it never mutates scrollback cells or
+/// forces an `accum_texture` rebuild.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoveredUrl {
     pub pty_id: u64,
