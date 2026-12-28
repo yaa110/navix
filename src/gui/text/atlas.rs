@@ -47,6 +47,14 @@ impl PartialOrd for LruEntry {
     }
 }
 
+/// Maps the requested glyph weight to the variable-font axis setting used by
+/// the swash rasterizer. cosmic-text applies this axis while shaping, so the
+/// rasterizer must request the same `wght` instance or variable fonts render
+/// at their file-default instance (e.g. Adobe Source Code Pro defaults to 200).
+fn variation_settings_for_weight(weight: cosmic_text::Weight) -> [(&'static str, f32); 1] {
+    [("wght", f32::from(weight.0))]
+}
+
 /// Dynamic texture atlas for font glyphs.
 pub struct Atlas {
     alloc: AtlasAllocator,
@@ -156,13 +164,19 @@ impl Atlas {
         let font = font_system.get_font(key.font_id, key.font_weight)?;
         let swash_font = font.as_swash();
         let req_size = f32::from_bits(key.font_size_bits);
+        let variations = variation_settings_for_weight(key.font_weight);
 
         // For color bitmap fonts (e.g. Apple Color Emoji `sbix`), request the
         // 160px master strike so we always downsample cleanly with linear
         // Lanczos-3 rather than upscaling a tiny 20px strike. Skip the 160px
         // scaler completely for outline fonts without color bitmap strikes.
         let (rasterized, from_hi_bitmap) = if swash_font.color_strikes().next().is_some() {
-            let mut hi_scaler = self.scale_ctx.builder(swash_font).size(160.0).build();
+            let mut hi_scaler = self
+                .scale_ctx
+                .builder(swash_font)
+                .size(160.0)
+                .variations(variations)
+                .build();
             Render::new(&[Source::ColorBitmap(StrikeWith::BestFit)])
                 .format(Format::Alpha)
                 .render(&mut hi_scaler, key.glyph_id)
@@ -176,6 +190,7 @@ impl Atlas {
                 .builder(swash_font)
                 .size(req_size)
                 .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING))
+                .variations(variations)
                 .build();
             Render::new(&[Source::ColorOutline(0), Source::Outline])
                 .format(Format::Alpha)
@@ -518,6 +533,18 @@ fn resize_rgba_lanczos3(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raster_variations_request_metrics_weight_axis() {
+        assert_eq!(
+            variation_settings_for_weight(cosmic_text::Weight::NORMAL),
+            [("wght", 400.0)]
+        );
+        assert_eq!(
+            variation_settings_for_weight(cosmic_text::Weight::BOLD),
+            [("wght", 700.0)]
+        );
+    }
 
     #[test]
     fn lanczos3_downsamples_uniform_color_without_drift() {

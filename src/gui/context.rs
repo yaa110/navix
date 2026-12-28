@@ -24,7 +24,7 @@ use crate::{
         AppMode, WindowProfile, render,
         render::{Engine, ToastAction},
     },
-    manifest::{Appearance, Config, Decorations, Spec},
+    manifest::{Appearance, Config, Decorations, FontFamily, Spec},
     quick_terminal::{controller, events::QuickEventQueue},
     term::{
         KeyboardEncoder,
@@ -62,6 +62,14 @@ pub struct Screen {
     pub scale_factor: f32,
     pub width: u32,
     pub height: u32,
+}
+
+/// Returns true when any configured font family changed, requiring cell
+/// metrics and glyph caches to be rebuilt even if the font size is unchanged.
+fn font_family_changed(previous: &FontFamily, current: &FontFamily) -> bool {
+    previous.perso_arabic != current.perso_arabic
+        || previous.latin != current.latin
+        || previous.cjk != current.cjk
 }
 
 impl Context {
@@ -223,7 +231,11 @@ impl Context {
             (self.config.scale_factor - conf.scale_factor).abs() > f64::EPSILON;
         let is_font_changed = (self.config.terminal.font_size - conf.terminal.font_size).abs()
             > f32::EPSILON
-            || scale_factor_changed;
+            || scale_factor_changed
+            || font_family_changed(
+                &self.config.terminal.font_family,
+                &conf.terminal.font_family,
+            );
 
         self.is_dark = is_dark;
         self.shell = Self::create_shell(&conf);
@@ -395,5 +407,29 @@ impl Screen {
     /// Returns the logical height of the screen.
     pub fn logical_height(&self) -> f32 {
         self.height as f32 / self.scale_factor
+    }
+}
+
+#[cfg(test)]
+mod font_family_change_tests {
+    use super::font_family_changed;
+    use crate::manifest::FontFamily;
+
+    #[test]
+    fn detects_latin_perso_and_cjk_font_changes() {
+        let base = FontFamily::default();
+        assert!(!font_family_changed(&base, &FontFamily::default()));
+
+        let mut latin = FontFamily::default();
+        latin.latin = Some("Source Code Pro".to_owned());
+        assert!(font_family_changed(&base, &latin));
+
+        let mut perso = FontFamily::default();
+        perso.perso_arabic = Some("Vazirmatn".to_owned());
+        assert!(font_family_changed(&base, &perso));
+
+        let mut cjk = FontFamily::default();
+        cjk.cjk = Some("Hiragino Sans".to_owned());
+        assert!(font_family_changed(&base, &cjk));
     }
 }
