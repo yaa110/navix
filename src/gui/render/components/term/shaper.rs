@@ -733,8 +733,8 @@ impl TermShaper {
                 }
 
                 // Pick the right font family per script sub-run so Persian/Arabic
-                // glyphs ALWAYS use the configured perso-arabic font (Vazir Code
-                // by default), even inside mixed Latin+Persian lines like
+                // glyphs ALWAYS use the configured perso-arabic font (Noto Sans
+                // Arabic by default), even inside mixed Latin+Persian lines like
                 // `echo "سلام"` where Latin characters outnumber RTL characters.
                 let base_ref = base_attrs
                     .as_ref()
@@ -753,7 +753,7 @@ impl TermShaper {
                         .font_family
                         .perso_arabic
                         .as_deref()
-                        .unwrap_or("Vazir Code FD-WOL");
+                        .unwrap_or("Noto Sans Arabic");
                     let fa_attrs = latin_attrs.clone().family(Family::Name(fa_family));
 
                     let mut run_start = 0usize;
@@ -763,7 +763,7 @@ impl TermShaper {
                             true
                         } else if matches!(ch, '\u{200C}' | '\u{200D}') {
                             // Keep ZWNJ/ZWJ in the active Persian/Arabic run so
-                            // half-space words like "می‌خواهم" shape with Vazir.
+                            // half-space words like "می‌خواهم" shape with Noto Sans Arabic.
                             run_is_fa.unwrap_or(false)
                         } else {
                             false
@@ -1425,7 +1425,7 @@ impl TermShaper {
         let perso = font_family
             .perso_arabic
             .as_deref()
-            .unwrap_or("Vazir Code FD-WOL");
+            .unwrap_or("Noto Sans Arabic");
         let cjk = font_family.cjk.as_deref();
         face.families.iter().any(|(name, _)| {
             name.eq_ignore_ascii_case(latin)
@@ -2642,7 +2642,7 @@ impl TermShaper {
 
 /// Returns `true` for Persian and Arabic script characters (letters, marks,
 /// Persian/Arabic digits, punctuation, presentation forms) so they always shape
-/// with the configured `perso_arabic` font (`Vazir Code FD-WOL` by default).
+/// with the configured `perso_arabic` font (`Noto Sans Arabic` by default).
 #[inline]
 fn is_perso_arabic_char(ch: char) -> bool {
     matches!(
@@ -4338,7 +4338,14 @@ mod tests {
         {
             let db = fs.db_mut();
             db.load_system_fonts();
-            db.load_font_data(include_bytes!("../../../../../fonts/vazir-code/normal.ttf").into());
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/noto-sans-arabic/NotoSansArabic-Regular.ttf")
+                    .into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../../../../fonts/noto-sans-arabic/NotoSansArabic-Bold.ttf")
+                    .into(),
+            );
             db.load_font_data(
                 include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-Regular.ttf")
                     .into(),

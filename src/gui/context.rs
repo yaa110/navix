@@ -425,7 +425,7 @@ mod font_family_change_tests {
         assert!(font_family_changed(&base, &latin));
 
         let mut perso = FontFamily::default();
-        perso.perso_arabic = Some("Vazirmatn".to_owned());
+        perso.perso_arabic = Some("Noto Sans Arabic".to_owned());
         assert!(font_family_changed(&base, &perso));
 
         let mut cjk = FontFamily::default();

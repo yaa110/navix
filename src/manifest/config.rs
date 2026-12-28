@@ -740,8 +740,13 @@ impl Spec for Config {
         if self.terminal.font_family.perso_arabic.is_none() {
             // Default fonts must come from the bundled binaries, never from
             // same-family faces installed in the OS.
-            remove_family_faces(&mut db, "Vazir Code FD-WOL");
-            db.load_font_data(include_bytes!("../../fonts/vazir-code/normal.ttf").into());
+            remove_family_faces(&mut db, "Noto Sans Arabic");
+            db.load_font_data(
+                include_bytes!("../../fonts/noto-sans-arabic/NotoSansArabic-Bold.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../fonts/noto-sans-arabic/NotoSansArabic-Regular.ttf").into(),
+            );
         }
 
         if self.terminal.font_family.latin.is_none() {
@@ -907,10 +912,10 @@ impl FontFamily {
     /// font-database performs automatic per-glyph fallback: when shaping a
     /// character the primary font lacks (e.g. Persian, Arabic, CJK), it
     /// searches all loaded fonts in the database for one that contains the
-    /// glyph and uses that. Both vazir-code (Persian/Arabic) and jetbrain-mono
-    /// (Latin) are loaded into the database in `Config::mutate()`, so Persian
-    /// text in a primarily-latin run will automatically use Vazir Code without
-    /// us needing to specify it here.
+    /// glyph and uses that. Both noto-sans-arabic (Persian/Arabic) and
+    /// jetbrain-mono (Latin) are loaded into the database in `Config::mutate()`,
+    /// so Persian text in a primarily-latin run will automatically use Noto
+    /// Sans Arabic without us needing to specify it here.
     pub fn attrs(&self) -> Attrs<'_> {
         Attrs::new().family(Family::Name(
             self.latin.as_deref().unwrap_or("JetBrains Mono"),
@@ -973,7 +978,7 @@ mod tests {
             .filter(|face| {
                 face.families.iter().any(|(name, _)| {
                     name.eq_ignore_ascii_case("JetBrains Mono")
-                        || name.eq_ignore_ascii_case("Vazir Code FD-WOL")
+                        || name.eq_ignore_ascii_case("Noto Sans Arabic")
                 })
             })
             .count();
@@ -982,9 +987,47 @@ mod tests {
         let font_system = config.terminal.font_family.font_system().borrow();
         assert_eq!(
             font_system.db().faces().count(),
-            baseline_faces - replaced + 5,
-            "mutate must replace same-family system faces with 1 Vazir + 4 JetBrains Mono bundled faces"
+            baseline_faces - replaced + 6,
+            "mutate must replace same-family system faces with 2 Noto Sans Arabic + 4 JetBrains Mono bundled faces"
         );
+    }
+
+    #[test]
+    fn bundled_noto_sans_arabic_exposes_regular_and_bold() {
+        let mut config = Config::default();
+        config.mutate();
+        let mut font_system = config.terminal.font_family.font_system().borrow_mut();
+        let metrics = Metrics::new(15.0, 18.0);
+        let perso_family = config
+            .terminal
+            .font_family
+            .perso_arabic
+            .as_deref()
+            .unwrap_or("Noto Sans Arabic");
+        assert_eq!(perso_family, "Noto Sans Arabic");
+        let base = cosmic_text::Attrs::new().family(cosmic_text::Family::Name(perso_family));
+        for (weight, expected_ps_name) in [
+            (cosmic_text::Weight::NORMAL, "NotoSansArabic-Regular"),
+            (cosmic_text::Weight::BOLD, "NotoSansArabic-Bold"),
+        ] {
+            let mut buffer = Buffer::new(&mut font_system, metrics);
+            buffer.set_text("سلام", &base.clone().weight(weight), Shaping::Advanced, None);
+            buffer.shape_until_scroll(&mut font_system, false);
+            let glyph = &buffer.layout_runs().next().expect("Arabic run").glyphs[0];
+            let face = font_system
+                .db()
+                .face(glyph.font_id)
+                .expect("glyph face must exist");
+            assert!(
+                face.families
+                    .iter()
+                    .any(|(name, _)| name == "Noto Sans Arabic"),
+                "default Persian/Arabic fallback must use Noto Sans Arabic, got {:?}",
+                face.families
+            );
+            assert_eq!(face.post_script_name, expected_ps_name);
+            assert!(matches!(face.source, fontdb::Source::Binary(_)));
+        }
     }
 
     #[test]

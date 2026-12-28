@@ -75,10 +75,10 @@ spec:
     middle_click_paste: false
     # Skip close confirmation for busy panes, tabs, and windows
     close_confirmation: true
-    # Leave omitted to use bundled JetBrains Mono + Vazir Code FD-WOL
+    # Leave omitted to use bundled JetBrains Mono + Noto Sans Arabic
     # font_family:
     #   latin: JetBrains Mono
-    #   perso_arabic: Vazir Code FD-WOL
+    #   perso_arabic: Noto Sans Arabic
     #   cjk: Hiragino Sans
     cursor:
       # block | beam | underline

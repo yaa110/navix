@@ -15,7 +15,7 @@ Simple LTR rows (no RTL, combining marks, or adjacent ligature operators) bypass
 Rows with non-ASCII content fall through to row-level rich-text shaping (`cosmic-text` + HarfBuzz + `unicode-bidi`):
 
 - **Row LRU cache**: Shaped glyph runs are cached by `(row_cells_hash, style_key)` in an `LruCache` so unchanged complex rows replay directly into vertex buffers.
-- **Per-script Persian/Arabic routing**: Style spans containing Persian or Arabic codepoints (`U+0600..=U+06FF`, Supplement, Extended-A/B, Presentation Forms, plus adjacent ZWNJ/ZWJ) are split into script sub-runs so Arabic/Persian glyphs always shape with the configured `perso_arabic` font (`Vazir Code FD-WOL` by default), even inside predominantly Latin lines.
+- **Per-script Persian/Arabic routing**: Style spans containing Persian or Arabic codepoints (`U+0600..=U+06FF`, Supplement, Extended-A/B, Presentation Forms, plus adjacent ZWNJ/ZWJ) are split into script sub-runs so Arabic/Persian glyphs always shape with the configured `perso_arabic` font (`Noto Sans Arabic` by default), even inside predominantly Latin lines.
 - **Wide characters and emoji**: 2-cell CJK and emoji clusters (`U+FE0F`, ZWJ sequences) are tracked with `WIDE_CONT` placeholder cells and positioned strictly on integer-snapped `2 * cell_width` grid boundaries.
 
 ## Dual-Layer Glyph Atlas
