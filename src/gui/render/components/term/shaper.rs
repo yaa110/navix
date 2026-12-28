@@ -1409,7 +1409,7 @@ impl TermShaper {
         let Some(face) = font_system.db().face(font_id) else {
             return false;
         };
-        let latin = font_family.latin.as_deref().unwrap_or("Source Code Pro");
+        let latin = font_family.latin.as_deref().unwrap_or("JetBrains Mono");
         let perso = font_family
             .perso_arabic
             .as_deref()
@@ -2648,7 +2648,7 @@ fn is_perso_arabic_char(ch: char) -> bool {
 mod tests {
     use super::*;
 
-    fn scp_decoration_metrics() -> DecorationFontMetrics {
+    fn fixture_decoration_metrics() -> DecorationFontMetrics {
         DecorationFontMetrics {
             ascent: 0.984,
             descent: -0.273,
@@ -2662,7 +2662,7 @@ mod tests {
 
     #[test]
     fn decoration_layout_matches_font_metrics_across_scales() {
-        // Values are derived from Source Code Pro metrics:
+        // Values are derived from the fixture font metrics:
         // baseline = ((row_h - (ascent + |descent|) * font_size) / 2)
         //          + ascent * font_size
         // Underline uses Ghostty-style rounded cell metrics:
@@ -2703,7 +2703,7 @@ mod tests {
             curly_h,
         ) in cases
         {
-            let layout = DecorationLayout::new(font_size, row_h, scp_decoration_metrics());
+            let layout = DecorationLayout::new(font_size, row_h, fixture_decoration_metrics());
             assert!(
                 (layout.baseline - baseline).abs() < 0.001,
                 "baseline at {font_size}/{row_h}: {} != {baseline}",
@@ -2800,7 +2800,7 @@ mod tests {
         assert!(layout.curly_y >= 0.0 && layout.curly_y + layout.curly_height <= 20.0);
 
         // A tiny row must clamp thickness to the row instead of producing a zero-height quad.
-        let tiny = DecorationLayout::new(14.0, 0.5, scp_decoration_metrics());
+        let tiny = DecorationLayout::new(14.0, 0.5, fixture_decoration_metrics());
         assert_eq!(tiny.underline_thickness, 0.5);
         assert!(tiny.underline_y >= 0.0 && tiny.underline_y + tiny.underline_thickness <= 0.5);
         assert!(tiny.strikeout_y >= 0.0 && tiny.strikeout_y + tiny.strikeout_thickness <= 0.5);
@@ -2858,9 +2858,9 @@ mod tests {
 
     #[test]
     fn decoration_underline_clamps_to_cell_bottom_and_keeps_descender_room() {
-        let metrics = scp_decoration_metrics();
+        let metrics = fixture_decoration_metrics();
 
-        // Source Code Pro at 30px (15pt @2x): baseline is 28.665px, Ghostty's
+        // Fixture at 30px (15pt @2x): baseline is 28.665px, Ghostty's
         // font-metric rounding puts the underline at 32px, and Navix lowers
         // the underline family to the bottom of the row at 34px without
         // crossing into the next row.
@@ -2896,7 +2896,7 @@ mod tests {
     #[test]
     fn decoration_vertices_use_metric_layout_and_pass_dotted_aspect() {
         let theme = Theme::default_dark();
-        let layout = DecorationLayout::new(15.0, 18.0, scp_decoration_metrics());
+        let layout = DecorationLayout::new(15.0, 18.0, fixture_decoration_metrics());
         let fg = [0.25, 0.5, 0.75, 1.0];
         let row_y = 100.4_f32;
         let glyph_wh = (9.0_f32, 18.0_f32);
@@ -2962,7 +2962,7 @@ mod tests {
         assert_eq!(v[0].flags, [0.0, 3.0, 0.0, 9.0]);
 
         let _ = emit(FLAG_DOTTED_UNDERLINE, (9.0, 36.0));
-        let tall_layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let tall_layout = DecorationLayout::new(30.0, 36.0, fixture_decoration_metrics());
         let mut cells = vec![Cell {
             ch: 'a',
             fg: 0,
@@ -3062,7 +3062,7 @@ mod tests {
             (
                 9.0_f32,
                 18.0_f32,
-                DecorationLayout::new(15.0, 18.0, scp_decoration_metrics()),
+                DecorationLayout::new(15.0, 18.0, fixture_decoration_metrics()),
                 17.0_f32,
                 1.0_f32,
                 &[(0.0, 2.0), (6.0, 5.0), (15.0, 5.0), (24.0, 3.0)][..],
@@ -3070,7 +3070,7 @@ mod tests {
             (
                 18.0,
                 36.0,
-                DecorationLayout::new(30.0, 36.0, scp_decoration_metrics()),
+                DecorationLayout::new(30.0, 36.0, fixture_decoration_metrics()),
                 34.0,
                 2.0,
                 &[(0.0, 5.0), (12.0, 11.0), (30.0, 11.0), (48.0, 6.0)][..],
@@ -3078,7 +3078,7 @@ mod tests {
             (
                 27.0,
                 54.0,
-                DecorationLayout::new(45.0, 54.0, scp_decoration_metrics()),
+                DecorationLayout::new(45.0, 54.0, fixture_decoration_metrics()),
                 51.0,
                 3.0,
                 &[(0.0, 8.0), (18.0, 17.0), (45.0, 17.0), (72.0, 9.0)][..],
@@ -3154,7 +3154,7 @@ mod tests {
                 extra_index: 0,
             },
         ];
-        let layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let layout = DecorationLayout::new(30.0, 36.0, fixture_decoration_metrics());
         let wide = emit((18.0, 36.0), &layout, &wide_cells, 16.0);
         assert_eq!(wide.len(), 3);
         let expected_wide = [(0.0, 5.0), (12.0, 11.0), (30.0, 6.0)];
@@ -3171,7 +3171,7 @@ mod tests {
     #[test]
     fn dashed_underline_run_normalizes_phase_and_duty_across_colored_cells() {
         let theme = Theme::default_dark();
-        let layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let layout = DecorationLayout::new(30.0, 36.0, fixture_decoration_metrics());
         let red = scrollback::encode_rgb(255, 0, 0);
         let blue = scrollback::encode_rgb(0, 0, 255);
         let expected_red = TermShaper::resolve_color(&theme, red, true);
@@ -3257,7 +3257,7 @@ mod tests {
     #[test]
     fn colored_underlines_use_lowered_layout_for_single_and_dashed() {
         let theme = Theme::default_dark();
-        let layout = DecorationLayout::new(30.0, 36.0, scp_decoration_metrics());
+        let layout = DecorationLayout::new(30.0, 36.0, fixture_decoration_metrics());
         let red = scrollback::encode_rgb(255, 0, 0);
         let expected_color = TermShaper::resolve_color(&theme, red, true);
 
@@ -3339,7 +3339,7 @@ mod tests {
 
     #[test]
     fn styled_attrs_keeps_regular_weight_for_dim_flag() {
-        let base = Attrs::new().family(Family::Name("Source Code Pro"));
+        let base = Attrs::new().family(Family::Name("JetBrains Mono"));
 
         let dim = TermShaper::styled_attrs(&base, FLAG_DIM);
         assert_eq!(dim.weight, Weight::NORMAL);
@@ -3348,6 +3348,44 @@ mod tests {
         let bold_italic_dim = TermShaper::styled_attrs(&base, FLAG_BOLD | FLAG_ITALIC | FLAG_DIM);
         assert_eq!(bold_italic_dim.weight, Weight::BOLD);
         assert_eq!(bold_italic_dim.style, Style::Italic);
+    }
+
+    #[test]
+    fn default_jetbrains_mono_styles_use_bundled_faces() {
+        use crate::manifest::{Config, Spec as _};
+
+        let mut config = Config::default();
+        config.mutate();
+        let base_attrs = config.terminal.font_family.attrs();
+        let mut font_system = config.terminal.font_family.font_system().borrow_mut();
+        let metrics = Metrics::new(15.0, 18.0);
+        let mut shaper = TermShaper::default();
+        let cases = [
+            (0, "JetBrainsMono-Regular", Weight::NORMAL),
+            (FLAG_BOLD, "JetBrainsMono-Bold", Weight::BOLD),
+            (FLAG_ITALIC, "JetBrainsMono-Italic", Weight::NORMAL),
+            (
+                FLAG_BOLD | FLAG_ITALIC,
+                "JetBrainsMono-BoldItalic",
+                Weight::BOLD,
+            ),
+        ];
+
+        for (flags, expected_ps_name, expected_weight) in cases {
+            let shaped = shaper
+                .shape_cell(&mut font_system, metrics, 'M', flags, &base_attrs)
+                .expect("bundled JetBrains Mono style must shape");
+            assert_eq!(shaped.cache_key.font_weight, expected_weight);
+            let face = font_system
+                .db()
+                .face(shaped.cache_key.font_id)
+                .expect("shaped face must exist");
+            assert_eq!(face.post_script_name, expected_ps_name);
+            assert!(
+                matches!(face.source, fontdb::Source::Binary(_)),
+                "default style {expected_ps_name} must use embedded font bytes"
+            );
+        }
     }
 
     #[test]
@@ -4289,16 +4327,19 @@ mod tests {
             db.load_system_fonts();
             db.load_font_data(include_bytes!("../../../../../fonts/vazir-code/normal.ttf").into());
             db.load_font_data(
-                include_bytes!("../../../../../fonts/source-code-pro/normal.ttf").into(),
+                include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-Regular.ttf")
+                    .into(),
             );
             db.load_font_data(
-                include_bytes!("../../../../../fonts/source-code-pro/bold.ttf").into(),
+                include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-Bold.ttf").into(),
             );
             db.load_font_data(
-                include_bytes!("../../../../../fonts/source-code-pro/italic.ttf").into(),
+                include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-Italic.ttf")
+                    .into(),
             );
             db.load_font_data(
-                include_bytes!("../../../../../fonts/source-code-pro/bold-italic.ttf").into(),
+                include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-BoldItalic.ttf")
+                    .into(),
             );
             db.load_font_data(include_bytes!("../../../../../fonts/inter/normal.ttf").into());
         }
@@ -4367,7 +4408,7 @@ mod tests {
 
         // ---- Section A: terminal path dot-level stability sweep ----
         // Production inputs: hint=true (Atlas::insert always hints —
-        // DISABLE_HINTING is never set), the primary Source Code Pro baseline
+        // DISABLE_HINTING is never set), the primary JetBrains Mono baseline
         // (prewarm 'M' line_y), fractional pane/row origins. Sweeps every
         // plausible rendered size — integer points at 1x..2x DPI scales — and
         // checks each braille dot lands on identical absolute pixels (mass +
@@ -4385,7 +4426,7 @@ mod tests {
             sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
             sizes.dedup_by(|a, b| (*a - *b).abs() < 0.01);
 
-            let attrs = Attrs::new().family(Family::Name("Source Code Pro"));
+            let attrs = Attrs::new().family(Family::Name("JetBrains Mono"));
             let hint = true; // production rasterization
             let cell_x = 50.3f32; // fractional pane origin
             let row_y = 100.6f32; // fractional row origin
@@ -4394,7 +4435,7 @@ mod tests {
                 let metrics = Metrics::new(size, size * 1.2);
                 let glyph_wh = (size * 0.6, size * 1.2);
 
-                // Production baseline: Source Code Pro's line_y (set by
+                // Production baseline: JetBrains Mono's line_y (set by
                 // prewarm_ascii from 'M'), NOT Apple Braille's.
                 let mut mbuf = Buffer::new(&mut fs, metrics);
                 mbuf.set_text("M", &attrs, Shaping::Advanced, None);
@@ -4816,7 +4857,7 @@ mod tests {
     fn minimal_primary_font_system() -> FontSystem {
         let mut db = fontdb::Database::new();
         db.load_font_data(
-            include_bytes!("../../../../../fonts/source-code-pro/normal.ttf").to_vec(),
+            include_bytes!("../../../../../fonts/jetbrain-mono/JetBrainsMono-Regular.ttf").to_vec(),
         );
         FontSystem::new_with_locale_and_db("en-US".to_string(), db)
     }
@@ -4825,7 +4866,7 @@ mod tests {
     fn os_fallback_shapes_missing_cell_instead_of_primary_notdef() {
         let mut font_system = minimal_primary_font_system();
         let mut shaper = TermShaper::default();
-        let attrs = Attrs::new().family(Family::Name("Source Code Pro"));
+        let attrs = Attrs::new().family(Family::Name("JetBrains Mono"));
         let metrics = Metrics::new(15.0, 18.0);
         let ch = 'ꦏ';
 
@@ -4844,7 +4885,7 @@ mod tests {
             .db()
             .face(shaped.cache_key.font_id)
             .expect("fallback face must exist in fontdb");
-        assert_ne!(face.post_script_name, "SourceCodePro-Regular");
+        assert_ne!(face.post_script_name, "JetBrainsMono-Regular");
         assert!(
             face.families
                 .iter()
@@ -4869,7 +4910,7 @@ mod tests {
     fn os_fallback_replaces_duplicate_missing_cluster_glyphs_once() {
         let mut font_system = minimal_primary_font_system();
         let mut shaper = TermShaper::default();
-        let attrs = Attrs::new().family(Family::Name("Source Code Pro"));
+        let attrs = Attrs::new().family(Family::Name("JetBrains Mono"));
         let metrics = Metrics::new(15.0, 18.0);
         let cluster = "\u{a9b2}\u{a9ba}";
 

@@ -421,7 +421,7 @@ mod font_family_change_tests {
         assert!(!font_family_changed(&base, &FontFamily::default()));
 
         let mut latin = FontFamily::default();
-        latin.latin = Some("Source Code Pro".to_owned());
+        latin.latin = Some("JetBrains Mono".to_owned());
         assert!(font_family_changed(&base, &latin));
 
         let mut perso = FontFamily::default();

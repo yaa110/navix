@@ -412,7 +412,7 @@ pub struct FontFamily {
     pub perso_arabic: Option<String>,
     #[config(
         display_name = "Latin font",
-        description = "Primary monospace font (default Source Code Pro)"
+        description = "Primary monospace font (default JetBrains Mono)"
     )]
     pub latin: Option<String>,
     #[config(display_name = "CJK font", description = "Font for CJK glyphs")]
@@ -738,19 +738,46 @@ impl Spec for Config {
         let (locale, mut db) = font_system.into_locale_and_db();
 
         if self.terminal.font_family.perso_arabic.is_none() {
+            // Default fonts must come from the bundled binaries, never from
+            // same-family faces installed in the OS.
+            remove_family_faces(&mut db, "Vazir Code FD-WOL");
             db.load_font_data(include_bytes!("../../fonts/vazir-code/normal.ttf").into());
         }
 
         if self.terminal.font_family.latin.is_none() {
-            db.load_font_data(include_bytes!("../../fonts/source-code-pro/bold-italic.ttf").into());
-            db.load_font_data(include_bytes!("../../fonts/source-code-pro/bold.ttf").into());
-            db.load_font_data(include_bytes!("../../fonts/source-code-pro/italic.ttf").into());
-            db.load_font_data(include_bytes!("../../fonts/source-code-pro/normal.ttf").into());
+            remove_family_faces(&mut db, "JetBrains Mono");
+            db.load_font_data(
+                include_bytes!("../../fonts/jetbrain-mono/JetBrainsMono-BoldItalic.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../fonts/jetbrain-mono/JetBrainsMono-Bold.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../fonts/jetbrain-mono/JetBrainsMono-Italic.ttf").into(),
+            );
+            db.load_font_data(
+                include_bytes!("../../fonts/jetbrain-mono/JetBrainsMono-Regular.ttf").into(),
+            );
         }
 
         let fallback = NerdFontFallback::from_db(&db);
         let font_system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
         self.terminal.font_family.font_system = Some(RefCell::new(font_system));
+    }
+}
+
+fn remove_family_faces(db: &mut Database, family: &str) {
+    let ids: Vec<_> = db
+        .faces()
+        .filter(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(family))
+        })
+        .map(|face| face.id)
+        .collect();
+    for id in ids {
+        db.remove_face(id);
     }
 }
 
@@ -880,13 +907,13 @@ impl FontFamily {
     /// font-database performs automatic per-glyph fallback: when shaping a
     /// character the primary font lacks (e.g. Persian, Arabic, CJK), it
     /// searches all loaded fonts in the database for one that contains the
-    /// glyph and uses that. Both vazir-code (Persian/Arabic) and source-code-pro
+    /// glyph and uses that. Both vazir-code (Persian/Arabic) and jetbrain-mono
     /// (Latin) are loaded into the database in `Config::mutate()`, so Persian
     /// text in a primarily-latin run will automatically use Vazir Code without
     /// us needing to specify it here.
     pub fn attrs(&self) -> Attrs<'_> {
         Attrs::new().family(Family::Name(
-            self.latin.as_deref().unwrap_or("Source Code Pro"),
+            self.latin.as_deref().unwrap_or("JetBrains Mono"),
         ))
     }
 }
@@ -938,15 +965,91 @@ mod tests {
 
     #[test]
     fn mutate_loads_each_system_font_once_and_bundles_defaults() {
-        let baseline_faces = FontSystem::new().db().faces().count();
+        let baseline = FontSystem::new();
+        let baseline_faces = baseline.db().faces().count();
+        let replaced = baseline
+            .db()
+            .faces()
+            .filter(|face| {
+                face.families.iter().any(|(name, _)| {
+                    name.eq_ignore_ascii_case("JetBrains Mono")
+                        || name.eq_ignore_ascii_case("Vazir Code FD-WOL")
+                })
+            })
+            .count();
         let mut config = Config::default();
         config.mutate();
         let font_system = config.terminal.font_family.font_system().borrow();
         assert_eq!(
             font_system.db().faces().count(),
-            baseline_faces + 5,
-            "mutate must load system fonts once and add 1 Vazir + 4 Source Code Pro faces"
+            baseline_faces - replaced + 5,
+            "mutate must replace same-family system faces with 1 Vazir + 4 JetBrains Mono bundled faces"
         );
+    }
+
+    #[test]
+    fn bundled_jetbrains_mono_exposes_all_four_styles() {
+        let mut config = Config::default();
+        config.mutate();
+        let mut font_system = config.terminal.font_family.font_system().borrow_mut();
+        let base_attrs = config.terminal.font_family.attrs();
+        let metrics = Metrics::new(15.0, 18.0);
+        let cases = [
+            (
+                false,
+                false,
+                cosmic_text::Style::Normal,
+                cosmic_text::Weight::NORMAL,
+            ),
+            (
+                true,
+                false,
+                cosmic_text::Style::Normal,
+                cosmic_text::Weight::BOLD,
+            ),
+            (
+                false,
+                true,
+                cosmic_text::Style::Italic,
+                cosmic_text::Weight::NORMAL,
+            ),
+            (
+                true,
+                true,
+                cosmic_text::Style::Italic,
+                cosmic_text::Weight::BOLD,
+            ),
+        ];
+        for (bold, italic, expected_style, expected_weight) in cases {
+            let mut attrs = base_attrs.clone();
+            if bold {
+                attrs = attrs.weight(cosmic_text::Weight::BOLD);
+            }
+            if italic {
+                attrs = attrs.style(cosmic_text::Style::Italic);
+            }
+            let mut buffer = Buffer::new(&mut font_system, metrics);
+            buffer.set_text("M", &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(&mut font_system, false);
+            let glyph = &buffer.layout_runs().next().expect("shaped run").glyphs[0];
+            let face = font_system
+                .db()
+                .face(glyph.font_id)
+                .expect("glyph face must exist");
+            assert_eq!(face.style, expected_style);
+            assert_eq!(face.weight, expected_weight);
+            assert!(
+                face.families
+                    .iter()
+                    .any(|(name, _)| name == "JetBrains Mono"),
+                "expected JetBrains Mono face, got {:?}",
+                face.families
+            );
+            assert!(
+                matches!(face.source, fontdb::Source::Binary(_)),
+                "default font must come from embedded bytes, not a system file"
+            );
+        }
     }
 
     #[test]

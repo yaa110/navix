@@ -75,9 +75,9 @@ spec:
     middle_click_paste: false
     # Skip close confirmation for busy panes, tabs, and windows
     close_confirmation: true
-    # Leave omitted to use bundled Source Code Pro + Vazir Code FD-WOL
+    # Leave omitted to use bundled JetBrains Mono + Vazir Code FD-WOL
     # font_family:
-    #   latin: Source Code Pro
+    #   latin: JetBrains Mono
     #   perso_arabic: Vazir Code FD-WOL
     #   cjk: Hiragino Sans
     cursor:

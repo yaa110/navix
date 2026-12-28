@@ -564,7 +564,9 @@ mod tests {
 
     fn minimal_font_system() -> FontSystem {
         let mut db = fontdb::Database::new();
-        db.load_font_data(include_bytes!("../../../fonts/source-code-pro/normal.ttf").to_vec());
+        db.load_font_data(
+            include_bytes!("../../../fonts/jetbrain-mono/JetBrainsMono-Regular.ttf").to_vec(),
+        );
         FontSystem::new_with_locale_and_db("en-US".to_string(), db)
     }
 
