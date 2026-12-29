@@ -5,6 +5,9 @@
   </p>
 </h1>
 <p align="center">
+  <a href="https://www.navix.run/">Website</a> | <a href="https://www.navix.run/#installation">Download</a>
+</p>
+<p align="center">
   A GPU-accelerated Rust terminal emulator with vertical/horizontal tabs, splits, stacked panes, and a persistent floating pane.
 </p>
 
