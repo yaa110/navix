@@ -33,6 +33,14 @@ use crate::{
 pub fn run_helper(config_path: String) -> Result<()> {
     let conf = Config::new(&config_path)?;
     if !conf.quick_terminal.enabled {
+        // A stale login item can still launch this helper once after the
+        // feature was disabled. Remove that entry and any leftover runtime
+        // state so it cannot stay registered as a background job.
+        if autostart::uninstall_if_config(std::path::Path::new(&config_path)).unwrap_or(false)
+            && let Some(paths) = quick_paths()
+        {
+            let _ = paths.remove_all();
+        }
         return Ok(());
     }
 

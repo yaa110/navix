@@ -147,8 +147,44 @@ pub fn uninstall() -> io::Result<()> {
         return Ok(());
     };
     #[cfg(target_os = "macos")]
-    deactivate_launch_agent(&path);
+    if path.exists() {
+        deactivate_launch_agent(&path);
+    }
     uninstall_at(&path)
+}
+
+/// Returns true when the given autostart entry launches the helper for
+/// `conf_path`. Used when a disabled helper starts at login so it only removes
+/// an entry that belongs to its own configuration.
+pub fn references_config(path: &Path, conf_path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
+        return false;
+    };
+    let raw = conf_path.to_string_lossy();
+    if content.contains(raw.as_ref()) {
+        return true;
+    }
+    let escaped_xml = xml_escape(&raw);
+    escaped_xml != raw && content.contains(&escaped_xml)
+}
+
+/// Removes an autostart entry only if it points at `conf_path`. Returns true
+/// when an entry was removed.
+pub fn uninstall_if_config(conf_path: &Path) -> io::Result<bool> {
+    let Some(path) = autostart_path() else {
+        return Ok(false);
+    };
+    uninstall_if_config_at(&path, conf_path)
+}
+
+pub(crate) fn uninstall_if_config_at(path: &Path, conf_path: &Path) -> io::Result<bool> {
+    if !references_config(path, conf_path) {
+        return Ok(false);
+    }
+    #[cfg(target_os = "macos")]
+    deactivate_launch_agent(path);
+    uninstall_at(path)?;
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]

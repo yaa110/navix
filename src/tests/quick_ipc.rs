@@ -202,6 +202,24 @@ fn autostart_renders_and_installs_in_temp_dir() {
 }
 
 #[test]
+fn autostart_owner_checks_only_remove_matching_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let matching = dir.path().join("matching.plist");
+    let other = dir.path().join("other.plist");
+    let conf_a = dir.path().join("navix-a.yaml");
+    let conf_b = dir.path().join("navix-b.yaml");
+    fs::write(&matching, format!("<string>{}</string>", conf_a.display())).unwrap();
+    fs::write(&other, format!("<string>{}</string>", conf_b.display())).unwrap();
+
+    assert!(autostart::references_config(&matching, &conf_a));
+    assert!(!autostart::references_config(&other, &conf_a));
+    assert!(autostart::uninstall_if_config_at(&matching, &conf_a).unwrap());
+    assert!(!matching.exists());
+    assert!(!autostart::uninstall_if_config_at(&other, &conf_a).unwrap());
+    assert!(other.exists());
+}
+
+#[test]
 fn event_queue_drains_and_tracks_visibility() {
     let queue = QuickEventQueue::default();
     assert!(!queue.is_visible());

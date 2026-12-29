@@ -123,6 +123,10 @@ fn uninstall_autostart(env: &ControllerEnv) -> Result<()> {
 }
 
 /// Applies the enabled/disabled lifecycle policy using explicit paths.
+fn has_runtime_artifacts(env: &ControllerEnv) -> bool {
+    env.autostart_path.exists() || env.paths.root.exists()
+}
+
 pub fn sync_config_with(env: &ControllerEnv, enabled: bool) -> Result<()> {
     if enabled {
         install_autostart(env)?;
@@ -134,7 +138,7 @@ pub fn sync_config_with(env: &ControllerEnv, enabled: bool) -> Result<()> {
             &IpcRequest::ReloadConfig,
             Duration::from_millis(500),
         );
-    } else {
+    } else if has_runtime_artifacts(env) {
         stop_and_clean_with(env)?;
     }
     Ok(())
@@ -370,10 +374,11 @@ pub fn stop_and_clean_with(env: &ControllerEnv) -> Result<()> {
     uninstall_autostart(env)?;
     let pid = confirmed_pid.or_else(|| ipc::read_lock_pid(&env.paths.lock));
     if let Some(pid) = pid
+        && pid != process::id()
         && !wait_for_pid_exit(pid, Duration::from_secs(2))
-        && let Some(pid) = confirmed_pid
-        && pid_alive(pid)
     {
+        // Even if the helper missed the IPC shutdown (crash/unresponsive old
+        // build), do not leave an orphaned background process behind.
         terminate_pid(pid);
     }
     env.paths.remove_all()?;

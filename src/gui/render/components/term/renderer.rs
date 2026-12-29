@@ -539,8 +539,6 @@ impl TermRenderer {
             let content = pane_state
                 .stack_content_rect(*node_id)
                 .unwrap_or(stack.bounds);
-            let inner_x = (content.x * scale_factor + padding).round();
-            let inner_y = (content.y * scale_factor + padding).round();
             let pane_left = content.x * scale_factor;
             let pane_right = (content.x + content.w) * scale_factor;
             let pane_top = content.y * scale_factor;
@@ -555,6 +553,19 @@ impl TermRenderer {
             let visible_rows = snap.visible_rows;
             let viewport_start = snap.viewport_start;
             let subpixel_y = snap.subpixel_y;
+            let grid_bounds = terminal_grid_clip_bounds(
+                content.x,
+                content.y,
+                content.w,
+                content.h,
+                scale_factor,
+                padding,
+                cols,
+                visible_rows,
+                glyph_wh,
+            );
+            let inner_x = grid_bounds[0];
+            let inner_y = grid_bounds[1];
             let has_top_partial = subpixel_y > 0.0 && viewport_start > 0;
             let mut top_partial_row: Option<Vec<Cell>> = if has_top_partial {
                 let mut row_buf = self
@@ -623,17 +634,6 @@ impl TermRenderer {
                 self.row_pool.push(buf);
             }
 
-            let grid_bounds = terminal_grid_clip_bounds(
-                content.x,
-                content.y,
-                content.w,
-                content.h,
-                scale_factor,
-                padding,
-                cols,
-                visible_rows,
-                glyph_wh,
-            );
             for (screen_row, row_opt) in snapshot.iter().enumerate().take(visible_rows) {
                 let Some(sliced_cells) = row_opt else {
                     continue;
@@ -772,14 +772,24 @@ impl TermRenderer {
                 bg_rgba,
             );
 
-            let inner_x = (fp_body_x * scale_factor + fp_padding).round();
-            let inner_y = (fp_body_y * scale_factor + fp_padding).round();
-
             let sb = &fp_snap.sb;
             let cols = sb.cols();
             let is_alt = fp_snap.is_alt;
             let visible_rows = fp_snap.visible_rows;
             let viewport_start = fp_snap.viewport_start;
+            let fp_grid_bounds = terminal_grid_clip_bounds(
+                fp_body_x,
+                fp_body_y,
+                fp_body_w,
+                fp_body_h,
+                scale_factor,
+                fp_padding,
+                cols,
+                visible_rows,
+                glyph_wh,
+            );
+            let inner_x = fp_grid_bounds[0];
+            let inner_y = fp_grid_bounds[1];
 
             let (fp_snapshot, fp_needs_extra, fp_contended) =
                 sb.read_rows_batched(viewport_start, visible_rows, &mut self.row_pool);
@@ -801,17 +811,6 @@ impl TermRenderer {
             let sel = fp_pty.selection.get();
             let sel_ref = if sel.active { Some(&sel) } else { None };
 
-            let fp_grid_bounds = terminal_grid_clip_bounds(
-                fp_body_x,
-                fp_body_y,
-                fp_body_w,
-                fp_body_h,
-                scale_factor,
-                fp_padding,
-                cols,
-                visible_rows,
-                glyph_wh,
-            );
             for (screen_row, row_opt) in fp_snapshot.iter().enumerate().take(visible_rows) {
                 let Some(sliced_cells) = row_opt else {
                     continue;
@@ -1227,8 +1226,6 @@ impl TermRenderer {
             let content = pane_state
                 .stack_content_rect(*node_id)
                 .unwrap_or(stack.bounds);
-            let inner_x = (content.x * scale_factor + padding).round();
-            let inner_y = (content.y * scale_factor + padding).round();
             let clip_rect = terminal_grid_clip_bounds(
                 content.x,
                 content.y,
@@ -1240,14 +1237,14 @@ impl TermRenderer {
                 snap.visible_rows,
                 glyph_wh,
             );
+            let inner_x = clip_rect[0];
+            let inner_y = clip_rect[1];
             push_pane_images(pty.pty_id.0, snap, inner_x, inner_y, clip_rect, false);
         }
 
         if let Some((fp_pty, fx, fy, fw, fh)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
-            let inner_x = (fx * scale_factor + fp_padding).round();
-            let inner_y = (fy * scale_factor + fp_padding).round();
             let clip_rect = terminal_grid_clip_bounds(
                 fx,
                 fy,
@@ -1259,6 +1256,8 @@ impl TermRenderer {
                 snap.visible_rows,
                 glyph_wh,
             );
+            let inner_x = clip_rect[0];
+            let inner_y = clip_rect[1];
             push_pane_images(fp_pty.pty_id.0, snap, inner_x, inner_y, clip_rect, true);
         }
 
@@ -1326,8 +1325,6 @@ impl TermRenderer {
             let content = pane_state
                 .stack_content_rect(*node_id)
                 .unwrap_or(stack.bounds);
-            let inner_x = (content.x * scale_factor + padding).round();
-            let inner_y = (content.y * scale_factor + padding).round();
             let pane_left = content.x * scale_factor;
             let pane_right = (content.x + content.w) * scale_factor;
             let pane_top = content.y * scale_factor;
@@ -1344,6 +1341,8 @@ impl TermRenderer {
                 snap.visible_rows,
                 glyph_wh,
             );
+            let inner_x = grid_bounds[0];
+            let inner_y = grid_bounds[1];
             let pane_bounds = [
                 pane_left.round(),
                 pane_top.round(),
@@ -1609,8 +1608,6 @@ impl TermRenderer {
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
             && !matches!(snap.dirty, DirtyResult::Clean)
         {
-            let inner_x = (fp_body_x * scale_factor + fp_padding).round();
-            let inner_y = (fp_body_y * scale_factor + fp_padding).round();
             let cols = snap.sb.cols();
             let grid_bounds = terminal_grid_clip_bounds(
                 fp_body_x,
@@ -1623,6 +1620,8 @@ impl TermRenderer {
                 snap.visible_rows,
                 glyph_wh,
             );
+            let inner_x = grid_bounds[0];
+            let inner_y = grid_bounds[1];
             let fp_pane_bounds = [
                 (fp_body_x * scale_factor).round(),
                 (fp_body_y * scale_factor).round(),
@@ -1869,10 +1868,22 @@ impl TermRenderer {
             let pane_left = (content.x * scale_factor).round();
             let pane_top = (content.y * scale_factor).round();
             let pane_w = (content.w * scale_factor).round();
-            let inner_x = (content.x * scale_factor + padding).round();
-            let inner_y = (content.y * scale_factor + padding).round();
             let pane_bottom = (content.y + content.h) * scale_factor;
             let sb = &snap.sb;
+            let cols = sb.cols();
+            let grid_bounds = terminal_grid_clip_bounds(
+                content.x,
+                content.y,
+                content.w,
+                content.h,
+                scale_factor,
+                padding,
+                cols,
+                snap.visible_rows,
+                glyph_wh,
+            );
+            let inner_x = grid_bounds[0];
+            let inner_y = grid_bounds[1];
             let progress_edge = if ctx.config.window.toolbar {
                 ctx.config.tab.position
             } else {
@@ -1895,18 +1906,6 @@ impl TermRenderer {
             if progress_animating {
                 self.has_progress_animation = true;
             }
-            let cols = sb.cols();
-            let grid_bounds = terminal_grid_clip_bounds(
-                content.x,
-                content.y,
-                content.w,
-                content.h,
-                scale_factor,
-                padding,
-                cols,
-                snap.visible_rows,
-                glyph_wh,
-            );
             if let Some(hovered) = self.hovered_url.as_ref()
                 && !snap.is_alt
                 && stack
@@ -1977,8 +1976,6 @@ impl TermRenderer {
         if let Some((fp_pty, fp_body_x, fp_body_y, fp_body_w, fp_body_h)) = floating_pty
             && let Some(snap) = pane_snaps.get(&(u64::MAX as NodeId))
         {
-            let inner_x = (fp_body_x * scale_factor + fp_padding).round();
-            let inner_y = (fp_body_y * scale_factor + fp_padding).round();
             let sb = &snap.sb;
             let cols = sb.cols();
             let fp_grid_bounds = terminal_grid_clip_bounds(
@@ -1992,6 +1989,8 @@ impl TermRenderer {
                 snap.visible_rows,
                 glyph_wh,
             );
+            let inner_x = fp_grid_bounds[0];
+            let inner_y = fp_grid_bounds[1];
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
@@ -2167,9 +2166,15 @@ fn terminal_grid_clip_bounds(
     visible_rows: usize,
     glyph_wh: (f32, f32),
 ) -> [f32; 4] {
-    let (left, top, right, bottom) = inner_viewport_clip_bounds(x, y, w, h, scale_factor, padding);
+    let (left, inner_top, right, inner_bottom) =
+        inner_viewport_clip_bounds(x, y, w, h, scale_factor, padding);
     let grid_right = (left + cols as f32 * glyph_wh.0).round().min(right);
-    let grid_bottom = (top + visible_rows as f32 * glyph_wh.1).round().min(bottom);
+    let grid_height = (visible_rows as f32 * glyph_wh.1).round();
+    let slack = (inner_bottom - inner_top - grid_height).max(0.0);
+    // Split floor-remainder vertical slack evenly between top and bottom so
+    // the grid does not get an oversized bottom margin.
+    let top = inner_top + (slack * 0.5).floor();
+    let grid_bottom = (top + grid_height).min(inner_bottom);
     [left, top, grid_right.max(left), grid_bottom.max(top)]
 }
 
@@ -2637,7 +2642,7 @@ mod clipping_tests {
     fn visible_grid_clip_excludes_padding_and_unused_bottom_slack() {
         let bounds =
             terminal_grid_clip_bounds(0.0, 41.0, 800.0, 500.0, 2.0, 16.0, 80, 28, (17.0, 34.0));
-        assert_eq!(bounds, [16.0, 98.0, 1376.0, 1050.0]);
+        assert_eq!(bounds, [16.0, 106.0, 1376.0, 1058.0]);
 
         // Glyphs from a top partial row above the grid and from a bottom row
         // spilling into padding/slack must be clipped to the exact cell grid.
@@ -2663,13 +2668,13 @@ mod clipping_tests {
             },
         ];
         clip_pane_vertices_to_bounds(&mut bg, 0, &mut glyph, 0, bounds);
-        assert_eq!(bg[0].origin, [16.0, 98.0]);
+        assert_eq!(bg[0].origin, [16.0, 106.0]);
         assert_eq!(bg[0].size, [1360.0, 952.0]);
         assert_eq!(glyph.len(), 2);
-        assert_eq!(glyph[0].origin, [20.0, 98.0]);
-        assert_eq!(glyph[0].size, [10.0, 12.0]);
+        assert_eq!(glyph[0].origin, [20.0, 106.0]);
+        assert_eq!(glyph[0].size, [10.0, 4.0]);
         assert_eq!(glyph[1].origin, [20.0, 1030.0]);
-        assert_eq!(glyph[1].size, [10.0, 20.0]);
+        assert_eq!(glyph[1].size, [10.0, 28.0]);
     }
 
     #[test]
