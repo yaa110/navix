@@ -1,11 +1,14 @@
 use std::{
-    fs,
+    fs, io,
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process,
-    sync::atomic::AtomicBool,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use navix_settings::Host as _;
@@ -452,6 +455,97 @@ fn shortcuts_dialog_contains_independent_quick_row_and_toggle_hook() {
 
     let quick_items = MenuItem::quick_overflow_items();
     assert_eq!(quick_items.len(), 3);
+}
+
+#[test]
+fn ensure_running_skips_disabled_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf = write_config(&dir, false);
+    let paths = QuickPaths::from_data_local(dir.path());
+    let env = ControllerEnv {
+        paths: paths.clone(),
+        autostart_path: dir.path().join("run.navix.quick-terminal.plist"),
+        exe: dir.path().join("nonexistent-navix-binary"),
+        conf_path: PathBuf::from(&conf),
+    };
+
+    controller::with_test_env(env, || controller::ensure_running(&conf)).unwrap();
+    assert!(!paths.root.exists());
+}
+
+#[test]
+fn watchdog_re_ensures_running_helper_and_stops_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf = write_config(&dir, true);
+    let paths = QuickPaths::from_data_local(dir.path());
+    let socket = paths.socket.clone();
+    let listener = ipc::bind_socket(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let exe = dir.path().join("helper");
+    fs::write(&exe, "helper").unwrap();
+    let expected_build_id = ipc::executable_build_id(&exe).unwrap();
+    let stop_server = Arc::new(AtomicBool::new(false));
+    let count = Arc::new(AtomicUsize::new(0));
+    let server = {
+        let stop_server = Arc::clone(&stop_server);
+        let count = Arc::clone(&count);
+        thread::spawn(move || {
+            while !stop_server.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                        if matches!(
+                            ipc::read_request(&mut stream),
+                            Ok(IpcRequest::EnsureRunning)
+                        ) {
+                            count.fetch_add(1, Ordering::AcqRel);
+                            ipc::write_response(
+                                &mut stream,
+                                &IpcResponse {
+                                    ok: true,
+                                    version: PROTOCOL_VERSION,
+                                    pid: process::id(),
+                                    visible: false,
+                                    error: None,
+                                    helper_build_id: Some(expected_build_id.clone()),
+                                },
+                            )
+                            .unwrap();
+                        }
+                    },
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    },
+                    Err(_) => break,
+                }
+            }
+        })
+    };
+    let env = ControllerEnv {
+        paths,
+        autostart_path: dir.path().join("run.navix.quick-terminal.plist"),
+        exe,
+        conf_path: PathBuf::from(&conf),
+    };
+    let watchdog = controller::spawn_watchdog_for_env(env, Duration::from_millis(30));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while count.load(Ordering::Acquire) < 2 {
+        assert!(Instant::now() < deadline, "watchdog did not ensure helper");
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    drop(watchdog);
+    thread::sleep(Duration::from_millis(80));
+    let settled = count.load(Ordering::Acquire);
+    thread::sleep(Duration::from_millis(120));
+    assert_eq!(
+        count.load(Ordering::Acquire),
+        settled,
+        "watchdog kept polling after drop"
+    );
+    stop_server.store(true, Ordering::Release);
+    server.join().unwrap();
 }
 
 #[test]

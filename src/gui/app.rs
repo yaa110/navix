@@ -53,6 +53,7 @@ pub struct App {
     mode: AppMode,
     quick_events: Option<QuickEventQueue>,
     quick_runtime: Option<QuickRuntime>,
+    quick_watchdog: Option<controller::QuickWatchdog>,
 }
 
 impl ApplicationHandler for App {
@@ -123,6 +124,9 @@ impl ApplicationHandler for App {
         ctx.quick_events = self.quick_events.clone();
         self.ctx = Some(ctx);
         self.engine = Some(engine);
+        if matches!(self.mode, AppMode::Main) && self.quick_watchdog.is_none() {
+            self.quick_watchdog = Some(controller::spawn_watchdog(&self.conf_path));
+        }
 
         let engine = self.engine.as_mut().expect("engine not initialized");
         let ctx = self.ctx.as_ref().expect("context not initialized");
@@ -506,6 +510,7 @@ impl App {
             mode,
             quick_events,
             quick_runtime: None,
+            quick_watchdog: None,
         }
     }
 }

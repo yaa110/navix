@@ -5,7 +5,10 @@ use std::{
     path::{Path, PathBuf},
     process,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -148,7 +151,88 @@ pub fn ensure_running(conf_path: &str) -> Result<()> {
     let Some(env) = resolve_env(conf_path) else {
         return Ok(());
     };
+    if !config_enabled(&env) {
+        return Ok(());
+    }
     ensure_running_with(&env)
+}
+
+const WATCHDOG_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Keeps the detached Quick Terminal helper alive while the main app runs.
+pub struct QuickWatchdog {
+    stop: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Drop for QuickWatchdog {
+    fn drop(&mut self) {
+        let (lock, condvar) = &*self.stop;
+        let mut stopped = lock.lock().unwrap_or_else(|err| err.into_inner());
+        *stopped = true;
+        condvar.notify_all();
+    }
+}
+
+pub fn spawn_watchdog(conf_path: &str) -> QuickWatchdog {
+    spawn_watchdog_inner(resolve_env(conf_path), WATCHDOG_INTERVAL)
+}
+
+#[cfg(test)]
+pub(crate) fn spawn_watchdog_for_env(env: ControllerEnv, interval: Duration) -> QuickWatchdog {
+    spawn_watchdog_inner(Some(env), interval)
+}
+
+fn spawn_watchdog_inner(env: Option<ControllerEnv>, interval: Duration) -> QuickWatchdog {
+    let stop = Arc::new((Mutex::new(false), Condvar::new()));
+    let Some(env) = env else {
+        return QuickWatchdog { stop };
+    };
+    let thread_stop = Arc::clone(&stop);
+    if let Err(err) = thread::Builder::new()
+        .name("navix-quick-watchdog".to_owned())
+        .spawn(move || watchdog_loop(env, thread_stop, interval))
+    {
+        warn!(error = %err, "failed to spawn quick terminal watchdog");
+    }
+    QuickWatchdog { stop }
+}
+
+fn watchdog_loop(env: ControllerEnv, stop: Arc<(Mutex<bool>, Condvar)>, interval: Duration) {
+    let (lock, condvar) = &*stop;
+    let mut last_error = None;
+    loop {
+        let stopped = {
+            let guard = lock.lock().unwrap_or_else(|err| err.into_inner());
+            if *guard {
+                break;
+            }
+            let (guard, _) = condvar
+                .wait_timeout(guard, interval)
+                .unwrap_or_else(|err| err.into_inner());
+            *guard
+        };
+        if stopped {
+            break;
+        }
+        if !config_enabled(&env) {
+            last_error = None;
+            continue;
+        }
+        match ensure_running_with(&env) {
+            Ok(()) => last_error = None,
+            Err(err) => {
+                let message = err.to_string();
+                if last_error.as_deref() != Some(message.as_str()) {
+                    warn!(
+                        error = %err,
+                        path = %env.conf_path.display(),
+                        "quick terminal watchdog failed to ensure helper"
+                    );
+                    last_error = Some(message);
+                }
+            },
+        }
+    }
 }
 
 /// Returns true when the helper speaks the current protocol and, when its
