@@ -17,10 +17,10 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSButton, NSView, NSViewFrameDidChangeNotification,
     NSWindow, NSWindowButton, NSWindowDidBecomeKeyNotification, NSWindowDidBecomeMainNotification,
     NSWindowDidDeminiaturizeNotification, NSWindowDidExitFullScreenNotification,
-    NSWindowDidResizeNotification,
+    NSWindowDidResizeNotification, NSWindowStyleMask,
 };
 #[cfg(target_os = "macos")]
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSString};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use tracing::{error, warn};
 #[cfg(target_os = "macos")]
 use winit::dpi::LogicalPosition;
@@ -91,8 +91,9 @@ pub struct Screen {
 #[cfg(target_os = "macos")]
 struct MacTitlebarButtonsIvars {
     window: Retained<NSWindow>,
-    buttons: Vec<Retained<NSButton>>,
     center_from_top: Cell<f64>,
+    natural_button_y: Cell<f64>,
+    repositioning: Cell<bool>,
 }
 
 #[cfg(target_os = "macos")]
@@ -111,38 +112,41 @@ define_class!(
 );
 
 #[cfg(target_os = "macos")]
-fn titlebar_button_target_y(
-    superview_height: f64,
+fn titlebar_container_height(
     center_from_top: f64,
+    button_origin_y: f64,
     button_height: f64,
 ) -> f64 {
-    superview_height - center_from_top - button_height * 0.5
+    center_from_top + button_origin_y + button_height * 0.5
 }
 
 #[cfg(target_os = "macos")]
 impl MacTitlebarButtons {
-    fn install(ns_window: &Retained<NSWindow>, center_from_top: f64) -> Option<Retained<Self>> {
-        use objc2_foundation::MainThreadMarker;
-
-        let mtm = MainThreadMarker::new()?;
-        let buttons: Vec<_> = [
+    fn current_buttons(window: &NSWindow) -> Vec<Retained<NSButton>> {
+        [
             NSWindowButton::CloseButton,
             NSWindowButton::MiniaturizeButton,
             NSWindowButton::ZoomButton,
         ]
         .into_iter()
-        .filter_map(|kind| ns_window.standardWindowButton(kind))
-        .collect();
-        if buttons.is_empty() {
-            return None;
-        }
-        let titlebar_view = unsafe { buttons[0].superview() }?;
+        .filter_map(|kind| window.standardWindowButton(kind))
+        .collect()
+    }
+
+    fn install(ns_window: &Retained<NSWindow>, center_from_top: f64) -> Option<Retained<Self>> {
+        use objc2_foundation::MainThreadMarker;
+
+        let mtm = MainThreadMarker::new()?;
+        let buttons = Self::current_buttons(ns_window);
+        let first = buttons.first()?;
+        let titlebar_view = unsafe { first.superview() }?;
         titlebar_view.setPostsFrameChangedNotifications(true);
 
         let this = Self::alloc(mtm).set_ivars(MacTitlebarButtonsIvars {
             window: ns_window.clone(),
-            buttons,
             center_from_top: Cell::new(center_from_top),
+            natural_button_y: Cell::new(first.frame().origin.y),
+            repositioning: Cell::new(false),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
 
@@ -178,22 +182,62 @@ impl MacTitlebarButtons {
     }
 
     fn reposition(&self) {
-        let center_from_top = self.ivars().center_from_top.get();
-        for button in &self.ivars().buttons {
-            let Some(superview) = (unsafe { button.superview() }) else {
-                continue;
-            };
-            let superview_height = superview.bounds().size.height;
-            if superview_height <= 0.0 {
-                continue;
-            }
-            let frame = button.frame();
-            let target_y =
-                titlebar_button_target_y(superview_height, center_from_top, frame.size.height);
-            if (frame.origin.y - target_y).abs() > 0.01 {
-                button.setFrameOrigin(NSPoint::new(frame.origin.x, target_y));
+        let ivars = self.ivars();
+        if ivars.repositioning.get() {
+            return;
+        }
+        ivars.repositioning.set(true);
+        if ivars
+            .window
+            .styleMask()
+            .contains(NSWindowStyleMask::FullScreen)
+        {
+            ivars.repositioning.set(false);
+            return;
+        }
+        let buttons = Self::current_buttons(&ivars.window);
+        if let Some(first) = buttons.first()
+            && let Some(titlebar_view) = (unsafe { first.superview() })
+            && let Some(container) = (unsafe { titlebar_view.superview() })
+        {
+            let button_height = first.frame().size.height;
+            if button_height > 0.0 {
+                let target_height = titlebar_container_height(
+                    ivars.center_from_top.get(),
+                    ivars.natural_button_y.get(),
+                    button_height,
+                );
+                let container_frame = container.frame();
+                let top = container_frame.origin.y + container_frame.size.height;
+                let target_y = top - target_height;
+                if (container_frame.size.height - target_height).abs() > 0.01
+                    || (container_frame.origin.y - target_y).abs() > 0.01
+                {
+                    container.setFrame(NSRect::new(
+                        NSPoint::new(container_frame.origin.x, target_y),
+                        NSSize::new(container_frame.size.width, target_height),
+                    ));
+                }
+                let bounds = container.bounds().size;
+                let titlebar_frame = titlebar_view.frame();
+                if (titlebar_frame.size.height - bounds.height).abs() > 0.01
+                    || (titlebar_frame.size.width - bounds.width).abs() > 0.01
+                {
+                    titlebar_view.setFrame(NSRect::new(
+                        NSPoint::new(0.0, 0.0),
+                        NSSize::new(bounds.width, bounds.height),
+                    ));
+                }
+                let natural_y = ivars.natural_button_y.get();
+                for button in &buttons {
+                    let frame = button.frame();
+                    if (frame.origin.y - natural_y).abs() > 0.01 {
+                        button.setFrameOrigin(NSPoint::new(frame.origin.x, natural_y));
+                    }
+                }
             }
         }
+        ivars.repositioning.set(false);
     }
 
     fn set_center_from_top(&self, center_from_top: f64) {
@@ -213,8 +257,9 @@ impl MacTitlebarButtons {
             NSAppearance::appearanceNamed(&name)
         };
         let appearance = appearance.as_deref();
-        self.ivars().window.setAppearance(appearance);
-        for button in &self.ivars().buttons {
+        let ivars = self.ivars();
+        ivars.window.setAppearance(appearance);
+        for button in Self::current_buttons(&ivars.window) {
             button.setAppearance(appearance);
         }
         self.reposition();
@@ -669,14 +714,16 @@ mod font_family_change_tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn titlebar_buttons_center_in_tab_bar() {
-        use super::{Context, titlebar_button_target_y};
+        use super::{Context, titlebar_container_height};
 
         let center = Context::macos_titlebar_center_from_top(1.0);
         assert!((center - 20.5).abs() < f64::EPSILON);
-        // AppKit titlebar view height 32, traffic-light height 14 -> y 4.5,
-        // centered 20.5 pt below the top of the 41 pt tab bar.
-        let target_y = titlebar_button_target_y(32.0, center, 14.0);
-        assert!((target_y - 4.5).abs() < f64::EPSILON);
+        // Native macOS 27 traffic lights use a 14 pt button at natural
+        // titlebar origin y=9. Centering at 20.5 pt below the top needs a
+        // 36.5 pt titlebar container while leaving the button origin intact,
+        // so AppKit's hover-glyph tracking keeps working.
+        let height = titlebar_container_height(center, 9.0, 14.0);
+        assert!((height - 36.5).abs() < f64::EPSILON);
         assert!((Context::macos_titlebar_center_from_top(1.5) - 30.75).abs() < f64::EPSILON);
     }
 

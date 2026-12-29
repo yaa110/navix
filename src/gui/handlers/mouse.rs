@@ -726,6 +726,22 @@ fn pty_viewport_under_cursor<'a>(
     ))
 }
 
+fn pty_by_id(engine: &Engine, pty_id: u64) -> Option<&PtyHandle> {
+    if let Some(fp) = engine.floating_pane_pty()
+        && fp.pty_id.0 == pty_id
+    {
+        return Some(fp);
+    }
+    let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
+    tab_bar
+        .panes
+        .values()
+        .flat_map(|pane_state| pane_state.stacks.values())
+        .flat_map(|stack| stack.panes.iter())
+        .filter_map(|pane| pane.pty.as_ref())
+        .find(|pty| pty.pty_id.0 == pty_id)
+}
+
 pub(super) fn pty_under_cursor<'a>(
     ctx: &Context,
     engine: &'a Engine,
@@ -739,12 +755,21 @@ pub(super) fn pty_under_cursor<'a>(
     Some((pty, pane_x, pane_y))
 }
 
+#[derive(Clone, Copy, Debug)]
+struct HeldMouse {
+    pty_id: u64,
+    button: u8,
+    col: u16,
+    row: u16,
+    cell_px: (u16, u16),
+}
+
 /// Tracks which PTY captured a mouse-button press and deduplicates motion reports
 /// so Shift-bypassed selections, UI chrome clicks, and mode transitions can never
 /// leak orphaned or partial SGR mouse sequences (`\x1b[<...`) into a child PTY.
 #[derive(Debug)]
 pub(crate) struct MouseForwardState {
-    held: Option<(u64, u8)>,
+    held: Option<HeldMouse>,
     last_motion_key: u64,
 }
 
@@ -759,6 +784,14 @@ impl MouseForwardState {
     pub(crate) fn reset(&mut self) {
         self.held = None;
         self.last_motion_key = u64::MAX;
+    }
+
+    /// Returns the captured pane and last in-pane cell so a release outside the
+    /// pane can still finish the mouse gesture instead of stranding the child
+    /// application in a pressed state.
+    pub(crate) fn held_release_target(&self, button: u8) -> Option<(u64, u16, u16, (u16, u16))> {
+        let held = self.held?;
+        (held.button == button).then_some((held.pty_id, held.col, held.row, held.cell_px))
     }
 
     /// Encodes a mouse button press or release for `pty_id`, updating captured-button
@@ -784,14 +817,30 @@ impl MouseForwardState {
             }
             let seq = encoder.encode_mouse(col, row, button, true, mods, cell_px)?;
             self.held = if encoder.mouse_tracking_mode >= 2 {
-                Some((pty_id, button))
+                Some(HeldMouse {
+                    pty_id,
+                    button,
+                    col,
+                    row,
+                    cell_px,
+                })
             } else {
                 None
             };
+            // Treat the press cell as the last reported drag motion cell so
+            // sub-cell pointer jitter before release cannot synthesize a drag
+            // event for a button click.
+            let motion_button = 32u8 | (button & 3);
+            self.last_motion_key = ((pty_id & 0xffff) << 40)
+                | ((motion_button as u64) << 32)
+                | ((col as u64) << 16)
+                | (row as u64);
             Some(seq)
         } else {
             let captured = self.held.take();
-            if captured != Some((pty_id, button)) || encoder.mouse_tracking_mode < 2 {
+            if !captured.is_some_and(|h| h.pty_id == pty_id && h.button == button)
+                || encoder.mouse_tracking_mode < 2
+            {
                 return None;
             }
             encoder.encode_mouse(col, row, button, false, mods, cell_px)
@@ -816,8 +865,16 @@ impl MouseForwardState {
         if shift_bypass || is_selecting || encoder.mouse_tracking_mode < 3 {
             return None;
         }
-        let (motion_btn, min_mode) = match self.held {
-            Some((held_pty, held_btn)) if held_pty == pty_id => (32u8 | (held_btn & 3), 3u8),
+        let held = self.held;
+        if let Some(h) = self.held.as_mut()
+            && h.pty_id == pty_id
+        {
+            h.col = col;
+            h.row = row;
+            h.cell_px = cell_px;
+        }
+        let (motion_btn, min_mode) = match held {
+            Some(h) if h.pty_id == pty_id => (32u8 | (h.button & 3), 3u8),
             Some(_) => return None,
             None => (35u8, 4u8),
         };
@@ -1434,6 +1491,32 @@ impl PointerButtonHandler {
                 if let Some(seq) = seq {
                     pty.write_atomic(seq.as_bytes());
                     pty_consumed_button = true;
+                }
+            } else if !is_pressed {
+                // Finishing a press outside the pane still must deliver the
+                // button release to the captured PTY, otherwise TUIs remain
+                // stuck in a pressed/drag state and later clicks misbehave.
+                let held = MOUSE_FORWARD_STATE
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .held_release_target(btn);
+                if let Some((pty_id, col, row, cell_px)) = held
+                    && let Some(pty) = pty_by_id(engine, pty_id)
+                {
+                    let encoder = pty.keyboard_encoder();
+                    let mods = mouse_mods(ctx);
+                    let seq = MOUSE_FORWARD_STATE
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .handle_button(
+                            &encoder, pty_id, col, row, btn, false, mods, shift_held, cell_px,
+                        );
+                    if let Some(seq) = seq {
+                        pty.write_atomic(seq.as_bytes());
+                        pty_consumed_button = true;
+                    }
+                } else {
+                    reset_mouse_forward_state();
                 }
             } else {
                 reset_mouse_forward_state();
@@ -2965,6 +3048,76 @@ mod mouse_selection_and_sgr_tests {
             state.handle_button(&x10_sgr, 1, 1, 2, 0, false, 0, false, (16, 32)),
             None
         );
+    }
+
+    #[test]
+    fn press_seeds_motion_dedupe_to_press_cell() {
+        let mut state = MouseForwardState::new();
+        let sgr_1003 = KeyboardEncoder {
+            mouse_tracking_mode: 4,
+            mouse_encoding: 2,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            state
+                .handle_button(&sgr_1003, 7, 5, 5, 0, true, 0, false, (16, 32))
+                .as_deref(),
+            Some("\x1b[<0;6;6M")
+        );
+        // A pointer-move event within the press cell is still the same cell:
+        // forwarding it as a drag makes TUI buttons cancel the click.
+        assert_eq!(
+            state.handle_motion(&sgr_1003, 7, 5, 5, 0, false, false, (16, 32)),
+            None
+        );
+        assert_eq!(
+            state
+                .handle_motion(&sgr_1003, 7, 6, 5, 0, false, false, (16, 32))
+                .as_deref(),
+            Some("\x1b[<32;7;6M")
+        );
+        assert_eq!(
+            state.handle_motion(&sgr_1003, 7, 6, 5, 0, false, false, (16, 32)),
+            None
+        );
+        assert_eq!(
+            state
+                .handle_button(&sgr_1003, 7, 6, 5, 0, false, 0, false, (16, 32))
+                .as_deref(),
+            Some("\x1b[<0;7;6m")
+        );
+    }
+
+    #[test]
+    fn held_mouse_tracks_last_cell_for_outside_release() {
+        let mut state = MouseForwardState::new();
+        let sgr_1003 = KeyboardEncoder {
+            mouse_tracking_mode: 4,
+            mouse_encoding: 2,
+            ..Default::default()
+        };
+        assert_eq!(state.held_release_target(0), None);
+        assert!(
+            state
+                .handle_button(&sgr_1003, 9, 2, 3, 0, true, 0, false, (16, 32))
+                .is_some()
+        );
+        assert_eq!(state.held_release_target(0), Some((9, 2, 3, (16, 32))));
+        assert_eq!(state.held_release_target(2), None);
+        assert!(
+            state
+                .handle_motion(&sgr_1003, 9, 4, 1, 0, false, false, (16, 32))
+                .is_some()
+        );
+        assert_eq!(state.held_release_target(0), Some((9, 4, 1, (16, 32))));
+        assert_eq!(
+            state
+                .handle_button(&sgr_1003, 9, 4, 1, 0, false, 0, false, (16, 32))
+                .as_deref(),
+            Some("\x1b[<0;5;2m")
+        );
+        assert_eq!(state.held_release_target(0), None);
     }
 
     #[test]

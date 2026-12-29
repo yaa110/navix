@@ -84,8 +84,11 @@ impl ChromeRenderer {
     /// Updates the mouse position in the chrome bindings.
     pub fn update_mouse_position(&mut self, queue: &Queue, x: f32, y: f32) -> bool {
         let dirty = self.pipeline.bindings.update_mouse_position(x, y);
+        // The shader reads the exact cursor position for button/scrollbar
+        // hover masks even when the coarse hover class is unchanged, so keep
+        // the uniform in sync on every pointer move.
+        self.update_state(queue);
         if dirty {
-            self.update_state(queue);
             self.update_tabs_scrollbar(queue);
         }
         dirty
