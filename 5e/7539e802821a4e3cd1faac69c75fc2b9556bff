@@ -1,0 +1,15 @@
+WHY.md
+  h_20fc4d483d1064 11-12,25
+  h_20fc4d483d1064 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5e7539e802821a4e3cd1faac69c75fc2b9556bff",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
