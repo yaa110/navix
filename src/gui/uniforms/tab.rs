@@ -53,12 +53,12 @@ impl TabUniform {
             selected_rgba: theme.surface.primary.background.clone().into(),
             hover_rgba: Self::hover_color(is_dark),
             border_selected_rgba: ToolbarUniform::border_color(is_dark),
-            title_normal_rgba: Self::title_normal_color(theme),
+            title_normal_rgba: Self::title_normal_color(is_dark, theme),
             title_selected_rgba: Self::title_selected_color(theme),
-            title_hover_rgba: Self::title_hover_color(theme),
+            title_hover_rgba: Self::title_hover_color(is_dark, theme),
             close_icon_rgba: Self::close_icon_color(is_dark),
             close_hover_rgba: Self::close_hover_color(theme),
-            index_rgba: Self::index_color(theme),
+            index_rgba: Self::index_color(is_dark, theme),
             pinned_index_rgba: Self::pinned_index_color(theme),
             toolbar_bg_rgba: ToolbarUniform::color(is_dark, theme),
             scrollbar_is_visible: 0.0,
@@ -84,19 +84,19 @@ impl TabUniform {
         self.selected_rgba = theme.surface.primary.background.clone().into();
         self.hover_rgba = Self::hover_color(is_dark);
         self.border_selected_rgba = ToolbarUniform::border_color(is_dark);
-        self.title_normal_rgba = Self::title_normal_color(theme);
+        self.title_normal_rgba = Self::title_normal_color(is_dark, theme);
         self.title_selected_rgba = Self::title_selected_color(theme);
-        self.title_hover_rgba = Self::title_hover_color(theme);
+        self.title_hover_rgba = Self::title_hover_color(is_dark, theme);
         self.close_icon_rgba = Self::close_icon_color(is_dark);
         self.close_hover_rgba = Self::close_hover_color(theme);
-        self.index_rgba = Self::index_color(theme);
+        self.index_rgba = Self::index_color(is_dark, theme);
         self.pinned_index_rgba = Self::pinned_index_color(theme);
         self.toolbar_bg_rgba = ToolbarUniform::color(is_dark, theme);
         self.splitter_opacity = Self::splitter_opacity(is_dark);
     }
 
-    fn index_color(theme: &Theme) -> [f32; 4] {
-        dim_foreground_rgba(theme)
+    fn index_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        dim_foreground_rgba(theme, is_dark)
     }
 
     fn pinned_index_color(theme: &Theme) -> [f32; 4] {
@@ -121,12 +121,12 @@ impl TabUniform {
         .into()
     }
 
-    fn title_normal_color(theme: &Theme) -> [f32; 4] {
-        dim_foreground_rgba(theme)
+    fn title_normal_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        dim_foreground_rgba(theme, is_dark)
     }
 
-    fn title_hover_color(theme: &Theme) -> [f32; 4] {
-        dim_foreground_rgba(theme)
+    fn title_hover_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        dim_foreground_rgba(theme, is_dark)
     }
 
     fn title_selected_color(theme: &Theme) -> [f32; 4] {
@@ -179,9 +179,9 @@ mod tests {
         (&theme.surface.primary.foreground).into()
     }
 
-    fn expected_dim_foreground(theme: &Theme) -> [f32; 4] {
+    fn expected_dim_foreground(theme: &Theme, is_dark: bool) -> [f32; 4] {
         let mut color = expected_foreground(theme);
-        color[3] *= 0.7;
+        color[3] *= if is_dark { 0.7 } else { 0.8 };
         color
     }
 
@@ -193,7 +193,7 @@ mod tests {
         ] {
             let uniform = TabUniform::new(is_dark, &theme);
             let fg = expected_foreground(&theme);
-            let dim = expected_dim_foreground(&theme);
+            let dim = expected_dim_foreground(&theme, is_dark);
             assert_eq!(uniform.title_selected_rgba, fg);
             assert_eq!(uniform.close_hover_rgba, fg);
             assert_eq!(uniform.pinned_index_rgba, fg);
@@ -213,7 +213,7 @@ mod tests {
         let mut uniform = TabUniform::new(true, &Theme::default_dark());
         uniform.set_color(false, &custom);
         let fg = expected_foreground(&custom);
-        let dim = expected_dim_foreground(&custom);
+        let dim = expected_dim_foreground(&custom, false);
         assert_eq!(uniform.title_selected_rgba, fg);
         assert_eq!(uniform.close_hover_rgba, fg);
         assert_eq!(uniform.pinned_index_rgba, fg);

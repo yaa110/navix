@@ -30,7 +30,7 @@ impl PaneUniform {
     pub fn new(conf: &Config, is_dark: bool) -> Self {
         let theme = conf.theme(is_dark);
         Self {
-            border_rgba: Self::border_color(theme),
+            border_rgba: Self::border_color(theme, is_dark),
             focused_rgba: conf.pane.focused_color.to_color(theme).into(),
             broadcast_rgba: Self::foreground_color(theme),
             focused_rect: [0.0; 4],
@@ -44,8 +44,8 @@ impl PaneUniform {
     }
 
     /// Updates colors based on theme and focus state.
-    pub fn set_color(&mut self, theme: &Theme, focused_color: &Tint, _is_dark: bool) {
-        self.border_rgba = Self::border_color(theme);
+    pub fn set_color(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {
+        self.border_rgba = Self::border_color(theme, is_dark);
         self.focused_rgba = focused_color.to_color(theme).into();
         self.broadcast_rgba = Self::foreground_color(theme);
     }
@@ -55,8 +55,8 @@ impl PaneUniform {
         self.border_style = style.as_f32();
     }
 
-    fn border_color(theme: &Theme) -> [f32; 4] {
-        unselected_pane_border_rgba(theme)
+    fn border_color(theme: &Theme, is_dark: bool) -> [f32; 4] {
+        unselected_pane_border_rgba(theme, is_dark)
     }
 
     fn foreground_color(theme: &Theme) -> [f32; 4] {
@@ -92,8 +92,9 @@ mod tests {
             let fg = expected_foreground(&theme);
             assert_eq!(uniform.focused_rgba, fg);
             assert_eq!(uniform.broadcast_rgba, fg);
+            let opacity = if is_dark { 0.5 } else { 0.55 };
             assert_eq!(uniform.border_rgba[..3], fg[..3]);
-            assert!((uniform.border_rgba[3] - fg[3] * 0.5).abs() < f32::EPSILON);
+            assert!((uniform.border_rgba[3] - fg[3] * opacity).abs() < f32::EPSILON);
         }
     }
 
@@ -101,12 +102,14 @@ mod tests {
     fn pane_colors_refresh_when_theme_changes() {
         let custom = theme_with_foreground(Color::new(12, 34, 56, 1.0));
         let mut uniform = PaneUniform::new(&Config::default(), true);
-        uniform.set_color(&custom, &Tint::Foreground, false);
         let fg = expected_foreground(&custom);
-        assert_eq!(uniform.focused_rgba, fg);
-        assert_eq!(uniform.broadcast_rgba, fg);
-        assert_eq!(uniform.border_rgba[..3], fg[..3]);
-        assert!((uniform.border_rgba[3] - 0.5).abs() < f32::EPSILON);
+        for (is_dark, opacity) in [(true, 0.5), (false, 0.55)] {
+            uniform.set_color(&custom, &Tint::Foreground, is_dark);
+            assert_eq!(uniform.focused_rgba, fg);
+            assert_eq!(uniform.broadcast_rgba, fg);
+            assert_eq!(uniform.border_rgba[..3], fg[..3]);
+            assert!((uniform.border_rgba[3] - opacity).abs() < f32::EPSILON);
+        }
     }
 
     #[test]

@@ -155,7 +155,7 @@ impl PaneText {
         let font_size = PANE_TITLE_FONT_SIZE * ctx.screen.scale_factor;
         let theme = ctx.config.theme(ctx.is_dark);
         let fg_rgba = primary_foreground_rgba(theme);
-        let dim_fg_rgba = dim_foreground_rgba(theme);
+        let dim_fg_rgba = dim_foreground_rgba(theme, ctx.is_dark);
         let decorations = ctx.config.window.decorations_state();
 
         let top = PaneState::top(
@@ -590,7 +590,7 @@ fn pane_title_attrs(medium: bool) -> &'static Attrs<'static> {
 }
 
 fn stacked_title_opacity(
-    _is_dark: bool,
+    is_dark: bool,
     is_active: bool,
     _is_focused: bool,
     _is_hovered: bool,
@@ -598,7 +598,7 @@ fn stacked_title_opacity(
     if is_active {
         1.0
     } else {
-        crate::gui::uniforms::DIM_FOREGROUND_OPACITY
+        crate::gui::uniforms::dim_foreground_opacity(is_dark)
     }
 }
 
@@ -705,8 +705,10 @@ mod pane_title_tests {
         for is_dark in [false, true] {
             for is_focused in [false, true] {
                 for is_hovered in [false, true] {
+                    let expected = if is_dark { 0.7 } else { 0.8 };
                     assert!(
-                        (stacked_title_opacity(is_dark, false, is_focused, is_hovered) - 0.7).abs()
+                        (stacked_title_opacity(is_dark, false, is_focused, is_hovered) - expected)
+                            .abs()
                             < f32::EPSILON
                     );
                 }
