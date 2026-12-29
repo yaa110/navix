@@ -288,20 +288,9 @@ impl PaneText {
                     let title_width = cached.width;
                     let title_x = bx_px + 18.0 * sf;
                     let title_y = sy_px + (strip_h_px + cap_h) * 0.5;
-                    let mut row_color = if is_active {
-                        if is_focused {
-                            fg_rgba
-                        } else {
-                            let mut c = fg_rgba;
-                            c[3] *= 0.72;
-                            c
-                        }
-                    } else {
-                        let mut c = fg_rgba;
-                        c[3] *= if is_hovered { 0.80 } else { 0.48 };
-                        c
-                    };
-                    row_color[3] = row_color[3].clamp(0.0, 1.0);
+                    let mut row_color = fg_rgba;
+                    let opacity = stacked_title_opacity(is_dark, is_active, is_focused, is_hovered);
+                    row_color[3] = (row_color[3] * opacity).clamp(0.0, 1.0);
                     vertices.extend(TextVertex::new(
                         &cached.buffer,
                         atlas,
@@ -604,6 +593,23 @@ fn pane_title_attrs(medium: bool) -> &'static Attrs<'static> {
     if medium { &FONT_UI_MEDIUM } else { &FONT_UI }
 }
 
+fn stacked_title_opacity(
+    is_dark: bool,
+    is_active: bool,
+    is_focused: bool,
+    is_hovered: bool,
+) -> f32 {
+    if is_active {
+        if is_focused { 1.0 } else { 0.72 }
+    } else if is_dark {
+        if is_hovered { 0.80 } else { 0.48 }
+    } else if is_hovered {
+        0.88
+    } else {
+        0.72
+    }
+}
+
 fn pane_display_title(pane: &Pane, fallback: &str) -> String {
     pane.pty
         .as_ref()
@@ -633,7 +639,10 @@ fn truncate_pane_title(title: &str, max_chars: usize) -> String {
 mod pane_title_tests {
     use cosmic_text::{FontSystem, fontdb};
 
-    use super::{CachedTitle, pane_display_title, pane_title_attrs, pane_title_uses_medium};
+    use super::{
+        CachedTitle, pane_display_title, pane_title_attrs, pane_title_uses_medium,
+        stacked_title_opacity,
+    };
     use crate::{gui::widgets::Pane, manifest::PaneBorderStyle};
 
     fn ui_font_system() -> FontSystem {
@@ -696,6 +705,17 @@ mod pane_title_tests {
             true
         ));
     }
+    #[test]
+    fn stacked_title_opacity_darkens_unselected_light_titles_only() {
+        assert!((stacked_title_opacity(false, false, false, false) - 0.72).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(false, false, false, true) - 0.88).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(true, false, false, false) - 0.48).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(true, false, false, true) - 0.80).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(false, true, true, false) - 1.0).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(false, true, false, false) - 0.72).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(true, true, false, false) - 0.72).abs() < f32::EPSILON);
+    }
+
     #[test]
     fn medium_title_renders_with_inter_medium_face() {
         let mut fs = ui_font_system();
