@@ -1,0 +1,22 @@
+CONTRIBUTING.md
+  s_66bafb04557bfa::t_d96624c30291ab 9-13,16-17
+src/gui/render/components/chrome/bindings.rs
+  s_66bafb04557bfa::t_73f7ec1f7c0ec9 385-454
+  s_66bafb04557bfa::t_774bb4103250fd 151-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a5433105f9f53cbfc9b95d1413607e2628f42bf5",
+  "prompts": {},
+  "sessions": {
+    "s_66bafb04557bfa": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d3eebb0fdffe2Cy3oBw7egbJl4",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
