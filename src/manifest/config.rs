@@ -782,6 +782,10 @@ impl Spec for Config {
             );
         }
 
+        // Always provide bundled Nerd Font symbols as a fallback so icons work
+        // without any Nerd Font installed on the system.
+        load_bundled_symbols_nerd_font(&mut db);
+
         let fallback = NerdFontFallback::from_db(&db);
         let font_system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
         self.terminal.font_family.font_system = Some(RefCell::new(font_system));
@@ -801,6 +805,36 @@ fn remove_family_faces(db: &mut Database, family: &str) {
     for id in ids {
         db.remove_face(id);
     }
+}
+
+const SYMBOLS_NERD_FONT_FAMILY: &str = "Symbols Nerd Font Mono";
+
+fn load_bundled_symbols_nerd_font(db: &mut Database) {
+    remove_family_faces(db, SYMBOLS_NERD_FONT_FAMILY);
+    db.load_font_data(
+        include_bytes!("../../fonts/nerd-font-symbols/SymbolsNerdFontMono-Regular.ttf").into(),
+    );
+    let regular_id = db
+        .faces()
+        .find(|face| {
+            matches!(face.source, fontdb::Source::Binary(_))
+                && face
+                    .families
+                    .iter()
+                    .any(|(name, _)| name == SYMBOLS_NERD_FONT_FAMILY)
+        })
+        .map(|face| face.id)
+        .expect("bundled Symbols Nerd Font Mono must load");
+    // The symbols font ships only a Regular face. Register a Bold metadata
+    // variant backed by the same embedded bytes so cosmic-text's fallback
+    // weight filter still selects it for bold and bold-italic terminal cells.
+    let mut bold = db
+        .face(regular_id)
+        .cloned()
+        .expect("bundled Symbols Nerd Font Mono face");
+    bold.id = fontdb::ID::dummy();
+    bold.weight = Weight::BOLD;
+    db.push_face_info(bold);
 }
 
 fn nerd_font_rank(name: &str) -> Option<u8> {
@@ -996,6 +1030,7 @@ mod tests {
                 face.families.iter().any(|(name, _)| {
                     name.eq_ignore_ascii_case("JetBrains Mono")
                         || name.eq_ignore_ascii_case("Noto Sans Arabic")
+                        || name.eq_ignore_ascii_case("Symbols Nerd Font Mono")
                 })
             })
             .count();
@@ -1004,9 +1039,103 @@ mod tests {
         let font_system = config.terminal.font_family.font_system().borrow();
         assert_eq!(
             font_system.db().faces().count(),
-            baseline_faces - replaced + 6,
-            "mutate must replace same-family system faces with 2 Noto Sans Arabic + 4 JetBrains Mono bundled faces"
+            baseline_faces - replaced + 8,
+            "mutate must replace same-family system faces with 2 Noto Sans Arabic + 4 JetBrains Mono + 2 Symbols Nerd Font Mono bundled faces"
         );
+    }
+
+    #[test]
+    fn bundled_symbols_nerd_font_is_loaded_from_embedded_bytes() {
+        let mut config = Config::default();
+        config.mutate();
+        let font_system = config.terminal.font_family.font_system().borrow();
+        let face = font_system
+            .db()
+            .faces()
+            .find(|face| {
+                face.families
+                    .iter()
+                    .any(|(name, _)| name == "Symbols Nerd Font Mono")
+            })
+            .expect("bundled Symbols Nerd Font Mono face must be loaded");
+        assert!(
+            matches!(face.source, fontdb::Source::Binary(_)),
+            "Symbols Nerd Font Mono must come from embedded bytes, got {:?}",
+            face.source
+        );
+    }
+
+    #[test]
+    fn embedded_symbols_nerd_font_resolves_icons_without_system_nerd_fonts() {
+        let baseline = FontSystem::new();
+        let (locale, mut db) = baseline.into_locale_and_db();
+        let system_nerd_faces: Vec<_> = db
+            .faces()
+            .filter(|face| {
+                face.families
+                    .iter()
+                    .any(|(name, _)| name.to_ascii_lowercase().contains("nerd font"))
+            })
+            .map(|face| face.id)
+            .collect();
+        for id in system_nerd_faces {
+            db.remove_face(id);
+        }
+
+        remove_family_faces(&mut db, "JetBrains Mono");
+        db.load_font_data(
+            include_bytes!("../../fonts/jetbrain-mono/JetBrainsMono-Regular.ttf").into(),
+        );
+        load_bundled_symbols_nerd_font(&mut db);
+        let fallback = NerdFontFallback::from_db(&db);
+        let mut font_system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
+
+        let base_attrs = Attrs::new().family(Family::Name("JetBrains Mono"));
+        let icon_codepoints = ['\u{f09b}', '\u{e73c}', '\u{e7a8}', '\u{f179}'];
+        let styles = [
+            (Weight::NORMAL, cosmic_text::Style::Normal),
+            (Weight::BOLD, cosmic_text::Style::Normal),
+            (Weight::NORMAL, cosmic_text::Style::Italic),
+            (Weight::BOLD, cosmic_text::Style::Italic),
+        ];
+
+        for (weight, style) in styles {
+            for ch in icon_codepoints {
+                let attrs = base_attrs.clone().weight(weight).style(style);
+                let text = ch.to_string();
+                let mut buffer = Buffer::new(&mut font_system, Metrics::new(15.0, 18.0));
+                buffer.set_text(&text, &attrs, Shaping::Advanced, None);
+                buffer.shape_until_scroll(&mut font_system, false);
+                let glyph = buffer
+                    .layout_runs()
+                    .next()
+                    .and_then(|run| run.glyphs.first())
+                    .expect("embedded Nerd Font icon must shape to a glyph");
+                assert_ne!(
+                    glyph.glyph_id, 0,
+                    "U+{:04X} ({weight:?}, {style:?}) must resolve to a real glyph",
+                    ch as u32
+                );
+                let face = font_system
+                    .db()
+                    .face(glyph.font_id)
+                    .expect("shaped glyph face must exist in db");
+                assert!(
+                    face.families
+                        .iter()
+                        .any(|(name, _)| name == "Symbols Nerd Font Mono"),
+                    "U+{:04X} resolved to {:?}, expected embedded Symbols Nerd Font Mono",
+                    ch as u32,
+                    face.families
+                );
+                assert!(
+                    matches!(face.source, fontdb::Source::Binary(_)),
+                    "U+{:04X} must use embedded bytes, got {:?}",
+                    ch as u32,
+                    face.source
+                );
+            }
+        }
     }
 
     #[test]
