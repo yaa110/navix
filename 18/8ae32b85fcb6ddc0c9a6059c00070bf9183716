@@ -1,0 +1,23 @@
+src/gui/render/components/pane/text.rs
+  s_66bafb04557bfa::t_996e4ba8df7fcd 642-645
+  s_66bafb04557bfa::t_4daa5e7567a158 610,709-718
+  s_66bafb04557bfa::t_5cbe845be2af33 607-609
+  s_66bafb04557bfa::t_9984c9c68c2ba6 611-612
+  s_66bafb04557bfa::t_37600dd0ed138c 708
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "188ae32b85fcb6ddc0c9a6059c00070bf9183716",
+  "prompts": {},
+  "sessions": {
+    "s_66bafb04557bfa": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d3eebb0fdffe2Cy3oBw7egbJl4",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
