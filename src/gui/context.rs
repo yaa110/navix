@@ -63,6 +63,8 @@ use crate::{
 pub struct Context {
     pub mode: AppMode,
     pub profile: WindowProfile,
+    /// Runtime-only user preference for tab-bar visibility; never persisted.
+    pub tab_bar_user_visible: bool,
     pub quick_events: Option<QuickEventQueue>,
     pub config: Config,
     /// Dropped BEFORE `window` so all PTY worker threads (which hold an
@@ -436,8 +438,8 @@ impl Context {
         if matches!(mode, AppMode::Quick) {
             conf.tab.position = profile.tab_bar_position;
             conf.window.decorations = Decorations::Hidden;
-            conf.window.toolbar = profile.tab_bar_visible;
         }
+        conf.window.toolbar = profile.tab_bar_visible;
 
         let mac_integrated_titlebar = cfg!(target_os = "macos")
             && matches!(mode, AppMode::Main)
@@ -542,6 +544,7 @@ impl Context {
         Ok(Self {
             mode,
             profile,
+            tab_bar_user_visible: true,
             quick_events: None,
             is_dark,
             shell: Self::create_shell(&conf),
@@ -587,12 +590,16 @@ impl Context {
     /// Reloads the configuration and updates the engine.
     pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> Result<bool> {
         let mut conf = Config::new(conf_path)?;
-        let profile = WindowProfile::for_mode(self.mode, &conf);
+        let profile = WindowProfile::for_mode_with_tab_bar_visible(
+            self.mode,
+            &conf,
+            self.tab_bar_user_visible,
+        );
         if matches!(self.mode, AppMode::Quick) {
             conf.tab.position = profile.tab_bar_position;
             conf.window.decorations = Decorations::Hidden;
-            conf.window.toolbar = profile.tab_bar_visible;
         }
+        conf.window.toolbar = profile.tab_bar_visible;
         let is_dark = Self::determine_is_dark(self.window.as_ref().as_ref(), conf.appearance, None);
 
         let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
@@ -665,6 +672,17 @@ impl Context {
             self.window.request_redraw();
         }
         Ok(changed)
+    }
+
+    /// Toggles the in-memory tab-bar visibility when configuration permits
+    /// the tab bar. Returns false when the action is unavailable/no-op.
+    pub fn toggle_tab_bar(&mut self) -> bool {
+        if !self.profile.toggle_tab_bar() {
+            return false;
+        }
+        self.tab_bar_user_visible = self.profile.tab_bar_visible;
+        self.config.window.toolbar = self.profile.tab_bar_visible;
+        true
     }
 
     /// Publishes the active theme's dark/light flag and default fg/bg RGB

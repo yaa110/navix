@@ -31,6 +31,7 @@ pub struct WindowProfile {
     pub square_corners: bool,
     pub overflow_profile: OverflowProfile,
     pub tabs_enabled: bool,
+    pub tab_bar_available: bool,
     pub tab_bar_visible: bool,
     pub tab_bar_position: TabBarPosition,
     pub auto_hide_on_focus_loss: bool,
@@ -38,10 +39,23 @@ pub struct WindowProfile {
 
 impl WindowProfile {
     pub fn for_mode(mode: AppMode, config: &Config) -> Self {
-        match mode {
+        Self::for_mode_with_tab_bar_visible(mode, config, true)
+    }
+
+    /// Resolves the profile while applying the runtime-only tab-bar visibility
+    /// preference. The preference never affects whether the menu action is
+    /// available; that is determined solely by configuration.
+    pub fn for_mode_with_tab_bar_visible(
+        mode: AppMode,
+        config: &Config,
+        user_visible: bool,
+    ) -> Self {
+        let mut profile = match mode {
             AppMode::Main => Self::main(config),
             AppMode::Quick => Self::quick(config),
-        }
+        };
+        profile.tab_bar_visible = profile.tab_bar_available && user_visible;
+        profile
     }
 
     pub fn main(config: &Config) -> Self {
@@ -53,14 +67,15 @@ impl WindowProfile {
             square_corners: false,
             overflow_profile: OverflowProfile::Main,
             tabs_enabled: config.window.toolbar,
-            tab_bar_visible: true,
+            tab_bar_available: config.window.toolbar,
+            tab_bar_visible: config.window.toolbar,
             tab_bar_position: config.tab.position,
             auto_hide_on_focus_loss: false,
         }
     }
 
     pub fn quick(config: &Config) -> Self {
-        let (tab_bar_position, tab_bar_visible) = match config.quick_terminal.tab_position {
+        let (tab_bar_position, tab_bar_available) = match config.quick_terminal.tab_position {
             QuickTerminalTabPosition::None => (config.tab.position, false),
             QuickTerminalTabPosition::Auto => (
                 match config.quick_terminal.position {
@@ -83,10 +98,21 @@ impl WindowProfile {
             square_corners: true,
             overflow_profile: OverflowProfile::Quick,
             tabs_enabled: true,
-            tab_bar_visible,
+            tab_bar_available,
+            tab_bar_visible: tab_bar_available,
             tab_bar_position,
             auto_hide_on_focus_loss: true,
         }
+    }
+
+    /// Flips the effective tab-bar visibility only when configuration permits
+    /// the tab bar. Returns false when the action is unavailable/no-op.
+    pub fn toggle_tab_bar(&mut self) -> bool {
+        if !self.tab_bar_available {
+            return false;
+        }
+        self.tab_bar_visible = !self.tab_bar_visible;
+        true
     }
 
     pub fn allows_window_drag(&self) -> bool {

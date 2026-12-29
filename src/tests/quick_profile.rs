@@ -125,6 +125,58 @@ fn quick_profile_resolves_all_tab_bar_positions() {
 }
 
 #[test]
+fn tab_bar_config_availability_and_runtime_visibility_are_separate() {
+    let mut config = Config::default();
+    config.window.toolbar = false;
+    let main = WindowProfile::for_mode(AppMode::Main, &config);
+    assert!(!main.tab_bar_available);
+    assert!(!main.tab_bar_visible);
+    assert!(
+        !WindowProfile::for_mode_with_tab_bar_visible(AppMode::Main, &config, true).tab_bar_visible
+    );
+
+    config.window.toolbar = true;
+    let main = WindowProfile::for_mode(AppMode::Main, &config);
+    assert!(main.tab_bar_available);
+    assert!(main.tab_bar_visible);
+    let main_hidden = WindowProfile::for_mode_with_tab_bar_visible(AppMode::Main, &config, false);
+    assert!(main_hidden.tab_bar_available);
+    assert!(!main_hidden.tab_bar_visible);
+
+    config.quick_terminal.tab_position = QuickTerminalTabPosition::None;
+    let quick = WindowProfile::for_mode(AppMode::Quick, &config);
+    assert!(!quick.tab_bar_available);
+    assert!(!quick.tab_bar_visible);
+    let quick_hidden = WindowProfile::for_mode_with_tab_bar_visible(AppMode::Quick, &config, false);
+    assert!(!quick_hidden.tab_bar_available);
+    assert!(!quick_hidden.tab_bar_visible);
+
+    config.quick_terminal.tab_position = QuickTerminalTabPosition::Auto;
+    let quick = WindowProfile::for_mode(AppMode::Quick, &config);
+    assert!(quick.tab_bar_available);
+    assert!(quick.tab_bar_visible);
+    let quick_hidden = WindowProfile::for_mode_with_tab_bar_visible(AppMode::Quick, &config, false);
+    assert!(quick_hidden.tab_bar_available);
+    assert!(!quick_hidden.tab_bar_visible);
+}
+
+#[test]
+fn tab_bar_toggle_flips_visibility_only_when_available() {
+    let config = Config::default();
+    let mut profile = WindowProfile::for_mode(AppMode::Main, &config);
+    assert!(profile.toggle_tab_bar());
+    assert!(!profile.tab_bar_visible);
+    assert!(profile.toggle_tab_bar());
+    assert!(profile.tab_bar_visible);
+
+    let mut disabled = Config::default();
+    disabled.window.toolbar = false;
+    let mut profile = WindowProfile::for_mode(AppMode::Main, &disabled);
+    assert!(!profile.toggle_tab_bar());
+    assert!(!profile.tab_bar_visible);
+}
+
+#[test]
 fn quick_overflow_menu_contains_only_three_items() {
     let items = MenuItem::quick_overflow_items();
     let actions: Vec<_> = items

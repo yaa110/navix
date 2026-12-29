@@ -93,6 +93,7 @@ pub enum Action {
     WindowFullscreen,
     WindowMaximize,
     WindowMinimize,
+    ToggleTabBar,
 
     ScrollTop,
     ScrollBottom,
@@ -212,7 +213,10 @@ impl Action {
             | Self::Reset
             | Self::CaptureScreenshot
             | Self::Escape => "Terminal",
-            Self::WindowFullscreen | Self::WindowMaximize | Self::WindowMinimize => "Window",
+            Self::WindowFullscreen
+            | Self::WindowMaximize
+            | Self::WindowMinimize
+            | Self::ToggleTabBar => "Window",
             _ => "Application",
         }
     }
@@ -1080,6 +1084,13 @@ impl ActionHandler {
                 }
                 ctx.window.set_minimized(true);
                 false
+            },
+            Action::ToggleTabBar => {
+                if !ctx.toggle_tab_bar() {
+                    return false;
+                }
+                engine.update_config(ctx);
+                true
             },
         }
     }

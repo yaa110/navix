@@ -2230,7 +2230,11 @@ impl PointerButtonHandler {
             logical_mouse_x,
             logical_mouse_y,
             MenuCacheKey::ContextMenu,
-            MenuItem::context_items(logical_mouse_x, logical_mouse_y),
+            MenuItem::context_items(
+                logical_mouse_x,
+                logical_mouse_y,
+                ctx.profile.tab_bar_available,
+            ),
         )
     }
 }

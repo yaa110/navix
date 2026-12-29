@@ -936,8 +936,8 @@ impl MenuItem {
     }
 
     /// Generates context menu items for the main viewport.
-    pub fn context_items(logical_x: f32, logical_y: f32) -> Vec<Self> {
-        vec![
+    pub fn context_items(logical_x: f32, logical_y: f32, show_toggle_tab_bar: bool) -> Vec<Self> {
+        let mut items = vec![
             MenuItem::Action {
                 action: Action::Copy,
                 label: "Copy",
@@ -1009,12 +1009,20 @@ impl MenuItem {
                 icon: "\u{e3ff}",
             },
             MenuItem::Splitter,
-            MenuItem::Action {
-                action: Action::Reset,
-                label: "Reset Terminal",
-                icon: "\u{e148}",
-            },
-        ]
+        ];
+        if show_toggle_tab_bar {
+            items.push(MenuItem::Action {
+                action: Action::ToggleTabBar,
+                label: "Toggle Tab Bar",
+                icon: "\u{f0c9}",
+            });
+        }
+        items.push(MenuItem::Action {
+            action: Action::Reset,
+            label: "Reset Terminal",
+            icon: "\u{e148}",
+        });
+        items
     }
 
     /// Generates context menu items for the floating pane.
@@ -1225,6 +1233,54 @@ mod tests {
             menu.hit_test(menu.x + 2.0, menu.y + 2.0),
             HitObject::MenuOutside
         ));
+    }
+
+    #[test]
+    fn context_menu_places_toggle_tab_bar_before_reset_terminal() {
+        let items = MenuItem::context_items(0.0, 0.0, true);
+        let labels: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { label, .. } => Some(*label),
+                _ => None,
+            })
+            .collect();
+        let toggle = labels
+            .iter()
+            .position(|label| *label == "Toggle Tab Bar")
+            .expect("Toggle Tab Bar context item");
+        let reset = labels
+            .iter()
+            .position(|label| *label == "Reset Terminal")
+            .expect("Reset Terminal context item");
+        assert_eq!(toggle + 1, reset);
+        assert!(items.iter().any(|item| matches!(
+            item,
+            MenuItem::Action {
+                action: Action::ToggleTabBar,
+                icon,
+                ..
+            } if !icon.is_empty()
+        )));
+    }
+
+    #[test]
+    fn context_menu_omits_toggle_tab_bar_when_config_disallows_tab_bar() {
+        let items = MenuItem::context_items(0.0, 0.0, false);
+        assert!(!items.iter().any(|item| matches!(
+            item,
+            MenuItem::Action {
+                action: Action::ToggleTabBar,
+                ..
+            }
+        )));
+        assert!(items.iter().any(|item| matches!(
+            item,
+            MenuItem::Action {
+                action: Action::Reset,
+                ..
+            }
+        )));
     }
 
     #[test]

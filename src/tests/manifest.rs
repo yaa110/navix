@@ -366,6 +366,31 @@ fn test_keymap_prefix_mode() {
 }
 
 #[test]
+fn toggle_tab_bar_has_default_shortcut_in_every_mapping_mode() {
+    assert_eq!(
+        Action::ToggleTabBar.default_prefix_binding(),
+        KeyBinding {
+            key: KeyCode::KeyB,
+            modifiers: ModifiersState::ALT,
+        }
+    );
+    assert_eq!(
+        Action::ToggleTabBar.default_direct_binding_macos(),
+        KeyBinding {
+            key: KeyCode::KeyB,
+            modifiers: ModifiersState::META | ModifiersState::ALT,
+        }
+    );
+    assert_eq!(
+        Action::ToggleTabBar.default_direct_binding_linux(),
+        KeyBinding {
+            key: KeyCode::KeyB,
+            modifiers: ModifiersState::CONTROL | ModifiersState::ALT,
+        }
+    );
+}
+
+#[test]
 fn test_keymap_defaults_have_no_collisions_and_cover_all_actions() {
     use std::collections::HashMap;
 

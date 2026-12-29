@@ -760,6 +760,7 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
             }
         },
         Action::WindowFullscreen => "arrow.up.left.and.arrow.down.right",
+        Action::ToggleTabBar => "menubar.rectangle",
         Action::CaptureScreenshot => "camera",
         Action::SettingsOpen => "gearshape",
         Action::KeyboardShortcuts => "keyboard",
@@ -787,6 +788,18 @@ mod tests {
                         "missing native icon for {action:?} ({label})"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn all_context_menu_actions_have_sf_symbol_icons() {
+        for item in MenuItem::context_items(0.0, 0.0, true) {
+            if let MenuItem::Action { action, label, .. } = item {
+                assert!(
+                    sf_symbol_for(action, label).is_some(),
+                    "missing native icon for {action:?} ({label})"
+                );
             }
         }
     }

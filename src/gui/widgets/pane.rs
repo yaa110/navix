@@ -1445,7 +1445,7 @@ mod content_padding_tests {
 
     use super::{PanePadding, PaneState, pane_content_padding};
     use crate::{
-        gui::uniforms::TOOLBAR_HEIGHT,
+        gui::uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT},
         manifest::{PaneBorderStyle, TabBarPosition},
     };
 
@@ -1580,6 +1580,30 @@ mod content_padding_tests {
 
         assert_eq!(compact.pty_size(&rect(), 10.0, 20.0, 2, false), single);
         assert_eq!(zoomed, single);
+    }
+
+    #[test]
+    fn hiding_tab_bar_releases_all_tab_bar_content_insets() {
+        for position in [
+            TabBarPosition::Top,
+            TabBarPosition::Bottom,
+            TabBarPosition::Left,
+            TabBarPosition::Right,
+        ] {
+            assert_close(PaneState::left(false, position), 0.0);
+            assert_close(PaneState::right_inset(false, position), 0.0);
+            assert_close(PaneState::top(false, false, position), 0.0);
+            assert_close(PaneState::bottom_inset(false, position), 0.0);
+        }
+        assert_close(PaneState::left(true, TabBarPosition::Left), SIDEBAR_WIDTH);
+        assert_close(
+            PaneState::right_inset(true, TabBarPosition::Right),
+            SIDEBAR_WIDTH,
+        );
+        assert_close(
+            PaneState::bottom_inset(true, TabBarPosition::Bottom),
+            TOOLBAR_HEIGHT,
+        );
     }
 
     #[test]
