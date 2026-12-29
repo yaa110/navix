@@ -706,8 +706,7 @@ mod pane_title_tests {
             for is_focused in [false, true] {
                 for is_hovered in [false, true] {
                     assert!(
-                        (stacked_title_opacity(is_dark, false, is_focused, is_hovered) - 0.75)
-                            .abs()
+                        (stacked_title_opacity(is_dark, false, is_focused, is_hovered) - 0.7).abs()
                             < f32::EPSILON
                     );
                 }

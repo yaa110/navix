@@ -2,7 +2,7 @@ use crate::{color::Color, manifest::Theme};
 
 /// Opacity used for secondary/dimmed UI elements derived from the active
 /// theme's primary foreground color.
-pub const DIM_FOREGROUND_OPACITY: f32 = 0.75;
+pub const DIM_FOREGROUND_OPACITY: f32 = 0.7;
 /// Opacity used for unselected pane borders and stacked-pane dividers.
 pub const UNSELECTED_PANE_BORDER_OPACITY: f32 = 0.5;
 /// Opacity used for the floating pane's bottom-right resize grip.

@@ -181,7 +181,7 @@ mod tests {
 
     fn expected_dim_foreground(theme: &Theme) -> [f32; 4] {
         let mut color = expected_foreground(theme);
-        color[3] *= 0.75;
+        color[3] *= 0.7;
         color
     }
 
