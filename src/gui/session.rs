@@ -16,7 +16,7 @@ use std::{
 
 use anyhow::Result;
 use directories::ProjectDirs;
-use navix_bsp_tree::{NodeId, Split};
+use navix_bsp_tree::{BspTree, NodeId, Split};
 use navix_pty::PtyId;
 #[cfg(test)]
 use navix_vte::parser::ParserState;
@@ -1007,7 +1007,7 @@ fn apply_layout(
     let root = pane_state.bsp.root_id();
     let mut leaves = Vec::new();
     pane_state.bsp.begin_batch();
-    build_bsp_nodes(pane_state, root, layout, &mut leaves, leaf_history);
+    build_bsp_nodes(&mut pane_state.bsp, root, layout, &mut leaves, leaf_history);
     pane_state.bsp.end_batch();
     pane_state.sync_restored_layout(&leaves, focused_leaf);
 }
@@ -1226,7 +1226,7 @@ fn first_leaf_cwd(layout: &SavedLayout) -> Option<&str> {
 }
 
 fn build_bsp_nodes(
-    pane_state: &mut PaneState,
+    bsp: &mut BspTree,
     node_id: NodeId,
     layout: &SavedLayout,
     leaves: &mut Vec<(NodeId, usize, usize, Vec<Option<String>>)>,
@@ -1251,12 +1251,10 @@ fn build_bsp_nodes(
             second,
         } => {
             if let Some((first_id, second_id)) =
-                pane_state
-                    .bsp
-                    .split_with_ratio(node_id, (*orientation).into(), *ratio)
+                bsp.split_with_ratio(node_id, (*orientation).into(), *ratio)
             {
-                build_bsp_nodes(pane_state, first_id, first, leaves, leaf_history);
-                build_bsp_nodes(pane_state, second_id, second, leaves, leaf_history);
+                build_bsp_nodes(bsp, first_id, first, leaves, leaf_history);
+                build_bsp_nodes(bsp, second_id, second, leaves, leaf_history);
             } else {
                 leaves.push((node_id, 1, 0, Vec::new()));
             }
@@ -1325,6 +1323,51 @@ mod tests {
         let loaded = load_session_from_path(&path).unwrap();
         assert_eq!(loaded, state);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restored_horizontal_split_preserves_all_leaves() {
+        let mut bsp = BspTree::new(0.0, 0.0, 400.0, 300.0);
+        let leaf = || SavedLayout::Leaf {
+            stack_count: 1,
+            active_stack: 0,
+            history_files: vec![],
+            cwds: vec![],
+        };
+        let layout = SavedLayout::Split {
+            orientation: SavedSplit::Horizontal,
+            ratio: 0.4,
+            first: Box::new(leaf()),
+            second: Box::new(SavedLayout::Split {
+                orientation: SavedSplit::Vertical,
+                ratio: 0.5,
+                first: Box::new(leaf()),
+                second: Box::new(leaf()),
+            }),
+        };
+        let mut leaves = Vec::new();
+        let mut history = Vec::new();
+        bsp.begin_batch();
+        let root = bsp.root_id();
+        build_bsp_nodes(&mut bsp, root, &layout, &mut leaves, &mut history);
+        bsp.end_batch();
+        assert_eq!(leaves.len(), 3);
+        assert_eq!(bsp.leaf_count(), 3);
+        let rects: rustc_hash::FxHashMap<_, _> = bsp.iter().collect();
+        let top = rects[&leaves[0].0];
+        let bottom_left = rects[&leaves[1].0];
+        let bottom_right = rects[&leaves[2].0];
+        assert_eq!(top.y, 0.0);
+        assert!((top.h - 120.0).abs() < 0.01);
+        assert_eq!(top.w, 400.0);
+        assert!((bottom_left.y - 120.0).abs() < 0.01);
+        assert!((bottom_left.h - 180.0).abs() < 0.01);
+        assert_eq!(bottom_left.x, 0.0);
+        assert!((bottom_left.w - 200.0).abs() < 0.01);
+        assert_eq!(bottom_right.y, bottom_left.y);
+        assert_eq!(bottom_right.h, bottom_left.h);
+        assert!((bottom_right.x - 200.0).abs() < 0.01);
+        assert!((bottom_right.w - 200.0).abs() < 0.01);
     }
 
     #[test]

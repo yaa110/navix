@@ -510,6 +510,18 @@ impl App {
     }
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        // Some termination paths (notably macOS `Cmd+Q`/Dock quit, which
+        // bypasses `WindowEvent::CloseRequested`, and closing the last tab)
+        // can tear down the handler before the background saver runs. Persist
+        // one final snapshot covering every tab and pane synchronously.
+        if let Some(engine) = self.engine.as_ref() {
+            session::save_session(engine);
+        }
+    }
+}
+
 impl AsRef<Context> for App {
     fn as_ref(&self) -> &Context {
         self.ctx.as_ref().expect("context not initialized")
