@@ -91,12 +91,20 @@ impl FloatingPaneUniform {
     }
 
     fn shadow_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(0, 0, 0, 0.5)
-        } else {
-            Color::new(0, 0, 0, 0.18)
+        #[cfg(target_os = "linux")]
+        {
+            let _ = is_dark;
+            Color::new(0, 0, 0, 0.0).into()
         }
-        .into()
+        #[cfg(not(target_os = "linux"))]
+        {
+            if is_dark {
+                Color::new(0, 0, 0, 0.5)
+            } else {
+                Color::new(0, 0, 0, 0.18)
+            }
+            .into()
+        }
     }
 
     fn resize_icon_default(is_dark: bool) -> [f32; 4] {
@@ -113,5 +121,20 @@ impl FloatingPaneUniform {
         let mut c = theme.surface.primary.foreground.clone();
         c.alpha = alpha;
         c.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FloatingPaneUniform;
+    use crate::manifest::Theme;
+
+    #[test]
+    fn floating_pane_shadow_is_disabled_on_linux_only() {
+        let uniform = FloatingPaneUniform::new(true, &Theme::default_dark());
+        #[cfg(target_os = "linux")]
+        assert_eq!(uniform.shadow_rgba[3], 0.0);
+        #[cfg(not(target_os = "linux"))]
+        assert!(uniform.shadow_rgba[3] > 0.0);
     }
 }
