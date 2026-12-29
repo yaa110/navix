@@ -437,6 +437,23 @@ struct DashedUnderlineCell {
     color: [f32; 4],
 }
 
+#[derive(Clone, Copy, Debug)]
+struct BoxDrawingMetrics {
+    x0: f32,
+    x1: f32,
+    y0: f32,
+    y1: f32,
+    stroke: f32,
+    /// Left edge of the vertical light stroke rectangle (integer pixel).
+    vx0: f32,
+    /// Top edge of the horizontal light stroke rectangle (integer pixel).
+    hy0: f32,
+    /// Centerline of the vertical light stroke.
+    x_center: f32,
+    /// Centerline of the horizontal light stroke.
+    y_center: f32,
+}
+
 impl TermShaper {
     fn styled_attrs<'a>(base_attrs: &Attrs<'a>, flags: u16) -> Attrs<'a> {
         let mut attrs = base_attrs.clone();
@@ -1985,6 +2002,38 @@ impl TermShaper {
         true
     }
 
+    /// Shared pixel-snapped metrics for box-drawing characters. Straight
+    /// segments and rounded corners all use the same integer-aligned stroke
+    /// rectangles and centerlines.
+    fn box_drawing_metrics(
+        cell_x: f32,
+        row_y: f32,
+        glyph_wh: (f32, f32),
+        scale_factor: f32,
+    ) -> BoxDrawingMetrics {
+        let bounds = cell_bounds(cell_x, row_y, glyph_wh);
+        let x0 = bounds.x0 as f32;
+        let x1 = bounds.x1 as f32;
+        let y0 = bounds.y0 as f32;
+        let y1 = bounds.y1 as f32;
+        let stroke = scale_factor.round().max(1.0);
+        let vx0 = ((x0 + x1 - stroke) * 0.5)
+            .round()
+            .clamp(x0, (x1 - stroke).max(x0));
+        let hy0 = (y0 + (glyph_wh.1 * 0.48).round()).min(y1 - stroke).max(y0);
+        BoxDrawingMetrics {
+            x0,
+            x1,
+            y0,
+            y1,
+            stroke,
+            vx0,
+            hy0,
+            x_center: vx0 + stroke * 0.5,
+            y_center: hy0 + stroke * 0.5,
+        }
+    }
+
     /// Draw standard Unicode box-drawing characters (`U+2500..=U+257F`) as
     /// pixel-exact geometric quads strictly inside `[cell_x, cell_x + cell_w] ×
     /// [row_y, row_y + cell_h]` so lines connect seamlessly across cells and
@@ -1998,16 +2047,9 @@ impl TermShaper {
         color: [f32; 4],
         bg_vertices: &mut Vec<BgVertex>,
     ) -> bool {
+        let metrics = Self::box_drawing_metrics(cell_x, row_y, glyph_wh, scale_factor);
         if matches!(ch as u32, 0x256d..=0x2570) {
-            return Self::draw_rounded_box_corner(
-                ch,
-                cell_x,
-                row_y,
-                glyph_wh,
-                scale_factor,
-                color,
-                bg_vertices,
-            );
+            return Self::draw_rounded_box_corner(ch, metrics, color, bg_vertices);
         }
 
         // Segment weights: 0 = none, 1 = light, 2 = heavy, 3 = double.
@@ -2089,15 +2131,17 @@ impl TermShaper {
             _ => return false,
         };
 
-        let bounds = cell_bounds(cell_x, row_y, glyph_wh);
-        let x0 = bounds.x0 as f32;
-        let x1 = bounds.x1 as f32;
-        let y0 = bounds.y0 as f32;
-        let y1 = bounds.y1 as f32;
-        let light = scale_factor.round().max(1.0);
+        let BoxDrawingMetrics {
+            x0,
+            x1,
+            y0,
+            y1,
+            stroke: light,
+            vx0: cx,
+            hy0: cy,
+            ..
+        } = metrics;
         let heavy = (light * 2.0).round();
-        let cx = ((x0 + x1 - light) * 0.5).round();
-        let cy = (y0 + (glyph_wh.1 * 0.48).round()).min(y1 - light);
 
         let mut push_rect = |rx0: f32, ry0: f32, rx1: f32, ry1: f32| {
             let w = (rx1 - rx0).max(0.0);
@@ -2110,6 +2154,17 @@ impl TermShaper {
                 });
             }
         };
+
+        // Pure horizontal/vertical strokes are single rects spanning the full
+        // cell so adjacent cells meet without overlapping translucent quads.
+        if (l, r, u, d) == (1, 1, 0, 0) {
+            push_rect(x0, cy, x1, cy + light);
+            return true;
+        }
+        if (l, r, u, d) == (0, 0, 1, 1) {
+            push_rect(cx, y0, cx + light, y1);
+            return true;
+        }
 
         let thick = |w: u8| if w == 2 { heavy } else { light };
         let gap = (light * 2.0).round();
@@ -2161,72 +2216,106 @@ impl TermShaper {
         true
     }
 
-    /// Draw a light rounded box corner (`U+256D..=U+2570`): truncated
-    /// horizontal/vertical stems joined by an anti-aliased quarter-circle arc
-    /// whose center is inset by the corner radius on both axes.
+    /// Draw a light rounded box corner (`U+256D..=U+2570`): a pixel-snapped
+    /// quarter-circle arc joined tangentially to straight stems at the shared
+    /// horizontal/vertical centerlines. The whole corner is rasterized as one
+    /// coverage union so stems, arc, and tangent extensions never double-blend
+    /// or leave seams at cell boundaries.
     fn draw_rounded_box_corner(
         ch: char,
-        cell_x: f32,
-        row_y: f32,
-        glyph_wh: (f32, f32),
-        scale_factor: f32,
+        metrics: BoxDrawingMetrics,
         color: [f32; 4],
         bg_vertices: &mut Vec<BgVertex>,
     ) -> bool {
-        let bounds = cell_bounds(cell_x, row_y, glyph_wh);
-        let x0 = bounds.x0 as f32;
-        let x1 = bounds.x1 as f32;
-        let y0 = bounds.y0 as f32;
-        let y1 = bounds.y1 as f32;
+        let BoxDrawingMetrics {
+            x0,
+            x1,
+            y0,
+            y1,
+            stroke: light,
+            vx0,
+            hy0,
+            x_center,
+            y_center,
+        } = metrics;
         if x1 <= x0 || y1 <= y0 {
             return false;
         }
-        let light = scale_factor.round().max(1.0);
-        let cx = ((x0 + x1 - light) * 0.5).round();
-        let cy = (y0 + (glyph_wh.1 * 0.48).round()).min(y1 - light);
-        let vx = cx + light * 0.5;
-        let hy = cy + light * 0.5;
-        let radius = (x1 - x0).min(y1 - y0) * 0.5;
-
-        let (center_x, center_y, quadrant_x, quadrant_y) = match ch {
-            '╭' => (vx + radius, hy + radius, -1.0, -1.0),
-            '╮' => (vx - radius, hy + radius, 1.0, -1.0),
-            '╯' => (vx - radius, hy - radius, 1.0, 1.0),
-            '╰' => (vx + radius, hy - radius, -1.0, 1.0),
+        let (left_corner, top_corner) = match ch {
+            '╭' => (true, true),
+            '╮' => (false, true),
+            '╯' => (false, false),
+            '╰' => (true, false),
             _ => return false,
         };
 
-        let mut push_stem = |sx0: f32, sy0: f32, sx1: f32, sy1: f32| {
-            let sx0 = sx0.clamp(x0, x1);
-            let sx1 = sx1.clamp(x0, x1);
-            let sy0 = sy0.clamp(y0, y1);
-            let sy1 = sy1.clamp(y0, y1);
-            if sx1 > sx0 && sy1 > sy0 {
-                bg_vertices.push(BgVertex {
-                    origin: [sx0, sy0],
-                    size: [sx1 - sx0, sy1 - sy0],
-                    color,
-                });
-            }
+        let horizontal_reach = if left_corner {
+            x1 - x_center
+        } else {
+            x_center - x0
         };
-
-        // Horizontal stem starts at the arc's horizontal tangent point and
-        // runs to the cell edge on the corner's open side.
-        if center_x >= vx {
-            push_stem(center_x, cy, x1, cy + light);
+        let vertical_reach = if top_corner {
+            y1 - y_center
         } else {
-            push_stem(x0, cy, center_x, cy + light);
-        }
-        // Vertical stem starts at the arc's vertical tangent point.
-        if center_y >= hy {
-            push_stem(cx, center_y, cx + light, y1);
+            y_center - y0
+        };
+        let radius = horizontal_reach.min(vertical_reach).max(0.0);
+        let center_x = if left_corner {
+            x_center + radius
         } else {
-            push_stem(cx, y0, cx + light, center_y);
-        }
+            x_center - radius
+        };
+        let center_y = if top_corner {
+            y_center + radius
+        } else {
+            y_center - radius
+        };
+        let quadrant_x = if left_corner { -1.0 } else { 1.0 };
+        let quadrant_y = if top_corner { -1.0 } else { 1.0 };
 
-        if radius <= 0.0 {
-            return true;
-        }
+        // Extend straight stems by one physical pixel into the arc's tangent
+        // region so the boundary pixel is solid and never leaves a brightness
+        // dip where the anti-aliased arc meets the neighboring cell.
+        const TANGENT_OVERLAP: f32 = 1.0;
+        let hband_x0 = if left_corner {
+            (center_x - TANGENT_OVERLAP).max(x0)
+        } else {
+            x0
+        };
+        let hband_x1 = if left_corner {
+            x1
+        } else {
+            (center_x + TANGENT_OVERLAP).min(x1)
+        };
+        let vband_y0 = if top_corner {
+            (center_y - TANGENT_OVERLAP).max(y0)
+        } else {
+            y0
+        };
+        let vband_y1 = if top_corner {
+            y1
+        } else {
+            (center_y + TANGENT_OVERLAP).min(y1)
+        };
+        let hband_y0 = hy0;
+        let hband_y1 = hy0 + light;
+        let vband_x0 = vx0;
+        let vband_x1 = vx0 + light;
+
+        let hx0 = hband_x0.round() as i32;
+        let hx1 = hband_x1.round() as i32;
+        let hy0_i = hband_y0.round() as i32;
+        let hy1_i = hband_y1.round() as i32;
+        let vx0_i = vband_x0.round() as i32;
+        let vx1_i = vband_x1.round() as i32;
+        let vy0_i = vband_y0.round() as i32;
+        let vy1_i = vband_y1.round() as i32;
+
+        let bounds = cell_bounds(x0, y0, (x1 - x0, y1 - y0));
+        let x_start = bounds.x0;
+        let x_end = bounds.x1;
+        let y_start = bounds.y0;
+        let y_end = bounds.y1;
 
         let half_stroke = light * 0.5;
         let inner = (radius - half_stroke).max(0.0);
@@ -2234,57 +2323,101 @@ impl TermShaper {
         let inner_sq = inner * inner;
         let outer_sq = outer * outer;
 
-        let (min_x, max_x) = if quadrant_x < 0.0 {
-            (center_x - outer, center_x)
+        let arc_min_x = if quadrant_x < 0.0 {
+            center_x - outer
         } else {
-            (center_x, center_x + outer)
+            center_x
         };
-        let (min_y, max_y) = if quadrant_y < 0.0 {
-            (center_y - outer, center_y)
+        let arc_max_x = if quadrant_x < 0.0 {
+            center_x
         } else {
-            (center_y, center_y + outer)
+            center_x + outer
         };
-        let px0 = (min_x.floor() as i32).max(bounds.x0);
-        let px1 = (max_x.ceil() as i32).min(bounds.x1);
-        let py0 = (min_y.floor() as i32).max(bounds.y0);
-        let py1 = (max_y.ceil() as i32).min(bounds.y1);
+        let arc_min_y = if quadrant_y < 0.0 {
+            center_y - outer
+        } else {
+            center_y
+        };
+        let arc_max_y = if quadrant_y < 0.0 {
+            center_y
+        } else {
+            center_y + outer
+        };
 
         const AA: usize = 8;
         let inv_aa = 1.0 / AA as f32;
         let samples = (AA * AA) as f32;
-        for py in py0..py1 {
-            for px in px0..px1 {
-                let mut hits = 0usize;
-                for sy in 0..AA {
-                    let yy = py as f32 + (sy as f32 + 0.5) * inv_aa;
-                    let dy = (yy - center_y) * quadrant_y;
-                    if dy < 0.0 {
+        let arc_coverage = |px: i32, py: i32| -> f32 {
+            let px0 = px as f32;
+            let py0 = py as f32;
+            if px0 + 1.0 <= arc_min_x
+                || px0 >= arc_max_x
+                || py0 + 1.0 <= arc_min_y
+                || py0 >= arc_max_y
+            {
+                return 0.0;
+            }
+            let mut hits = 0usize;
+            for sy in 0..AA {
+                let yy = py0 + (sy as f32 + 0.5) * inv_aa;
+                let dy = (yy - center_y) * quadrant_y;
+                if dy < 0.0 {
+                    continue;
+                }
+                let dy_sq = dy * dy;
+                if dy_sq > outer_sq {
+                    continue;
+                }
+                for sx in 0..AA {
+                    let xx = px0 + (sx as f32 + 0.5) * inv_aa;
+                    let dx = (xx - center_x) * quadrant_x;
+                    if dx < 0.0 {
                         continue;
                     }
-                    let dy_sq = dy * dy;
-                    if dy_sq > outer_sq {
-                        continue;
-                    }
-                    for sx in 0..AA {
-                        let xx = px as f32 + (sx as f32 + 0.5) * inv_aa;
-                        let dx = (xx - center_x) * quadrant_x;
-                        if dx < 0.0 {
-                            continue;
-                        }
-                        let dist_sq = dx * dx + dy_sq;
-                        if dist_sq >= inner_sq && dist_sq <= outer_sq {
-                            hits += 1;
-                        }
+                    let dist_sq = dx * dx + dy_sq;
+                    if dist_sq >= inner_sq && dist_sq <= outer_sq {
+                        hits += 1;
                     }
                 }
-                if hits > 0 {
-                    let coverage = hits as f32 / samples;
+            }
+            hits as f32 / samples
+        };
+
+        for py in y_start..y_end {
+            let mut full_run_start: Option<i32> = None;
+            for px in x_start..x_end {
+                let in_hband = px >= hx0 && px < hx1 && py >= hy0_i && py < hy1_i;
+                let in_vband = px >= vx0_i && px < vx1_i && py >= vy0_i && py < vy1_i;
+                let coverage = if in_hband || in_vband {
+                    1.0
+                } else {
+                    arc_coverage(px, py)
+                };
+                if coverage >= 1.0 - 1e-4 {
+                    full_run_start.get_or_insert(px);
+                    continue;
+                }
+                if let Some(run_start) = full_run_start.take() {
+                    bg_vertices.push(BgVertex {
+                        origin: [run_start as f32, py as f32],
+                        size: [(px - run_start) as f32, 1.0],
+                        color,
+                    });
+                }
+                if coverage > 0.0 {
                     bg_vertices.push(BgVertex {
                         origin: [px as f32, py as f32],
                         size: [1.0, 1.0],
                         color: [color[0], color[1], color[2], color[3] * coverage],
                     });
                 }
+            }
+            if let Some(run_start) = full_run_start {
+                bg_vertices.push(BgVertex {
+                    origin: [run_start as f32, py as f32],
+                    size: [(x_end - run_start) as f32, 1.0],
+                    color,
+                });
             }
         }
         true
@@ -4326,6 +4459,206 @@ mod tests {
                     "{ch} vertex {:?} escapes cell bounds",
                     (v.origin, v.size)
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn box_drawing_grids_have_full_coverage_at_every_seam_across_scales() {
+        let fg = [1.0; 4];
+        // Covers DPI scales with odd/even stroke widths and several font sizes
+        // producing odd/even cell widths and heights.
+        let cases: [(f32, (f32, f32)); 8] = [
+            (1.0, (9.0, 18.0)),
+            (1.0, (8.0, 16.0)),
+            (1.0, (10.0, 20.0)),
+            (1.5, (14.0, 27.0)),
+            (2.0, (17.0, 34.0)),
+            (2.0, (18.0, 36.0)),
+            (3.0, (27.0, 54.0)),
+            (3.0, (26.0, 52.0)),
+        ];
+        let rounded_rows = ["╭───╮", "│   │", "╰───╯"];
+        let square_rows = ["┌───┐", "│   │", "└───┘"];
+
+        for (scale, wh) in cases {
+            for rows in [rounded_rows, square_rows] {
+                let origin_x = 13.4;
+                let origin_y = 7.6;
+                let cell_metrics = |c: usize, r: usize| {
+                    TermShaper::box_drawing_metrics(
+                        origin_x + c as f32 * wh.0,
+                        origin_y + r as f32 * wh.1,
+                        wh,
+                        scale,
+                    )
+                };
+
+                let mut verts = Vec::new();
+                for (r, row) in rows.iter().enumerate() {
+                    for (c, ch) in row.chars().enumerate() {
+                        if ch == ' ' {
+                            continue;
+                        }
+                        let cell_x = origin_x + c as f32 * wh.0;
+                        let row_y = origin_y + r as f32 * wh.1;
+                        assert!(TermShaper::draw_box_char(
+                            ch, cell_x, row_y, wh, scale, fg, &mut verts
+                        ));
+                    }
+                }
+
+                // Horizontal borders: every seam between corner/straight cells
+                // is solid across the exact shared stroke rows.
+                for r in [0usize, 2] {
+                    let m = cell_metrics(0, r);
+                    let stroke = m.stroke as i32;
+                    let hy0 = m.hy0 as i32;
+                    for c in 0..4 {
+                        let left = cell_metrics(c, r);
+                        let right = cell_metrics(c + 1, r);
+                        assert_eq!(
+                            left.x1, right.x0,
+                            "adjacent cells must share a snapped vertical edge"
+                        );
+                        assert_eq!(left.hy0, right.hy0);
+                        assert_eq!(left.stroke, right.stroke);
+                        let bx = left.x1 as i32;
+                        for y in hy0..hy0 + stroke {
+                            for &px in &[bx - 1, bx] {
+                                let alpha = pixel_alpha(&verts, px, y);
+                                assert!(
+                                    alpha >= 1.0 - 1e-5,
+                                    "horizontal seam gap for columns {c}-{} row {r} at \
+                                     scale {scale}, cell {wh:?}, pixel ({px},{y}): alpha {alpha}",
+                                    c + 1
+                                );
+                            }
+                        }
+                    }
+                }
+
+                // Vertical borders: every seam between corner/straight cells is
+                // solid across the exact shared stroke columns.
+                for c in [0usize, 4] {
+                    let m = cell_metrics(c, 1);
+                    let stroke = m.stroke as i32;
+                    let vx0 = m.vx0 as i32;
+                    for r in 0..2 {
+                        let top = cell_metrics(c, r);
+                        let bottom = cell_metrics(c, r + 1);
+                        assert_eq!(
+                            top.y1, bottom.y0,
+                            "adjacent cells must share a snapped horizontal edge"
+                        );
+                        assert_eq!(top.vx0, bottom.vx0);
+                        assert_eq!(top.stroke, bottom.stroke);
+                        let by = top.y1 as i32;
+                        for x in vx0..vx0 + stroke {
+                            for &py in &[by - 1, by] {
+                                let alpha = pixel_alpha(&verts, x, py);
+                                assert!(
+                                    alpha >= 1.0 - 1e-5,
+                                    "vertical seam gap for rows {r}-{} column {c} at \
+                                     scale {scale}, cell {wh:?}, pixel ({x},{py}): alpha {alpha}",
+                                    r + 1
+                                );
+                            }
+                        }
+
+                        // The rows on both sides of a vertical seam contain
+                        // only the shared vertical stem: same width and center.
+                        for &py in &[by - 1, by] {
+                            for x in top.x0 as i32..top.x1 as i32 {
+                                let alpha = pixel_alpha(&verts, x, py);
+                                let expected_in_stroke = x >= vx0 && x < vx0 + stroke;
+                                if expected_in_stroke {
+                                    assert!(
+                                        alpha >= 1.0 - 1e-5,
+                                        "vertical stem missing at ({x},{py}), scale {scale}, {wh:?}"
+                                    );
+                                } else {
+                                    assert!(
+                                        alpha <= 1e-5,
+                                        "vertical stem bleeds to ({x},{py}), scale {scale}, {wh:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Pure straight cells must have the exact shared stroke band
+                // and nothing outside it.
+                let hmid = cell_metrics(2, 0);
+                let hy0 = hmid.hy0 as i32;
+                let hs1 = (hmid.hy0 + hmid.stroke) as i32;
+                for x in hmid.x0 as i32..hmid.x1 as i32 {
+                    for y in hmid.y0 as i32..hmid.y1 as i32 {
+                        let alpha = pixel_alpha(&verts, x, y);
+                        if (hy0..hs1).contains(&y) {
+                            assert_eq!(alpha, 1.0, "horizontal straight missing at ({x},{y})");
+                        } else {
+                            assert_eq!(alpha, 0.0, "horizontal straight bleeds to ({x},{y})");
+                        }
+                    }
+                }
+                let vmid = cell_metrics(0, 1);
+                let vx0 = vmid.vx0 as i32;
+                let vs1 = (vmid.vx0 + vmid.stroke) as i32;
+                for x in vmid.x0 as i32..vmid.x1 as i32 {
+                    for y in vmid.y0 as i32..vmid.y1 as i32 {
+                        let alpha = pixel_alpha(&verts, x, y);
+                        if (vx0..vs1).contains(&x) {
+                            assert_eq!(alpha, 1.0, "vertical straight missing at ({x},{y})");
+                        } else {
+                            assert_eq!(alpha, 0.0, "vertical straight bleeds to ({x},{y})");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn box_drawing_grid_stays_bounded_next_to_block_elements() {
+        let fg = [1.0; 4];
+        let bg = [0.1, 0.1, 0.1, 1.0];
+        let rows = ["╭──╮█▀", "│  │▄█", "╰──╯▀▄"];
+
+        for scale in [1.0f32, 2.0, 3.0] {
+            let wh = ((9.0 * scale).round(), (18.0 * scale).round());
+            let origin = (5.25, 11.5);
+            for (r, row) in rows.iter().enumerate() {
+                for (c, ch) in row.chars().enumerate() {
+                    if ch == ' ' {
+                        continue;
+                    }
+                    let cell_x = origin.0 + c as f32 * wh.0;
+                    let row_y = origin.1 + r as f32 * wh.1;
+                    let bounds = blocks::cell_bounds(cell_x, row_y, wh);
+                    let mut verts = Vec::new();
+                    let drawn = if matches!(ch, '█' | '▀' | '▄') {
+                        TermShaper::draw_block_char(ch, cell_x, row_y, wh, fg, bg, &mut verts)
+                    } else {
+                        TermShaper::draw_box_char(ch, cell_x, row_y, wh, scale, fg, &mut verts)
+                    };
+                    assert!(drawn, "'{ch}' must draw at scale {scale}");
+                    assert!(
+                        !verts.is_empty(),
+                        "'{ch}' must emit at least one quad at scale {scale}"
+                    );
+                    for v in &verts {
+                        assert!(
+                            v.origin[0] >= bounds.x0 as f32
+                                && v.origin[1] >= bounds.y0 as f32
+                                && v.origin[0] + v.size[0] <= bounds.x1 as f32 + 1e-4
+                                && v.origin[1] + v.size[1] <= bounds.y1 as f32 + 1e-4,
+                            "'{ch}' escapes its cell at scale {scale}: {:?}",
+                            (v.origin, v.size)
+                        );
+                    }
+                }
             }
         }
     }
