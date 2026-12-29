@@ -294,6 +294,15 @@ impl ChromeBindings {
             }
         }
 
+        let toolbar_hit = self.show_toolbar()
+            && self.toolbar.hit_test(
+                self.state.scale_factor,
+                self.state.resolution[0],
+                self.state.resolution[1],
+                self.state.mouse_position[0],
+                self.state.mouse_position[1],
+            );
+
         match self.tab_bar.hit_test(
             logical_mouse_x,
             logical_mouse_y,
@@ -301,18 +310,13 @@ impl ChromeBindings {
             self.custom_buttons(),
         ) {
             HitObject::None => (),
+            HitObject::Pane(_) | HitObject::PaneBorder(..) if toolbar_hit => {
+                return HitObject::Toolbar;
+            },
             object => return object,
         };
 
-        if self.show_toolbar()
-            && self.toolbar.hit_test(
-                self.state.scale_factor,
-                self.state.resolution[0],
-                self.state.resolution[1],
-                self.state.mouse_position[0],
-                self.state.mouse_position[1],
-            )
-        {
+        if toolbar_hit {
             return HitObject::Toolbar;
         }
 

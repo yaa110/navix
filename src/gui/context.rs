@@ -137,6 +137,11 @@ impl MacTitlebarButtons {
         use objc2_foundation::MainThreadMarker;
 
         let mtm = MainThreadMarker::new()?;
+        // The GPU chrome owns the toolbar/tab-bar drag interactions. Disabling
+        // AppKit's native titlebar drag prevents it from stealing mouse drags
+        // from tabs while `performWindowDragWithEvent` still works for empty
+        // toolbar areas.
+        ns_window.setMovable(false);
         let buttons = Self::current_buttons(ns_window);
         let first = buttons.first()?;
         let titlebar_view = unsafe { first.superview() }?;
@@ -195,6 +200,7 @@ impl MacTitlebarButtons {
             ivars.repositioning.set(false);
             return;
         }
+        ivars.window.setMovable(false);
         let buttons = Self::current_buttons(&ivars.window);
         if let Some(first) = buttons.first()
             && let Some(titlebar_view) = (unsafe { first.superview() })
