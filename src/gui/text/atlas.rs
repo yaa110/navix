@@ -561,4 +561,56 @@ mod tests {
             assert_eq!(px[3], 255);
         }
     }
+    #[test]
+    fn medium_face_rasterizes_heavier_than_regular() {
+        use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, fontdb};
+        let mut db = fontdb::Database::new();
+        db.load_font_data(include_bytes!("../../../fonts/inter/Inter_18pt-Regular.ttf").to_vec());
+        db.load_font_data(include_bytes!("../../../fonts/inter/Inter_18pt-Medium.ttf").to_vec());
+        let mut fs = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        let raster = |weight: Weight, fs: &mut FontSystem| -> (String, u64) {
+            let mut buf = Buffer::new(fs, Metrics::new(24.0, 28.8));
+            let attrs = Attrs::new()
+                .family(Family::Name("Inter 18pt"))
+                .weight(weight);
+            buf.set_text("Hamburgefonstiv", &attrs, Shaping::Advanced, None);
+            buf.shape_until_scroll(fs, false);
+            let mut total = 0u64;
+            let mut face = String::new();
+            for run in buf.layout_runs() {
+                for g in run.glyphs.iter() {
+                    let key = g.physical((0.0, 0.0), 1.0).cache_key;
+                    if face.is_empty() {
+                        face = fs
+                            .db()
+                            .face(key.font_id)
+                            .map(|f| f.post_script_name.clone())
+                            .unwrap_or_default();
+                    }
+                    let font = fs.get_font(key.font_id, key.font_weight).unwrap();
+                    let swash = font.as_swash();
+                    let mut ctx = ScaleContext::new();
+                    let mut scaler = ctx
+                        .builder(swash)
+                        .size(24.0)
+                        .variations(variation_settings_for_weight(key.font_weight))
+                        .build();
+                    let img = Render::new(&[Source::Outline])
+                        .format(Format::Alpha)
+                        .render(&mut scaler, key.glyph_id)
+                        .unwrap();
+                    total += img.data.iter().map(|&a| u64::from(a)).sum::<u64>();
+                }
+            }
+            (face, total)
+        };
+        let (regular_face, regular_ink) = raster(Weight::NORMAL, &mut fs);
+        let (medium_face, medium_ink) = raster(Weight::MEDIUM, &mut fs);
+        assert_eq!(regular_face, "Inter18pt-Regular");
+        assert_eq!(medium_face, "Inter18pt-Medium");
+        assert!(
+            medium_ink > regular_ink,
+            "medium {medium_ink} should be heavier than regular {regular_ink}"
+        );
+    }
 }

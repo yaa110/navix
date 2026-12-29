@@ -1053,29 +1053,40 @@ impl PaneState {
         if num < 2 {
             return None;
         }
-        if logical_x < stack.bounds.x || logical_x > stack.bounds.x + stack.bounds.w {
+        let root = self
+            .bsp
+            .get_rect(self.bsp.root_id())
+            .unwrap_or(stack.bounds);
+        let boxed = frame_box_rect(
+            stack.bounds,
+            root,
+            self.padding.border(),
+            self.total_panes(),
+            false,
+        );
+        if logical_x < boxed.x || logical_x > boxed.x + boxed.w {
             return None;
         }
         let top_h = (stack.active + 1) as f32 * PANE_STACK_OFFSET;
         let bottom_count = num - 1 - stack.active;
         let bottom_h = bottom_count as f32 * PANE_STACK_OFFSET;
 
-        let idx = if logical_y >= stack.bounds.y && logical_y < stack.bounds.y + top_h {
-            let i = ((logical_y - stack.bounds.y) / PANE_STACK_OFFSET).floor() as usize;
+        let idx = if logical_y >= boxed.y && logical_y < boxed.y + top_h {
+            let i = ((logical_y - boxed.y) / PANE_STACK_OFFSET).floor() as usize;
             Some(i.min(stack.active))
         } else if bottom_count > 0
-            && logical_y >= stack.bounds.y + stack.bounds.h - bottom_h
-            && logical_y <= stack.bounds.y + stack.bounds.h
+            && logical_y >= boxed.y + boxed.h - bottom_h
+            && logical_y <= boxed.y + boxed.h
         {
-            let rel = logical_y - (stack.bounds.y + stack.bounds.h - bottom_h);
+            let rel = logical_y - (boxed.y + boxed.h - bottom_h);
             let offset = (rel / PANE_STACK_OFFSET).floor() as usize;
             Some((stack.active + 1 + offset).min(num - 1))
         } else {
             None
         }?;
 
-        let close_left = stack.bounds.x + stack.bounds.w - 28.0;
-        let close_right = stack.bounds.x + stack.bounds.w - 4.0;
+        let close_left = boxed.x + boxed.w - 28.0;
+        let close_right = boxed.x + boxed.w - 4.0;
         let over_close = logical_x >= close_left && logical_x <= close_right;
         Some((idx, over_close))
     }
@@ -1129,23 +1140,33 @@ impl PaneState {
         if self.zoomed.is_some() {
             return None;
         }
+        let total_panes = self.total_panes();
+        let border = self.padding.border();
+        let root = self.bsp.get_rect(self.bsp.root_id());
         let stack = self.stacks.get_mut(&node_id)?;
         let num = stack.panes.len();
         if num < 2 {
             return None;
         }
+        let boxed = frame_box_rect(
+            stack.bounds,
+            root.unwrap_or(stack.bounds),
+            border,
+            total_panes,
+            false,
+        );
         let top_h = (stack.active + 1) as f32 * PANE_STACK_OFFSET;
         let bottom_count = num - 1 - stack.active;
         let bottom_h = bottom_count as f32 * PANE_STACK_OFFSET;
 
-        let target_idx = if logical_y >= stack.bounds.y && logical_y < stack.bounds.y + top_h {
-            let idx = ((logical_y - stack.bounds.y) / PANE_STACK_OFFSET).floor() as usize;
+        let target_idx = if logical_y >= boxed.y && logical_y < boxed.y + top_h {
+            let idx = ((logical_y - boxed.y) / PANE_STACK_OFFSET).floor() as usize;
             Some(idx.min(stack.active))
         } else if bottom_count > 0
-            && logical_y >= stack.bounds.y + stack.bounds.h - bottom_h
-            && logical_y <= stack.bounds.y + stack.bounds.h
+            && logical_y >= boxed.y + boxed.h - bottom_h
+            && logical_y <= boxed.y + boxed.h
         {
-            let rel = logical_y - (stack.bounds.y + stack.bounds.h - bottom_h);
+            let rel = logical_y - (boxed.y + boxed.h - bottom_h);
             let offset = (rel / PANE_STACK_OFFSET).floor() as usize;
             Some((stack.active + 1 + offset).min(num - 1))
         } else {
@@ -1321,34 +1342,60 @@ impl PanePadding {
     }
 }
 
-/// Returns the horizontal frame border insets `(left, right)` applied to a
+/// Returns the frame border insets `(left, top, right, bottom)` applied to a
 /// stack when a frame/outline border is drawn around multiple panes. The
-/// configured padding is measured inside this border edge so terminal text
-/// never touches or overlaps the frame.
-fn frame_horizontal_insets(
+/// configured padding is measured inside this border edge on every side so
+/// terminal text never touches or overlaps the frame/title.
+fn frame_insets(
     bounds: Rect,
     root: Rect,
     border: PaneBorderStyle,
     total_panes: usize,
     zoomed: bool,
-) -> (f32, f32) {
+) -> (f32, f32, f32, f32) {
     if total_panes < 2
         || zoomed
         || !matches!(border, PaneBorderStyle::Frame | PaneBorderStyle::Outline)
     {
-        return (0.0, 0.0);
+        return (0.0, 0.0, 0.0, 0.0);
     }
     let gap = PANE_OUTER_GAP;
+    let inner = gap * 0.5;
     let is_left_edge = (bounds.x - root.x).abs() < 1.0;
+    let is_top_edge = (bounds.y - root.y).abs() < 1.0;
     let is_right_edge = (bounds.x + bounds.w - (root.x + root.w)).abs() < 1.0;
+    let is_bottom_edge = (bounds.y + bounds.h - (root.y + root.h)).abs() < 1.0;
     (
-        if is_left_edge { gap } else { gap * 0.5 },
-        if is_right_edge { gap } else { gap * 0.5 },
+        if is_left_edge { gap } else { inner },
+        if is_top_edge { gap } else { inner },
+        if is_right_edge { gap } else { inner },
+        if is_bottom_edge { gap } else { inner },
     )
 }
 
-/// Applies frame border insets to a stack content rectangle while preserving
-/// the configured vertical padding/header layout.
+/// Returns the drawn border box for a stack: framed/outline layouts inset
+/// from the pane bounds, while compact/borderless layouts use the bounds
+/// directly.
+fn frame_box_rect(
+    bounds: Rect,
+    root: Rect,
+    border: PaneBorderStyle,
+    total_panes: usize,
+    zoomed: bool,
+) -> Rect {
+    let (left, top, right, bottom) = frame_insets(bounds, root, border, total_panes, zoomed);
+    Rect {
+        x: bounds.x + left,
+        y: bounds.y + top,
+        w: (bounds.w - left - right).max(0.0),
+        h: (bounds.h - top - bottom).max(0.0),
+    }
+}
+
+/// Returns the terminal content rectangle inside a stack: first inset the
+/// pane bounds to the drawn frame border (for framed/outline layouts), then
+/// reserve stacked-pane header strips. Compact and borderless panes keep
+/// their padding inside the pane bounds without any outer frame inset.
 fn frame_content_rect(
     bounds: Rect,
     root: Rect,
@@ -1358,11 +1405,8 @@ fn frame_content_rect(
     border: PaneBorderStyle,
     total_panes: usize,
 ) -> Rect {
-    let mut content = stack_content_rect_for(bounds, num_panes, active, zoomed);
-    let (left, right) = frame_horizontal_insets(bounds, root, border, total_panes, zoomed);
-    content.x += left;
-    content.w = (content.w - left - right).max(0.0);
-    content
+    let framed = frame_box_rect(bounds, root, border, total_panes, zoomed);
+    stack_content_rect_for(framed, num_panes, active, zoomed)
 }
 
 /// Computes the active terminal content rectangle inside a pane stack's outer
@@ -1478,8 +1522,9 @@ mod content_padding_tests {
     }
 
     #[test]
-    fn frame_horizontal_insets_keep_padding_inside_frame_border() {
+    fn frame_insets_keep_padding_inside_frame_border_on_every_side() {
         use super::frame_content_rect;
+        let padding = 8.0;
         let root = Rect {
             x: 0.0,
             y: 0.0,
@@ -1498,18 +1543,32 @@ mod content_padding_tests {
             w: 500.0,
             h: 600.0,
         };
-        let left_content = frame_content_rect(left, root, 1, 0, false, PaneBorderStyle::Frame, 2);
-        let right_content = frame_content_rect(right, root, 1, 0, false, PaneBorderStyle::Frame, 2);
-        assert_close(left_content.x, 8.0);
-        assert_close(left_content.w, 488.0);
-        assert_close(left_content.y, 0.0);
-        assert_close(left_content.h, 600.0);
-        assert_close(right_content.x, 504.0);
-        assert_close(right_content.w, 488.0);
+        for (rect, border_left, border_top, border_right, border_bottom) in [
+            (left, 8.0, 8.0, 496.0, 592.0),
+            (right, 504.0, 8.0, 992.0, 592.0),
+        ] {
+            let content = frame_content_rect(rect, root, 1, 0, false, PaneBorderStyle::Frame, 2);
+            let inner_left = content.x + padding;
+            let inner_top = content.y + padding;
+            let inner_right = content.x + content.w - padding;
+            let inner_bottom = content.y + content.h - padding;
+            assert_close(inner_left - border_left, padding);
+            assert_close(inner_top - border_top, padding);
+            assert_close(border_right - inner_right, padding);
+            assert_close(border_bottom - inner_bottom, padding);
+        }
+
+        let compact = frame_content_rect(left, root, 1, 0, false, PaneBorderStyle::Compact, 2);
+        assert_close(compact.x, 0.0);
+        assert_close(compact.y, 0.0);
+        assert_close(compact.w, 500.0);
+        assert_close(compact.h, 600.0);
 
         let single = frame_content_rect(left, root, 1, 0, false, PaneBorderStyle::Frame, 1);
         assert_close(single.x, 0.0);
+        assert_close(single.y, 0.0);
         assert_close(single.w, 500.0);
+        assert_close(single.h, 600.0);
     }
 
     #[test]

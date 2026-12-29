@@ -117,8 +117,7 @@ impl PaneText {
                     format!("r:{title}")
                 };
                 let cached = self.cache.get_or_insert_ref(&key, || {
-                    let font = if medium { &FONT_UI_MEDIUM } else { &FONT_UI };
-                    CachedTitle::new(font_system, font_size, &title, font)
+                    CachedTitle::new(font_system, font_size, &title, pane_title_attrs(medium))
                 });
                 widths.insert((node_id, i), cached.width);
             }
@@ -279,8 +278,12 @@ impl PaneText {
                         format!("r:{pane_title}")
                     };
                     let cached = self.cache.get_or_insert_ref(&title_key, || {
-                        let font = if medium { &FONT_UI_MEDIUM } else { &FONT_UI };
-                        CachedTitle::new(font_system, font_size, &pane_title, font)
+                        CachedTitle::new(
+                            font_system,
+                            font_size,
+                            &pane_title,
+                            pane_title_attrs(medium),
+                        )
                     });
                     let title_width = cached.width;
                     let title_x = bx_px + 18.0 * sf;
@@ -387,8 +390,12 @@ impl PaneText {
                         format!("r:{pane_title}")
                     };
                     let cached = self.cache.get_or_insert_ref(&title_key, || {
-                        let font = if medium { &FONT_UI_MEDIUM } else { &FONT_UI };
-                        CachedTitle::new(font_system, font_size, &pane_title, font)
+                        CachedTitle::new(
+                            font_system,
+                            font_size,
+                            &pane_title,
+                            pane_title_attrs(medium),
+                        )
                     });
 
                     let title_x = (PANE_BORDER_THICKNESS + PANE_TITLE_GAP_PADDING + 8.0)
@@ -593,6 +600,10 @@ fn pane_title_uses_medium(
     }
 }
 
+fn pane_title_attrs(medium: bool) -> &'static Attrs<'static> {
+    if medium { &FONT_UI_MEDIUM } else { &FONT_UI }
+}
+
 fn pane_display_title(pane: &Pane, fallback: &str) -> String {
     pane.pty
         .as_ref()
@@ -620,8 +631,30 @@ fn truncate_pane_title(title: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod pane_title_tests {
-    use super::{pane_display_title, pane_title_uses_medium};
+    use cosmic_text::{FontSystem, fontdb};
+
+    use super::{CachedTitle, pane_display_title, pane_title_attrs, pane_title_uses_medium};
     use crate::{gui::widgets::Pane, manifest::PaneBorderStyle};
+
+    fn ui_font_system() -> FontSystem {
+        let mut db = fontdb::Database::new();
+        db.load_font_data(
+            include_bytes!("../../../../../fonts/inter/Inter_18pt-Regular.ttf").to_vec(),
+        );
+        db.load_font_data(
+            include_bytes!("../../../../../fonts/inter/Inter_18pt-Medium.ttf").to_vec(),
+        );
+        FontSystem::new_with_locale_and_db("en-US".to_string(), db)
+    }
+
+    fn cached_face_name(font_system: &mut FontSystem, medium: bool) -> Option<String> {
+        let title = CachedTitle::new(font_system, 24.0, "shell", pane_title_attrs(medium));
+        let glyph = title.buffer.layout_runs().next()?.glyphs.first()?.clone();
+        font_system
+            .db()
+            .face(glyph.font_id)
+            .map(|face| face.post_script_name.clone())
+    }
 
     #[test]
     fn test_untitled_pane_falls_back_to_shell_name() {
@@ -662,5 +695,28 @@ mod pane_title_tests {
             false,
             true
         ));
+    }
+    #[test]
+    fn medium_title_renders_with_inter_medium_face() {
+        let mut fs = ui_font_system();
+        assert_eq!(
+            cached_face_name(&mut fs, false).as_deref(),
+            Some("Inter18pt-Regular")
+        );
+        assert_eq!(
+            cached_face_name(&mut fs, true).as_deref(),
+            Some("Inter18pt-Medium")
+        );
+        for (border, stacked, active, focused) in [
+            (PaneBorderStyle::Frame, false, true, true),
+            (PaneBorderStyle::Frame, true, true, false),
+        ] {
+            let medium = pane_title_uses_medium(border, stacked, active, focused);
+            assert!(medium);
+            assert_eq!(
+                cached_face_name(&mut fs, medium).as_deref(),
+                Some("Inter18pt-Medium")
+            );
+        }
     }
 }
