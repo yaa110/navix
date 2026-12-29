@@ -1,0 +1,23 @@
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_35cf43358c0365 564-567
+src/gui/context.rs
+  s_95b9d6083b27d1::t_4704977497ef59 548,636
+  s_95b9d6083b27d1::t_aae8d2f14078f1 388-394,697
+  s_95b9d6083b27d1::t_2f63212d054606 694-696
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8dba577acd768b190ccb3d2d662b87fdf4b3cd13",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
