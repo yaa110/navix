@@ -7,15 +7,16 @@ use cosmic_text::FontSystem;
 use navix_pty::EventLoopConfig;
 #[cfg(target_os = "macos")]
 use objc2::{
-    DefinedClass, MainThreadOnly, define_class, msg_send,
+    AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject},
     sel,
 };
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSButton, NSView, NSViewFrameDidChangeNotification,
-    NSWindow, NSWindowButton, NSWindowDidBecomeKeyNotification, NSWindowDidBecomeMainNotification,
+    NSAppearance, NSAppearanceCustomization, NSButton, NSTrackingArea, NSTrackingAreaOptions,
+    NSView, NSViewFrameDidChangeNotification, NSWindow, NSWindowButton,
+    NSWindowDidBecomeKeyNotification, NSWindowDidBecomeMainNotification,
     NSWindowDidDeminiaturizeNotification, NSWindowDidExitFullScreenNotification,
     NSWindowDidResizeNotification, NSWindowStyleMask,
 };
@@ -98,6 +99,7 @@ struct MacTitlebarButtonsIvars {
     tab_position: Cell<TabBarPosition>,
     natural_center_x: Cell<f64>,
     natural_center_y: Cell<f64>,
+    native_container_height: Cell<f64>,
     repositioning: Cell<bool>,
 }
 
@@ -116,22 +118,20 @@ define_class!(
     }
 );
 
-#[cfg(target_os = "macos")]
-fn titlebar_container_height(center_from_top: f64, button_center_y: f64) -> f64 {
-    center_from_top + button_center_y
-}
-
 /// AppKit frame `(x, y, width, height)` for the native titlebar container that
 /// keeps the traffic-light cluster aligned with the GPU control-button origin
 /// for the active tab-bar position.
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn titlebar_container_frame(
     window_width: f64,
     window_height: f64,
     ui_scale: f64,
+    backing_scale: f64,
     position: TabBarPosition,
     natural_center_x: f64,
     natural_center_y: f64,
+    native_height: f64,
 ) -> (f64, f64, f64, f64) {
     let center_offset = Context::macos_titlebar_center_from_top(ui_scale);
     let toolbar_height = f64::from(TOOLBAR_HEIGHT) * ui_scale;
@@ -142,11 +142,42 @@ fn titlebar_container_frame(
         TabBarPosition::Bottom => (0.0, 0.0),
         TabBarPosition::Right => (window_width - sidebar_width, window_height - toolbar_height),
     };
-    let x = (origin_x + center_offset - natural_center_x).max(0.0);
-    let y = origin_y + center_offset - natural_center_y;
-    let width = (window_width - x).max(0.0);
-    let height = titlebar_container_height(center_offset, natural_center_y);
-    (x, y, width, height)
+    let snap = |value: f64| {
+        if backing_scale > 0.0 {
+            (value * backing_scale).round() / backing_scale
+        } else {
+            value
+        }
+    };
+    let x = snap((origin_x + center_offset - natural_center_x).max(0.0));
+    let y = snap(origin_y + center_offset - natural_center_y);
+    // Keep AppKit's native titlebar container height and full width so the
+    // standard traffic-light cells keep their native rendering quality; only
+    // translate the container to the active tab-bar corner.
+    (x, y, window_width, native_height)
+}
+
+/// Returns the AppKit tracking rectangle covering the whole traffic-light
+/// cluster (including gaps between circular buttons), matching the area
+/// AppKit uses to reveal all control glyphs together.
+#[cfg(target_os = "macos")]
+fn titlebar_cluster_tracking_rect(first: NSRect, last: NSRect) -> NSRect {
+    let min_x = first.origin.x.min(last.origin.x);
+    let max_x = (first.origin.x + first.size.width).max(last.origin.x + last.size.width);
+    let min_y = first.origin.y.min(last.origin.y);
+    let max_y = (first.origin.y + first.size.height).max(last.origin.y + last.size.height);
+    NSRect::new(
+        NSPoint::new(min_x, min_y),
+        NSSize::new((max_x - min_x).max(0.0), (max_y - min_y).max(0.0)),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn rect_approx_eq(lhs: NSRect, rhs: NSRect) -> bool {
+    (lhs.origin.x - rhs.origin.x).abs() < 0.01
+        && (lhs.origin.y - rhs.origin.y).abs() < 0.01
+        && (lhs.size.width - rhs.size.width).abs() < 0.01
+        && (lhs.size.height - rhs.size.height).abs() < 0.01
 }
 
 #[cfg(target_os = "macos")]
@@ -187,6 +218,11 @@ impl MacTitlebarButtons {
             tab_position: Cell::new(tab_position),
             natural_center_x: Cell::new(first_frame.origin.x + first_frame.size.width * 0.5),
             natural_center_y: Cell::new(first_frame.origin.y + first_frame.size.height * 0.5),
+            native_container_height: Cell::new(
+                (unsafe { titlebar_view.superview() })
+                    .map(|container| container.frame().size.height)
+                    .unwrap_or(32.0),
+            ),
             repositioning: Cell::new(false),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -249,9 +285,11 @@ impl MacTitlebarButtons {
                     window_size.width,
                     window_size.height,
                     ivars.ui_scale.get(),
+                    ivars.window.backingScaleFactor(),
                     ivars.tab_position.get(),
                     ivars.natural_center_x.get(),
                     ivars.natural_center_y.get(),
+                    ivars.native_container_height.get(),
                 );
                 let container_frame = container.frame();
                 if (container_frame.origin.x - target_x).abs() > 0.01
@@ -284,9 +322,58 @@ impl MacTitlebarButtons {
                         button.setFrameOrigin(NSPoint::new(frame.origin.x, target_button_y));
                     }
                 }
+                if let Some(theme) = unsafe { container.superview() } {
+                    Self::sync_cluster_tracking(&theme, &buttons);
+                }
             }
         }
         ivars.repositioning.set(false);
+    }
+
+    fn sync_cluster_tracking(theme: &NSView, buttons: &[Retained<NSButton>]) {
+        let (Some(first), Some(last)) = (buttons.first(), buttons.last()) else {
+            return;
+        };
+        let first_rect = first.convertRect_toView(first.bounds(), Some(theme));
+        let last_rect = last.convertRect_toView(last.bounds(), Some(theme));
+        let target = titlebar_cluster_tracking_rect(first_rect, last_rect);
+        let mut has_target = false;
+        let areas = theme.trackingAreas();
+        for area in areas.iter() {
+            let Some(owner) = area.owner() else {
+                continue;
+            };
+            let owner_is_theme = std::ptr::eq(
+                Retained::as_ptr(&owner).cast::<NSView>(),
+                theme as *const NSView,
+            );
+            let options = area.options();
+            let is_cluster = owner_is_theme
+                && options.contains(NSTrackingAreaOptions::MouseEnteredAndExited)
+                && !options.contains(NSTrackingAreaOptions::MouseMoved);
+            if !is_cluster {
+                continue;
+            }
+            if rect_approx_eq(area.rect(), target) {
+                has_target = true;
+            } else {
+                theme.removeTrackingArea(&area);
+            }
+        }
+        if !has_target {
+            let theme_obj: &AnyObject = unsafe { &*(theme as *const NSView).cast::<AnyObject>() };
+            let tracking = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    target,
+                    NSTrackingAreaOptions::MouseEnteredAndExited
+                        | NSTrackingAreaOptions::ActiveAlways,
+                    Some(theme_obj),
+                    None,
+                )
+            };
+            theme.addTrackingArea(&tracking);
+        }
     }
 
     fn set_layout(&self, tab_position: TabBarPosition, ui_scale: f64) {
@@ -310,9 +397,6 @@ impl MacTitlebarButtons {
         let appearance = appearance.as_deref();
         let ivars = self.ivars();
         ivars.window.setAppearance(appearance);
-        for button in Self::current_buttons(&ivars.window) {
-            button.setAppearance(appearance);
-        }
         self.reposition();
     }
 }
@@ -769,22 +853,6 @@ mod font_family_change_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn titlebar_buttons_center_in_tab_bar() {
-        use super::{Context, titlebar_container_height};
-
-        let center = Context::macos_titlebar_center_from_top(1.0);
-        assert!((center - 20.5).abs() < f64::EPSILON);
-        // Native macOS 27 traffic lights use a 14 pt button at natural
-        // titlebar origin y=9. Centering at 20.5 pt below the top needs a
-        // 36.5 pt titlebar container while leaving the button origin intact,
-        // so AppKit's hover-glyph tracking keeps working.
-        let height = titlebar_container_height(center, 16.0);
-        assert!((height - 36.5).abs() < f64::EPSILON);
-        assert!((Context::macos_titlebar_center_from_top(1.5) - 30.75).abs() < f64::EPSILON);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
     fn titlebar_buttons_follow_tab_bar_position() {
         use super::titlebar_container_frame;
         use crate::manifest::TabBarPosition;
@@ -794,20 +862,49 @@ mod font_family_change_tests {
         let (cx, cy) = (16.0, 16.0);
         let close_center = |frame: (f64, f64, f64, f64)| (frame.0 + cx, frame.1 + cy);
 
-        let top = titlebar_container_frame(w, h, 1.0, TabBarPosition::Top, cx, cy);
-        let left = titlebar_container_frame(w, h, 1.0, TabBarPosition::Left, cx, cy);
-        let bottom = titlebar_container_frame(w, h, 1.0, TabBarPosition::Bottom, cx, cy);
-        let right = titlebar_container_frame(w, h, 1.0, TabBarPosition::Right, cx, cy);
+        let top = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Top, cx, cy, 32.0);
+        let left = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Left, cx, cy, 32.0);
+        let bottom = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Bottom, cx, cy, 32.0);
+        let right = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Right, cx, cy, 32.0);
 
         assert_eq!(top, left);
+        assert_eq!(top.3, 32.0);
+        assert_eq!(top.2, w);
         assert!((close_center(top).0 - 20.5).abs() < f64::EPSILON);
         assert!((close_center(top).1 - (h - 20.5)).abs() < f64::EPSILON);
         assert!((close_center(bottom).0 - 20.5).abs() < f64::EPSILON);
         assert!((close_center(bottom).1 - 20.5).abs() < f64::EPSILON);
         assert!((close_center(right).0 - (w - 220.0 + 20.5)).abs() < f64::EPSILON);
         assert!((close_center(right).1 - (h - 20.5)).abs() < f64::EPSILON);
-        assert!(right.2 > 0.0 && right.0 + right.2 <= w + 1e-6);
-        assert!(bottom.3 > 0.0 && bottom.1 >= 0.0);
+        assert_eq!(bottom.3, 32.0);
+        assert!(bottom.1 >= 0.0);
+
+        // Pixel-snap container origins on 1x displays for crisp native controls.
+        let snapped = titlebar_container_frame(w, h, 1.0, 1.0, TabBarPosition::Top, cx, cy, 32.0);
+        assert!((snapped.0 - snapped.0.round()).abs() < f64::EPSILON);
+        assert!((snapped.1 - snapped.1.round()).abs() < f64::EPSILON);
+        assert!((super::Context::macos_titlebar_center_from_top(1.0) - 20.5).abs() < f64::EPSILON);
+        assert!((super::Context::macos_titlebar_center_from_top(1.5) - 30.75).abs() < f64::EPSILON);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn titlebar_tracking_area_covers_gaps_between_buttons() {
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+        use super::titlebar_cluster_tracking_rect;
+
+        let first = NSRect::new(NSPoint::new(10.0, 20.0), NSSize::new(14.0, 14.0));
+        let last = NSRect::new(NSPoint::new(56.0, 20.0), NSSize::new(14.0, 14.0));
+        let rect = titlebar_cluster_tracking_rect(first, last);
+        assert_eq!(rect.origin.x, 10.0);
+        assert_eq!(rect.origin.y, 20.0);
+        assert_eq!(rect.size.width, 60.0);
+        assert_eq!(rect.size.height, 14.0);
+        // The gap midpoint between the first two buttons lies inside the
+        // cluster tracking area so hover glyphs stay visible between buttons.
+        assert!(rect.origin.x <= 33.0 && 33.0 <= rect.origin.x + rect.size.width);
+        assert!(rect.origin.y <= 27.0 && 27.0 <= rect.origin.y + rect.size.height);
     }
 
     #[test]
