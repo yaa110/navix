@@ -1,0 +1,19 @@
+src/gui/uniforms/toolbar.rs
+  s_66bafb04557bfa::t_9854e9c1ffd070 179-198,202,204-210,216-223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cf9a8a398cbd1d3c13ead84318f019fb17af4b0f",
+  "prompts": {},
+  "sessions": {
+    "s_66bafb04557bfa": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d3eebb0fdffe2Cy3oBw7egbJl4",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
