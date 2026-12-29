@@ -231,11 +231,7 @@ impl TabText {
             let right_reserved = (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
             let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
             let max_title_px = max_title_w.floor() as u32;
-            let title_font = if is_selected {
-                &FONT_UI_MEDIUM
-            } else {
-                &FONT_UI
-            };
+            let title_font = tab_title_font(is_selected);
             let cache_key = format!(
                 "t:{}:{max_title_px}:{}",
                 if is_selected { "m" } else { "r" },
@@ -373,11 +369,7 @@ impl TabText {
                 let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
                 let max_title_px = max_title_w.floor() as u32;
                 let is_selected = tab_bar.is_selected(tab.id);
-                let title_font = if is_selected {
-                    &FONT_UI_MEDIUM
-                } else {
-                    &FONT_UI
-                };
+                let title_font = tab_title_font(is_selected);
                 let cache_key = format!(
                     "t:{}:{max_title_px}:{}",
                     if is_selected { "m" } else { "r" },
@@ -688,6 +680,14 @@ impl TabText {
     }
 }
 
+fn tab_title_font(is_selected: bool) -> &'static Attrs<'static> {
+    if is_selected {
+        &FONT_UI_MEDIUM
+    } else {
+        &FONT_UI
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,8 +730,10 @@ mod tests {
     #[test]
     fn selected_tab_uses_medium_face_and_others_use_regular() {
         let mut fs = ui_font_system();
-        let regular = TabText::build_fitted_title(&mut fs, "shell", 24.0, 200.0, &FONT_UI);
-        let medium = TabText::build_fitted_title(&mut fs, "shell", 24.0, 200.0, &FONT_UI_MEDIUM);
+        let regular =
+            TabText::build_fitted_title(&mut fs, "shell", 24.0, 200.0, tab_title_font(false));
+        let medium =
+            TabText::build_fitted_title(&mut fs, "shell", 24.0, 200.0, tab_title_font(true));
         let face_name = |font_system: &FontSystem, buf: &TextBuffer| {
             buf.layout_runs()
                 .next()
