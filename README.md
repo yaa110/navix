@@ -8,7 +8,7 @@
   A GPU-accelerated Rust terminal emulator with vertical/horizontal tabs, splits, stacked panes, and a persistent floating pane.
 </p>
 
-![Navix screenshot](navix.png)
+![Navix screenshot](screenshots/navix-hero.png)
 
 ## Features
 
