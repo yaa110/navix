@@ -1,0 +1,27 @@
+crates/pty/src/integrations/scripts/fish.fish
+  s_95b9d6083b27d1::t_97ed0f923563d5 95
+  s_95b9d6083b27d1::t_63762595ebb17e 98
+src/tests/vte.rs
+  s_95b9d6083b27d1::t_178ea87a777208 3274-3275,3363-3368,3373-3377
+  s_95b9d6083b27d1::t_1a5c2248865a15 3319-3344,3346-3351
+  s_95b9d6083b27d1::t_5ae0afdf58978a 3380-3384
+  s_95b9d6083b27d1::t_2080c0da782fb4 3316-3318,3345,3352-3362,3369-3372,3378-3379,3385-3387
+  s_95b9d6083b27d1::t_8b0017fe31acc3 3255-3256
+  s_95b9d6083b27d1::t_2f120e5ec3b3f1 3257-3273,3276-3315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2f57419db364c86930cce24c37505109b45d1399",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
