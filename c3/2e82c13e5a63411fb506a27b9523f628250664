@@ -1,0 +1,27 @@
+src/gui/native_menu.rs
+  s_95b9d6083b27d1::t_530cc9dbb9cf5b 64
+  s_95b9d6083b27d1::t_65a221accc3507 839,842,844-858
+  s_95b9d6083b27d1::t_ca6fe5e3288ac0 65-116
+  s_95b9d6083b27d1::t_c6ebc905275376 20,840-841
+  s_95b9d6083b27d1::t_ebc5222883bd53 12,16-18
+src/cmd/terminal.rs
+  s_95b9d6083b27d1::t_8c9fffdb990c05 72-83
+src/gui/app.rs
+  s_95b9d6083b27d1::t_f9747f5ed9f7ec 186-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c32e82c13e5a63411fb506a27b9523f628250664",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
