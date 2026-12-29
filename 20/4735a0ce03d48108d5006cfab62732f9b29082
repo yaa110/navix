@@ -1,0 +1,59 @@
+src/gui/render/components/chrome/bindings.rs
+  s_95b9d6083b27d1::t_82b1ef93720fd2 98-99,102,104,106
+  s_95b9d6083b27d1::t_d4c2fd545780a9 151-153
+  s_95b9d6083b27d1::t_26e9c465664bf8 14,29-31,39,44-46,64-66,219
+src/gui/widgets/pane.rs
+  s_95b9d6083b27d1::t_c78477375b33a8 1313-1317
+  s_95b9d6083b27d1::t_c7631aff54499a 1131-1136
+  s_95b9d6083b27d1::t_51a0aa6f3e75b2 1408,1414-1415,1418-1423
+  s_95b9d6083b27d1::t_f12190a806fcb4 1409-1413,1416-1417
+  s_95b9d6083b27d1::t_8039d523aaaf79 1407
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_8094cb4acedddc 549-561,563-565
+src/gui/native_menu.rs
+  s_95b9d6083b27d1::t_5c5ec513cc533f 2,16,27,32,35-42,44-45,48-50,56-122,124-136,139-140,157-183,191-192,277,301,354,561-562
+  s_95b9d6083b27d1::t_aa7d3bb9af4190 552-553
+  s_95b9d6083b27d1::t_b5afcb0631ed65 15,28-31,255-259,343
+  s_95b9d6083b27d1::t_40e99eeb0e4bd4 254,281-290
+  s_95b9d6083b27d1::t_b07affd6a51d4e 251
+  s_95b9d6083b27d1::t_ee2da59ea40da0 123
+  s_95b9d6083b27d1::t_5fb91267bbcbb1 353,410,414,417-420
+  s_95b9d6083b27d1::t_937bbe9c01f0f2 214-250,252-253,260-276,278-280,291-300,302,311,342,344-352,374,532-551,554-560
+src/gui/handlers/mouse.rs
+  s_95b9d6083b27d1::t_0d6b37ee8d810e 2215-2231,2267
+src/gui/app.rs
+  s_95b9d6083b27d1::t_af472eb98779b3 184
+  s_95b9d6083b27d1::t_8065865a9f238e 180,183,185-190,198,204
+  s_95b9d6083b27d1::t_1b2bf7628b7581 191-197
+  s_95b9d6083b27d1::t_874ade601b1f53 21
+src/gui/context.rs
+  s_95b9d6083b27d1::t_fb8eea91eaee20 174,371-385,387-399
+  s_95b9d6083b27d1::t_b5afcb0631ed65 15-16,100-102,386
+  s_95b9d6083b27d1::t_f7338233b61cae 97-99,118,136-142
+  s_95b9d6083b27d1::t_70c2a901cb14f3 143,171-173
+src/gui/render/components/chrome/renderer.rs
+  s_95b9d6083b27d1::t_6cb6feff0592f4 198
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_dea00a0362247d 77,79-81,83-107
+  s_95b9d6083b27d1::t_c8c739a2c91891 78,82
+  s_95b9d6083b27d1::t_44c0cbcd6de155 9-11
+  s_95b9d6083b27d1::t_2b3416348affce 76
+Cargo.lock
+  s_95b9d6083b27d1::t_69ad90d541f04e 1775
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "204735a0ce03d48108d5006cfab62732f9b29082",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
