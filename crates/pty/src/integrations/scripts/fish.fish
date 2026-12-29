@@ -92,10 +92,10 @@ function __navix_setup --on-event fish_prompt
 
     if contains title $features
         function __navix_set_title_prompt --on-event fish_prompt
-            echo -en "\e]2;"(prompt_pwd)"\a"
+            printf '\e]2;%s\a' (string replace -ra '[[:cntrl:]]' '' -- (prompt_pwd))
         end
         function __navix_set_title_preexec --on-event fish_preexec
-            echo -en "\e]2;"(string replace -ra '[[:cntrl:]]' '' -- $argv[1])"\a"
+            printf '\e]2;%s\a' (string replace -ra '[[:cntrl:]]' '' -- $argv[1])
         end
     end
 

@@ -3252,3 +3252,136 @@ fn test_javanese_wide_clusters_keep_ucs_detect_frame_borders_aligned() {
         );
     }
 }
+
+#[test]
+fn fish_title_hook_does_not_inject_command_escapes_into_output() {
+    use std::process::{Command, Stdio};
+
+    let fish = ["fish", "/opt/homebrew/bin/fish", "/usr/bin/fish"]
+        .into_iter()
+        .find(|program| {
+            Command::new(program)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok()
+        });
+    let Some(fish) = fish else {
+        return;
+    };
+
+    let script_path =
+        std::env::temp_dir().join(format!("navix_fish_title_test_{}.fish", std::process::id()));
+    std::fs::write(
+        &script_path,
+        navix_pty::ShellIntegration::fish_integration_script(),
+    )
+    .unwrap();
+    let command = format!(
+        r#"source '{}'; emit fish_prompt; emit fish_preexec "printf '\\e[3mfay\\e[0m\\n'""#,
+        script_path.display()
+    );
+    let output = Command::new(fish)
+        .args(["--no-config", "-i", "-c", &command])
+        .env("NAVIX_SHELL_FEATURES", "title")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&script_path);
+    assert!(output.status.success(), "fish failed: {:?}", output);
+
+    let grid = TerminalGrid::new(80, 24, 10.0, 20.0, 100);
+    let mut handler = TermHandler::new(grid);
+    let state = ParserState::default();
+    let _ = navix_vte::parse(&state, &output.stdout, &mut handler);
+    let sb = handler.grid.scrollback();
+    let mut buf = vec![Cell::BLANK; 80];
+    for row in 0..sb.len() {
+        if sb.read_row(row, &mut buf).is_none() {
+            continue;
+        }
+        let text: String = buf.iter().map(|cell| cell.ch).collect();
+        assert!(
+            !text.contains("fay"),
+            "title hook emitted printable command bytes into the terminal grid: {text:?}\nraw stdout: {:?}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+    assert!(
+        handler.window.title.contains(r"\e[3mfay\e[0m\n"),
+        "expected literal command text in the window title, got {:?}",
+        handler.window.title
+    );
+}
+
+#[test]
+fn sgr_italic_output_renders_exactly_one_row() {
+    struct Case {
+        bytes: &'static [u8],
+        expected: &'static str,
+        styled: &'static [(usize, u16)],
+    }
+    let cases = [
+        Case {
+            bytes: b"\x1b[3mfay\x1b[0m\r\n",
+            expected: "fay",
+            styled: &[(0, scrollback::FLAG_ITALIC)],
+        },
+        Case {
+            bytes: b"plain\r\n",
+            expected: "plain",
+            styled: &[],
+        },
+        Case {
+            bytes: b"\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m\r\n",
+            expected: "bold italic",
+            styled: &[(0, scrollback::FLAG_BOLD), (5, scrollback::FLAG_ITALIC)],
+        },
+        Case {
+            bytes: b"1\r\n",
+            expected: "1",
+            styled: &[],
+        },
+    ];
+    for Case {
+        bytes,
+        expected,
+        styled,
+    } in cases
+    {
+        let grid = TerminalGrid::new(80, 24, 10.0, 20.0, 100);
+        let mut handler = TermHandler::new(grid);
+        let state = ParserState::default();
+        let _ = navix_vte::parse(&state, bytes, &mut handler);
+        let sb = handler.grid.scrollback();
+        let mut rows = Vec::new();
+        let mut row = vec![Cell::BLANK; 80];
+        for r in 0..sb.len() {
+            if sb.read_row(r, &mut row).is_none() {
+                continue;
+            }
+            let text: String = row
+                .iter()
+                .map(|cell| cell.ch)
+                .collect::<String>()
+                .trim_end()
+                .to_string();
+            if !text.is_empty() {
+                rows.push((text, row.clone()));
+            }
+        }
+        assert_eq!(
+            rows.len(),
+            1,
+            "expected one rendered row for {expected:?}: {rows:?}"
+        );
+        assert_eq!(rows[0].0, expected);
+        for &(col, flag) in styled {
+            assert_eq!(
+                rows[0].1[col].flags & (scrollback::FLAG_BOLD | scrollback::FLAG_ITALIC),
+                flag,
+                "col {col} style mismatch in {rows:?}"
+            );
+        }
+    }
+}
