@@ -166,7 +166,15 @@ impl TabText {
                 )
             };
 
+            let is_selected = tab_bar.is_selected(tab.id);
+            let is_hovered = tab_bar.is_hovered(tab.id);
+
             if is_pinned && !is_vertical {
+                let pinned_color = if is_selected {
+                    uniform.pinned_index_rgba
+                } else {
+                    uniform.index_rgba
+                };
                 self.render_pinned_glyph(
                     &mut vertices,
                     atlas,
@@ -176,7 +184,7 @@ impl TabText {
                     (
                         [tab_x, y, tab_w, TAB_HEIGHT * scale_factor],
                         scale_factor,
-                        uniform.pinned_index_rgba,
+                        pinned_color,
                     ),
                 );
                 if tab.has_bell {
@@ -193,9 +201,6 @@ impl TabText {
                 }
                 continue;
             }
-
-            let is_selected = tab_bar.is_selected(tab.id);
-            let is_hovered = tab_bar.is_hovered(tab.id);
 
             let color = if is_selected {
                 uniform.title_selected_rgba
@@ -345,6 +350,11 @@ impl TabText {
             };
 
             if is_pinned && !is_vertical {
+                let pinned_color = if tab_bar.is_selected(id) {
+                    uniform.pinned_index_rgba
+                } else {
+                    uniform.index_rgba
+                };
                 self.render_pinned_glyph(
                     &mut vertices,
                     atlas,
@@ -354,7 +364,7 @@ impl TabText {
                     (
                         [drag_x, drag_y, tab_w, TAB_HEIGHT * scale_factor],
                         scale_factor,
-                        uniform.pinned_index_rgba,
+                        pinned_color,
                     ),
                 );
             } else {

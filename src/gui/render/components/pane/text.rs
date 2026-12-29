@@ -14,7 +14,7 @@ use crate::{
     gui::{
         Context, FONT_UI, FONT_UI_MEDIUM,
         text::{Atlas, TextVertex},
-        uniforms::PaneUniform,
+        uniforms::{PaneUniform, dim_foreground_rgba, primary_foreground_rgba},
         widgets::{
             FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
             FLOATING_PANE_TOP_BAR_HEIGHT, FloatingPane, PANE_BORDER_THICKNESS, PANE_OUTER_GAP,
@@ -153,6 +153,9 @@ impl PaneText {
         }
 
         let font_size = PANE_TITLE_FONT_SIZE * ctx.screen.scale_factor;
+        let theme = ctx.config.theme(ctx.is_dark);
+        let fg_rgba = primary_foreground_rgba(theme);
+        let dim_fg_rgba = dim_foreground_rgba(theme);
         let decorations = ctx.config.window.decorations_state();
 
         let top = PaneState::top(
@@ -209,11 +212,7 @@ impl PaneText {
                 PaneBorderStyle::Borderless => continue,
             };
 
-            let color = if is_focused {
-                uniform.focused_rgba
-            } else {
-                uniform.border_rgba
-            };
+            let color = if is_focused { fg_rgba } else { dim_fg_rgba };
 
             if num_panes > 1 {
                 // Stacked panes: subtle tinted strips for collapsed headers,
@@ -226,8 +225,6 @@ impl PaneText {
                 let close_font_size = 14.0 * sf;
                 let close_cap_h = close_font_size * 0.62;
                 let is_dark = ctx.is_dark;
-                let fg_rgba: [f32; 4] =
-                    (&ctx.config.theme(is_dark).surface.primary.foreground).into();
                 let strip_h_px = stack_offset * sf;
                 let bx_px = box_x * sf;
                 let bw_px = box_w * sf;
@@ -265,7 +262,7 @@ impl PaneText {
                             pill_w,
                             pill_h,
                             pill_w * 0.5,
-                            uniform.focused_rgba,
+                            fg_rgba,
                         );
                     }
 
@@ -310,8 +307,7 @@ impl PaneText {
                     let badge_y = sy_px + (strip_h_px + badge_cap_h) * 0.5;
                     let max_badge_right = bx_px + bw_px - 30.0 * sf;
                     if badge_x + badge_cached.width <= max_badge_right {
-                        let mut badge_col = fg_rgba;
-                        badge_col[3] *= if is_active { 0.46 } else { 0.34 };
+                        let badge_col = dim_fg_rgba;
                         vertices.extend(TextVertex::new(
                             &badge_cached.buffer,
                             atlas,
@@ -594,19 +590,15 @@ fn pane_title_attrs(medium: bool) -> &'static Attrs<'static> {
 }
 
 fn stacked_title_opacity(
-    is_dark: bool,
+    _is_dark: bool,
     is_active: bool,
-    is_focused: bool,
-    is_hovered: bool,
+    _is_focused: bool,
+    _is_hovered: bool,
 ) -> f32 {
     if is_active {
-        if is_focused { 1.0 } else { 0.72 }
-    } else if is_dark {
-        if is_hovered { 0.80 } else { 0.48 }
-    } else if is_hovered {
-        0.88
+        1.0
     } else {
-        0.72
+        crate::gui::uniforms::DIM_FOREGROUND_OPACITY
     }
 }
 
@@ -706,14 +698,21 @@ mod pane_title_tests {
         ));
     }
     #[test]
-    fn stacked_title_opacity_darkens_unselected_light_titles_only() {
-        assert!((stacked_title_opacity(false, false, false, false) - 0.72).abs() < f32::EPSILON);
-        assert!((stacked_title_opacity(false, false, false, true) - 0.88).abs() < f32::EPSILON);
-        assert!((stacked_title_opacity(true, false, false, false) - 0.48).abs() < f32::EPSILON);
-        assert!((stacked_title_opacity(true, false, false, true) - 0.80).abs() < f32::EPSILON);
+    fn stacked_titles_use_full_opacity_for_active_and_dim_for_inactive() {
         assert!((stacked_title_opacity(false, true, true, false) - 1.0).abs() < f32::EPSILON);
-        assert!((stacked_title_opacity(false, true, false, false) - 0.72).abs() < f32::EPSILON);
-        assert!((stacked_title_opacity(true, true, false, false) - 0.72).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(true, true, false, false) - 1.0).abs() < f32::EPSILON);
+        assert!((stacked_title_opacity(false, true, false, true) - 1.0).abs() < f32::EPSILON);
+        for is_dark in [false, true] {
+            for is_focused in [false, true] {
+                for is_hovered in [false, true] {
+                    assert!(
+                        (stacked_title_opacity(is_dark, false, is_focused, is_hovered) - 0.75)
+                            .abs()
+                            < f32::EPSILON
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -139,10 +139,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let has_box = (is_frame + is_outline) * (1.0 - is_internal);
 
     let border_color = mix(pane.border_rgba, pane.focused_rgba, is_focused);
-    // Stacked pane separators use a softer, lower-contrast hairline inset from
-    // the outer pane edges so they read as secondary internal dividers rather
-    // than primary split borders.
-    let stack_color = vec4<f32>(pane.border_rgba.rgb, pane.border_rgba.a * 0.52);
+    // Stacked pane separators share the dimmed foreground border color.
+    let stack_color = pane.border_rgba;
     let stack_inset = 10.0 * scale;
     let stack_x_mask = step(stack_inset, in.local.x) * (1.0 - step(in.size.x - stack_inset, in.local.x));
 

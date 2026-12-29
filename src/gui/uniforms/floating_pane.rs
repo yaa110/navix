@@ -4,7 +4,10 @@ use navix_macros::Std140;
 use crate::{
     color::Color,
     gui::{
-        uniforms::{ButtonUniform, ToolbarUniform, WINDOW_RADIUS},
+        uniforms::{
+            ButtonUniform, FLOATING_PANE_RESIZE_ICON_OPACITY, ToolbarUniform, WINDOW_RADIUS,
+            foreground_rgba_with_opacity,
+        },
         widgets::{
             FLOATING_PANE_BORDER_THICKNESS, FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS,
             FLOATING_PANE_RADIUS, FLOATING_PANE_SHADOW_SOFTNESS, FLOATING_PANE_TOP_BAR_HEIGHT,
@@ -49,7 +52,7 @@ impl FloatingPaneUniform {
             top_bar_border_rgba: ToolbarUniform::border_color(is_dark),
             close_rgba: ButtonUniform::color(is_dark),
             bounds: [0.0; 4],
-            resize_icon_rgba: Self::resize_icon_default(is_dark),
+            resize_icon_rgba: Self::resize_icon_color(theme),
             window_radius: WINDOW_RADIUS,
             is_visible: 0.0,
             close_hovered: 0.0,
@@ -72,7 +75,7 @@ impl FloatingPaneUniform {
         self.top_bar_rgba = ToolbarUniform::color(is_dark, theme);
         self.top_bar_border_rgba = ToolbarUniform::border_color(is_dark);
         self.close_rgba = ButtonUniform::color(is_dark);
-        self.resize_icon_rgba = Self::resize_icon_color(is_dark, theme);
+        self.resize_icon_rgba = Self::resize_icon_color(theme);
     }
 
     fn background_color(theme: &Theme) -> [f32; 4] {
@@ -107,27 +110,31 @@ impl FloatingPaneUniform {
         }
     }
 
-    fn resize_icon_default(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.14)
-        } else {
-            Color::new(0, 0, 0, 0.7)
-        }
-        .into()
-    }
-
-    fn resize_icon_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        let alpha = if is_dark { 0.14 } else { 0.7 };
-        let mut c = theme.surface.primary.foreground.clone();
-        c.alpha = alpha;
-        c.into()
+    fn resize_icon_color(theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(theme, FLOATING_PANE_RESIZE_ICON_OPACITY)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::FloatingPaneUniform;
-    use crate::manifest::Theme;
+    use crate::{color::Color, gui::uniforms::ToolbarUniform, manifest::Theme};
+
+    fn theme_with_foreground(foreground: Color) -> Theme {
+        let mut spec = (*Theme::default_dark()).clone();
+        spec.surface.primary.foreground = foreground;
+        Theme::Owned(Box::new(spec))
+    }
+
+    fn expected_foreground(theme: &Theme) -> [f32; 4] {
+        (&theme.surface.primary.foreground).into()
+    }
+
+    fn assert_dim_resize_icon(uniform: &FloatingPaneUniform, theme: &Theme) {
+        let fg = expected_foreground(theme);
+        assert_eq!(uniform.resize_icon_rgba[..3], fg[..3]);
+        assert!((uniform.resize_icon_rgba[3] - fg[3] * 0.55).abs() < f32::EPSILON);
+    }
 
     #[test]
     fn floating_pane_shadow_is_disabled_on_linux_only() {
@@ -136,5 +143,30 @@ mod tests {
         assert_eq!(uniform.shadow_rgba[3], 0.0);
         #[cfg(not(target_os = "linux"))]
         assert!(uniform.shadow_rgba[3] > 0.0);
+    }
+
+    #[test]
+    fn floating_pane_top_bar_matches_tab_bar_and_resize_icon_is_dimmed_foreground() {
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let uniform = FloatingPaneUniform::new(is_dark, &theme);
+            assert_eq!(
+                uniform.top_bar_rgba,
+                ToolbarUniform::color(is_dark, &theme),
+                "floating top bar must match the tab bar background"
+            );
+            assert_dim_resize_icon(&uniform, &theme);
+        }
+    }
+
+    #[test]
+    fn floating_pane_colors_refresh_when_theme_changes() {
+        let custom = theme_with_foreground(Color::new(12, 34, 56, 1.0));
+        let mut uniform = FloatingPaneUniform::new(true, &Theme::default_dark());
+        uniform.set_colors(false, &custom);
+        assert_dim_resize_icon(&uniform, &custom);
+        assert_eq!(uniform.top_bar_rgba, ToolbarUniform::color(false, &custom));
     }
 }

@@ -3,10 +3,10 @@ use navix_macros::Std140;
 
 use crate::{
     gui::{
-        uniforms::{OverflowUniform, TOOLBAR_HEIGHT},
+        uniforms::{OverflowUniform, TOOLBAR_HEIGHT, primary_foreground_rgba},
         widgets::{TAB_MAX_WIDTH, TabBar},
     },
-    manifest::TabBarPosition,
+    manifest::{TabBarPosition, Theme},
 };
 
 pub const NEW_TAB_SIZE_FOLLOW: f32 = 10.0;
@@ -30,10 +30,21 @@ pub struct NewTabUniform {
 }
 
 impl NewTabUniform {
-    /// Creates a new "New Tab" button uniform.
+    /// Creates a new "New Tab" button uniform for the default appearance
+    /// palette.
     pub fn new(is_dark: bool) -> Self {
+        let theme = if is_dark {
+            Theme::default_dark()
+        } else {
+            Theme::default_light()
+        };
+        Self::with_theme(is_dark, &theme)
+    }
+
+    /// Creates a new "New Tab" button uniform for an explicit theme.
+    pub fn with_theme(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            icon_rgba: OverflowUniform::icon_color(is_dark),
+            icon_rgba: primary_foreground_rgba(theme),
             hover_rgba: OverflowUniform::hover_color(is_dark),
             size: NEW_TAB_SIZE_FIXED,
             center_x: 0.0,
@@ -46,9 +57,9 @@ impl NewTabUniform {
         }
     }
 
-    /// Updates colors based on appearance.
-    pub fn set_color(&mut self, is_dark: bool) {
-        self.icon_rgba = OverflowUniform::icon_color(is_dark);
+    /// Updates colors based on appearance and active theme.
+    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+        self.icon_rgba = primary_foreground_rgba(theme);
         self.hover_rgba = OverflowUniform::hover_color(is_dark);
     }
 

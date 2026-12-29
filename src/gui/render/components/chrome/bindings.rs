@@ -37,22 +37,19 @@ impl ChromeBindings {
     /// Creates new chrome bindings based on the application context.
     pub fn new(ctx: &Context) -> Self {
         let decorations = ctx.config.window.decorations_state();
+        let theme = ctx.config.theme(ctx.is_dark);
         let mut bindings = Self {
             state: StateUniform::new(
-                &ctx.config.theme(ctx.is_dark).surface.primary.background,
+                &theme.surface.primary.background,
                 &ctx.screen,
                 decorations.native,
                 decorations.draw_custom_buttons,
                 decorations.toolbar,
             ),
             button: ButtonUniform::new(ctx.is_dark),
-            toolbar: ToolbarUniform::new(
-                ctx.is_dark,
-                ctx.config.theme(ctx.is_dark),
-                ctx.config.tab.position,
-            ),
-            overflow: OverflowUniform::new(ctx.is_dark),
-            new_tab: NewTabUniform::new(ctx.is_dark),
+            toolbar: ToolbarUniform::new(ctx.is_dark, theme, ctx.config.tab.position),
+            overflow: OverflowUniform::with_theme(ctx.is_dark, theme),
+            new_tab: NewTabUniform::with_theme(ctx.is_dark, theme),
             tab_bar: {
                 let mut tb = TabBar::new();
                 tb.position = ctx.config.tab.position;
@@ -204,8 +201,8 @@ impl ChromeBindings {
         self.state.set_color(&theme.surface.primary.background);
         self.button.set_color(is_dark);
         self.toolbar.set_color(is_dark, theme);
-        self.overflow.set_color(is_dark);
-        self.new_tab.set_color(is_dark);
+        self.overflow.set_color(is_dark, theme);
+        self.new_tab.set_color(is_dark, theme);
         self.tabs_scrollbar.uniform.set_color(is_dark);
     }
 
@@ -432,6 +429,43 @@ mod tests {
         );
         bindings.update_tab_bar();
         bindings
+    }
+
+    #[test]
+    fn update_appearance_refreshes_toolbar_action_icon_colors() {
+        let theme = Theme::default_dark();
+        let screen = Screen {
+            scale_factor: 1.0,
+            width: 1000,
+            height: 800,
+        };
+        let mut bindings = ChromeBindings {
+            state: StateUniform::new(
+                &theme.surface.primary.background,
+                &screen,
+                false,
+                false,
+                true,
+            ),
+            button: ButtonUniform::new(true),
+            toolbar: ToolbarUniform::new(true, &theme, TabBarPosition::Top),
+            overflow: OverflowUniform::new(true),
+            new_tab: NewTabUniform::new(true),
+            tab_bar: TabBar::new(),
+            tabs_scrollbar: Scrollbar::new(true),
+            toolbar_double_click: DoubleClick::new(),
+            toolbar_double_clicked: false,
+            control_area: false,
+            prev_hover_class: 0,
+            mouse_seen: false,
+        };
+        let mut spec = (*theme).clone();
+        spec.surface.primary.foreground = crate::color::Color::new(12, 34, 56, 1.0);
+        let custom = Theme::Owned(Box::new(spec));
+        bindings.update_appearance(false, &custom);
+        let expected: [f32; 4] = (&custom.surface.primary.foreground).into();
+        assert_eq!(bindings.overflow.icon_rgba, expected);
+        assert_eq!(bindings.new_tab.icon_rgba, expected);
     }
 
     #[test]

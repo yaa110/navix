@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
-use crate::color::Color;
+use crate::{color::Color, gui::uniforms::primary_foreground_rgba, manifest::Theme};
 
 /// GPU uniform for the toolbar overflow menu button.
 #[repr(C)]
@@ -19,10 +19,21 @@ pub struct OverflowUniform {
 }
 
 impl OverflowUniform {
-    /// Creates a new overflow button uniform.
+    /// Creates a new overflow button uniform for the default appearance
+    /// palette.
     pub fn new(is_dark: bool) -> Self {
+        let theme = if is_dark {
+            Theme::default_dark()
+        } else {
+            Theme::default_light()
+        };
+        Self::with_theme(is_dark, &theme)
+    }
+
+    /// Creates a new overflow button uniform for an explicit theme.
+    pub fn with_theme(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            icon_rgba: Self::icon_color(is_dark),
+            icon_rgba: Self::icon_color(theme),
             hover_rgba: Self::hover_color(is_dark),
             size: 14.0,
             margin_right: 22.0,
@@ -34,14 +45,9 @@ impl OverflowUniform {
         }
     }
 
-    /// Returns the icon color based on appearance.
-    pub fn icon_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(227, 227, 227, 1.0)
-        } else {
-            Color::new(28, 28, 28, 1.0)
-        }
-        .into()
+    /// Returns the icon color from the active theme's primary foreground.
+    pub fn icon_color(theme: &Theme) -> [f32; 4] {
+        primary_foreground_rgba(theme)
     }
 
     /// Returns the hover background color based on appearance.
@@ -54,9 +60,9 @@ impl OverflowUniform {
         .into()
     }
 
-    /// Updates colors based on appearance.
-    pub fn set_color(&mut self, is_dark: bool) {
-        self.icon_rgba = Self::icon_color(is_dark);
+    /// Updates colors based on appearance and active theme.
+    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+        self.icon_rgba = Self::icon_color(theme);
         self.hover_rgba = Self::hover_color(is_dark);
     }
 
@@ -81,6 +87,19 @@ impl OverflowUniform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overflow_icon_and_new_tab_icon_use_theme_foreground() {
+        use crate::{gui::uniforms::NewTabUniform, manifest::Theme};
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let expected: [f32; 4] = (&theme.surface.primary.foreground).into();
+            assert_eq!(OverflowUniform::new(is_dark).icon_rgba, expected);
+            assert_eq!(NewTabUniform::new(is_dark).icon_rgba, expected);
+        }
+    }
 
     #[test]
     fn overflow_icon_uses_three_vertical_dots() {

@@ -1,5 +1,9 @@
 use crate::{
-    gui::{Screen, handlers::HitObject, uniforms::FloatingPaneUniform},
+    gui::{
+        Screen,
+        handlers::HitObject,
+        uniforms::{FloatingPaneUniform, primary_foreground_rgba},
+    },
     manifest::Theme,
 };
 
@@ -45,7 +49,7 @@ impl FloatingPane {
     /// Creates a new floating pane widget.
     pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            title_color: Self::title_color(is_dark, theme),
+            title_color: Self::title_color(theme),
             x: 0.0,
             y: 0.0,
             width: 0.0,
@@ -195,7 +199,7 @@ impl FloatingPane {
     /// Updates appearance-specific properties (colors).
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
         self.uniform.set_colors(is_dark, theme);
-        self.title_color = Self::title_color(is_dark, theme);
+        self.title_color = Self::title_color(theme);
     }
 
     /// Returns the physical center of the close button.
@@ -258,9 +262,35 @@ impl FloatingPane {
         self.uniform.close_pressed = if self.close_pressed { 1.0 } else { 0.0 };
     }
 
-    fn title_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        let mut color = theme.surface.primary.foreground.clone();
-        color.alpha = if is_dark { 0.35 } else { 0.8 };
-        color.into()
+    fn title_color(theme: &Theme) -> [f32; 4] {
+        primary_foreground_rgba(theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FloatingPane, FloatingPaneUniform};
+    use crate::{color::Color, manifest::Theme};
+
+    #[test]
+    fn floating_pane_title_is_foreground_and_refreshes_with_theme() {
+        let dark = Theme::default_dark();
+        let mut pane = FloatingPane::new(true, &dark);
+        let dark_fg: [f32; 4] = (&dark.surface.primary.foreground).into();
+        assert_eq!(pane.title_color, dark_fg);
+
+        let mut spec = (*dark).clone();
+        spec.surface.primary.foreground = Color::new(12, 34, 56, 1.0);
+        let custom = Theme::Owned(Box::new(spec));
+        pane.update_appearance(false, &custom);
+        let custom_fg: [f32; 4] = (&custom.surface.primary.foreground).into();
+        assert_eq!(pane.title_color, custom_fg);
+        let expected_resize: [f32; 4] = {
+            let mut c = custom.surface.primary.foreground.clone();
+            c.alpha *= 0.55;
+            (&c).into()
+        };
+        let _ = FloatingPaneUniform::new(false, &custom);
+        assert_eq!(pane.uniform.resize_icon_rgba, expected_resize);
     }
 }

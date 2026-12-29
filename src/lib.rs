@@ -85,11 +85,12 @@ pub mod gui {
         mod scrollbar;
         mod state;
         mod tab;
+        mod theme_colors;
         mod toolbar;
 
         pub use self::{
             button::*, floating_pane::*, menu::*, new_tab::*, overflow::*, pane::*, screen::*,
-            scrollbar::*, state::*, tab::*, toolbar::*,
+            scrollbar::*, state::*, tab::*, theme_colors::*, toolbar::*,
         };
     }
 

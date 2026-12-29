@@ -4,7 +4,9 @@ use navix_macros::Std140;
 use crate::{
     color::Color,
     gui::{
-        uniforms::{TOOLBAR_BORDER_THICKNESS, ToolbarUniform},
+        uniforms::{
+            TOOLBAR_BORDER_THICKNESS, ToolbarUniform, dim_foreground_rgba, primary_foreground_rgba,
+        },
         widgets::{TAB_CLOSE_BG_SIZE, TAB_CLOSE_ICON_SIZE, TAB_CLOSE_PADDING_RIGHT},
     },
     manifest::Theme,
@@ -51,13 +53,13 @@ impl TabUniform {
             selected_rgba: theme.surface.primary.background.clone().into(),
             hover_rgba: Self::hover_color(is_dark),
             border_selected_rgba: ToolbarUniform::border_color(is_dark),
-            title_normal_rgba: Self::title_normal_color(is_dark),
-            title_selected_rgba: Self::title_selected_color(is_dark, theme),
-            title_hover_rgba: Self::title_hover_color(is_dark),
+            title_normal_rgba: Self::title_normal_color(theme),
+            title_selected_rgba: Self::title_selected_color(theme),
+            title_hover_rgba: Self::title_hover_color(theme),
             close_icon_rgba: Self::close_icon_color(is_dark),
-            close_hover_rgba: Self::close_hover_color(is_dark),
-            index_rgba: Self::index_color(is_dark),
-            pinned_index_rgba: Self::pinned_index_color(is_dark),
+            close_hover_rgba: Self::close_hover_color(theme),
+            index_rgba: Self::index_color(theme),
+            pinned_index_rgba: Self::pinned_index_color(theme),
             toolbar_bg_rgba: ToolbarUniform::color(is_dark, theme),
             scrollbar_is_visible: 0.0,
             border_radius: 12.0,
@@ -82,33 +84,23 @@ impl TabUniform {
         self.selected_rgba = theme.surface.primary.background.clone().into();
         self.hover_rgba = Self::hover_color(is_dark);
         self.border_selected_rgba = ToolbarUniform::border_color(is_dark);
-        self.title_normal_rgba = Self::title_normal_color(is_dark);
-        self.title_selected_rgba = Self::title_selected_color(is_dark, theme);
-        self.title_hover_rgba = Self::title_hover_color(is_dark);
+        self.title_normal_rgba = Self::title_normal_color(theme);
+        self.title_selected_rgba = Self::title_selected_color(theme);
+        self.title_hover_rgba = Self::title_hover_color(theme);
         self.close_icon_rgba = Self::close_icon_color(is_dark);
-        self.close_hover_rgba = Self::close_hover_color(is_dark);
-        self.index_rgba = Self::index_color(is_dark);
-        self.pinned_index_rgba = Self::pinned_index_color(is_dark);
+        self.close_hover_rgba = Self::close_hover_color(theme);
+        self.index_rgba = Self::index_color(theme);
+        self.pinned_index_rgba = Self::pinned_index_color(theme);
         self.toolbar_bg_rgba = ToolbarUniform::color(is_dark, theme);
         self.splitter_opacity = Self::splitter_opacity(is_dark);
     }
 
-    fn index_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(140, 140, 140, 1.0)
-        } else {
-            Color::new(55, 55, 55, 1.0)
-        }
-        .into()
+    fn index_color(theme: &Theme) -> [f32; 4] {
+        dim_foreground_rgba(theme)
     }
 
-    fn pinned_index_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(200, 200, 200, 1.0)
-        } else {
-            Color::new(40, 40, 40, 1.0)
-        }
-        .into()
+    fn pinned_index_color(theme: &Theme) -> [f32; 4] {
+        primary_foreground_rgba(theme)
     }
 
     fn normal_color(is_dark: bool) -> [f32; 4] {
@@ -129,34 +121,16 @@ impl TabUniform {
         .into()
     }
 
-    fn title_normal_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(180, 180, 180, 1.0)
-        } else {
-            Color::new(45, 45, 45, 1.0)
-        }
-        .into()
+    fn title_normal_color(theme: &Theme) -> [f32; 4] {
+        dim_foreground_rgba(theme)
     }
 
-    fn title_hover_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(220, 220, 220, 1.0)
-        } else {
-            Color::new(20, 20, 20, 1.0)
-        }
-        .into()
+    fn title_hover_color(theme: &Theme) -> [f32; 4] {
+        dim_foreground_rgba(theme)
     }
 
-    fn title_selected_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        let mut rgba: [f32; 4] = theme.surface.primary.foreground.clone().into();
-        if !is_dark {
-            // Light themes need a darker selected-title contrast against the
-            // light toolbar; dark themes keep the theme foreground as-is.
-            rgba[0] *= 0.72;
-            rgba[1] *= 0.72;
-            rgba[2] *= 0.72;
-        }
-        rgba
+    fn title_selected_color(theme: &Theme) -> [f32; 4] {
+        primary_foreground_rgba(theme)
     }
 
     fn splitter_opacity(is_dark: bool) -> f32 {
@@ -172,13 +146,8 @@ impl TabUniform {
         .into()
     }
 
-    fn close_hover_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(80, 80, 80, 1.0)
-        } else {
-            Color::new(195, 195, 195, 1.0)
-        }
-        .into()
+    fn close_hover_color(theme: &Theme) -> [f32; 4] {
+        primary_foreground_rgba(theme)
     }
 }
 
@@ -200,16 +169,56 @@ mod tests {
         assert!(!splitter.contains("tab.hover_rgba"));
     }
 
+    fn theme_with_foreground(foreground: crate::color::Color) -> Theme {
+        let mut spec = (*Theme::default_dark()).clone();
+        spec.surface.primary.foreground = foreground;
+        Theme::Owned(Box::new(spec))
+    }
+
+    fn expected_foreground(theme: &Theme) -> [f32; 4] {
+        (&theme.surface.primary.foreground).into()
+    }
+
+    fn expected_dim_foreground(theme: &Theme) -> [f32; 4] {
+        let mut color = expected_foreground(theme);
+        color[3] *= 0.75;
+        color
+    }
+
     #[test]
-    fn light_tabs_use_darker_titles_indices_and_softer_splitters() {
+    fn tab_foreground_colors_follow_theme_and_dim_opacity() {
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let uniform = TabUniform::new(is_dark, &theme);
+            let fg = expected_foreground(&theme);
+            let dim = expected_dim_foreground(&theme);
+            assert_eq!(uniform.title_selected_rgba, fg);
+            assert_eq!(uniform.close_hover_rgba, fg);
+            assert_eq!(uniform.pinned_index_rgba, fg);
+            assert_eq!(uniform.title_normal_rgba, dim);
+            assert_eq!(uniform.title_hover_rgba, dim);
+            assert_eq!(uniform.index_rgba, dim);
+        }
         let dark = TabUniform::new(true, &Theme::default_dark());
         let light = TabUniform::new(false, &Theme::default_light());
-        assert!(light.title_normal_rgba[0] < dark.title_normal_rgba[0]);
-        assert!(light.title_hover_rgba[0] < dark.title_hover_rgba[0]);
-        assert!(light.index_rgba[0] < dark.index_rgba[0]);
-        assert!(light.pinned_index_rgba[0] < dark.pinned_index_rgba[0]);
-        assert!(light.title_selected_rgba[0] < 0.10);
         assert_eq!(dark.splitter_opacity, 1.0);
         assert!(light.splitter_opacity < dark.splitter_opacity);
+    }
+
+    #[test]
+    fn tab_colors_refresh_when_theme_changes() {
+        let custom = theme_with_foreground(crate::color::Color::new(12, 34, 56, 1.0));
+        let mut uniform = TabUniform::new(true, &Theme::default_dark());
+        uniform.set_color(false, &custom);
+        let fg = expected_foreground(&custom);
+        let dim = expected_dim_foreground(&custom);
+        assert_eq!(uniform.title_selected_rgba, fg);
+        assert_eq!(uniform.close_hover_rgba, fg);
+        assert_eq!(uniform.pinned_index_rgba, fg);
+        assert_eq!(uniform.title_normal_rgba, dim);
+        assert_eq!(uniform.title_hover_rgba, dim);
+        assert_eq!(uniform.index_rgba, dim);
     }
 }
