@@ -18,7 +18,7 @@ use winit::{
 #[cfg(target_os = "macos")]
 use crate::gui::handlers::ActionHandler;
 #[cfg(target_os = "macos")]
-use crate::gui::native_menu;
+use crate::gui::native_menu::{self, NativeMenuEvent};
 use crate::{
     gui::{
         AppMode, Context, handlers,
@@ -177,22 +177,31 @@ impl ApplicationHandler for App {
             return;
         }
         #[cfg(target_os = "macos")]
-        while let Some(action) = native_menu::take_pending_action() {
+        while let Some(event) = native_menu::take_pending_event() {
             if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut()) {
                 let handled = panic::catch_unwind(AssertUnwindSafe(|| {
-                    let dirty = ActionHandler::handle(
-                        ctx,
-                        engine,
-                        event_loop,
-                        self.conf_path.as_str(),
-                        action,
-                    );
+                    let dirty = match event {
+                        NativeMenuEvent::Action(action) => ActionHandler::handle(
+                            ctx,
+                            engine,
+                            event_loop,
+                            self.conf_path.as_str(),
+                            action,
+                        ),
+                        NativeMenuEvent::Step(kind, delta) => handlers::handle_menu_stepper(
+                            ctx,
+                            engine,
+                            self.conf_path.as_str(),
+                            kind,
+                            delta,
+                        ),
+                    };
                     if dirty {
                         ctx.window.request_redraw();
                     }
                 }));
                 if handled.is_err() {
-                    error!(?action, "deferred native menu action panicked");
+                    error!(?event, "deferred native menu event panicked");
                 }
             }
         }

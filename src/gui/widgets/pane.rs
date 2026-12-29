@@ -1128,6 +1128,12 @@ impl PaneState {
     /// Returns the logical Y coordinate where panes start.
     pub fn top(show_toolbar: bool, custom_buttons: bool, tab_bar_position: TabBarPosition) -> f32 {
         if show_toolbar && !matches!(tab_bar_position, TabBarPosition::Top) {
+            #[cfg(target_os = "macos")]
+            if custom_buttons && !matches!(tab_bar_position, TabBarPosition::Left) {
+                // Native macOS traffic lights always sit at the window's top-left,
+                // so keep panes clear of them for bottom/right tab bars too.
+                return TOOLBAR_HEIGHT;
+            }
             0.0
         } else if show_toolbar || custom_buttons {
             TOOLBAR_HEIGHT
@@ -1304,8 +1310,11 @@ fn calculate_pty_size(rect: &Rect, glyph_w: f32, glyph_h: f32, padding: f32) -> 
 mod content_padding_tests {
     use navix_bsp_tree::Rect;
 
-    use super::{PanePadding, pane_content_padding};
-    use crate::manifest::PaneBorderStyle;
+    use super::{PanePadding, PaneState, pane_content_padding};
+    use crate::{
+        gui::uniforms::TOOLBAR_HEIGHT,
+        manifest::{PaneBorderStyle, TabBarPosition},
+    };
 
     fn assert_close(actual: f32, expected: f32) {
         assert!(
@@ -1393,6 +1402,23 @@ mod content_padding_tests {
 
         assert_eq!(compact.pty_size(&rect(), 10.0, 20.0, 2, false), single);
         assert_eq!(zoomed, single);
+    }
+
+    #[test]
+    fn test_macos_native_controls_reserve_top_strip_when_tab_bar_is_not_top() {
+        let top = PaneState::top(true, true, TabBarPosition::Top);
+        let left = PaneState::top(true, true, TabBarPosition::Left);
+        let bottom = PaneState::top(true, true, TabBarPosition::Bottom);
+        let right = PaneState::top(true, true, TabBarPosition::Right);
+        assert_close(top, TOOLBAR_HEIGHT);
+        assert_close(left, 0.0);
+        if cfg!(target_os = "macos") {
+            assert_close(bottom, TOOLBAR_HEIGHT);
+            assert_close(right, TOOLBAR_HEIGHT);
+        } else {
+            assert_close(bottom, 0.0);
+            assert_close(right, 0.0);
+        }
     }
 
     #[test]

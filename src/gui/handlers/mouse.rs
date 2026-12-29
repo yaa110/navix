@@ -2212,6 +2212,23 @@ fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
         },
         OverflowProfile::Quick => MenuItem::quick_overflow_items(),
     };
+    #[cfg(target_os = "macos")]
+    if PointerButtonHandler::use_native_context_menu(ctx) {
+        let bindings = &engine.renderer.chrome.pipeline.bindings;
+        let (center_x, center_y) = bindings.toolbar.overflow_center_px(
+            bindings.state.scale_factor,
+            bindings.state.resolution[0],
+            bindings.state.resolution[1],
+            bindings.overflow.margin_right,
+        );
+        if native_menu::defer_context_menu(
+            ctx,
+            PhysicalPosition::new(center_x as f64, center_y as f64),
+            &items,
+        ) {
+            return;
+        }
+    }
     let (menu_width, menu_height) = {
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         menu.set_items(MenuCacheKey::OverflowMenu, items);
@@ -2247,7 +2264,7 @@ fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
 }
 
 /// Applies a menu stepper click, persists the relevant setting, and reloads config.
-fn handle_menu_stepper(
+pub(crate) fn handle_menu_stepper(
     ctx: &mut Context,
     engine: &mut Engine,
     conf_path: &str,

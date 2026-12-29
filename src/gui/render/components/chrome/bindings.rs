@@ -11,7 +11,7 @@ use crate::{
             TabBar, TabBarBounds,
         },
     },
-    manifest::{Decorations, QuickTerminalPosition, TabBarPosition, Theme},
+    manifest::{QuickTerminalPosition, TabBarPosition, Theme},
     utils::click::DoubleClick,
 };
 
@@ -26,6 +26,9 @@ pub struct ChromeBindings {
     pub tabs_scrollbar: Scrollbar,
     pub toolbar_double_click: DoubleClick,
     pub toolbar_double_clicked: bool,
+    /// Whether the control-button area must be reserved in layout, even when
+    /// AppKit draws the native traffic lights instead of our GPU buttons.
+    control_area: bool,
     prev_hover_class: u8,
     mouse_seen: bool,
 }
@@ -33,13 +36,14 @@ pub struct ChromeBindings {
 impl ChromeBindings {
     /// Creates new chrome bindings based on the application context.
     pub fn new(ctx: &Context) -> Self {
+        let decorations = ctx.config.window.decorations_state();
         let mut bindings = Self {
             state: StateUniform::new(
                 &ctx.config.theme(ctx.is_dark).surface.primary.background,
                 &ctx.screen,
-                matches!(ctx.config.window.decorations, Decorations::Native),
-                matches!(ctx.config.window.decorations, Decorations::Custom),
-                ctx.config.window.toolbar,
+                decorations.native,
+                decorations.draw_custom_buttons,
+                decorations.toolbar,
             ),
             button: ButtonUniform::new(ctx.is_dark),
             toolbar: ToolbarUniform::new(
@@ -55,10 +59,11 @@ impl ChromeBindings {
                 tb
             },
             tabs_scrollbar: Scrollbar::new(ctx.is_dark),
-            prev_hover_class: 0,
-            mouse_seen: false,
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
+            control_area: decorations.custom_buttons,
+            prev_hover_class: 0,
+            mouse_seen: false,
         };
         bindings.update_quick_style(ctx);
         bindings.update_tab_bar();
@@ -90,13 +95,15 @@ impl ChromeBindings {
         &mut self,
         screen: &Screen,
         native_decorations: bool,
-        custom_buttons: bool,
+        draw_custom_buttons: bool,
+        control_area: bool,
         show_toolbar: bool,
     ) {
+        self.control_area = control_area;
         self.state
-            .set_visiblity(native_decorations, custom_buttons, show_toolbar);
+            .set_visiblity(native_decorations, draw_custom_buttons, show_toolbar);
         self.tab_bar
-            .update_panes(screen, show_toolbar, custom_buttons);
+            .update_panes(screen, show_toolbar, control_area);
         self.update_tabs_scrollbar();
     }
 
@@ -141,7 +148,9 @@ impl ChromeBindings {
             return;
         }
 
-        let x = if self.custom_buttons() {
+        let x = if self.control_area
+            && (self.custom_buttons() || matches!(self.tab_bar.position, TabBarPosition::Top))
+        {
             TABS_LEFT_INSET_SHOW_BUTTONS
         } else {
             TABS_LEFT_INSET_HIDE_BUTTONS
@@ -207,7 +216,7 @@ impl ChromeBindings {
     /// Triggers a layout update for all panes.
     pub fn update_pane_layout(&mut self, screen: &Screen) {
         self.tab_bar
-            .update_panes(screen, self.show_toolbar(), self.custom_buttons());
+            .update_panes(screen, self.show_toolbar(), self.control_area);
     }
 
     /// Updates the mouse position and re-evaluates hover states.

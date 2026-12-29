@@ -12,6 +12,8 @@ use winit::dpi::LogicalSize;
 use winit::icon::Icon;
 #[cfg(target_os = "linux")]
 use winit::icon::RgbaIcon;
+#[cfg(target_os = "macos")]
+use winit::platform::macos::WindowAttributesMacOS;
 use winit::{
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
@@ -92,6 +94,12 @@ impl Context {
             conf.window.toolbar = profile.tab_bar_visible;
         }
 
+        let mac_integrated_titlebar = cfg!(target_os = "macos")
+            && matches!(mode, AppMode::Main)
+            && matches!(conf.window.decorations, Decorations::Custom);
+        let native_window_frame = (matches!(conf.window.decorations, Decorations::Native)
+            && profile.show_decorations)
+            || mac_integrated_titlebar;
         let mut attrs = WindowAttributes::default()
             .with_title(env!("CARGO_PKG_NAME"))
             .with_transparent(true)
@@ -107,9 +115,7 @@ impl Context {
             } else {
                 WindowButtons::empty()
             })
-            .with_decorations(
-                matches!(conf.window.decorations, Decorations::Native) && profile.show_decorations,
-            );
+            .with_decorations(native_window_frame);
 
         #[cfg(target_os = "macos")]
         {
@@ -126,6 +132,14 @@ impl Context {
                 } else {
                     attrs = attrs.with_maximized(true);
                 }
+            }
+            if mac_integrated_titlebar {
+                attrs = attrs.with_platform_attributes(Box::new(
+                    WindowAttributesMacOS::default()
+                        .with_titlebar_transparent(true)
+                        .with_fullsize_content_view(true)
+                        .with_title_hidden(true),
+                ));
             }
         }
 
@@ -154,6 +168,10 @@ impl Context {
         }
 
         let window = Arc::new(event_loop.create_window(attrs)?);
+        #[cfg(target_os = "macos")]
+        if mac_integrated_titlebar {
+            Self::configure_macos_integrated_titlebar(window.as_ref().as_ref());
+        }
         let event_loop_proxy = event_loop.create_proxy();
 
         let screen = Screen {
@@ -348,6 +366,35 @@ impl Context {
             (w * sf).round().max(1.0) / sf,
             (h * sf).round().max(1.0) / sf,
         )
+    }
+
+    /// Removes the titlebar separator line for the custom full-size titlebar
+    /// used by the normal macOS window, while staying compatible with macOS
+    /// versions that predate `NSTitlebarSeparatorStyle`.
+    #[cfg(target_os = "macos")]
+    fn configure_macos_integrated_titlebar(window: &dyn Window) {
+        use objc2::{msg_send, rc::Retained, sel};
+        use objc2_app_kit::{NSTitlebarSeparatorStyle, NSView};
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return;
+        };
+        let Some(view) = (unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) })
+        else {
+            return;
+        };
+        let Some(ns_window) = view.window() else {
+            return;
+        };
+        let selector = sel!(setTitlebarSeparatorStyle:);
+        let responds: bool = unsafe { msg_send![&*ns_window, respondsToSelector: selector] };
+        if responds {
+            ns_window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+        }
     }
 
     /// Returns `(x, y, width, height)` in top-left logical coordinates for the

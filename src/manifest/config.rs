@@ -277,7 +277,10 @@ pub enum PaneEqualizeMode {
 /// Snapshot of window decoration state.
 pub struct DecorationsState {
     pub native: bool,
+    /// Whether the window-control area is present and must be reserved in layout.
     pub custom_buttons: bool,
+    /// Whether the control buttons are drawn by our GPU chrome instead of AppKit.
+    pub draw_custom_buttons: bool,
     pub toolbar: bool,
 }
 
@@ -543,9 +546,23 @@ impl Default for Terminal {
 impl Window {
     /// Returns the current decoration visibility state.
     pub fn decorations_state(&self) -> DecorationsState {
+        let (native, custom_buttons, draw_custom_buttons) = match self.decorations {
+            Decorations::Native => (true, false, false),
+            Decorations::Hidden => (false, false, false),
+            Decorations::Custom => {
+                if cfg!(target_os = "macos") {
+                    // macOS uses AppKit's native traffic lights over the custom
+                    // full-size transparent titlebar/tab bar.
+                    (true, true, false)
+                } else {
+                    (false, true, true)
+                }
+            },
+        };
         DecorationsState {
-            native: matches!(self.decorations, Decorations::Native),
-            custom_buttons: matches!(self.decorations, Decorations::Custom),
+            native,
+            custom_buttons,
+            draw_custom_buttons,
             toolbar: self.toolbar,
         }
     }

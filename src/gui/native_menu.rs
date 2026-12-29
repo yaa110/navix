@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     panic,
     panic::AssertUnwindSafe,
@@ -12,8 +12,8 @@ use objc2::{
     runtime::{AnyObject, NSObject},
     sel,
 };
-use objc2_app_kit::{NSImage, NSMenu, NSMenuItem, NSView};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
+use objc2_app_kit::{NSButton, NSImage, NSMenu, NSMenuItem, NSTextAlignment, NSTextField, NSView};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use tracing::error;
 use winit::{
     dpi::PhysicalPosition,
@@ -24,25 +24,120 @@ use winit::{
 use crate::gui::{
     Context,
     handlers::Action,
-    widgets::{MENU_WIDTH, MenuItem},
+    widgets::{
+        FONT_SIZE_MAX, FONT_SIZE_MIN, MENU_ITEM_HEIGHT, MENU_STEPPER_BUTTON_SIZE, MENU_STEPPER_GAP,
+        MENU_STEPPER_RIGHT_PADDING, MENU_STEPPER_VALUE_WIDTH, MENU_WIDTH, MenuItem,
+        MenuStepperKind, SCALE_FACTOR_MAX, SCALE_FACTOR_MIN, format_font_size, format_scale_factor,
+        stepped_font_size, stepped_scale_factor,
+    },
 };
 
-static PENDING_ACTIONS: OnceLock<Mutex<VecDeque<Action>>> = OnceLock::new();
-
-fn pending_actions() -> &'static Mutex<VecDeque<Action>> {
-    PENDING_ACTIONS.get_or_init(|| Mutex::new(VecDeque::new()))
+/// A deferred event produced by a native macOS menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMenuEvent {
+    Action(Action),
+    Step(MenuStepperKind, i8),
 }
 
-/// Pops the next action chosen from a deferred macOS native context menu.
-pub fn take_pending_action() -> Option<Action> {
-    pending_actions()
+static PENDING_EVENTS: OnceLock<Mutex<VecDeque<NativeMenuEvent>>> = OnceLock::new();
+
+fn pending_events() -> &'static Mutex<VecDeque<NativeMenuEvent>> {
+    PENDING_EVENTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Pops the next event chosen from a deferred macOS native context menu.
+pub fn take_pending_event() -> Option<NativeMenuEvent> {
+    pending_events()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .pop_front()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NativeStepperValue {
+    ScaleFactor(f64),
+    FontSize(f32),
+}
+
+impl NativeStepperValue {
+    fn parse(kind: MenuStepperKind, raw: &str) -> Option<Self> {
+        let number = raw.trim().trim_end_matches('x').parse::<f64>().ok()?;
+        let value = match kind {
+            MenuStepperKind::ScaleFactor => Self::ScaleFactor(number),
+            MenuStepperKind::FontSize => Self::FontSize(number as f32),
+        };
+        Some(value)
+    }
+
+    fn kind(self) -> MenuStepperKind {
+        match self {
+            Self::ScaleFactor(_) => MenuStepperKind::ScaleFactor,
+            Self::FontSize(_) => MenuStepperKind::FontSize,
+        }
+    }
+
+    fn display(self) -> String {
+        match self {
+            Self::ScaleFactor(value) => format_scale_factor(value),
+            Self::FontSize(value) => format_font_size(value),
+        }
+    }
+
+    fn can_dec(self) -> bool {
+        match self {
+            Self::ScaleFactor(value) => value > SCALE_FACTOR_MIN + f64::EPSILON,
+            Self::FontSize(value) => value > FONT_SIZE_MIN + f32::EPSILON,
+        }
+    }
+
+    fn can_inc(self) -> bool {
+        match self {
+            Self::ScaleFactor(value) => value < SCALE_FACTOR_MAX - f64::EPSILON,
+            Self::FontSize(value) => value < FONT_SIZE_MAX - f32::EPSILON,
+        }
+    }
+
+    fn step(&mut self, delta: i8) -> bool {
+        let next = match *self {
+            Self::ScaleFactor(value) => Self::ScaleFactor(stepped_scale_factor(value, delta)),
+            Self::FontSize(value) => Self::FontSize(stepped_font_size(value, delta)),
+        };
+        let changed = match (*self, next) {
+            (Self::ScaleFactor(current), Self::ScaleFactor(next)) => {
+                (next - current).abs() > f64::EPSILON
+            },
+            (Self::FontSize(current), Self::FontSize(next)) => {
+                (next - current).abs() > f32::EPSILON
+            },
+            _ => false,
+        };
+        if changed {
+            *self = next;
+        }
+        changed
+    }
+}
+
+struct NativeStepperRow {
+    value: NativeStepperValue,
+    value_field: Retained<NSTextField>,
+    minus_button: Retained<NSButton>,
+    plus_button: Retained<NSButton>,
+}
+
+impl NativeStepperRow {
+    fn refresh(&self) {
+        self.value_field
+            .setStringValue(&NSString::from_str(&self.value.display()));
+        self.minus_button.setEnabled(self.value.can_dec());
+        self.plus_button.setEnabled(self.value.can_inc());
+    }
+}
+
 struct MenuTargetIvars {
     selected: Cell<Option<usize>>,
+    stepper_rows: RefCell<Vec<NativeStepperRow>>,
+    stepper_clicked: Cell<bool>,
 }
 
 define_class!(
@@ -59,6 +154,33 @@ define_class!(
                 self.ivars().selected.set(Some(tag as usize));
             }
         }
+
+        #[unsafe(method(stepperClicked:))]
+        fn stepper_clicked(&self, sender: &NSButton) {
+            let tag = sender.tag();
+            if tag < 0 {
+                return;
+            }
+            let tag = tag as usize;
+            let row_index = tag >> 1;
+            let delta = if tag & 1 == 1 { 1 } else { -1 };
+            let kind = {
+                let mut rows = self.ivars().stepper_rows.borrow_mut();
+                let Some(row) = rows.get_mut(row_index) else {
+                    return;
+                };
+                if !row.value.step(delta) {
+                    return;
+                }
+                row.refresh();
+                row.value.kind()
+            };
+            self.ivars().stepper_clicked.set(true);
+            pending_events()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(NativeMenuEvent::Step(kind, delta));
+        }
     }
 );
 
@@ -66,6 +188,8 @@ impl NavixMenuTarget {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MenuTargetIvars {
             selected: Cell::new(None),
+            stepper_rows: RefCell::new(Vec::new()),
+            stepper_clicked: Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -87,6 +211,95 @@ fn force_menu_item_image_visible(item: &NSMenuItem) {
     }
 }
 
+fn build_stepper_view(
+    mtm: MainThreadMarker,
+    target_obj: &AnyObject,
+    row_index: usize,
+    kind: MenuStepperKind,
+    label: &str,
+    initial_value: &str,
+) -> Option<(Retained<NSView>, NativeStepperRow)> {
+    let value = NativeStepperValue::parse(kind, initial_value)?;
+    let width = MENU_WIDTH as f64;
+    let height = MENU_ITEM_HEIGHT as f64;
+    let control_size = MENU_STEPPER_BUTTON_SIZE as f64;
+    let row_y = (height - control_size) * 0.5;
+    let right_pad = MENU_STEPPER_RIGHT_PADDING as f64;
+    let gap = MENU_STEPPER_GAP as f64;
+    let plus_x = width - right_pad - control_size;
+    let value_x = plus_x - gap - MENU_STEPPER_VALUE_WIDTH as f64;
+    let minus_x = value_x - gap - control_size;
+
+    let view = NSView::new(mtm);
+    view.setFrame(NSRect::new(
+        NSPoint::new(0.0, 0.0),
+        NSSize::new(width, height),
+    ));
+
+    let label_field = NSTextField::labelWithString(&NSString::from_str(label), mtm);
+    label_field.setFrame(NSRect::new(
+        NSPoint::new(12.0, row_y),
+        NSSize::new((minus_x - 16.0).max(40.0), control_size),
+    ));
+    view.addSubview(&label_field);
+
+    let value_field = NSTextField::labelWithString(&NSString::from_str(initial_value), mtm);
+    value_field.setFrame(NSRect::new(
+        NSPoint::new(value_x, row_y),
+        NSSize::new(MENU_STEPPER_VALUE_WIDTH as f64, control_size),
+    ));
+    value_field.setAlignment(NSTextAlignment::Center);
+    view.addSubview(&value_field);
+
+    let make_button = |symbol: &str, fallback: &str, tag: usize, x: f64| -> Retained<NSButton> {
+        let button = if let Some(image) =
+            NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str(symbol),
+                None,
+            ) {
+            unsafe {
+                NSButton::buttonWithImage_target_action(
+                    &image,
+                    Some(target_obj),
+                    Some(sel!(stepperClicked:)),
+                    mtm,
+                )
+            }
+        } else {
+            unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(fallback),
+                    Some(target_obj),
+                    Some(sel!(stepperClicked:)),
+                    mtm,
+                )
+            }
+        };
+        button.setBordered(false);
+        button.setTag(tag as isize);
+        button.setFrame(NSRect::new(
+            NSPoint::new(x, row_y),
+            NSSize::new(control_size, control_size),
+        ));
+        button
+    };
+
+    let minus_button = make_button("minus", "−", row_index * 2, minus_x);
+    view.addSubview(&minus_button);
+
+    let plus_button = make_button("plus", "+", row_index * 2 + 1, plus_x);
+    view.addSubview(&plus_button);
+
+    let row = NativeStepperRow {
+        value,
+        value_field,
+        minus_button,
+        plus_button,
+    };
+    row.refresh();
+    Some((view, row))
+}
+
 fn build_menu(
     mtm: MainThreadMarker,
     items: &[MenuItem],
@@ -95,6 +308,7 @@ fn build_menu(
     let target_obj: &AnyObject = &target;
     let ns_menu = NSMenu::new(mtm);
     ns_menu.setMinimumWidth(MENU_WIDTH as f64);
+    ns_menu.setAutoenablesItems(false);
     let empty_key = NSString::new();
 
     let mut actions: Vec<Action> = Vec::new();
@@ -125,6 +339,19 @@ fn build_menu(
                 }
                 ns_menu.addItem(&ns_item);
             },
+            MenuItem::Stepper {
+                kind, label, value, ..
+            } => {
+                let row_index = target.ivars().stepper_rows.borrow().len();
+                if let Some((view, row)) =
+                    build_stepper_view(mtm, target_obj, row_index, *kind, label, value)
+                {
+                    let ns_item = NSMenuItem::new(mtm);
+                    ns_item.setView(Some(&view));
+                    ns_menu.addItem(&ns_item);
+                    target.ivars().stepper_rows.borrow_mut().push(row);
+                }
+            },
             MenuItem::Splitter => {
                 ns_menu.addItem(&NSMenuItem::separatorItem(mtm));
             },
@@ -137,7 +364,6 @@ fn build_menu(
             | MenuItem::DialogMessage { .. }
             | MenuItem::DialogButton { .. }
             | MenuItem::Checkbox { .. }
-            | MenuItem::Stepper { .. }
             | MenuItem::SearchInput { .. }
             | MenuItem::Shortcut { .. }
             | MenuItem::SectionHeader { .. }
@@ -145,7 +371,7 @@ fn build_menu(
         }
     }
 
-    if actions.is_empty() {
+    if actions.is_empty() && target.ivars().stepper_rows.borrow().is_empty() {
         return None;
     }
     Some((ns_menu, target, actions))
@@ -181,13 +407,17 @@ define_class!(
                     location,
                     Some(&ivars.view),
                 );
+                let mut has_pending_event = ivars.item_target.ivars().stepper_clicked.get();
                 if let Some(idx) = ivars.item_target.ivars().selected.get()
                     && let Some(&action) = ivars.actions.get(idx)
                 {
-                    pending_actions()
+                    pending_events()
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .push_back(action);
+                        .push_back(NativeMenuEvent::Action(action));
+                    has_pending_event = true;
+                }
+                if has_pending_event {
                     ivars.proxy.wake_up();
                 }
             }));
@@ -298,4 +528,35 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
         },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MenuStepperKind, NativeStepperValue};
+
+    #[test]
+    fn native_stepper_values_parse_step_and_format() {
+        let mut scale = NativeStepperValue::parse(MenuStepperKind::ScaleFactor, "1.0x")
+            .expect("valid scale factor");
+        assert_eq!(scale.kind(), MenuStepperKind::ScaleFactor);
+        assert_eq!(scale.display(), "1.0x");
+        assert!(!scale.can_dec());
+        assert!(scale.can_inc());
+        assert!(scale.step(1));
+        assert_eq!(scale, NativeStepperValue::ScaleFactor(1.1));
+        assert_eq!(scale.display(), "1.1x");
+        assert!(scale.step(-1));
+        assert_eq!(scale, NativeStepperValue::ScaleFactor(1.0));
+        assert!(!scale.step(-1));
+
+        let mut font =
+            NativeStepperValue::parse(MenuStepperKind::FontSize, "14").expect("valid font size");
+        assert_eq!(font.kind(), MenuStepperKind::FontSize);
+        assert_eq!(font.display(), "14");
+        assert!(font.can_dec());
+        assert!(font.can_inc());
+        assert!(font.step(1));
+        assert_eq!(font, NativeStepperValue::FontSize(15.0));
+        assert_eq!(font.display(), "15");
+    }
 }

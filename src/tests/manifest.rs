@@ -6,9 +6,9 @@ use winit::keyboard::{KeyCode, ModifiersState};
 use crate::{
     gui::handlers::Action,
     manifest::{
-        Appearance, Config, Decorations, KeyBinding, Keymap, KeymapSpec, PaneBorderStyle,
-        QuickTerminal, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition, Spec,
-        Terminal, Theme, ThemeSpec, Tint,
+        Appearance, Config, ContextMenuStyle, Decorations, KeyBinding, Keymap, KeymapSpec,
+        PaneBorderStyle, QuickTerminal, QuickTerminalPosition, QuickTerminalScreen,
+        QuickTerminalTabPosition, Spec, Terminal, Theme, ThemeSpec, Tint, Window,
     },
 };
 
@@ -71,6 +71,38 @@ fn test_config_defaults() {
             Decorations::Custom
         }
     );
+}
+
+#[test]
+fn test_decorations_state_uses_native_macos_controls_for_custom_chrome() {
+    let mut window = Window {
+        decorations: Decorations::Custom,
+        toolbar: true,
+        maximized: false,
+        context_menu: ContextMenuStyle::Native,
+    };
+    let custom = window.decorations_state();
+    if cfg!(target_os = "macos") {
+        assert!(custom.native);
+        assert!(custom.custom_buttons);
+        assert!(!custom.draw_custom_buttons);
+    } else {
+        assert!(!custom.native);
+        assert!(custom.custom_buttons);
+        assert!(custom.draw_custom_buttons);
+    }
+
+    window.decorations = Decorations::Native;
+    let native = window.decorations_state();
+    assert!(native.native);
+    assert!(!native.custom_buttons);
+    assert!(!native.draw_custom_buttons);
+
+    window.decorations = Decorations::Hidden;
+    let hidden = window.decorations_state();
+    assert!(!hidden.native);
+    assert!(!hidden.custom_buttons);
+    assert!(!hidden.draw_custom_buttons);
 }
 
 #[test]
