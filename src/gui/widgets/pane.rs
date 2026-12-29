@@ -255,12 +255,21 @@ impl PaneState {
         // `self.stacks` holds while it is being rebuilt.
         let policy = self.padding;
         let total_panes: usize = leaves.iter().map(|(_, count, _, _)| (*count).max(1)).sum();
+        let root = rects.get(&self.bsp.root_id()).copied();
         for (leaf_id, stack_count, active_stack, cwds) in leaves {
             let Some(&rect) = rects.get(leaf_id) else {
                 continue;
             };
             let count = (*stack_count).max(1);
-            let content = stack_content_rect_for(rect, count, *active_stack, false);
+            let content = frame_content_rect(
+                rect,
+                root.unwrap_or(rect),
+                count,
+                *active_stack,
+                false,
+                policy.border(),
+                total_panes,
+            );
             let (cols, rows) =
                 policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, false);
             let mut panes = Vec::with_capacity(count);
@@ -530,7 +539,7 @@ impl PaneState {
         let total_panes = self.total_panes();
         let zoomed_id = self.zoomed;
         let zoomed = zoomed_id.is_some();
-        let root_rect = zoomed_id.and_then(|_| self.bsp.get_rect(self.bsp.root_id()));
+        let root_rect = self.bsp.get_rect(self.bsp.root_id());
         let throttle = Duration::from_millis(resize_throttle_ms(
             self.stacks.values().map(|s| s.panes.len()).sum(),
         ));
@@ -544,8 +553,16 @@ impl PaneState {
             } else {
                 bsp_rect
             };
+            let content = frame_content_rect(
+                rect,
+                root_rect.unwrap_or(rect),
+                self.stacks.get(&id).map_or(1, |stack| stack.panes.len()),
+                self.stacks.get(&id).map_or(0, |stack| stack.active),
+                zoomed,
+                policy.border(),
+                total_panes,
+            );
             if let Some(stack) = self.stacks.get_mut(&id) {
-                let content = stack_content_rect_for(rect, stack.panes.len(), stack.active, zoomed);
                 let (cols, rows) =
                     policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, zoomed);
                 if stack.pty_cols != cols || stack.pty_rows != rows {
@@ -567,7 +584,7 @@ impl PaneState {
                 stack.bounds = rect;
             } else {
                 let (cols, rows) =
-                    policy.pty_size(&rect, self.glyph_w, self.glyph_h, total_panes, zoomed);
+                    policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, zoomed);
                 self.stacks.insert(id, PaneStack::empty(rect, cols, rows));
             }
         });
@@ -918,7 +935,19 @@ impl PaneState {
         };
         self.focused = target;
         let new_len = stack.panes.len() + 1;
-        let content = stack_content_rect_for(stack.bounds, new_len, new_len - 1, false);
+        let root = self
+            .bsp
+            .get_rect(self.bsp.root_id())
+            .unwrap_or(stack.bounds);
+        let content = frame_content_rect(
+            stack.bounds,
+            root,
+            new_len,
+            new_len - 1,
+            false,
+            policy.border(),
+            total_panes,
+        );
         let (cols, rows) =
             policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, false);
         stack.panes.push(Pane::new(
@@ -973,16 +1002,24 @@ impl PaneState {
         changed || was_zoomed
     }
 
-    /// Returns the terminal content rectangle for a pane stack, inset vertically
-    /// by the stacked pane header strips when the stack has multiple panes and
-    /// is not zoomed.
+    /// Returns the terminal content rectangle for a pane stack, inset
+    /// vertically by stacked pane header strips and horizontally by the frame
+    /// border inset when multiple panes are drawn in a titled frame.
     pub fn stack_content_rect(&self, node_id: NodeId) -> Option<Rect> {
         let stack = self.stacks.get(&node_id)?;
-        Some(stack_content_rect_for(
+        let root = self
+            .bsp
+            .get_rect(self.bsp.root_id())
+            .unwrap_or(stack.bounds);
+        let zoomed = self.zoomed.is_some();
+        Some(frame_content_rect(
             stack.bounds,
+            root,
             stack.panes.len(),
             stack.active,
-            self.zoomed.is_some(),
+            zoomed,
+            self.padding.border(),
+            self.total_panes(),
         ))
     }
 
@@ -1270,6 +1307,50 @@ impl PanePadding {
     }
 }
 
+/// Returns the horizontal frame border insets `(left, right)` applied to a
+/// stack when a frame/outline border is drawn around multiple panes. The
+/// configured padding is measured inside this border edge so terminal text
+/// never touches or overlaps the frame.
+fn frame_horizontal_insets(
+    bounds: Rect,
+    root: Rect,
+    border: PaneBorderStyle,
+    total_panes: usize,
+    zoomed: bool,
+) -> (f32, f32) {
+    if total_panes < 2
+        || zoomed
+        || !matches!(border, PaneBorderStyle::Frame | PaneBorderStyle::Outline)
+    {
+        return (0.0, 0.0);
+    }
+    let gap = PANE_OUTER_GAP;
+    let is_left_edge = (bounds.x - root.x).abs() < 1.0;
+    let is_right_edge = (bounds.x + bounds.w - (root.x + root.w)).abs() < 1.0;
+    (
+        if is_left_edge { gap } else { gap * 0.5 },
+        if is_right_edge { gap } else { gap * 0.5 },
+    )
+}
+
+/// Applies frame border insets to a stack content rectangle while preserving
+/// the configured vertical padding/header layout.
+fn frame_content_rect(
+    bounds: Rect,
+    root: Rect,
+    num_panes: usize,
+    active: usize,
+    zoomed: bool,
+    border: PaneBorderStyle,
+    total_panes: usize,
+) -> Rect {
+    let mut content = stack_content_rect_for(bounds, num_panes, active, zoomed);
+    let (left, right) = frame_horizontal_insets(bounds, root, border, total_panes, zoomed);
+    content.x += left;
+    content.w = (content.w - left - right).max(0.0);
+    content
+}
+
 /// Computes the active terminal content rectangle inside a pane stack's outer
 /// `bounds`, reserving `PANE_STACK_OFFSET` per header strip above and below
 /// when `num_panes > 1` and not zoomed.
@@ -1380,6 +1461,41 @@ mod content_padding_tests {
         // (400 - 2*8) / 10 and (300 - 2*8) / 20.
         assert_eq!(single, (38, 14));
         assert_eq!(framed, single);
+    }
+
+    #[test]
+    fn frame_horizontal_insets_keep_padding_inside_frame_border() {
+        use super::frame_content_rect;
+        let root = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 600.0,
+        };
+        let left = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 500.0,
+            h: 600.0,
+        };
+        let right = Rect {
+            x: 500.0,
+            y: 0.0,
+            w: 500.0,
+            h: 600.0,
+        };
+        let left_content = frame_content_rect(left, root, 1, 0, false, PaneBorderStyle::Frame, 2);
+        let right_content = frame_content_rect(right, root, 1, 0, false, PaneBorderStyle::Frame, 2);
+        assert_close(left_content.x, 8.0);
+        assert_close(left_content.w, 488.0);
+        assert_close(left_content.y, 0.0);
+        assert_close(left_content.h, 600.0);
+        assert_close(right_content.x, 504.0);
+        assert_close(right_content.w, 488.0);
+
+        let single = frame_content_rect(left, root, 1, 0, false, PaneBorderStyle::Frame, 1);
+        assert_close(single.x, 0.0);
+        assert_close(single.w, 500.0);
     }
 
     #[test]
