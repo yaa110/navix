@@ -10,6 +10,10 @@
 
 ![Navix screenshot](screenshots/navix-hero.png)
 
+## Why Navix?
+
+Navix began as a hands-on way to learn how a terminal works—from PTYs and VTE parsing to BSP layouts and GPU rendering—and grew into a daily-driver terminal with the features its author kept missing elsewhere: pinned tabs, scrollback restoration, floating and stacked panes, and Quick Terminal mode ([Read more](WHY.md)).
+
 ## Features
 
 - **GPU-accelerated rendering**: Built on `wgpu` with an offscreen accumulation texture, VRAM-to-VRAM scroll blits, per-row column-range dirty tracking, 1-frame-in-flight low-latency presentation, and a dedicated cursor overlay pass.
@@ -121,7 +125,7 @@ Navix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) f
 
 ## Documentation
 
-For technical details on how Navix handles its performance-critical hot paths, see the [`docs/`](docs/) directory:
+For technical details on how Navix handles its performance-critical hot paths, see the [`docs`](docs/) directory:
 
 - [VTE Parser](docs/vte-parser.md) — SIMD ASCII/UTF-8 scanning, inline CSI fast path, and transition table fallback.
 - [Grid & Scrollback](docs/grid-and-scrollback.md) — Paged scrollback, per-row seqlocks, bulk ASCII row writes, and logical-line reflow.
@@ -132,3 +136,5 @@ For technical details on how Navix handles its performance-critical hot paths, s
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+Read more: [Why Navix?](WHY.md)
