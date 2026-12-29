@@ -26,10 +26,14 @@ struct TabUniform {
     border_thickness: f32,
     splitter_height: f32,
     splitter_thickness: f32,
+    splitter_opacity: f32,
     hover_inset: f32,
     hover_radius: f32,
     // 0.0 = top, 1.0 = left, 2.0 = bottom, 3.0 = right
     orientation: f32,
+    _padding0: f32,
+    _padding1: f32,
+    _padding2: f32,
 };
 
 @group(0) @binding(0) var<uniform> screen: ScreenUniform;
@@ -204,7 +208,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     color = composite(
         color,
         tab.selected_rgba.rgb,
-        splitter_mask * tab.selected_rgba.a,
+        splitter_mask * tab.selected_rgba.a * tab.splitter_opacity,
     );
 
     // Close button (hidden on pinned tabs)

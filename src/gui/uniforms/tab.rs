@@ -35,10 +35,12 @@ pub struct TabUniform {
     pub border_thickness: f32,
     pub splitter_height: f32,
     pub splitter_thickness: f32,
+    pub splitter_opacity: f32,
     pub hover_inset: f32,
     pub hover_radius: f32,
     /// `0.0` = top, `1.0` = left, `2.0` = bottom, `3.0` = right.
     pub orientation: f32,
+    _padding: [f32; 3],
 }
 
 impl TabUniform {
@@ -50,7 +52,7 @@ impl TabUniform {
             hover_rgba: Self::hover_color(is_dark),
             border_selected_rgba: ToolbarUniform::border_color(is_dark),
             title_normal_rgba: Self::title_normal_color(is_dark),
-            title_selected_rgba: theme.surface.primary.foreground.clone().into(),
+            title_selected_rgba: Self::title_selected_color(is_dark, theme),
             title_hover_rgba: Self::title_hover_color(is_dark),
             close_icon_rgba: Self::close_icon_color(is_dark),
             close_hover_rgba: Self::close_hover_color(is_dark),
@@ -66,9 +68,11 @@ impl TabUniform {
             border_thickness: TOOLBAR_BORDER_THICKNESS,
             splitter_height: 16.0,
             splitter_thickness: 2.0,
+            splitter_opacity: Self::splitter_opacity(is_dark),
             hover_inset: 4.0,
             hover_radius: 6.0,
             orientation: 0.0,
+            _padding: [0.0; 3],
         }
     }
 
@@ -79,20 +83,21 @@ impl TabUniform {
         self.hover_rgba = Self::hover_color(is_dark);
         self.border_selected_rgba = ToolbarUniform::border_color(is_dark);
         self.title_normal_rgba = Self::title_normal_color(is_dark);
-        self.title_selected_rgba = theme.surface.primary.foreground.clone().into();
+        self.title_selected_rgba = Self::title_selected_color(is_dark, theme);
         self.title_hover_rgba = Self::title_hover_color(is_dark);
         self.close_icon_rgba = Self::close_icon_color(is_dark);
         self.close_hover_rgba = Self::close_hover_color(is_dark);
         self.index_rgba = Self::index_color(is_dark);
         self.pinned_index_rgba = Self::pinned_index_color(is_dark);
         self.toolbar_bg_rgba = ToolbarUniform::color(is_dark, theme);
+        self.splitter_opacity = Self::splitter_opacity(is_dark);
     }
 
     fn index_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(140, 140, 140, 1.0)
         } else {
-            Color::new(120, 120, 120, 1.0)
+            Color::new(55, 55, 55, 1.0)
         }
         .into()
     }
@@ -101,7 +106,7 @@ impl TabUniform {
         if is_dark {
             Color::new(200, 200, 200, 1.0)
         } else {
-            Color::new(85, 85, 85, 1.0)
+            Color::new(40, 40, 40, 1.0)
         }
         .into()
     }
@@ -128,7 +133,7 @@ impl TabUniform {
         if is_dark {
             Color::new(180, 180, 180, 1.0)
         } else {
-            Color::new(70, 70, 70, 1.0)
+            Color::new(45, 45, 45, 1.0)
         }
         .into()
     }
@@ -137,9 +142,25 @@ impl TabUniform {
         if is_dark {
             Color::new(220, 220, 220, 1.0)
         } else {
-            Color::new(35, 35, 35, 1.0)
+            Color::new(20, 20, 20, 1.0)
         }
         .into()
+    }
+
+    fn title_selected_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        let mut rgba: [f32; 4] = theme.surface.primary.foreground.clone().into();
+        if !is_dark {
+            // Light themes need a darker selected-title contrast against the
+            // light toolbar; dark themes keep the theme foreground as-is.
+            rgba[0] *= 0.72;
+            rgba[1] *= 0.72;
+            rgba[2] *= 0.72;
+        }
+        rgba
+    }
+
+    fn splitter_opacity(is_dark: bool) -> f32 {
+        if is_dark { 1.0 } else { 0.45 }
     }
 
     fn close_icon_color(is_dark: bool) -> [f32; 4] {
@@ -163,6 +184,9 @@ impl TabUniform {
 
 #[cfg(test)]
 mod tests {
+    use super::TabUniform;
+    use crate::manifest::Theme;
+
     #[test]
     fn tab_splitters_use_theme_background_color() {
         let shader = include_str!("../shaders/tab.wgsl");
@@ -172,6 +196,20 @@ mod tests {
             .and_then(|section| section.split("// Close button").next())
             .expect("splitter shader block");
         assert!(splitter.contains("tab.selected_rgba"));
+        assert!(splitter.contains("tab.splitter_opacity"));
         assert!(!splitter.contains("tab.hover_rgba"));
+    }
+
+    #[test]
+    fn light_tabs_use_darker_titles_indices_and_softer_splitters() {
+        let dark = TabUniform::new(true, &Theme::default_dark());
+        let light = TabUniform::new(false, &Theme::default_light());
+        assert!(light.title_normal_rgba[0] < dark.title_normal_rgba[0]);
+        assert!(light.title_hover_rgba[0] < dark.title_hover_rgba[0]);
+        assert!(light.index_rgba[0] < dark.index_rgba[0]);
+        assert!(light.pinned_index_rgba[0] < dark.pinned_index_rgba[0]);
+        assert!(light.title_selected_rgba[0] < 0.10);
+        assert_eq!(dark.splitter_opacity, 1.0);
+        assert!(light.splitter_opacity < dark.splitter_opacity);
     }
 }
