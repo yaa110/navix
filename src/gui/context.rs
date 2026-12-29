@@ -385,6 +385,13 @@ impl MacTitlebarButtons {
         self.reposition();
     }
 
+    fn set_visible(&self, visible: bool) {
+        for button in Self::current_buttons(&self.ivars().window) {
+            button.setHidden(!visible);
+        }
+        self.reposition();
+    }
+
     fn set_appearance_mode(&self, mode: Appearance, is_dark: bool) {
         let appearance = if matches!(mode, Appearance::System) {
             None
@@ -538,6 +545,7 @@ impl Context {
         #[cfg(target_os = "macos")]
         if let Some(buttons) = mac_titlebar_buttons.as_ref() {
             buttons.set_appearance_mode(conf.appearance, is_dark);
+            buttons.set_visible(conf.window.toolbar);
         }
         Self::publish_theme_colors_for(&conf, is_dark);
 
@@ -625,6 +633,7 @@ impl Context {
         #[cfg(target_os = "macos")]
         if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
             buttons.set_appearance_mode(conf.appearance, is_dark);
+            buttons.set_visible(conf.window.toolbar);
             if scale_factor_changed || is_tab_position_changed {
                 buttons.set_layout(conf.tab.position, conf.scale_factor);
             }
@@ -682,6 +691,10 @@ impl Context {
         }
         self.tab_bar_user_visible = self.profile.tab_bar_visible;
         self.config.window.toolbar = self.profile.tab_bar_visible;
+        #[cfg(target_os = "macos")]
+        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
+            buttons.set_visible(self.config.window.toolbar);
+        }
         true
     }
 

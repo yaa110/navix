@@ -561,8 +561,10 @@ impl Window {
         };
         DecorationsState {
             native,
-            custom_buttons,
-            draw_custom_buttons,
+            // Custom window controls are part of the tab bar chrome; hiding
+            // the bar hides them and releases their reserved layout area.
+            custom_buttons: custom_buttons && self.toolbar,
+            draw_custom_buttons: draw_custom_buttons && self.toolbar,
             toolbar: self.toolbar,
         }
     }

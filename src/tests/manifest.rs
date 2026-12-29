@@ -106,6 +106,29 @@ fn test_decorations_state_uses_native_macos_controls_for_custom_chrome() {
 }
 
 #[test]
+fn hiding_tab_bar_disables_custom_controls_and_layout_reservation() {
+    let mut window = Window {
+        decorations: Decorations::Custom,
+        toolbar: false,
+        maximized: false,
+        context_menu: ContextMenuStyle::Native,
+    };
+    let hidden = window.decorations_state();
+    assert!(!hidden.toolbar);
+    assert!(!hidden.custom_buttons);
+    assert!(!hidden.draw_custom_buttons);
+
+    window.toolbar = true;
+    let shown = window.decorations_state();
+    assert!(shown.toolbar);
+    assert!(shown.custom_buttons);
+    #[cfg(target_os = "macos")]
+    assert!(!shown.draw_custom_buttons);
+    #[cfg(not(target_os = "macos"))]
+    assert!(shown.draw_custom_buttons);
+}
+
+#[test]
 fn test_quick_terminal_config_defaults() {
     let quick = Config::default().quick_terminal;
     assert!(!quick.enabled);
