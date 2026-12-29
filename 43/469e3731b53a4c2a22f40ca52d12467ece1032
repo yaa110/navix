@@ -1,0 +1,24 @@
+crates/pty/src/integrations/scripts/bash.sh
+  s_95b9d6083b27d1::t_87d514503c763b 49,131,134-148,156-165,222
+  s_95b9d6083b27d1::t_3315bcd3eacd36 149-155
+Cargo.toml
+  s_95b9d6083b27d1::t_1344d2fcebabba 20
+Cargo.lock
+  s_95b9d6083b27d1::t_b706aa9c56b9be 1775
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "43469e3731b53a4c2a22f40ca52d12467ece1032",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
