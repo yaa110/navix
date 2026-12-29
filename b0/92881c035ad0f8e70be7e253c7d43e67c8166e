@@ -1,0 +1,64 @@
+src/gui/uniforms/new_tab.rs
+  s_95b9d6083b27d1::t_7597add017bb5b 6,9
+  s_95b9d6083b27d1::t_4cf44c381df7b5 33-34,36-45,47,60-62
+src/lib.rs
+  s_95b9d6083b27d1::t_650e4cf33ede60 88,93
+src/gui/render/components/chrome/bindings.rs
+  s_95b9d6083b27d1::t_90e840c6e51770 435-470
+  s_95b9d6083b27d1::t_5b736cb7f05b4c 40,43,50-52
+  s_95b9d6083b27d1::t_7a03347752454e 434
+src/gui/widgets/floating_pane.rs
+  s_95b9d6083b27d1::t_1e557708401eb0 2-6
+  s_95b9d6083b27d1::t_90e840c6e51770 269-272,274-278,281-285,288-294
+  s_95b9d6083b27d1::t_1d520dc8bb802d 279-280,286-287
+  s_95b9d6083b27d1::t_e4ae7a36c6f34c 273
+  s_95b9d6083b27d1::t_056271b8c4a766 52,202,265-268
+src/gui/uniforms/floating_pane.rs
+  s_95b9d6083b27d1::t_cf5f2729602051 78
+  s_95b9d6083b27d1::t_e4ae7a36c6f34c 121
+  s_95b9d6083b27d1::t_90e840c6e51770 123-137,147-171
+  s_95b9d6083b27d1::t_b7f751e650b291 7-10,55,113-114,122
+src/gui/uniforms/overflow.rs
+  s_95b9d6083b27d1::t_90e840c6e51770 92,94-103
+  s_95b9d6083b27d1::t_223ad89f93cea5 22-23,25-34,36,48-50
+  s_95b9d6083b27d1::t_5e61f197568161 63-65
+  s_95b9d6083b27d1::t_e4ae7a36c6f34c 4,93
+  s_95b9d6083b27d1::t_9546bf0bdc04eb 91
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_650e4cf33ede60 7-9,56-58,60-62,87-89,91-93,98-99,102-103,124-125,128-129,132-133,149-150
+  s_95b9d6083b27d1::t_90e840c6e51770 172-187,189-203,209-223
+src/gui/uniforms/theme_colors.rs
+  s_95b9d6083b27d1::t_650e4cf33ede60 1-24
+src/gui/uniforms/pane.rs
+  s_95b9d6083b27d1::t_2962c86eaed4e3 47-48
+  s_95b9d6083b27d1::t_1d520dc8bb802d 114
+  s_95b9d6083b27d1::t_90e840c6e51770 64,66-113,115-121
+  s_95b9d6083b27d1::t_8b2f124a0c5163 33
+  s_95b9d6083b27d1::t_e71174a29799de 5-8,58-59,63,65
+src/gui/render/components/pane/text.rs
+  s_95b9d6083b27d1::t_8ecba1e96aff81 593,595-596,599,601
+  s_95b9d6083b27d1::t_e4ae7a36c6f34c 709-710
+  s_95b9d6083b27d1::t_90e840c6e51770 701,703-708,711-715
+  s_95b9d6083b27d1::t_57b0d99302e9ca 215
+  s_95b9d6083b27d1::t_ee16b87364fafe 17,156-158,265,310
+src/gui/render/components/tab/text.rs
+  s_95b9d6083b27d1::t_650e4cf33ede60 169-171,173-177,187,353-357,367
+src/gui/shaders/pane.wgsl
+  s_95b9d6083b27d1::t_83170e1f6a6b1a 142-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b092881c035ad0f8e70be7e253c7d43e67c8166e",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
