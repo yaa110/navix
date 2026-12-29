@@ -3,7 +3,7 @@ use navix_macros::Std140;
 
 use crate::{
     gui::{
-        uniforms::{dim_foreground_rgba, primary_foreground_rgba},
+        uniforms::{primary_foreground_rgba, unselected_pane_border_rgba},
         widgets::{PANE_BORDER_RADIUS, PANE_BORDER_THICKNESS, PANE_OUTER_GAP},
     },
     manifest::{Config, PaneBorderStyle, Theme, Tint},
@@ -56,7 +56,7 @@ impl PaneUniform {
     }
 
     fn border_color(theme: &Theme) -> [f32; 4] {
-        dim_foreground_rgba(theme)
+        unselected_pane_border_rgba(theme)
     }
 
     fn foreground_color(theme: &Theme) -> [f32; 4] {
@@ -93,7 +93,7 @@ mod tests {
             assert_eq!(uniform.focused_rgba, fg);
             assert_eq!(uniform.broadcast_rgba, fg);
             assert_eq!(uniform.border_rgba[..3], fg[..3]);
-            assert!((uniform.border_rgba[3] - fg[3] * 0.75).abs() < f32::EPSILON);
+            assert!((uniform.border_rgba[3] - fg[3] * 0.5).abs() < f32::EPSILON);
         }
     }
 
@@ -106,11 +106,11 @@ mod tests {
         assert_eq!(uniform.focused_rgba, fg);
         assert_eq!(uniform.broadcast_rgba, fg);
         assert_eq!(uniform.border_rgba[..3], fg[..3]);
-        assert!((uniform.border_rgba[3] - 0.75).abs() < f32::EPSILON);
+        assert!((uniform.border_rgba[3] - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]
-    fn stacked_dividers_use_dimmed_foreground_border_without_extra_fade() {
+    fn stacked_dividers_use_half_opacity_foreground_border_without_extra_fade() {
         let shader = include_str!("../shaders/pane.wgsl");
         let stack = shader
             .split("let stack_color")
