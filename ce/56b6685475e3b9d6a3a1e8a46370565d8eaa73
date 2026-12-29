@@ -1,0 +1,32 @@
+Cargo.toml
+  s_95b9d6083b27d1::t_a8c526587b9b52 20
+src/gui/render/components/term/shaper.rs
+  s_95b9d6083b27d1::t_3ae5b713880868 2023
+  s_95b9d6083b27d1::t_dc3b30ced61f83 2025-2028,2030-2031,2134-2143,2158-2168,2219-2223,2226,2230-2240,2244-2248,2252-2255,2257-2258,2260-2264,2266-2318,2326-2337,2339,2341-2342,2344,2350-2374,2377-2379,2382-2407,2415-2420
+  s_95b9d6083b27d1::t_b4fc1e0975bd1c 4506
+  s_95b9d6083b27d1::t_d2cdeb9c80eaba 4634-4636,4647-4650
+  s_95b9d6083b27d1::t_4de4f1ccebe1e8 2034-2035,2421,4466-4505,4507-4540,4542-4633,4637-4646,4651-4665
+  s_95b9d6083b27d1::t_24ad9c0e862324 4541
+  s_95b9d6083b27d1::t_f463353894259b 440-456
+  s_95b9d6083b27d1::t_5b2fa25b7c425f 2020-2022
+  s_95b9d6083b27d1::t_e67b574dd352b3 2024
+  s_95b9d6083b27d1::t_3abaab7cf958c4 2029
+  s_95b9d6083b27d1::t_fe78ba272327ce 2032-2033
+  s_95b9d6083b27d1::t_1c534d2c959944 2036
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ce56b6685475e3b9d6a3a1e8a46370565d8eaa73",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
