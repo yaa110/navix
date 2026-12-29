@@ -1,0 +1,22 @@
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_502b4b9797e4c9 199-206
+  s_95b9d6083b27d1::t_870024a2e5c7ec 61,69,92
+  s_95b9d6083b27d1::t_3a38d720ccfc0c 150-151
+  s_95b9d6083b27d1::t_c98b9c070fdb13 8-9,226-229
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "941d8ccfd03da020223d31dea99a722b57f528fe",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
