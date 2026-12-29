@@ -623,12 +623,23 @@ impl TermRenderer {
                 self.row_pool.push(buf);
             }
 
+            let grid_bounds = terminal_grid_clip_bounds(
+                content.x,
+                content.y,
+                content.w,
+                content.h,
+                scale_factor,
+                padding,
+                cols,
+                visible_rows,
+                glyph_wh,
+            );
             for (screen_row, row_opt) in snapshot.iter().enumerate().take(visible_rows) {
                 let Some(sliced_cells) = row_opt else {
                     continue;
                 };
                 let row_y = inner_y + screen_row as f32 * glyph_wh.1 + subpixel_y;
-                if row_y >= pane_bottom {
+                if row_y >= grid_bounds[3] {
                     break;
                 }
                 let logical_row = viewport_start + screen_row;
@@ -647,26 +658,15 @@ impl TermRenderer {
                 );
             }
 
-            // ALWAYS clip this pane's bg & glyph vertices to its own inner
-            // viewport so oversized fallback glyphs and cell backgrounds can
-            // never bleed into padding, split borders, or a neighbor pane.
-            let (clip_left, clip_top, clip_right, clip_bottom) = inner_viewport_clip_bounds(
-                content.x,
-                content.y,
-                content.w,
-                content.h,
-                scale_factor,
-                padding,
-            );
-            let glyph_outer_top = (content.y * scale_factor).round();
-            let glyph_outer_bottom = ((content.y + content.h) * scale_factor).round();
-            clip_pane_vertices_with_glyph_vertical_bounds(
+            // ALWAYS clip this pane's bg & glyph vertices to the exact visible
+            // cell grid so glyphs, decorations, and backgrounds can never
+            // bleed into padding, bottom slack, split borders, or neighbors.
+            clip_pane_vertices_to_bounds(
                 &mut self.vertices.bg,
                 bg_start_idx,
                 &mut self.vertices.glyph,
                 glyph_start_idx,
-                [clip_left, clip_top, clip_right, clip_bottom],
-                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
+                grid_bounds,
             );
 
             // Progress bar and cursor are rendered in the overlay pass.
@@ -710,7 +710,7 @@ impl TermRenderer {
                     glyph_wh,
                     scale_factor,
                     blink_phase(self.blink_epoch),
-                    pane_bottom,
+                    grid_bounds,
                     is_focused,
                     &mut blinking,
                     &mut self.vertices.cursor,
@@ -801,13 +801,24 @@ impl TermRenderer {
             let sel = fp_pty.selection.get();
             let sel_ref = if sel.active { Some(&sel) } else { None };
 
+            let fp_grid_bounds = terminal_grid_clip_bounds(
+                fp_body_x,
+                fp_body_y,
+                fp_body_w,
+                fp_body_h,
+                scale_factor,
+                fp_padding,
+                cols,
+                visible_rows,
+                glyph_wh,
+            );
             for (screen_row, row_opt) in fp_snapshot.iter().enumerate().take(visible_rows) {
                 let Some(sliced_cells) = row_opt else {
                     continue;
                 };
                 let row_y = inner_y + screen_row as f32 * glyph_wh.1;
-                // Skip rows that would render outside the floating pane body.
-                if row_y + glyph_wh.1 > (fp_body_y + fp_body_h) * scale_factor {
+                // Skip rows that would render outside the floating pane grid.
+                if row_y >= fp_grid_bounds[3] {
                     break;
                 }
                 let logical_row = viewport_start + screen_row;
@@ -826,23 +837,12 @@ impl TermRenderer {
                 );
             }
 
-            let (clip_left, clip_top, clip_right, clip_bottom) = inner_viewport_clip_bounds(
-                fp_body_x,
-                fp_body_y,
-                fp_body_w,
-                fp_body_h,
-                scale_factor,
-                fp_padding,
-            );
-            let glyph_outer_top = (fp_body_y * scale_factor).round();
-            let glyph_outer_bottom = ((fp_body_y + fp_body_h) * scale_factor).round();
-            clip_pane_vertices_with_glyph_vertical_bounds(
+            clip_pane_vertices_to_bounds(
                 &mut self.vertices.bg,
                 fp_content_bg_start,
                 &mut self.vertices.glyph,
                 fp_glyph_start,
-                [clip_left, clip_top, clip_right, clip_bottom],
-                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
+                fp_grid_bounds,
             );
 
             // Progress bar and cursor for the floating pane (overlay pass).
@@ -880,7 +880,7 @@ impl TermRenderer {
                     glyph_wh,
                     scale_factor,
                     blink_phase(self.blink_epoch),
-                    (fp_body_y + fp_body_h) * scale_factor,
+                    fp_grid_bounds,
                     true,
                     &mut blinking,
                     &mut self.vertices.cursor,
@@ -1229,12 +1229,17 @@ impl TermRenderer {
                 .unwrap_or(stack.bounds);
             let inner_x = (content.x * scale_factor + padding).round();
             let inner_y = (content.y * scale_factor + padding).round();
-            let clip_rect = [
-                inner_x,
-                inner_y,
-                ((content.x + content.w) * scale_factor - padding).round(),
-                ((content.y + content.h) * scale_factor - padding).round(),
-            ];
+            let clip_rect = terminal_grid_clip_bounds(
+                content.x,
+                content.y,
+                content.w,
+                content.h,
+                scale_factor,
+                padding,
+                snap.sb.cols(),
+                snap.visible_rows,
+                glyph_wh,
+            );
             push_pane_images(pty.pty_id.0, snap, inner_x, inner_y, clip_rect, false);
         }
 
@@ -1243,12 +1248,17 @@ impl TermRenderer {
         {
             let inner_x = (fx * scale_factor + fp_padding).round();
             let inner_y = (fy * scale_factor + fp_padding).round();
-            let clip_rect = [
-                inner_x,
-                inner_y,
-                ((fx + fw) * scale_factor - fp_padding).round(),
-                ((fy + fh) * scale_factor - fp_padding).round(),
-            ];
+            let clip_rect = terminal_grid_clip_bounds(
+                fx,
+                fy,
+                fw,
+                fh,
+                scale_factor,
+                fp_padding,
+                snap.sb.cols(),
+                snap.visible_rows,
+                glyph_wh,
+            );
             push_pane_images(fp_pty.pty_id.0, snap, inner_x, inner_y, clip_rect, true);
         }
 
@@ -1322,19 +1332,24 @@ impl TermRenderer {
             let pane_right = (content.x + content.w) * scale_factor;
             let pane_top = content.y * scale_factor;
             let pane_bottom = (content.y + content.h) * scale_factor;
-            let (clip_left, clip_top, clip_right, clip_bottom) = inner_viewport_clip_bounds(
+            let cols = snap.sb.cols();
+            let grid_bounds = terminal_grid_clip_bounds(
                 content.x,
                 content.y,
                 content.w,
                 content.h,
                 scale_factor,
                 padding,
+                cols,
+                snap.visible_rows,
+                glyph_wh,
             );
-
-            let bg_start_idx = self.vertices.bg.len();
-            let glyph_start_idx = self.vertices.glyph.len();
-            let sel = pty.selection.get();
-            let sel_ref = if sel.active { Some(&sel) } else { None };
+            let pane_bounds = [
+                pane_left.round(),
+                pane_top.round(),
+                pane_right.round(),
+                pane_bottom.round(),
+            ];
 
             // For Scroll, attempt a GPU VRAM-to-VRAM blit of the surviving rows
             // so we only shape the newly revealed row(s). Fall back to per-pane
@@ -1342,18 +1357,16 @@ impl TermRenderer {
             let mut scroll_fallback_all = false;
             if let DirtyResult::Scroll { delta, .. } = &snap.dirty {
                 let row_h = glyph_wh.1.round() as u32;
-                let x = clip_left.clamp(0.0, accum_w_u32 as f32) as u32;
-                let right = clip_right.clamp(0.0, accum_w_u32 as f32) as u32;
+                let x = grid_bounds[0].clamp(0.0, accum_w_u32 as f32) as u32;
+                let right = grid_bounds[2].clamp(0.0, accum_w_u32 as f32) as u32;
                 let w = right.saturating_sub(x);
-                let top_y = clip_top.clamp(0.0, accum_h_u32 as f32) as u32;
-                let bottom_y = clip_bottom.clamp(0.0, accum_h_u32 as f32) as u32;
+                let top_y = grid_bounds[1].clamp(0.0, accum_h_u32 as f32) as u32;
+                let bottom_y = grid_bounds[3].clamp(0.0, accum_h_u32 as f32) as u32;
                 let expected_h = (snap.visible_rows as u32).saturating_mul(row_h);
                 let avail_h = bottom_y.saturating_sub(top_y);
                 let shift_px = (delta.unsigned_abs() as u32).saturating_mul(row_h);
-                // Only use VRAM scroll-blit when all `visible_rows` fit inside
-                // `[top_y, bottom_y]` as an exact multiple of `row_h`. Clamping
-                // `visible_h` mid-row would leave a stale horizontal pixel strip
-                // between `copy_h` and the newly revealed rows.
+                // Scroll only the exact visible cell-grid rect; the margin clear
+                // below owns padding and unused slack, so no stale strip survives.
                 if row_h_exact
                     && snap.subpixel_y == 0.0
                     && w > 0
@@ -1387,6 +1400,21 @@ impl TermRenderer {
                     scroll_fallback_all = true;
                 }
             }
+
+            let full_pane_repaint = matches!(snap.dirty, DirtyResult::All)
+                || (matches!(snap.dirty, DirtyResult::Scroll { .. }) && scroll_fallback_all);
+            if full_pane_repaint {
+                push_pane_full_clear(&mut self.vertices.bg, pane_bounds, bg_rgba);
+            } else {
+                // Partial/Scroll frames keep surviving rows inside the grid, but
+                // padding and bottom slack must still be cleared every frame so
+                // prior glyph overhangs can never accumulate there.
+                push_pane_margin_clear(&mut self.vertices.bg, pane_bounds, grid_bounds, bg_rgba);
+            }
+            let bg_start_idx = self.vertices.bg.len();
+            let glyph_start_idx = self.vertices.glyph.len();
+            let sel = pty.selection.get();
+            let sel_ref = if sel.active { Some(&sel) } else { None };
 
             match &snap.dirty {
                 DirtyResult::Clean => continue,
@@ -1467,17 +1495,8 @@ impl TermRenderer {
                     self.row_pool.truncate(64);
                 },
                 DirtyResult::All | DirtyResult::Scroll { .. } | DirtyResult::Partial(_) => {
-                    // Repaint only this pane's region over the existing accum
-                    // texture, leaving other clean panes untouched.
-                    self.vertices.bg.push(BgVertex {
-                        origin: [pane_left, pane_top],
-                        size: [
-                            (pane_right - pane_left).max(0.0),
-                            (pane_bottom - pane_top).max(0.0),
-                        ],
-                        color: bg_rgba,
-                    });
-
+                    // Full pane repaint over the background clear pushed above;
+                    // other clean panes remain untouched.
                     let has_top_partial = snap.subpixel_y > 0.0 && snap.viewport_start > 0;
                     let (mut top_partial_row, snapshot, needs_extra) = {
                         let sb = &snap.sb;
@@ -1548,7 +1567,7 @@ impl TermRenderer {
                             continue;
                         };
                         let row_y = inner_y + screen_row as f32 * glyph_wh.1 + snap.subpixel_y;
-                        if row_y >= pane_bottom {
+                        if row_y >= grid_bounds[3] {
                             break;
                         }
                         let logical_row = snap.viewport_start + screen_row;
@@ -1574,15 +1593,12 @@ impl TermRenderer {
                 },
             }
 
-            let glyph_outer_top = (content.y * scale_factor).round();
-            let glyph_outer_bottom = ((content.y + content.h) * scale_factor).round();
-            clip_pane_vertices_with_glyph_vertical_bounds(
+            clip_pane_vertices_to_bounds(
                 &mut self.vertices.bg,
                 bg_start_idx,
                 &mut self.vertices.glyph,
                 glyph_start_idx,
-                [clip_left, clip_top, clip_right, clip_bottom],
-                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
+                grid_bounds,
             );
         }
 
@@ -1595,18 +1611,44 @@ impl TermRenderer {
         {
             let inner_x = (fp_body_x * scale_factor + fp_padding).round();
             let inner_y = (fp_body_y * scale_factor + fp_padding).round();
-            let fp_bottom = (fp_body_y + fp_body_h) * scale_factor;
-            let (clip_left, clip_top, clip_right, clip_bottom) = inner_viewport_clip_bounds(
+            let cols = snap.sb.cols();
+            let grid_bounds = terminal_grid_clip_bounds(
                 fp_body_x,
                 fp_body_y,
                 fp_body_w,
                 fp_body_h,
                 scale_factor,
                 fp_padding,
+                cols,
+                snap.visible_rows,
+                glyph_wh,
             );
-            let bg_start_idx = self.vertices.bg.len();
+            let fp_pane_bounds = [
+                (fp_body_x * scale_factor).round(),
+                (fp_body_y * scale_factor).round(),
+                ((fp_body_x + fp_body_w) * scale_factor).round(),
+                ((fp_body_y + fp_body_h) * scale_factor).round(),
+            ];
             let glyph_start_idx = self.vertices.glyph.len();
-            let mut fp_content_bg_start = bg_start_idx;
+            let fp_content_bg_start = match &snap.dirty {
+                DirtyResult::Partial(_) => push_pane_margin_clear(
+                    &mut self.vertices.bg,
+                    fp_pane_bounds,
+                    grid_bounds,
+                    bg_rgba,
+                ),
+                DirtyResult::All | DirtyResult::Scroll { .. } => push_floating_pane_backdrop(
+                    &mut self.vertices.bg,
+                    fp_body_x,
+                    fp_body_y,
+                    fp_body_w,
+                    fp_body_h,
+                    scale_factor,
+                    bg_rgba,
+                ),
+                DirtyResult::Clean => self.vertices.bg.len(),
+            };
+            let bg_start_idx = fp_content_bg_start;
             let sel = fp_pty.selection.get();
             let sel_ref = if sel.active { Some(&sel) } else { None };
 
@@ -1628,7 +1670,7 @@ impl TermRenderer {
                                 continue;
                             }
                             let row_y = inner_y + screen_row as f32 * glyph_wh.1;
-                            if row_y + glyph_wh.1 > fp_bottom {
+                            if row_y >= grid_bounds[3] {
                                 break;
                             }
                             let mut row_buf = self
@@ -1689,17 +1731,6 @@ impl TermRenderer {
                     self.row_pool.truncate(64);
                 },
                 DirtyResult::All | DirtyResult::Scroll { .. } => {
-                    // Keep the body backdrop full-size (including padding);
-                    // clip only the terminal cell vertices that follow.
-                    fp_content_bg_start = push_floating_pane_backdrop(
-                        &mut self.vertices.bg,
-                        fp_body_x,
-                        fp_body_y,
-                        fp_body_w,
-                        fp_body_h,
-                        scale_factor,
-                        bg_rgba,
-                    );
                     let (snapshot, needs_extra, fp_contended) = snap.sb.read_rows_batched(
                         snap.viewport_start,
                         snap.visible_rows,
@@ -1724,7 +1755,7 @@ impl TermRenderer {
                             continue;
                         };
                         let row_y = inner_y + screen_row as f32 * glyph_wh.1;
-                        if row_y + glyph_wh.1 > fp_bottom {
+                        if row_y >= grid_bounds[3] {
                             break;
                         }
                         let logical_row = snap.viewport_start + screen_row;
@@ -1749,15 +1780,12 @@ impl TermRenderer {
                 },
             }
 
-            let glyph_outer_top = (fp_body_y * scale_factor).round();
-            let glyph_outer_bottom = ((fp_body_y + fp_body_h) * scale_factor).round();
-            clip_pane_vertices_with_glyph_vertical_bounds(
+            clip_pane_vertices_to_bounds(
                 &mut self.vertices.bg,
-                fp_content_bg_start,
+                bg_start_idx,
                 &mut self.vertices.glyph,
                 glyph_start_idx,
-                [clip_left, clip_top, clip_right, clip_bottom],
-                [clip_left, glyph_outer_top, clip_right, glyph_outer_bottom],
+                grid_bounds,
             );
         }
 
@@ -1867,6 +1895,18 @@ impl TermRenderer {
             if progress_animating {
                 self.has_progress_animation = true;
             }
+            let cols = sb.cols();
+            let grid_bounds = terminal_grid_clip_bounds(
+                content.x,
+                content.y,
+                content.w,
+                content.h,
+                scale_factor,
+                padding,
+                cols,
+                snap.visible_rows,
+                glyph_wh,
+            );
             if let Some(hovered) = self.hovered_url.as_ref()
                 && !snap.is_alt
                 && stack
@@ -1882,8 +1922,8 @@ impl TermRenderer {
                     snap.visible_rows,
                     inner_x,
                     inner_y + snap.subpixel_y,
-                    pane_left + pane_w,
-                    pane_bottom,
+                    grid_bounds[2],
+                    grid_bounds[3],
                     glyph_wh,
                     scale_factor,
                     fp_occluder(floating_pty, scale_factor),
@@ -1891,7 +1931,6 @@ impl TermRenderer {
                 );
             }
             let cursor = CursorRenderState::from_scrollback(sb);
-            let cols = sb.cols();
             let Some(screen_row) =
                 cursor_screen_row(cursor, snap.is_alt, snap.viewport_start, snap.visible_rows)
             else {
@@ -1920,7 +1959,7 @@ impl TermRenderer {
                 glyph_wh,
                 scale_factor,
                 phase,
-                pane_bottom,
+                grid_bounds,
                 is_focused,
                 &mut blinking,
                 &mut self.vertices.cursor,
@@ -1941,6 +1980,18 @@ impl TermRenderer {
             let inner_x = (fp_body_x * scale_factor + fp_padding).round();
             let inner_y = (fp_body_y * scale_factor + fp_padding).round();
             let sb = &snap.sb;
+            let cols = sb.cols();
+            let fp_grid_bounds = terminal_grid_clip_bounds(
+                fp_body_x,
+                fp_body_y,
+                fp_body_w,
+                fp_body_h,
+                scale_factor,
+                fp_padding,
+                cols,
+                snap.visible_rows,
+                glyph_wh,
+            );
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
@@ -1969,8 +2020,8 @@ impl TermRenderer {
                     snap.visible_rows,
                     inner_x,
                     inner_y,
-                    (fp_body_x + fp_body_w) * scale_factor,
-                    (fp_body_y + fp_body_h) * scale_factor,
+                    fp_grid_bounds[2],
+                    fp_grid_bounds[3],
                     glyph_wh,
                     scale_factor,
                     None,
@@ -1978,7 +2029,6 @@ impl TermRenderer {
                 );
             }
             let cursor = CursorRenderState::from_scrollback(sb);
-            let cols = sb.cols();
             if let Some(screen_row) =
                 cursor_screen_row(cursor, snap.is_alt, snap.viewport_start, snap.visible_rows)
             {
@@ -2002,7 +2052,7 @@ impl TermRenderer {
                     glyph_wh,
                     scale_factor,
                     phase,
-                    (fp_body_y + fp_body_h) * scale_factor,
+                    fp_grid_bounds,
                     true,
                     &mut blinking,
                     &mut self.vertices.cursor,
@@ -2101,6 +2151,95 @@ fn push_floating_pane_backdrop(
     bg.len()
 }
 
+/// Returns the exact physical rectangle occupied by the visible terminal cell
+/// grid inside a pane: the inner viewport bounded by the actual cell columns
+/// and rows. This excludes top/bottom padding, unused floor-remainder slack,
+/// and leaves no room for quads to linger outside the visible rows.
+#[allow(clippy::too_many_arguments)]
+fn terminal_grid_clip_bounds(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale_factor: f32,
+    padding: f32,
+    cols: usize,
+    visible_rows: usize,
+    glyph_wh: (f32, f32),
+) -> [f32; 4] {
+    let (left, top, right, bottom) = inner_viewport_clip_bounds(x, y, w, h, scale_factor, padding);
+    let grid_right = (left + cols as f32 * glyph_wh.0).round().min(right);
+    let grid_bottom = (top + visible_rows as f32 * glyph_wh.1).round().min(bottom);
+    [left, top, grid_right.max(left), grid_bottom.max(top)]
+}
+
+/// Splits the area between a full pane body rectangle and the visible cell
+/// grid into non-overlapping margin strips (top, bottom, left, right). Used to
+/// clear padding and leftover slack on incremental frames without touching
+/// the surviving rows inside the scroll-blitted grid.
+fn pane_margin_rects(pane: [f32; 4], grid: [f32; 4]) -> Vec<[f32; 4]> {
+    let [pl, pt, pr, pb] = pane;
+    let [gl, gt, gr, gb] = grid;
+    let gl = gl.clamp(pl, pr);
+    let gr = gr.clamp(pl, pr);
+    let gt = gt.clamp(pt, pb);
+    let gb = gb.clamp(pt, pb);
+    let mut rects = Vec::with_capacity(4);
+    if gt > pt {
+        rects.push([pl, pt, pr, gt]);
+    }
+    if gb < pb {
+        rects.push([pl, gb, pr, pb]);
+    }
+    if gl > pl && gb > gt {
+        rects.push([pl, gt, gl, gb]);
+    }
+    if gr < pr && gb > gt {
+        rects.push([gr, gt, pr, gb]);
+    }
+    rects
+}
+
+/// Pushes opaque background strips covering the pane's padding and bottom
+/// slack outside the exact visible grid rectangle, returning the next bg
+/// index so subsequent cell vertices can still be clipped to the grid.
+fn push_pane_margin_clear(
+    bg: &mut Vec<BgVertex>,
+    pane: [f32; 4],
+    grid: [f32; 4],
+    mut color: [f32; 4],
+) -> usize {
+    color[3] = 1.0;
+    for [x0, y0, x1, y1] in pane_margin_rects(pane, grid) {
+        let w = x1 - x0;
+        let h = y1 - y0;
+        if w > 0.0 && h > 0.0 {
+            bg.push(BgVertex {
+                origin: [x0, y0],
+                size: [w, h],
+                color,
+            });
+        }
+    }
+    bg.len()
+}
+
+/// Pushes an opaque background rectangle covering the entire pane body,
+/// including padding and floor-remainder slack, before a full pane repaint.
+fn push_pane_full_clear(bg: &mut Vec<BgVertex>, bounds: [f32; 4], mut color: [f32; 4]) -> usize {
+    color[3] = 1.0;
+    let w = (bounds[2] - bounds[0]).max(0.0);
+    let h = (bounds[3] - bounds[1]).max(0.0);
+    if w > 0.0 && h > 0.0 {
+        bg.push(BgVertex {
+            origin: [bounds[0], bounds[1]],
+            size: [w, h],
+            color,
+        });
+    }
+    bg.len()
+}
+
 /// Returns the physical inner terminal viewport bounds for a pane body after
 /// subtracting configured padding. Terminal cell backgrounds and glyphs are
 /// clipped to this rect so they cannot bleed into padding or split borders.
@@ -2120,65 +2259,33 @@ fn inner_viewport_clip_bounds(
 }
 
 /// Clips background and glyph vertices emitted for a single pane strictly to
-/// `[left, right] × [top, bottom]` in physical pixels so a pane can never bleed
-/// or overwrite an adjacent split pane in the shared accumulation texture.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-fn clip_pane_vertices(
+/// a single physical-pixel rectangle so no content can bleed into padding,
+/// slack, adjacent panes, or stale accumulation pixels. Bounds are snapped to
+/// integer physical pixels so fractional scale factors leave no slivers.
+fn clip_pane_vertices_to_bounds(
     bg: &mut [BgVertex],
     bg_start: usize,
     glyph: &mut Vec<GlyphVertex>,
     glyph_start: usize,
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
+    bounds: [f32; 4],
 ) {
-    clip_pane_vertices_with_glyph_vertical_bounds(
-        bg,
-        bg_start,
-        glyph,
-        glyph_start,
-        [left, top, right, bottom],
-        [left, top, right, bottom],
-    );
-}
-
-/// Clips background vertices to the inner viewport and glyph vertices to a
-/// (possibly vertically expanded) viewport. Expanding only the vertical glyph
-/// bounds lets Arabic/Persian diacritics and dots in the first/last row draw
-/// into the pane's own padding instead of being shaved at the inner cell edge.
-/// Backgrounds always keep the strict inner clip, and glyphs remain clipped
-/// horizontally to the inner viewport and vertically to their pane bounds.
-#[allow(clippy::too_many_arguments)]
-fn clip_pane_vertices_with_glyph_vertical_bounds(
-    bg: &mut [BgVertex],
-    bg_start: usize,
-    glyph: &mut Vec<GlyphVertex>,
-    glyph_start: usize,
-    bg_bounds: [f32; 4],
-    glyph_bounds: [f32; 4],
-) {
-    // Snap clip bounds to integer physical pixels so fractional scale factors
-    // never leave sub-pixel slivers on row boundaries.
-    let [bg_left, bg_top, bg_right, bg_bottom] = bg_bounds.map(f32::round);
-    let [glyph_left, glyph_top, glyph_right, glyph_bottom] = glyph_bounds.map(f32::round);
+    let [left, top, right, bottom] = bounds.map(f32::round);
 
     for v in &mut bg[bg_start..] {
-        let x0 = v.origin[0].max(bg_left);
-        let x1 = (v.origin[0] + v.size[0]).min(bg_right);
-        let y0 = v.origin[1].max(bg_top);
-        let y1 = (v.origin[1] + v.size[1]).min(bg_bottom);
+        let x0 = v.origin[0].max(left);
+        let x1 = (v.origin[0] + v.size[0]).min(right);
+        let y0 = v.origin[1].max(top);
+        let y1 = (v.origin[1] + v.size[1]).min(bottom);
         v.origin[0] = x0;
         v.origin[1] = y0;
         v.size[0] = (x1 - x0).max(0.0);
         v.size[1] = (y1 - y0).max(0.0);
     }
 
-    // Glyph quads must be clipped to the pane bounds (with UVs adjusted to the
-    // visible sub-rect), not merely culled when fully outside. Otherwise a
-    // partially visible row at the pane edge bleeds clipped glyph slivers into
-    // the separator below it on incremental redraws.
+    // Glyph quads must be clipped to the visible grid bounds (with UVs
+    // adjusted to the visible sub-rect), not merely culled when fully outside.
+    // Otherwise partial rows or overflow glyphs bleed slivers into padding,
+    // bottom slack, or adjacent panes on incremental redraws.
     let mut write = 0usize;
     let len = glyph.len() - glyph_start;
     for read in 0..len {
@@ -2187,13 +2294,13 @@ fn clip_pane_vertices_with_glyph_vertical_bounds(
         let gy0 = g.origin[1];
         let gx1 = gx0 + g.size[0];
         let gy1 = gy0 + g.size[1];
-        if gx1 <= glyph_left || gx0 >= glyph_right || gy1 <= glyph_top || gy0 >= glyph_bottom {
+        if gx1 <= left || gx0 >= right || gy1 <= top || gy0 >= bottom {
             continue;
         }
-        let cx0 = gx0.max(glyph_left);
-        let cy0 = gy0.max(glyph_top);
-        let cx1 = gx1.min(glyph_right);
-        let cy1 = gy1.min(glyph_bottom);
+        let cx0 = gx0.max(left);
+        let cy0 = gy0.max(top);
+        let cx1 = gx1.min(right);
+        let cy1 = gy1.min(bottom);
         if cx1 <= cx0 || cy1 <= cy0 || g.size[0] <= 0.0 || g.size[1] <= 0.0 {
             continue;
         }
@@ -2208,6 +2315,21 @@ fn clip_pane_vertices_with_glyph_vertical_bounds(
         write += 1;
     }
     glyph.truncate(glyph_start + write);
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn clip_pane_vertices(
+    bg: &mut [BgVertex],
+    bg_start: usize,
+    glyph: &mut Vec<GlyphVertex>,
+    glyph_start: usize,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+) {
+    clip_pane_vertices_to_bounds(bg, bg_start, glyph, glyph_start, [left, top, right, bottom]);
 }
 
 impl EventListener for TermRenderer {
@@ -2512,32 +2634,75 @@ mod clipping_tests {
     }
 
     #[test]
-    fn expanded_glyph_vertical_bounds_leave_background_at_inner_viewport() {
+    fn visible_grid_clip_excludes_padding_and_unused_bottom_slack() {
+        let bounds =
+            terminal_grid_clip_bounds(0.0, 41.0, 800.0, 500.0, 2.0, 16.0, 80, 28, (17.0, 34.0));
+        assert_eq!(bounds, [16.0, 98.0, 1376.0, 1050.0]);
+
+        // Glyphs from a top partial row above the grid and from a bottom row
+        // spilling into padding/slack must be clipped to the exact cell grid.
         let mut bg = vec![BgVertex {
-            origin: [20.0, 25.0],
-            size: [100.0, 80.0],
+            origin: [16.0, 60.0],
+            size: [1360.0, 1100.0],
             color: [0.0; 4],
         }];
-        let mut glyph = vec![GlyphVertex {
-            origin: [25.0, 10.0],
-            size: [10.0, 150.0],
-            uv: [0.0, 0.0, 1.0, 1.0],
-            color: [1.0; 4],
-            flags: [0.0; 4],
-        }];
-        clip_pane_vertices_with_glyph_vertical_bounds(
-            &mut bg,
-            0,
-            &mut glyph,
-            0,
-            [20.0, 40.0, 100.0, 90.0],
-            [20.0, 20.0, 100.0, 120.0],
+        let mut glyph = vec![
+            GlyphVertex {
+                origin: [20.0, 70.0],
+                size: [10.0, 40.0],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                color: [1.0; 4],
+                flags: [0.0; 4],
+            },
+            GlyphVertex {
+                origin: [20.0, 1030.0],
+                size: [10.0, 60.0],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                color: [1.0; 4],
+                flags: [0.0; 4],
+            },
+        ];
+        clip_pane_vertices_to_bounds(&mut bg, 0, &mut glyph, 0, bounds);
+        assert_eq!(bg[0].origin, [16.0, 98.0]);
+        assert_eq!(bg[0].size, [1360.0, 952.0]);
+        assert_eq!(glyph.len(), 2);
+        assert_eq!(glyph[0].origin, [20.0, 98.0]);
+        assert_eq!(glyph[0].size, [10.0, 12.0]);
+        assert_eq!(glyph[1].origin, [20.0, 1030.0]);
+        assert_eq!(glyph[1].size, [10.0, 20.0]);
+    }
+
+    #[test]
+    fn full_pane_clear_covers_padding_and_slack() {
+        let mut bg = Vec::new();
+        let end = push_pane_full_clear(&mut bg, [0.0, 82.0, 1600.0, 1082.0], [0.1, 0.2, 0.3, 0.0]);
+        assert_eq!(end, 1);
+        assert_eq!(bg[0].origin, [0.0, 82.0]);
+        assert_eq!(bg[0].size, [1600.0, 1000.0]);
+        assert_eq!(bg[0].color, [0.1, 0.2, 0.3, 1.0]);
+    }
+
+    #[test]
+    fn pane_margin_clear_covers_padding_and_slack_without_touching_grid() {
+        let pane = [0.0, 82.0, 1600.0, 1082.0];
+        let grid = [16.0, 98.0, 1376.0, 1050.0];
+        let rects = pane_margin_rects(pane, grid);
+        let area = |r: [f32; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+        let covered: f32 = rects.iter().map(|&r| area(r)).sum();
+        let expected = area(pane) - area(grid);
+        assert!(
+            (covered - expected).abs() < 1e-3,
+            "covered {covered} expected {expected}"
         );
-        assert_eq!(bg[0].origin, [20.0, 40.0]);
-        assert_eq!(bg[0].size, [80.0, 50.0]);
-        assert_eq!(glyph.len(), 1);
-        assert_eq!(glyph[0].origin, [25.0, 20.0]);
-        assert_eq!(glyph[0].size, [10.0, 100.0]);
+        for r in rects {
+            assert!(r[0] >= pane[0] && r[1] >= pane[1] && r[2] <= pane[2] && r[3] <= pane[3]);
+            let overlaps_grid =
+                r[0] < grid[2] && r[2] > grid[0] && r[1] < grid[3] && r[3] > grid[1];
+            assert!(
+                !overlaps_grid,
+                "clear rect {r:?} must not overwrite visible grid rows"
+            );
+        }
     }
 
     #[test]

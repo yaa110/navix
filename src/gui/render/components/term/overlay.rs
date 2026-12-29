@@ -88,6 +88,19 @@ pub(super) fn push_hovered_url_underline(
     });
 }
 
+fn push_clipped_bg(out: &mut Vec<BgVertex>, mut vertex: BgVertex, clip: [f32; 4]) {
+    let x0 = vertex.origin[0].max(clip[0]);
+    let y0 = vertex.origin[1].max(clip[1]);
+    let x1 = (vertex.origin[0] + vertex.size[0]).min(clip[2]);
+    let y1 = (vertex.origin[1] + vertex.size[1]).min(clip[3]);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    vertex.origin = [x0, y0];
+    vertex.size = [x1 - x0, y1 - y0];
+    out.push(vertex);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_cursor_vertices(
     ctx: &Context,
@@ -100,7 +113,7 @@ pub(super) fn push_cursor_vertices(
     glyph_wh: (f32, f32),
     scale_factor: f32,
     phase_ms: u128,
-    clip_bottom: f32,
+    clip_bounds: [f32; 4],
     is_focused: bool,
     blinking: &mut bool,
     out: &mut Vec<BgVertex>,
@@ -116,7 +129,11 @@ pub(super) fn push_cursor_vertices(
         .min(cols - 1);
     let cursor_x = inner_x + visual_col as f32 * glyph_wh.0;
     let cursor_y = inner_y + screen_row as f32 * glyph_wh.1;
-    if cursor_y >= clip_bottom {
+    if cursor_y >= clip_bounds[3]
+        || cursor_y + glyph_wh.1 <= clip_bounds[1]
+        || cursor_x >= clip_bounds[2]
+        || cursor_x + glyph_wh.0 <= clip_bounds[0]
+    {
         return;
     }
     // A cursor hidden behind an opaque overlay (e.g. the floating pane)
@@ -145,26 +162,30 @@ pub(super) fn push_cursor_vertices(
             UnfocusedCursorShape::Hollow => {
                 let t = (1.0 * scale_factor).round().max(1.0);
                 // Top, bottom, left, right outline edges.
-                out.push(BgVertex {
-                    origin: [cursor_x, cursor_y],
-                    size: [glyph_wh.0, t],
-                    color: cursor_color,
-                });
-                out.push(BgVertex {
-                    origin: [cursor_x, cursor_y + glyph_wh.1 - t],
-                    size: [glyph_wh.0, t],
-                    color: cursor_color,
-                });
-                out.push(BgVertex {
-                    origin: [cursor_x, cursor_y + t],
-                    size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
-                    color: cursor_color,
-                });
-                out.push(BgVertex {
-                    origin: [cursor_x + glyph_wh.0 - t, cursor_y + t],
-                    size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
-                    color: cursor_color,
-                });
+                for vertex in [
+                    BgVertex {
+                        origin: [cursor_x, cursor_y],
+                        size: [glyph_wh.0, t],
+                        color: cursor_color,
+                    },
+                    BgVertex {
+                        origin: [cursor_x, cursor_y + glyph_wh.1 - t],
+                        size: [glyph_wh.0, t],
+                        color: cursor_color,
+                    },
+                    BgVertex {
+                        origin: [cursor_x, cursor_y + t],
+                        size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
+                        color: cursor_color,
+                    },
+                    BgVertex {
+                        origin: [cursor_x + glyph_wh.0 - t, cursor_y + t],
+                        size: [t, (glyph_wh.1 - 2.0 * t).max(0.0)],
+                        color: cursor_color,
+                    },
+                ] {
+                    push_clipped_bg(out, vertex, clip_bounds);
+                }
                 return;
             },
             UnfocusedCursorShape::Steady => {},
@@ -221,7 +242,7 @@ pub(super) fn push_cursor_vertices(
             }
         },
     };
-    out.push(vertex);
+    push_clipped_bg(out, vertex, clip_bounds);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -278,6 +278,12 @@ impl DirtyTracker {
                         dirty_rows.push((r, 0, cols));
                     }
                 }
+                // Large dirty bursts (e.g. vtebench full-grid updates) are
+                // cheaper and safer to rebuild as one full viewport pass than
+                // to patch row spans over a scroll blit.
+                if !selection.active && dirty_rows.len() * 2 >= visible_rows {
+                    return DirtyResult::All;
+                }
                 return DirtyResult::Scroll { delta, dirty_rows };
             }
             if viewport_start < end {
@@ -293,6 +299,9 @@ impl DirtyTracker {
         let dirty = sb.flush_dirty_range_with_cols(viewport_start, end);
         if dirty.is_empty() {
             return DirtyResult::Clean;
+        }
+        if !selection.active && dirty.len() * 2 >= visible_rows {
+            return DirtyResult::All;
         }
 
         DirtyResult::Partial(dirty)
@@ -631,6 +640,57 @@ mod tests {
         assert!(matches!(
             tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
             DirtyResult::Clean
+        ));
+    }
+
+    #[test]
+    fn large_dirty_burst_forces_full_viewport_redraw() {
+        let cols = 20;
+        let visible = 10;
+        let sb = ScrollbackBuffer::new(cols, visible, 100);
+        for _ in 0..visible {
+            sb.push_blank(Cell::BLANK);
+        }
+        let mut tracker = DirtyTracker::new();
+        let origin = (0.0, 0.0, 320.0, 200.0);
+        let no_sel = Selection::default();
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            DirtyResult::All
+        ));
+
+        for row in 0..6 {
+            sb.with_row_mut(row, |r| {
+                r[0] = Cell {
+                    ch: 'X',
+                    ..Cell::BLANK
+                };
+            });
+        }
+        assert!(matches!(
+            tracker.check_with_state(&sb, 0, visible, 1, no_sel, 0.0, origin),
+            DirtyResult::All
+        ));
+    }
+
+    #[test]
+    fn fractional_scroll_offset_forces_full_viewport_redraw() {
+        let cols = 20;
+        let visible = 10;
+        let sb = ScrollbackBuffer::new(cols, visible, 100);
+        for _ in 0..visible * 2 {
+            sb.push_blank(Cell::BLANK);
+        }
+        let mut tracker = DirtyTracker::new();
+        let origin = (0.0, 0.0, 320.0, 200.0);
+        let no_sel = Selection::default();
+        assert!(matches!(
+            tracker.check_with_state(&sb, 10, 20, 1, no_sel, 0.0, origin),
+            DirtyResult::All
+        ));
+        assert!(matches!(
+            tracker.check_with_state(&sb, 10, 20, 1, no_sel, 0.35, origin),
+            DirtyResult::All
         ));
     }
 
