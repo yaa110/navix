@@ -109,6 +109,8 @@ impl ApplicationHandler for App {
                 process::exit(1);
             })
             .unwrap();
+        #[cfg(target_os = "macos")]
+        native_menu::prewarm_overflow_menu(&ctx);
 
         if matches!(self.mode, AppMode::Quick) && self.quick_events.is_none() {
             let queue = QuickEventQueue::new();

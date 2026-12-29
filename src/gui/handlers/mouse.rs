@@ -2221,9 +2221,10 @@ fn open_overflow_menu(ctx: &Context, engine: &mut Engine) {
             bindings.state.resolution[1],
             bindings.overflow.margin_right,
         );
-        if native_menu::defer_context_menu(
+        if native_menu::defer_overflow_menu(
             ctx,
             PhysicalPosition::new(center_x as f64, center_y as f64),
+            ctx.profile.overflow_profile,
             &items,
         ) {
             return;

@@ -22,7 +22,7 @@ use winit::{
 };
 
 use crate::gui::{
-    Context,
+    Context, OverflowProfile,
     handlers::Action,
     widgets::{
         FONT_SIZE_MAX, FONT_SIZE_MIN, MENU_ITEM_HEIGHT, MENU_STEPPER_BUTTON_SIZE, MENU_STEPPER_GAP,
@@ -377,6 +377,108 @@ fn build_menu(
     Some((ns_menu, target, actions))
 }
 
+struct CachedOverflowMenu {
+    menu: Retained<NSMenu>,
+    target: Retained<NavixMenuTarget>,
+    actions: Vec<Action>,
+    item_count: usize,
+}
+
+impl CachedOverflowMenu {
+    fn matches_items(&self, items: &[MenuItem]) -> bool {
+        if self.item_count != items.len() {
+            return false;
+        }
+        let rows = self.target.ivars().stepper_rows.borrow();
+        let mut action_index = 0usize;
+        let mut stepper_index = 0usize;
+        for item in items {
+            match item {
+                MenuItem::Action { action, .. } => {
+                    if self.actions.get(action_index) != Some(action) {
+                        return false;
+                    }
+                    action_index += 1;
+                },
+                MenuItem::Stepper { kind, .. } => {
+                    if rows.get(stepper_index).map(|row| row.value.kind()) != Some(*kind) {
+                        return false;
+                    }
+                    stepper_index += 1;
+                },
+                MenuItem::Splitter | MenuItem::Header { .. } => {},
+                _ => return false,
+            }
+        }
+        action_index == self.actions.len() && stepper_index == rows.len()
+    }
+
+    fn refresh_stepper_values(&self, items: &[MenuItem]) {
+        let mut rows = self.target.ivars().stepper_rows.borrow_mut();
+        for item in items {
+            let MenuItem::Stepper { kind, value, .. } = item else {
+                continue;
+            };
+            let Some(parsed) = NativeStepperValue::parse(*kind, value) else {
+                continue;
+            };
+            if let Some(row) = rows.iter_mut().find(|row| row.value.kind() == *kind)
+                && row.value != parsed
+            {
+                row.value = parsed;
+                row.refresh();
+            }
+        }
+    }
+}
+
+std::thread_local! {
+    /// Build the overflow menu once per window profile and reuse its AppKit
+    /// menu/items/controls on subsequent opens. Only the two stepper values are
+    /// refreshed, avoiding per-open symbol and control allocations.
+    static OVERFLOW_MENU_CACHE: RefCell<[Option<CachedOverflowMenu>; 2]> =
+        const { RefCell::new([None, None]) };
+}
+
+fn overflow_profile_index(profile: OverflowProfile) -> usize {
+    match profile {
+        OverflowProfile::Main => 0,
+        OverflowProfile::Quick => 1,
+    }
+}
+
+fn cached_overflow_menu(
+    mtm: MainThreadMarker,
+    profile: OverflowProfile,
+    items: &[MenuItem],
+) -> Option<(Retained<NSMenu>, Retained<NavixMenuTarget>, Vec<Action>)> {
+    OVERFLOW_MENU_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let slot = &mut cache[overflow_profile_index(profile)];
+        if let Some(cached) = slot.as_ref()
+            && cached.matches_items(items)
+        {
+            cached.refresh_stepper_values(items);
+            return Some((
+                cached.menu.clone(),
+                cached.target.clone(),
+                cached.actions.clone(),
+            ));
+        }
+        let built = build_menu(mtm, items);
+        let result = built
+            .as_ref()
+            .map(|(menu, target, actions)| (menu.clone(), target.clone(), actions.clone()));
+        *slot = built.map(|(menu, target, actions)| CachedOverflowMenu {
+            menu,
+            target,
+            actions,
+            item_count: items.len(),
+        });
+        result
+    })
+}
+
 struct DeferredMenuIvars {
     menu: Retained<NSMenu>,
     item_target: Retained<NavixMenuTarget>,
@@ -401,6 +503,8 @@ define_class!(
             // Guard the Objective-C boundary against any residual Rust panic.
             let result = panic::catch_unwind(AssertUnwindSafe(|| {
                 let ivars = self.ivars();
+                ivars.item_target.ivars().selected.set(None);
+                ivars.item_target.ivars().stepper_clicked.set(false);
                 let location = NSPoint::new(ivars.x, ivars.y);
                 let _ = ivars.menu.popUpMenuPositioningItem_atLocation_inView(
                     None,
@@ -435,19 +539,14 @@ impl NavixDeferredMenu {
     }
 }
 
-/// Schedules a native macOS `NSMenu` context menu for the next main-runloop
-/// turn. Presenting an `NSMenu` synchronously inside a winit event callback
-/// spins a nested AppKit event loop that re-enters winit and panics
-/// ("tried to handle event while another event is currently being handled").
-/// The selected action is queued and delivered through `proxy_wake_up`.
-pub fn defer_context_menu(
+fn defer_menu_popup(
     ctx: &Context,
     position: PhysicalPosition<f64>,
-    items: &[MenuItem],
+    mtm: MainThreadMarker,
+    menu: Retained<NSMenu>,
+    item_target: Retained<NavixMenuTarget>,
+    actions: Vec<Action>,
 ) -> bool {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return false;
-    };
     let Ok(handle) = ctx.window.window_handle() else {
         return false;
     };
@@ -455,9 +554,6 @@ pub fn defer_context_menu(
         return false;
     };
     let Some(view) = (unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) }) else {
-        return false;
-    };
-    let Some((menu, item_target, actions)) = build_menu(mtm, items) else {
         return false;
     };
 
@@ -494,6 +590,58 @@ pub fn defer_context_menu(
         ];
     }
     true
+}
+
+/// Schedules a native macOS `NSMenu` context menu for the next main-runloop
+/// turn. Presenting an `NSMenu` synchronously inside a winit event callback
+/// spins a nested AppKit event loop that re-enters winit and panics
+/// ("tried to handle event while another event is currently being handled").
+/// The selected action is queued and delivered through `proxy_wake_up`.
+pub fn defer_context_menu(
+    ctx: &Context,
+    position: PhysicalPosition<f64>,
+    items: &[MenuItem],
+) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some((menu, item_target, actions)) = build_menu(mtm, items) else {
+        return false;
+    };
+    defer_menu_popup(ctx, position, mtm, menu, item_target, actions)
+}
+
+/// Schedules the native overflow menu using a cached `NSMenu` per window
+/// profile so repeated opens avoid rebuilding AppKit items and custom stepper
+/// controls.
+pub fn defer_overflow_menu(
+    ctx: &Context,
+    position: PhysicalPosition<f64>,
+    profile: OverflowProfile,
+    items: &[MenuItem],
+) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some((menu, item_target, actions)) = cached_overflow_menu(mtm, profile, items) else {
+        return false;
+    };
+    defer_menu_popup(ctx, position, mtm, menu, item_target, actions)
+}
+
+/// Builds the native overflow menu ahead of the first click to keep opening
+/// latency minimal.
+pub fn prewarm_overflow_menu(ctx: &Context) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let items = match ctx.profile.overflow_profile {
+        OverflowProfile::Main => {
+            MenuItem::overflow_items(ctx.config.scale_factor, ctx.config.terminal.font_size)
+        },
+        OverflowProfile::Quick => MenuItem::quick_overflow_items(),
+    };
+    let _ = cached_overflow_menu(mtm, ctx.profile.overflow_profile, &items);
 }
 
 /// Maps a context menu action to its macOS SF Symbol name.
