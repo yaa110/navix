@@ -148,9 +148,11 @@ impl ChromeBindings {
             return;
         }
 
-        let x = if self.control_area
-            && (self.custom_buttons() || matches!(self.tab_bar.position, TabBarPosition::Top))
-        {
+        // Horizontal tab rows start after the window-control cluster whenever
+        // the chrome reserves a control area (GPU buttons or native macOS
+        // traffic lights, including when they follow the tab bar to the
+        // bottom). Quick Terminal has no controls and keeps the compact inset.
+        let x = if self.control_area {
             TABS_LEFT_INSET_SHOW_BUTTONS
         } else {
             TABS_LEFT_INSET_HIDE_BUTTONS
@@ -378,5 +380,75 @@ impl ChromeBindings {
         }
 
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bindings_for_inset_test(
+        position: TabBarPosition,
+        native_decorations: bool,
+        draw_custom_buttons: bool,
+        control_area: bool,
+    ) -> ChromeBindings {
+        let theme = Theme::default_dark();
+        let screen = Screen {
+            scale_factor: 1.0,
+            width: 1000,
+            height: 800,
+        };
+        let mut bindings = ChromeBindings {
+            state: StateUniform::new(
+                &theme.surface.primary.background,
+                &screen,
+                native_decorations,
+                draw_custom_buttons,
+                true,
+            ),
+            button: ButtonUniform::new(false),
+            toolbar: ToolbarUniform::new(false, &theme, position),
+            overflow: OverflowUniform::new(false),
+            new_tab: NewTabUniform::new(false),
+            tab_bar: {
+                let mut tab_bar = TabBar::new();
+                tab_bar.position = position;
+                tab_bar
+            },
+            tabs_scrollbar: Scrollbar::new(false),
+            toolbar_double_click: DoubleClick::new(),
+            toolbar_double_clicked: false,
+            control_area,
+            prev_hover_class: 0,
+            mouse_seen: false,
+        };
+        bindings.update_visibility(
+            &screen,
+            native_decorations,
+            draw_custom_buttons,
+            control_area,
+            true,
+        );
+        bindings.update_tab_bar();
+        bindings
+    }
+
+    #[test]
+    fn bottom_tab_bar_reserves_space_for_native_controls() {
+        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, true, false, true);
+        assert_eq!(bindings.tab_bar.bounds.x, TABS_LEFT_INSET_SHOW_BUTTONS);
+    }
+
+    #[test]
+    fn bottom_tab_bar_reserves_space_for_custom_controls() {
+        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, false, true, true);
+        assert_eq!(bindings.tab_bar.bounds.x, TABS_LEFT_INSET_SHOW_BUTTONS);
+    }
+
+    #[test]
+    fn bottom_tab_bar_without_controls_keeps_compact_inset() {
+        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, false, false, false);
+        assert_eq!(bindings.tab_bar.bounds.x, TABS_LEFT_INSET_HIDE_BUTTONS);
     }
 }
