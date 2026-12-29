@@ -183,7 +183,10 @@ impl ApplicationHandler for App {
             return;
         }
         #[cfg(target_os = "macos")]
-        while let Some(event) = native_menu::take_pending_event() {
+        while self.ctx.is_some() && self.engine.is_some() {
+            let Some(event) = native_menu::take_pending_event() else {
+                break;
+            };
             if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut()) {
                 let handled = panic::catch_unwind(AssertUnwindSafe(|| {
                     let dirty = match event {

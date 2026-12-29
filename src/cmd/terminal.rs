@@ -69,6 +69,18 @@ impl Terminal {
                     .with_activate_ignoring_other_apps(false);
             }
             let event_loop = builder.build()?;
+            #[cfg(target_os = "macos")]
+            let _termination_delegate = if matches!(mode, AppMode::Main) {
+                let delegate = crate::gui::native_menu::install_termination_delegate(
+                    event_loop.create_proxy(),
+                );
+                if delegate.is_none() {
+                    error!("failed to install macOS termination delegate");
+                }
+                delegate
+            } else {
+                None
+            };
             event_loop.set_control_flow(ControlFlow::Wait);
             Ok(event_loop.run_app(Box::new(App::new_with_mode_and_events(
                 conf_path,

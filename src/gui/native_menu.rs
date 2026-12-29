@@ -9,14 +9,15 @@ use std::{
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyObject, NSObject},
+    runtime::{AnyObject, NSObject, ProtocolObject},
     sel,
 };
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSButton, NSImage, NSMenu, NSMenuItem,
-    NSTextAlignment, NSTextField, NSView,
+    NSAppearance, NSAppearanceCustomization, NSApplication, NSApplicationDelegate,
+    NSApplicationTerminateReply, NSButton, NSImage, NSMenu, NSMenuItem, NSTextAlignment,
+    NSTextField, NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use tracing::error;
 use winit::{
     dpi::PhysicalPosition,
@@ -58,6 +59,59 @@ pub fn take_pending_event() -> Option<NativeMenuEvent> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .pop_front()
+}
+
+pub(crate) struct TerminationDelegateIvars {
+    proxy: EventLoopProxy,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = TerminationDelegateIvars]
+    pub(crate) struct NavixTerminationDelegate;
+
+    unsafe impl NSObjectProtocol for NavixTerminationDelegate {}
+
+    unsafe impl NSApplicationDelegate for NavixTerminationDelegate {
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn application_should_terminate(
+            &self,
+            _sender: &NSApplication,
+        ) -> NSApplicationTerminateReply {
+            handle_app_termination_request(|| self.ivars().proxy.wake_up())
+        }
+    }
+);
+
+impl NavixTerminationDelegate {
+    fn new(mtm: MainThreadMarker, proxy: EventLoopProxy) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(TerminationDelegateIvars { proxy });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Routes AppKit termination requests through Navix's deferred action queue
+/// instead of allowing AppKit to terminate immediately.
+fn handle_app_termination_request(wake: impl FnOnce()) -> NSApplicationTerminateReply {
+    pending_events()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push_back(NativeMenuEvent::Action(Action::Quit));
+    wake();
+    NSApplicationTerminateReply::TerminateCancel
+}
+
+/// Installs the main app's termination delegate. The returned delegate must be
+/// kept alive for as long as the event loop runs.
+pub(crate) fn install_termination_delegate(
+    proxy: EventLoopProxy,
+) -> Option<Retained<NavixTerminationDelegate>> {
+    let mtm = MainThreadMarker::new()?;
+    let delegate = NavixTerminationDelegate::new(mtm, proxy);
+    let app = NSApplication::sharedApplication(mtm);
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    Some(delegate)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -782,8 +836,27 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuStepperKind, NativeStepperValue, sf_symbol_for};
+    use objc2_app_kit::NSApplicationTerminateReply;
+
+    use super::{
+        Action, MenuStepperKind, NativeMenuEvent, NativeStepperValue,
+        handle_app_termination_request, sf_symbol_for, take_pending_event,
+    };
     use crate::{gui::widgets::MenuItem, manifest::TabBarPosition};
+
+    #[test]
+    fn app_termination_request_is_deferred_to_quit_action() {
+        while take_pending_event().is_some() {}
+        let mut woke = false;
+        let reply = handle_app_termination_request(|| woke = true);
+        assert_eq!(reply, NSApplicationTerminateReply::TerminateCancel);
+        assert!(woke, "wake-up callback should run");
+        assert_eq!(
+            take_pending_event(),
+            Some(NativeMenuEvent::Action(Action::Quit))
+        );
+        assert_eq!(take_pending_event(), None);
+    }
 
     #[test]
     fn all_overflow_menu_actions_have_sf_symbol_icons() {
