@@ -13,6 +13,8 @@ impl ThemeChangedHandler {
             ctx.config.appearance,
             Some(theme),
         );
+        #[cfg(target_os = "macos")]
+        ctx.sync_macos_appearance();
         ctx.publish_theme_colors();
         engine.update_appearance(ctx);
         ctx.window.request_redraw();

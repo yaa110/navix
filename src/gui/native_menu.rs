@@ -12,7 +12,10 @@ use objc2::{
     runtime::{AnyObject, NSObject},
     sel,
 };
-use objc2_app_kit::{NSButton, NSImage, NSMenu, NSMenuItem, NSTextAlignment, NSTextField, NSView};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSButton, NSImage, NSMenu, NSMenuItem,
+    NSTextAlignment, NSTextField, NSView,
+};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use tracing::error;
 use winit::{
@@ -21,15 +24,19 @@ use winit::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 
-use crate::gui::{
-    Context, OverflowProfile,
-    handlers::Action,
-    widgets::{
-        FONT_SIZE_MAX, FONT_SIZE_MIN, MENU_ITEM_HEIGHT, MENU_STEPPER_BUTTON_SIZE, MENU_STEPPER_GAP,
-        MENU_STEPPER_RIGHT_PADDING, MENU_STEPPER_VALUE_WIDTH, MENU_WIDTH, MenuItem,
-        MenuStepperKind, SCALE_FACTOR_MAX, SCALE_FACTOR_MIN, format_font_size, format_scale_factor,
-        stepped_font_size, stepped_scale_factor,
+use crate::{
+    gui::{
+        Context, OverflowProfile,
+        handlers::Action,
+        uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT},
+        widgets::{
+            FONT_SIZE_MAX, FONT_SIZE_MIN, MENU_ITEM_HEIGHT, MENU_STEPPER_BUTTON_SIZE,
+            MENU_STEPPER_GAP, MENU_STEPPER_RIGHT_PADDING, MENU_STEPPER_VALUE_WIDTH, MENU_WIDTH,
+            MenuItem, MenuStepperKind, SCALE_FACTOR_MAX, SCALE_FACTOR_MIN, format_font_size,
+            format_scale_factor, stepped_font_size, stepped_scale_factor,
+        },
     },
+    manifest::TabBarPosition,
 };
 
 /// A deferred event produced by a native macOS menu.
@@ -119,6 +126,7 @@ impl NativeStepperValue {
 }
 
 struct NativeStepperRow {
+    view: Retained<NSView>,
     value: NativeStepperValue,
     value_field: Retained<NSTextField>,
     minus_button: Retained<NSButton>,
@@ -192,6 +200,12 @@ impl NavixMenuTarget {
             stepper_clicked: Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn set_appearance(&self, appearance: Option<&NSAppearance>) {
+        for row in self.ivars().stepper_rows.borrow().iter() {
+            row.view.setAppearance(appearance);
+        }
     }
 }
 
@@ -291,6 +305,7 @@ fn build_stepper_view(
     view.addSubview(&plus_button);
 
     let row = NativeStepperRow {
+        view: view.clone(),
         value,
         value_field,
         minus_button,
@@ -374,6 +389,7 @@ fn build_menu(
     if actions.is_empty() && target.ivars().stepper_rows.borrow().is_empty() {
         return None;
     }
+    ns_menu.update();
     Some((ns_menu, target, actions))
 }
 
@@ -539,14 +555,35 @@ impl NavixDeferredMenu {
     }
 }
 
+#[derive(Clone, Copy)]
+enum MenuPlacement {
+    Pointer(PhysicalPosition<f64>),
+    Overflow {
+        tab_position: TabBarPosition,
+        ui_scale: f64,
+    },
+}
+
+fn menu_appearance(is_dark: bool) -> Option<Retained<NSAppearance>> {
+    let name = NSString::from_str(if is_dark {
+        "NSAppearanceNameDarkAqua"
+    } else {
+        "NSAppearanceNameAqua"
+    });
+    NSAppearance::appearanceNamed(&name)
+}
+
 fn defer_menu_popup(
     ctx: &Context,
-    position: PhysicalPosition<f64>,
+    placement: MenuPlacement,
     mtm: MainThreadMarker,
     menu: Retained<NSMenu>,
     item_target: Retained<NavixMenuTarget>,
     actions: Vec<Action>,
 ) -> bool {
+    let appearance = menu_appearance(ctx.is_dark);
+    menu.setAppearance(appearance.as_deref());
+    item_target.set_appearance(appearance.as_deref());
     let Ok(handle) = ctx.window.window_handle() else {
         return false;
     };
@@ -557,13 +594,48 @@ fn defer_menu_popup(
         return false;
     };
 
-    let window_scale = ctx.window.scale_factor().max(1.0);
-    let x = position.x / window_scale;
-    let y_top = position.y / window_scale;
-    let y = if view.isFlipped() {
-        y_top
-    } else {
-        view.bounds().size.height - y_top
+    let view_size = view.bounds().size;
+    let (x, y) = match placement {
+        MenuPlacement::Pointer(position) => {
+            let window_scale = ctx.window.scale_factor().max(1.0);
+            let x = position.x / window_scale;
+            let y_top = position.y / window_scale;
+            let y = if view.isFlipped() {
+                y_top
+            } else {
+                view_size.height - y_top
+            };
+            (x, y)
+        },
+        MenuPlacement::Overflow {
+            tab_position,
+            ui_scale,
+        } => {
+            let scale = ui_scale.max(f64::MIN_POSITIVE);
+            let toolbar_height = f64::from(TOOLBAR_HEIGHT) * scale;
+            let gap = 4.0 * scale;
+            let edge_padding = 8.0 * scale;
+            let menu_size = menu.size();
+            let menu_width = menu_size.width.max(f64::from(MENU_WIDTH));
+            let menu_height = menu_size.height.max(0.0);
+            let right_edge = match tab_position {
+                TabBarPosition::Left => (f64::from(SIDEBAR_WIDTH) - 8.0) * scale,
+                _ => view_size.width - edge_padding,
+            };
+            let x = (right_edge - menu_width).max(0.0);
+            let y_from_top = match tab_position {
+                TabBarPosition::Bottom => {
+                    (view_size.height - toolbar_height - menu_height - gap).max(0.0)
+                },
+                _ => toolbar_height + gap,
+            };
+            let y = if view.isFlipped() {
+                y_from_top
+            } else {
+                view_size.height - y_from_top
+            };
+            (x, y)
+        },
     };
 
     let deferred = NavixDeferredMenu::new(
@@ -608,25 +680,37 @@ pub fn defer_context_menu(
     let Some((menu, item_target, actions)) = build_menu(mtm, items) else {
         return false;
     };
-    defer_menu_popup(ctx, position, mtm, menu, item_target, actions)
+    defer_menu_popup(
+        ctx,
+        MenuPlacement::Pointer(position),
+        mtm,
+        menu,
+        item_target,
+        actions,
+    )
 }
 
 /// Schedules the native overflow menu using a cached `NSMenu` per window
 /// profile so repeated opens avoid rebuilding AppKit items and custom stepper
 /// controls.
-pub fn defer_overflow_menu(
-    ctx: &Context,
-    position: PhysicalPosition<f64>,
-    profile: OverflowProfile,
-    items: &[MenuItem],
-) -> bool {
+pub fn defer_overflow_menu(ctx: &Context, profile: OverflowProfile, items: &[MenuItem]) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
     let Some((menu, item_target, actions)) = cached_overflow_menu(mtm, profile, items) else {
         return false;
     };
-    defer_menu_popup(ctx, position, mtm, menu, item_target, actions)
+    defer_menu_popup(
+        ctx,
+        MenuPlacement::Overflow {
+            tab_position: ctx.config.tab.position,
+            ui_scale: ctx.config.scale_factor,
+        },
+        mtm,
+        menu,
+        item_target,
+        actions,
+    )
 }
 
 /// Builds the native overflow menu ahead of the first click to keep opening
@@ -665,6 +749,7 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
         Action::PaneClose(_) | Action::TabClose(_) => "xmark",
         Action::PaneCloseOthers(_) | Action::TabCloseOthers(_) => "xmark.rectangle",
         Action::Reset => "arrow.counterclockwise",
+        Action::ConfigReload => "arrow.clockwise",
         Action::SetDefaultTerminal => "terminal",
         Action::TabNew(_) => "plus.square",
         Action::TabPin(_) => {
@@ -674,13 +759,37 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
                 "pin"
             }
         },
+        Action::WindowFullscreen => "arrow.up.left.and.arrow.down.right",
+        Action::CaptureScreenshot => "camera",
+        Action::SettingsOpen => "gearshape",
+        Action::KeyboardShortcuts => "keyboard",
+        Action::About => "link",
+        Action::Quit => "power",
         _ => return None,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuStepperKind, NativeStepperValue};
+    use super::{MenuStepperKind, NativeStepperValue, sf_symbol_for};
+    use crate::gui::widgets::MenuItem;
+
+    #[test]
+    fn all_overflow_menu_actions_have_sf_symbol_icons() {
+        for items in [
+            MenuItem::overflow_items(1.0, 14.0),
+            MenuItem::quick_overflow_items(),
+        ] {
+            for item in items {
+                if let MenuItem::Action { action, label, .. } = item {
+                    assert!(
+                        sf_symbol_for(action, label).is_some(),
+                        "missing native icon for {action:?} ({label})"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn native_stepper_values_parse_step_and_format() {

@@ -160,3 +160,18 @@ impl TabUniform {
         .into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tab_splitters_use_theme_background_color() {
+        let shader = include_str!("../shaders/tab.wgsl");
+        let splitter = shader
+            .split("let splitter_half_w")
+            .nth(1)
+            .and_then(|section| section.split("// Close button").next())
+            .expect("splitter shader block");
+        assert!(splitter.contains("tab.selected_rgba"));
+        assert!(!splitter.contains("tab.hover_rgba"));
+    }
+}

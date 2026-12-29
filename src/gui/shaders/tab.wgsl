@@ -200,7 +200,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let splitter_dist = sd_rounded_box(splitter_local, vec2<f32>(splitter_half_w, splitter_half_h), 0.0);
     let splitter_mask = coverage(splitter_dist, aa) * splitter_right;
 
-    color = composite(color, tab.hover_rgba.rgb, splitter_mask * tab.hover_rgba.a);
+    // Splitters use the theme's primary background color, matching selected tabs.
+    color = composite(
+        color,
+        tab.selected_rgba.rgb,
+        splitter_mask * tab.selected_rgba.a,
+    );
 
     // Close button (hidden on pinned tabs)
     let icon_size = tab.close_icon_size * scale;

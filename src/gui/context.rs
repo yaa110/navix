@@ -1,8 +1,26 @@
+#[cfg(target_os = "macos")]
+use std::cell::Cell;
 use std::sync::Arc;
 
 use anyhow::Result;
 use cosmic_text::FontSystem;
 use navix_pty::EventLoopConfig;
+#[cfg(target_os = "macos")]
+use objc2::{
+    DefinedClass, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, NSObject},
+    sel,
+};
+#[cfg(target_os = "macos")]
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSButton, NSView, NSViewFrameDidChangeNotification,
+    NSWindow, NSWindowButton, NSWindowDidBecomeKeyNotification, NSWindowDidBecomeMainNotification,
+    NSWindowDidDeminiaturizeNotification, NSWindowDidExitFullScreenNotification,
+    NSWindowDidResizeNotification,
+};
+#[cfg(target_os = "macos")]
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSString};
 use tracing::{error, warn};
 #[cfg(target_os = "macos")]
 use winit::dpi::LogicalPosition;
@@ -20,6 +38,8 @@ use winit::{
     window::{Theme, Window, WindowAttributes, WindowButtons, WindowLevel},
 };
 
+#[cfg(target_os = "macos")]
+use crate::gui::uniforms::TOOLBAR_HEIGHT;
 use crate::{
     color::Color,
     gui::{
@@ -47,6 +67,8 @@ pub struct Context {
     /// on a worker thread and deadlocks AppKit during shutdown.
     pub pty_pool: Arc<ThreadPool>,
     pub event_loop_proxy: EventLoopProxy,
+    #[cfg(target_os = "macos")]
+    mac_titlebar_buttons: Option<Retained<MacTitlebarButtons>>,
     pub window: Arc<Box<dyn Window>>,
     pub screen: Screen,
     pub is_dark: bool,
@@ -64,6 +86,149 @@ pub struct Screen {
     pub scale_factor: f32,
     pub width: u32,
     pub height: u32,
+}
+
+#[cfg(target_os = "macos")]
+struct MacTitlebarButtonsIvars {
+    window: Retained<NSWindow>,
+    buttons: Vec<Retained<NSButton>>,
+    center_from_top: Cell<f64>,
+}
+
+#[cfg(target_os = "macos")]
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = MacTitlebarButtonsIvars]
+    struct MacTitlebarButtons;
+
+    impl MacTitlebarButtons {
+        #[unsafe(method(layoutChanged:))]
+        fn layout_changed(&self, _notification: &NSNotification) {
+            self.reposition();
+        }
+    }
+);
+
+#[cfg(target_os = "macos")]
+fn titlebar_button_target_y(
+    superview_height: f64,
+    center_from_top: f64,
+    button_height: f64,
+) -> f64 {
+    superview_height - center_from_top - button_height * 0.5
+}
+
+#[cfg(target_os = "macos")]
+impl MacTitlebarButtons {
+    fn install(ns_window: &Retained<NSWindow>, center_from_top: f64) -> Option<Retained<Self>> {
+        use objc2_foundation::MainThreadMarker;
+
+        let mtm = MainThreadMarker::new()?;
+        let buttons: Vec<_> = [
+            NSWindowButton::CloseButton,
+            NSWindowButton::MiniaturizeButton,
+            NSWindowButton::ZoomButton,
+        ]
+        .into_iter()
+        .filter_map(|kind| ns_window.standardWindowButton(kind))
+        .collect();
+        if buttons.is_empty() {
+            return None;
+        }
+        let titlebar_view = unsafe { buttons[0].superview() }?;
+        titlebar_view.setPostsFrameChangedNotifications(true);
+
+        let this = Self::alloc(mtm).set_ivars(MacTitlebarButtonsIvars {
+            window: ns_window.clone(),
+            buttons,
+            center_from_top: Cell::new(center_from_top),
+        });
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+
+        let center = NSNotificationCenter::defaultCenter();
+        let observer: &AnyObject = &this;
+        let titlebar_obj: &AnyObject = &titlebar_view;
+        let ns_window_ref: &NSWindow = ns_window;
+        let window_obj: &AnyObject = ns_window_ref;
+        unsafe {
+            center.addObserver_selector_name_object(
+                observer,
+                sel!(layoutChanged:),
+                Some(NSViewFrameDidChangeNotification),
+                Some(titlebar_obj),
+            );
+            for name in [
+                NSWindowDidResizeNotification,
+                NSWindowDidBecomeKeyNotification,
+                NSWindowDidBecomeMainNotification,
+                NSWindowDidDeminiaturizeNotification,
+                NSWindowDidExitFullScreenNotification,
+            ] {
+                center.addObserver_selector_name_object(
+                    observer,
+                    sel!(layoutChanged:),
+                    Some(name),
+                    Some(window_obj),
+                );
+            }
+        }
+        this.reposition();
+        Some(this)
+    }
+
+    fn reposition(&self) {
+        let center_from_top = self.ivars().center_from_top.get();
+        for button in &self.ivars().buttons {
+            let Some(superview) = (unsafe { button.superview() }) else {
+                continue;
+            };
+            let superview_height = superview.bounds().size.height;
+            if superview_height <= 0.0 {
+                continue;
+            }
+            let frame = button.frame();
+            let target_y =
+                titlebar_button_target_y(superview_height, center_from_top, frame.size.height);
+            if (frame.origin.y - target_y).abs() > 0.01 {
+                button.setFrameOrigin(NSPoint::new(frame.origin.x, target_y));
+            }
+        }
+    }
+
+    fn set_center_from_top(&self, center_from_top: f64) {
+        self.ivars().center_from_top.set(center_from_top);
+        self.reposition();
+    }
+
+    fn set_appearance_mode(&self, mode: Appearance, is_dark: bool) {
+        let appearance = if matches!(mode, Appearance::System) {
+            None
+        } else {
+            let name = NSString::from_str(if is_dark {
+                "NSAppearanceNameDarkAqua"
+            } else {
+                "NSAppearanceNameAqua"
+            });
+            NSAppearance::appearanceNamed(&name)
+        };
+        let appearance = appearance.as_deref();
+        self.ivars().window.setAppearance(appearance);
+        for button in &self.ivars().buttons {
+            button.setAppearance(appearance);
+        }
+        self.reposition();
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for MacTitlebarButtons {
+    fn drop(&mut self) {
+        let center = NSNotificationCenter::defaultCenter();
+        unsafe {
+            center.removeObserver(self);
+        }
+    }
 }
 
 /// Returns true when any configured font family changed, requiring cell
@@ -169,9 +334,14 @@ impl Context {
 
         let window = Arc::new(event_loop.create_window(attrs)?);
         #[cfg(target_os = "macos")]
-        if mac_integrated_titlebar {
-            Self::configure_macos_integrated_titlebar(window.as_ref().as_ref());
-        }
+        let mac_titlebar_buttons = if mac_integrated_titlebar {
+            Self::configure_macos_integrated_titlebar(
+                window.as_ref().as_ref(),
+                Self::macos_titlebar_center_from_top(conf.scale_factor),
+            )
+        } else {
+            None
+        };
         let event_loop_proxy = event_loop.create_proxy();
 
         let screen = Screen {
@@ -182,6 +352,10 @@ impl Context {
 
         let font_size = conf.terminal.font_size;
         let is_dark = Self::determine_is_dark(window.as_ref().as_ref(), conf.appearance, None);
+        #[cfg(target_os = "macos")]
+        if let Some(buttons) = mac_titlebar_buttons.as_ref() {
+            buttons.set_appearance_mode(conf.appearance, is_dark);
+        }
         Self::publish_theme_colors_for(&conf, is_dark);
 
         Ok(Self {
@@ -196,6 +370,8 @@ impl Context {
             key_modifiers: ModifiersState::empty(),
             keyboard_encoder: KeyboardEncoder::default(),
             screen,
+            #[cfg(target_os = "macos")]
+            mac_titlebar_buttons,
             window,
             event_loop_proxy: event_loop_proxy.clone(),
             pty_pool: Arc::new(ThreadPool::new(
@@ -257,6 +433,14 @@ impl Context {
 
         self.is_dark = is_dark;
         self.shell = Self::create_shell(&conf);
+        #[cfg(target_os = "macos")]
+        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
+            buttons.set_appearance_mode(conf.appearance, is_dark);
+            if scale_factor_changed {
+                buttons
+                    .set_center_from_top(Self::macos_titlebar_center_from_top(conf.scale_factor));
+            }
+        }
         if is_font_changed {
             self.font_size = conf.terminal.font_size;
             self.screen.scale_factor = (self.window.scale_factor() * conf.scale_factor) as f32;
@@ -304,6 +488,14 @@ impl Context {
     /// DSR 996 color-scheme responses.
     pub fn publish_theme_colors(&self) {
         Self::publish_theme_colors_for(&self.config, self.is_dark);
+    }
+
+    /// Keeps native macOS controls in sync with a light/dark appearance change.
+    #[cfg(target_os = "macos")]
+    pub fn sync_macos_appearance(&self) {
+        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
+            buttons.set_appearance_mode(self.config.appearance, self.is_dark);
+        }
     }
 
     fn publish_theme_colors_for(conf: &Config, is_dark: bool) {
@@ -368,33 +560,35 @@ impl Context {
         )
     }
 
-    /// Removes the titlebar separator line for the custom full-size titlebar
-    /// used by the normal macOS window, while staying compatible with macOS
-    /// versions that predate `NSTitlebarSeparatorStyle`.
+    /// Configures the custom full-size titlebar used by the normal macOS
+    /// window: removes the titlebar separator and centers the standard window
+    /// buttons inside the tab bar height.
     #[cfg(target_os = "macos")]
-    fn configure_macos_integrated_titlebar(window: &dyn Window) {
-        use objc2::{msg_send, rc::Retained, sel};
-        use objc2_app_kit::{NSTitlebarSeparatorStyle, NSView};
+    fn configure_macos_integrated_titlebar(
+        window: &dyn Window,
+        center_from_top: f64,
+    ) -> Option<Retained<MacTitlebarButtons>> {
+        use objc2::{msg_send, sel};
+        use objc2_app_kit::NSTitlebarSeparatorStyle;
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        let Ok(handle) = window.window_handle() else {
-            return;
-        };
+        let handle = window.window_handle().ok()?;
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return;
+            return None;
         };
-        let Some(view) = (unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) })
-        else {
-            return;
-        };
-        let Some(ns_window) = view.window() else {
-            return;
-        };
+        let view = unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) }?;
+        let ns_window = view.window()?;
         let selector = sel!(setTitlebarSeparatorStyle:);
         let responds: bool = unsafe { msg_send![&*ns_window, respondsToSelector: selector] };
         if responds {
             ns_window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         }
+        MacTitlebarButtons::install(&ns_window, center_from_top)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn macos_titlebar_center_from_top(ui_scale: f64) -> f64 {
+        f64::from(TOOLBAR_HEIGHT) * ui_scale * 0.5
     }
 
     /// Returns `(x, y, width, height)` in top-left logical coordinates for the
@@ -461,6 +655,20 @@ impl Screen {
 mod font_family_change_tests {
     use super::font_family_changed;
     use crate::manifest::FontFamily;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn titlebar_buttons_center_in_tab_bar() {
+        use super::{Context, titlebar_button_target_y};
+
+        let center = Context::macos_titlebar_center_from_top(1.0);
+        assert!((center - 20.5).abs() < f64::EPSILON);
+        // AppKit titlebar view height 32, traffic-light height 14 -> y 4.5,
+        // centered 20.5 pt below the top of the 41 pt tab bar.
+        let target_y = titlebar_button_target_y(32.0, center, 14.0);
+        assert!((target_y - 4.5).abs() < f64::EPSILON);
+        assert!((Context::macos_titlebar_center_from_top(1.5) - 30.75).abs() < f64::EPSILON);
+    }
 
     #[test]
     fn detects_latin_perso_and_cjk_font_changes() {
