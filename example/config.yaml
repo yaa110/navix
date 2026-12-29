@@ -42,7 +42,7 @@ spec:
     position: top
     # none | auto | inherit | top | bottom | left | right
     # auto places the tab bar opposite the anchored edge
-    tab_position: auto
+    tab_position: none
     # mouse | primary (falls back to primary display)
     screen: mouse
     # Slide animation (~120 ms); disabled on unsupported Wayland fallback

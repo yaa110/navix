@@ -105,7 +105,7 @@ impl Host for NavixHost {
             "quick_terminal.enabled" => "false",
             "quick_terminal.shortcut" => "F12",
             "quick_terminal.position" => "top",
-            "quick_terminal.tab_position" => "auto",
+            "quick_terminal.tab_position" => "none",
             "quick_terminal.screen" => "mouse",
             "quick_terminal.animation" => "true",
             "quick_terminal.hide_on_focus_loss" => "true",

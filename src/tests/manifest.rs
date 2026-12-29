@@ -136,7 +136,7 @@ fn test_quick_terminal_config_defaults() {
     assert!(quick.shortcut.modifiers.is_empty());
     assert_eq!(quick.shortcut.to_config_string(), "F12");
     assert_eq!(quick.position, QuickTerminalPosition::Top);
-    assert_eq!(quick.tab_position, QuickTerminalTabPosition::Auto);
+    assert_eq!(quick.tab_position, QuickTerminalTabPosition::None);
     assert_eq!(quick.screen, QuickTerminalScreen::Mouse);
     assert!(quick.animation);
     assert!(quick.hide_on_focus_loss);
@@ -582,7 +582,7 @@ fn test_example_manifests_parse_cleanly() {
     assert!(!quick.enabled);
     assert_eq!(quick.shortcut.to_config_string(), "F12");
     assert_eq!(quick.position, QuickTerminalPosition::Top);
-    assert_eq!(quick.tab_position, QuickTerminalTabPosition::Auto);
+    assert_eq!(quick.tab_position, QuickTerminalTabPosition::None);
     assert_eq!(quick.screen, QuickTerminalScreen::Mouse);
     assert!(quick.animation);
     assert!(quick.hide_on_focus_loss);

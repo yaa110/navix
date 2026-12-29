@@ -239,7 +239,7 @@ fn test_host_defaults_and_keymap_round_trip() {
     );
     assert_eq!(
         NavixHost::default_value("quick_terminal.tab_position").as_deref(),
-        Some("auto")
+        Some("none")
     );
     assert_eq!(
         NavixHost::default_value("quick_terminal.screen").as_deref(),

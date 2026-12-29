@@ -54,7 +54,7 @@ impl Default for QuickTerminal {
                 key: KeyCode::F12,
             },
             position: QuickTerminalPosition::Top,
-            tab_position: QuickTerminalTabPosition::Auto,
+            tab_position: QuickTerminalTabPosition::None,
             screen: QuickTerminalScreen::Mouse,
             animation: true,
             hide_on_focus_loss: true,
@@ -75,8 +75,8 @@ pub enum QuickTerminalPosition {
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum QuickTerminalTabPosition {
-    None,
     #[default]
+    None,
     Auto,
     Inherit,
     Top,
