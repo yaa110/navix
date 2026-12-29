@@ -1,0 +1,53 @@
+src/gui/native_menu.rs
+  s_95b9d6083b27d1::t_fb9c852651b425 762-767,774-792
+  s_95b9d6083b27d1::t_a0193cd7fcfd25 752
+  s_95b9d6083b27d1::t_998841b835cfa9 392
+  s_95b9d6083b27d1::t_50f798d61cfb7b 204-209
+  s_95b9d6083b27d1::t_4903dce76945d8 584-586
+  s_95b9d6083b27d1::t_e7268dace71f46 15-18
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_cf890e359359be 170
+  s_95b9d6083b27d1::t_2e27146f2395a3 163-169,171-177
+src/gui/context.rs
+  s_95b9d6083b27d1::t_a9f753ead38ada 373-374
+  s_95b9d6083b27d1::t_b0071f7d7dbf1f 70,110,178,197,221,231,659-672
+  s_95b9d6083b27d1::t_accb1a1b317145 18-20
+  s_95b9d6083b27d1::t_1c909c96cf57d8 183
+  s_95b9d6083b27d1::t_d0fe64310e5595 124-153,182,202-219,342-344
+  s_95b9d6083b27d1::t_06b48391289d3f 93
+  s_95b9d6083b27d1::t_3c02600a8bfe9a 201,220
+  s_95b9d6083b27d1::t_9c17514faef78c 191-192
+  s_95b9d6083b27d1::t_3aaa29c3c8913d 563-565,567-572,575,577,579-580,586-591
+  s_95b9d6083b27d1::t_d7f5177b5347a1 91,96,98,113-122,222,224,232
+  s_95b9d6083b27d1::t_b37591a59f5f5d 41-42
+  s_95b9d6083b27d1::t_30a3b877654e3b 1-2,8-16,21-22
+  s_95b9d6083b27d1::t_d2fc764363abc8 164-165
+  s_95b9d6083b27d1::t_71ab1b9b08087f 109,175,196,230,358,443,493-500
+  s_95b9d6083b27d1::t_626f1cc3afd1dd 17,23,71,92,94-95,97,99-108,111-112,123,154-163,166-174,176-177,179-181,184-190,193-195,198-200,223,225-229,233,337-341,355-357,436-442
+Cargo.toml
+  s_95b9d6083b27d1::t_61c6d2feec50ec 101
+  s_95b9d6083b27d1::t_e4b315c0315842 104
+  s_95b9d6083b27d1::t_9544a8b4bcbe1a 20
+src/gui/handlers/appearance.rs
+  s_95b9d6083b27d1::t_e075330db87a32 16-17
+src/gui/shaders/tab.wgsl
+  s_95b9d6083b27d1::t_86f3f388ec8a9b 203-208
+src/gui/handlers/mouse.rs
+  s_95b9d6083b27d1::t_d658ec9b4e1bcc 2216-2219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ccea4aa7ef906be69f4de0dce719b7a0b3ea2217",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
