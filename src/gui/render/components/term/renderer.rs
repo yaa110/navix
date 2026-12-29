@@ -2170,10 +2170,10 @@ fn terminal_grid_clip_bounds(
         inner_viewport_clip_bounds(x, y, w, h, scale_factor, padding);
     let grid_right = (left + cols as f32 * glyph_wh.0).round().min(right);
     let grid_height = (visible_rows as f32 * glyph_wh.1).round();
-    let slack = (inner_bottom - inner_top - grid_height).max(0.0);
-    // Split floor-remainder vertical slack evenly between top and bottom so
-    // the grid does not get an oversized bottom margin.
-    let top = inner_top + (slack * 0.5).floor();
+    // Keep the grid anchored at the configured padding on every side. Any
+    // floor-remainder slack stays at the bottom/right instead of shifting the
+    // grid and making padding depend on the pane size.
+    let top = inner_top;
     let grid_bottom = (top + grid_height).min(inner_bottom);
     [left, top, grid_right.max(left), grid_bottom.max(top)]
 }
@@ -2642,7 +2642,7 @@ mod clipping_tests {
     fn visible_grid_clip_excludes_padding_and_unused_bottom_slack() {
         let bounds =
             terminal_grid_clip_bounds(0.0, 41.0, 800.0, 500.0, 2.0, 16.0, 80, 28, (17.0, 34.0));
-        assert_eq!(bounds, [16.0, 106.0, 1376.0, 1058.0]);
+        assert_eq!(bounds, [16.0, 98.0, 1376.0, 1050.0]);
 
         // Glyphs from a top partial row above the grid and from a bottom row
         // spilling into padding/slack must be clipped to the exact cell grid.
@@ -2668,13 +2668,31 @@ mod clipping_tests {
             },
         ];
         clip_pane_vertices_to_bounds(&mut bg, 0, &mut glyph, 0, bounds);
-        assert_eq!(bg[0].origin, [16.0, 106.0]);
+        assert_eq!(bg[0].origin, [16.0, 98.0]);
         assert_eq!(bg[0].size, [1360.0, 952.0]);
         assert_eq!(glyph.len(), 2);
-        assert_eq!(glyph[0].origin, [20.0, 106.0]);
-        assert_eq!(glyph[0].size, [10.0, 4.0]);
+        assert_eq!(glyph[0].origin, [20.0, 98.0]);
+        assert_eq!(glyph[0].size, [10.0, 12.0]);
         assert_eq!(glyph[1].origin, [20.0, 1030.0]);
-        assert_eq!(glyph[1].size, [10.0, 28.0]);
+        assert_eq!(glyph[1].size, [10.0, 20.0]);
+    }
+
+    #[test]
+    fn grid_clip_origin_stays_at_configured_padding_across_pane_sizes() {
+        let expected_left = 10.0 * 2.0 + 16.0;
+        let expected_top = 41.0 * 2.0 + 16.0;
+        for (h, rows) in [(500.0, 28), (560.0, 31), (620.0, 35)] {
+            let bounds =
+                terminal_grid_clip_bounds(10.0, 41.0, 800.0, h, 2.0, 16.0, 80, rows, (17.0, 34.0));
+            assert_eq!(bounds[0], expected_left);
+            assert_eq!(bounds[1], expected_top);
+        }
+        for (w, cols) in [(600.0, 30), (700.0, 36), (800.0, 42)] {
+            let bounds =
+                terminal_grid_clip_bounds(10.0, 41.0, w, 500.0, 2.0, 16.0, cols, 28, (17.0, 34.0));
+            assert_eq!(bounds[0], expected_left);
+            assert_eq!(bounds[1], expected_top);
+        }
     }
 
     #[test]

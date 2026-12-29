@@ -59,7 +59,6 @@ use crate::{
 pub(crate) struct PaneViewportMetrics {
     pub content_x: f32,
     pub content_y: f32,
-    pub content_h: f32,
     pub padding: f32,
     pub scale: f32,
     pub glyph_w: f32,
@@ -81,23 +80,6 @@ impl PaneViewportMetrics {
             (self.glyph_w * self.scale).round().max(1.0),
             (self.glyph_h * self.scale).round().max(1.0),
         )
-    }
-
-    /// Physical top-left corner of the centered cell grid. Vertical leftover
-    /// space inside the configured pane padding is split evenly between top
-    /// and bottom so the bottom margin never balloons by a partial cell row.
-    #[inline]
-    pub(crate) fn grid_origin_px(&self, visible_rows: usize) -> (f32, f32) {
-        let (inner_x, inner_y) = self.inner_origin_px();
-        if visible_rows == 0 {
-            return (inner_x, inner_y);
-        }
-        let inner_bottom =
-            ((self.content_y + self.content_h) * self.scale - self.padding * self.scale).round();
-        let (_, glyph_h) = self.glyph_px();
-        let grid_height = (visible_rows as f32 * glyph_h).round();
-        let slack = (inner_bottom - inner_y - grid_height).max(0.0);
-        (inner_x, inner_y + (slack * 0.5).floor())
     }
 
     /// Converts a logical pointer coordinate into `(visual_col, forward_visual_col, logical_row)`
@@ -124,7 +106,7 @@ impl PaneViewportMetrics {
         if cols == 0 || visible_rows == 0 || total_rows == 0 {
             return (0, 0, 0);
         }
-        let (inner_x_px, inner_y_px) = self.grid_origin_px(visible_rows);
+        let (inner_x_px, inner_y_px) = self.inner_origin_px();
         let (glyph_w_px, glyph_h_px) = self.glyph_px();
         let effective_reader = if is_alt {
             0
@@ -211,7 +193,6 @@ fn selection_geometry<'a>(
                 PaneViewportMetrics {
                     content_x: fp.x,
                     content_y: fp.y + FLOATING_PANE_TOP_BAR_HEIGHT,
-                    content_h: (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT).max(1.0),
                     padding: ctx.config.pane.padding,
                     scale: ctx.screen.scale_factor,
                     glyph_w: ctx.glyph_size.0.max(1.0),
@@ -237,7 +218,6 @@ fn selection_geometry<'a>(
         PaneViewportMetrics {
             content_x: content.x,
             content_y: content.y,
-            content_h: content.h.max(1.0),
             padding: pane_state.padding(),
             scale: ctx.screen.scale_factor,
             glyph_w: ctx.glyph_size.0.max(1.0),
@@ -305,7 +285,7 @@ fn extend_selection_drag(
         sb.reader.load(Ordering::Acquire).max(0)
     };
     let max_reader = total.saturating_sub(visible) as i64;
-    let (_, inner_y_px) = metrics.grid_origin_px(visible);
+    let (_, inner_y_px) = metrics.inner_origin_px();
     let (_, glyph_h_px) = metrics.glyph_px();
     let inner_y = inner_y_px / metrics.scale;
     let cell_h = glyph_h_px / metrics.scale;
@@ -693,7 +673,6 @@ fn floating_pane_viewport_under_cursor<'a>(
         PaneViewportMetrics {
             content_x: fp.x,
             content_y: fp.y + FLOATING_PANE_TOP_BAR_HEIGHT,
-            content_h: (fp.height - FLOATING_PANE_TOP_BAR_HEIGHT).max(1.0),
             padding: ctx.config.pane.padding,
             scale: ctx.screen.scale_factor,
             glyph_w: ctx.glyph_size.0.max(1.0),
@@ -734,7 +713,6 @@ fn pty_viewport_under_cursor<'a>(
         PaneViewportMetrics {
             content_x: content.x,
             content_y: content.y,
-            content_h: content.h.max(1.0),
             padding: pane_state.padding(),
             scale: ctx.screen.scale_factor,
             glyph_w: ctx.glyph_size.0.max(1.0),
@@ -766,13 +744,7 @@ pub(super) fn pty_under_cursor<'a>(
     logical_mouse_y: f32,
 ) -> Option<(&'a PtyHandle, f32, f32)> {
     let (pty, metrics) = pty_viewport_under_cursor(ctx, engine, logical_mouse_x, logical_mouse_y)?;
-    let visible_rows = pty
-        .scrollback
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .alt_rows
-        .load(Ordering::Acquire);
-    let (inner_x_px, inner_y_px) = metrics.grid_origin_px(visible_rows);
+    let (inner_x_px, inner_y_px) = metrics.inner_origin_px();
     let pane_x = logical_mouse_x - inner_x_px / metrics.scale;
     let pane_y = logical_mouse_y - inner_y_px / metrics.scale;
     Some((pty, pane_x, pane_y))
@@ -938,7 +910,7 @@ fn pty_mouse_cell_coords(
         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         (sb.cols(), sb.alt_rows.load(Ordering::Acquire))
     };
-    let (inner_x_px, inner_y_px) = metrics.grid_origin_px(rows);
+    let (inner_x_px, inner_y_px) = metrics.inner_origin_px();
     let (glyph_w_px, glyph_h_px) = metrics.glyph_px();
     let max_col = cols.saturating_sub(1) as u16;
     let max_row = rows.saturating_sub(1) as u16;
@@ -2541,13 +2513,12 @@ mod mouse_selection_and_sgr_tests {
         let metrics = PaneViewportMetrics {
             content_x: 12.0,
             content_y: 44.0,
-            content_h: 400.0,
             padding: 8.0,
             scale: 2.0,
             glyph_w: 8.4,
             glyph_h: 16.3,
         };
-        let (inner_x_px, inner_y_px) = metrics.grid_origin_px(visible_rows);
+        let (inner_x_px, inner_y_px) = metrics.inner_origin_px();
         let (glyph_w_px, glyph_h_px) = metrics.glyph_px();
 
         // Target screen row 5 -> logical row 27, col 10 (inside "hash001b").
@@ -2685,13 +2656,12 @@ mod mouse_selection_and_sgr_tests {
         let metrics = PaneViewportMetrics {
             content_x: 0.0,
             content_y: 36.0,
-            content_h: 480.0,
             padding: 6.0,
             scale: 2.0,
             glyph_w: 8.0,
             glyph_h: 16.0,
         };
-        let (inner_x_px, inner_y_px) = metrics.grid_origin_px(visible_rows);
+        let (inner_x_px, inner_y_px) = metrics.inner_origin_px();
         let (glyph_w_px, glyph_h_px) = metrics.glyph_px();
         let mouse_x = (inner_x_px + 10.5 * glyph_w_px) / metrics.scale;
         let mouse_y = (inner_y_px + 4.5 * glyph_h_px) / metrics.scale;
@@ -2799,7 +2769,6 @@ mod mouse_selection_and_sgr_tests {
         let metrics = PaneViewportMetrics {
             content_x: 0.0,
             content_y: 0.0,
-            content_h: 20.0,
             padding: 0.0,
             scale: 1.0,
             glyph_w: 10.0,
@@ -2893,7 +2862,6 @@ mod mouse_selection_and_sgr_tests {
         let metrics = PaneViewportMetrics {
             content_x: 0.0,
             content_y: 0.0,
-            content_h: 320.0,
             padding: 0.0,
             scale: 1.0,
             glyph_w: 10.0,
@@ -2901,7 +2869,7 @@ mod mouse_selection_and_sgr_tests {
         };
         // total=40, visible=10, reader=5 => viewport_start=25.
         // scroll_accum=0.6 shifts rows down by 12px, revealing row 24 in the first 12px.
-        let (_, grid_top) = metrics.grid_origin_px(10);
+        let (_, grid_top) = metrics.inner_origin_px();
         let (_, row_top) =
             metrics.hit_test_logical_cell(5.0, grid_top + 4.0, 40, 10, 40, 5, 0.6, false);
         assert_eq!(row_top, 24);
@@ -2911,26 +2879,31 @@ mod mouse_selection_and_sgr_tests {
     }
 
     #[test]
-    fn grid_origin_centers_vertical_slack_between_pane_padding() {
-        let metrics = PaneViewportMetrics {
-            content_x: 0.0,
-            content_y: 41.0,
-            content_h: 908.0,
-            padding: 8.0,
-            scale: 2.0,
-            glyph_w: 9.0,
-            glyph_h: 18.0,
-        };
-        let (_, inner_top) = metrics.inner_origin_px();
-        let inner_bottom = ((metrics.content_y + metrics.content_h) * metrics.scale
-            - metrics.padding * metrics.scale)
-            .round();
-        let (_, grid_top) = metrics.grid_origin_px(49);
-        let grid_bottom = grid_top + 49.0 * 36.0;
-        let top_margin = grid_top - inner_top;
-        let bottom_margin = inner_bottom - grid_bottom;
-        assert_eq!(top_margin, bottom_margin);
-        assert!(top_margin >= 0.0);
+    fn grid_origin_stays_at_configured_padding_for_any_pane_size() {
+        for (content_y, visible_rows) in [(41.0, 49), (41.0, 27), (120.0, 17)] {
+            let metrics = PaneViewportMetrics {
+                content_x: 0.0,
+                content_y,
+                padding: 8.0,
+                scale: 2.0,
+                glyph_w: 9.0,
+                glyph_h: 18.0,
+            };
+            let (inner_x, inner_y) = metrics.inner_origin_px();
+            assert_eq!(inner_x, 16.0);
+            assert_eq!(inner_y, (content_y * 2.0 + 16.0).round());
+            let (col, row) = metrics.hit_test_logical_cell(
+                (inner_x + 1.0) / metrics.scale,
+                (inner_y + 1.0) / metrics.scale,
+                80,
+                visible_rows,
+                visible_rows,
+                0,
+                0.0,
+                true,
+            );
+            assert_eq!((col, row), (0, 0));
+        }
     }
 
     #[test]

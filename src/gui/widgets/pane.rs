@@ -605,10 +605,25 @@ impl PaneState {
         self.pending_resize = false;
         let policy = self.padding;
         let total_panes = self.total_panes();
-        let zoomed = self.zoomed.is_some();
-        for stack in self.stacks.values_mut() {
-            let (cols, rows) =
-                policy.pty_size(&stack.bounds, glyph_w, glyph_h, total_panes, zoomed);
+        let zoomed_id = self.zoomed;
+        let zoomed = zoomed_id.is_some();
+        let root_rect = self.bsp.get_rect(self.bsp.root_id());
+        for (&node_id, stack) in &mut self.stacks {
+            let rect = if zoomed_id == Some(node_id) {
+                root_rect.unwrap_or(stack.bounds)
+            } else {
+                stack.bounds
+            };
+            let content = frame_content_rect(
+                rect,
+                root_rect.unwrap_or(rect),
+                stack.panes.len(),
+                stack.active,
+                zoomed,
+                policy.border(),
+                total_panes,
+            );
+            let (cols, rows) = policy.pty_size(&content, glyph_w, glyph_h, total_panes, zoomed);
             if stack.pty_cols != cols || stack.pty_rows != rows {
                 for pane in &mut stack.panes {
                     if let Some(pty) = &mut pane.pty
@@ -630,9 +645,8 @@ impl PaneState {
     /// throttled resize is eventually applied once the throttle period
     /// has elapsed, even if no further resize events arrive.
     pub fn process_pending_resize(&mut self) -> bool {
-        // The effective padding also depends on pane count, zoom, and border
-        // style — none of which force a rect sync on their own. Re-sync when
-        // it drifts so PTY sizes always match the drawn content area.
+        // Re-sync if the applied padding drifts so PTY sizes always match the
+        // drawn content area.
         if (self.padding() - self.applied_padding).abs() > f32::EPSILON {
             self.sync_rects_inner(true);
         }
