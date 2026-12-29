@@ -40,7 +40,7 @@
 
 | Interactive Keymap Editor | Terminal Tests & Benchmarks |
 | :---: | :---: |
-| ![Navix keymap editor](screenshots/navix-keymap.png) | ![Navix terminal feature tests and benchmarks](screenshots/navix-tests.png) |
+| ![Navix keymap editor](screenshots/navix-keymap.png) | ![Navix terminal feature tests](screenshots/navix-tests.png) |
 
 ## Installation
 
