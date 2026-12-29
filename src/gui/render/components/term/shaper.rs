@@ -370,6 +370,9 @@ struct CachedCell {
 #[derive(Clone, Copy)]
 struct CachedRowGlyph {
     logical_col: usize,
+    /// Exclusive end column of the logical cluster this glyph belongs to.
+    /// Ligatures such as Arabic lam-alef can span more than one grid cell.
+    logical_end_col: usize,
     cache_key: CacheKey,
     is_color: bool,
     constrain_width: bool,
@@ -1531,11 +1534,18 @@ impl TermShaper {
                 if !emitted_ranges.insert(range) {
                     continue;
                 }
-                let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
+                let parent_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
                 for fallback_glyph in fallback_glyphs {
                     let col = *global_byte_to_logical
                         .get(&(glyph.start + fallback_glyph.cluster))
-                        .unwrap_or(&logical_col);
+                        .unwrap_or(&parent_col);
+                    let (_, end_col) = Self::logical_span_for_bytes(
+                        global_text,
+                        global_byte_to_logical,
+                        glyph.start,
+                        glyph.end,
+                        parent_col,
+                    );
                     let layout_x = glyph.layout_x + fallback_glyph.layout_x;
                     let x_pos = layout_x + fallback_glyph.x_offset;
                     let y_pos = -fallback_glyph.y_offset;
@@ -1549,6 +1559,7 @@ impl TermShaper {
                     );
                     glyphs.push(CachedRowGlyph {
                         logical_col: col,
+                        logical_end_col: end_col.max(col.saturating_add(1)),
                         cache_key,
                         is_color: false,
                         constrain_width: true,
@@ -1561,9 +1572,16 @@ impl TermShaper {
                 }
                 continue;
             }
-            let logical_col = *global_byte_to_logical.get(&glyph.start).unwrap_or(&0);
+            let (logical_col, logical_end_col) = Self::logical_span_for_bytes(
+                global_text,
+                global_byte_to_logical,
+                glyph.start,
+                glyph.end,
+                0,
+            );
             glyphs.push(CachedRowGlyph {
                 logical_col,
+                logical_end_col,
                 cache_key: glyph.cache_key,
                 is_color: false,
                 constrain_width: !Self::is_configured_font_family(
@@ -1579,6 +1597,29 @@ impl TermShaper {
             });
         }
         glyphs
+    }
+
+    fn logical_span_for_bytes(
+        global_text: &str,
+        global_byte_to_logical: &FxHashMap<usize, usize>,
+        start: usize,
+        end: usize,
+        fallback_col: usize,
+    ) -> (usize, usize) {
+        let start_col = *global_byte_to_logical.get(&start).unwrap_or(&fallback_col);
+        let mut last_col = start_col;
+        if end > start
+            && let Some(cluster) = global_text.get(start..end)
+        {
+            let mut byte = start;
+            for ch in cluster.chars() {
+                if let Some(&col) = global_byte_to_logical.get(&byte) {
+                    last_col = last_col.max(col);
+                }
+                byte += ch.len_utf8();
+            }
+        }
+        (start_col, last_col.saturating_add(1))
     }
 
     fn shape_with_face(
@@ -2310,10 +2351,19 @@ impl TermShaper {
                     natural_max = natural_max.max(g_end);
                 }
                 let col = glyph.logical_col;
-                let visual = bidi_map.logical_to_visual_col(col);
-                let grid_w = Self::cluster_grid_width(cells, col);
-                vis_start = vis_start.min(visual);
-                vis_end = vis_end.max(visual + grid_w);
+                let end_col = glyph.logical_end_col.max(col.saturating_add(1));
+                for cluster_col in col..end_col {
+                    if cells
+                        .get(cluster_col)
+                        .is_some_and(|cell| cell.ch == WIDE_CONT)
+                    {
+                        continue;
+                    }
+                    let visual = bidi_map.logical_to_visual_col(cluster_col);
+                    let grid_w = Self::cluster_grid_width(cells, cluster_col);
+                    vis_start = vis_start.min(visual);
+                    vis_end = vis_end.max(visual + grid_w);
+                }
                 if cells
                     .get(col)
                     .is_some_and(|cell| is_perso_arabic_char(cell.ch))
@@ -5342,6 +5392,7 @@ mod tests {
         );
         CachedRowGlyph {
             logical_col,
+            logical_end_col: logical_col + 1,
             cache_key,
             is_color: false,
             constrain_width: false,
@@ -5494,6 +5545,36 @@ mod tests {
         assert!(quad.origin[1] < row_y, "diacritic was clamped into its row");
         assert_eq!(quad.size[1], 8.0);
         assert!((quad.size[0] - 7.0 * 1.1).abs() < 0.01);
+    }
+
+    #[test]
+    fn arabic_ligature_cluster_reserves_all_logical_cells() {
+        let text = "لا";
+        let cols = 4;
+        let cells = row_cells(text, cols);
+        let bidi = bidi::map_row(&cells);
+        let cell_w = 16.8_f32;
+        let pane_x = 10.0_f32;
+        let mut glyph = test_cached_glyph(0, 0.0, 30.0, 0, 0, unicode_bidi::Level::rtl());
+        glyph.logical_end_col = 2;
+
+        let placements =
+            TermShaper::complex_run_placements(&[glyph], &cells, &bidi, pane_x, (cell_w, 33.6));
+        let placement = placements[0].expect("ligature must be placed");
+        assert!(placement.shaped);
+        assert!((placement.alloc_x - pane_x).abs() < 0.01);
+        assert!((placement.scale_x - (2.0 * cell_w / 30.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn logical_span_for_bytes_includes_all_cells_in_ligature_cluster() {
+        let global_text = "\u{200e}لاx";
+        let mut map = FxHashMap::default();
+        map.insert(3, 0);
+        map.insert(5, 1);
+        map.insert(7, 2);
+        let (start_col, end_col) = TermShaper::logical_span_for_bytes(global_text, &map, 3, 7, 0);
+        assert_eq!((start_col, end_col), (0, 2));
     }
 
     #[test]

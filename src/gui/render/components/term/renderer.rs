@@ -2147,8 +2147,9 @@ fn clip_pane_vertices(
 /// Clips background vertices to the inner viewport and glyph vertices to a
 /// (possibly vertically expanded) viewport. Expanding only the vertical glyph
 /// bounds lets Arabic/Persian diacritics and dots in the first/last row draw
-/// into the pane's own padding instead of being shaved at the inner cell edge,
-/// while all other glyphs (and all backgrounds) keep the strict inner clip.
+/// into the pane's own padding instead of being shaved at the inner cell edge.
+/// Backgrounds always keep the strict inner clip, and glyphs remain clipped
+/// horizontally to the inner viewport and vertically to their pane bounds.
 #[allow(clippy::too_many_arguments)]
 fn clip_pane_vertices_with_glyph_vertical_bounds(
     bg: &mut [BgVertex],
@@ -2508,6 +2509,35 @@ mod clipping_tests {
         assert_eq!(glyph[0].origin, [210.0, 50.0]);
         assert_eq!(glyph[0].size, [6.0, 30.0]);
         assert_eq!(glyph[0].uv, [0.0, 0.0, 0.15, 1.0]);
+    }
+
+    #[test]
+    fn expanded_glyph_vertical_bounds_leave_background_at_inner_viewport() {
+        let mut bg = vec![BgVertex {
+            origin: [20.0, 25.0],
+            size: [100.0, 80.0],
+            color: [0.0; 4],
+        }];
+        let mut glyph = vec![GlyphVertex {
+            origin: [25.0, 10.0],
+            size: [10.0, 150.0],
+            uv: [0.0, 0.0, 1.0, 1.0],
+            color: [1.0; 4],
+            flags: [0.0; 4],
+        }];
+        clip_pane_vertices_with_glyph_vertical_bounds(
+            &mut bg,
+            0,
+            &mut glyph,
+            0,
+            [20.0, 40.0, 100.0, 90.0],
+            [20.0, 20.0, 100.0, 120.0],
+        );
+        assert_eq!(bg[0].origin, [20.0, 40.0]);
+        assert_eq!(bg[0].size, [80.0, 50.0]);
+        assert_eq!(glyph.len(), 1);
+        assert_eq!(glyph[0].origin, [25.0, 20.0]);
+        assert_eq!(glyph[0].size, [10.0, 100.0]);
     }
 
     #[test]
