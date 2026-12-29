@@ -38,8 +38,6 @@ use winit::{
     window::{Theme, Window, WindowAttributes, WindowButtons, WindowLevel},
 };
 
-#[cfg(target_os = "macos")]
-use crate::gui::uniforms::TOOLBAR_HEIGHT;
 use crate::{
     color::Color,
     gui::{
@@ -53,6 +51,11 @@ use crate::{
         pty::{Shell, ThreadPool},
         vte::state,
     },
+};
+#[cfg(target_os = "macos")]
+use crate::{
+    gui::uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT},
+    manifest::TabBarPosition,
 };
 
 /// Shared state for the GUI and renderer.
@@ -91,8 +94,10 @@ pub struct Screen {
 #[cfg(target_os = "macos")]
 struct MacTitlebarButtonsIvars {
     window: Retained<NSWindow>,
-    center_from_top: Cell<f64>,
-    natural_button_y: Cell<f64>,
+    ui_scale: Cell<f64>,
+    tab_position: Cell<TabBarPosition>,
+    natural_center_x: Cell<f64>,
+    natural_center_y: Cell<f64>,
     repositioning: Cell<bool>,
 }
 
@@ -112,12 +117,36 @@ define_class!(
 );
 
 #[cfg(target_os = "macos")]
-fn titlebar_container_height(
-    center_from_top: f64,
-    button_origin_y: f64,
-    button_height: f64,
-) -> f64 {
-    center_from_top + button_origin_y + button_height * 0.5
+fn titlebar_container_height(center_from_top: f64, button_center_y: f64) -> f64 {
+    center_from_top + button_center_y
+}
+
+/// AppKit frame `(x, y, width, height)` for the native titlebar container that
+/// keeps the traffic-light cluster aligned with the GPU control-button origin
+/// for the active tab-bar position.
+#[cfg(target_os = "macos")]
+fn titlebar_container_frame(
+    window_width: f64,
+    window_height: f64,
+    ui_scale: f64,
+    position: TabBarPosition,
+    natural_center_x: f64,
+    natural_center_y: f64,
+) -> (f64, f64, f64, f64) {
+    let center_offset = Context::macos_titlebar_center_from_top(ui_scale);
+    let toolbar_height = f64::from(TOOLBAR_HEIGHT) * ui_scale;
+    let sidebar_width = f64::from(SIDEBAR_WIDTH) * ui_scale;
+    // Origin of the active toolbar/header region in AppKit bottom-left coords.
+    let (origin_x, origin_y) = match position {
+        TabBarPosition::Top | TabBarPosition::Left => (0.0, window_height - toolbar_height),
+        TabBarPosition::Bottom => (0.0, 0.0),
+        TabBarPosition::Right => (window_width - sidebar_width, window_height - toolbar_height),
+    };
+    let x = (origin_x + center_offset - natural_center_x).max(0.0);
+    let y = origin_y + center_offset - natural_center_y;
+    let width = (window_width - x).max(0.0);
+    let height = titlebar_container_height(center_offset, natural_center_y);
+    (x, y, width, height)
 }
 
 #[cfg(target_os = "macos")]
@@ -133,7 +162,11 @@ impl MacTitlebarButtons {
         .collect()
     }
 
-    fn install(ns_window: &Retained<NSWindow>, center_from_top: f64) -> Option<Retained<Self>> {
+    fn install(
+        ns_window: &Retained<NSWindow>,
+        ui_scale: f64,
+        tab_position: TabBarPosition,
+    ) -> Option<Retained<Self>> {
         use objc2_foundation::MainThreadMarker;
 
         let mtm = MainThreadMarker::new()?;
@@ -146,11 +179,14 @@ impl MacTitlebarButtons {
         let first = buttons.first()?;
         let titlebar_view = unsafe { first.superview() }?;
         titlebar_view.setPostsFrameChangedNotifications(true);
+        let first_frame = first.frame();
 
         let this = Self::alloc(mtm).set_ivars(MacTitlebarButtonsIvars {
             window: ns_window.clone(),
-            center_from_top: Cell::new(center_from_top),
-            natural_button_y: Cell::new(first.frame().origin.y),
+            ui_scale: Cell::new(ui_scale),
+            tab_position: Cell::new(tab_position),
+            natural_center_x: Cell::new(first_frame.origin.x + first_frame.size.width * 0.5),
+            natural_center_y: Cell::new(first_frame.origin.y + first_frame.size.height * 0.5),
             repositioning: Cell::new(false),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -208,25 +244,31 @@ impl MacTitlebarButtons {
         {
             let button_height = first.frame().size.height;
             if button_height > 0.0 {
-                let target_height = titlebar_container_height(
-                    ivars.center_from_top.get(),
-                    ivars.natural_button_y.get(),
-                    button_height,
+                let window_size = ivars.window.frame().size;
+                let (target_x, target_y, target_width, target_height) = titlebar_container_frame(
+                    window_size.width,
+                    window_size.height,
+                    ivars.ui_scale.get(),
+                    ivars.tab_position.get(),
+                    ivars.natural_center_x.get(),
+                    ivars.natural_center_y.get(),
                 );
                 let container_frame = container.frame();
-                let top = container_frame.origin.y + container_frame.size.height;
-                let target_y = top - target_height;
-                if (container_frame.size.height - target_height).abs() > 0.01
+                if (container_frame.origin.x - target_x).abs() > 0.01
                     || (container_frame.origin.y - target_y).abs() > 0.01
+                    || (container_frame.size.width - target_width).abs() > 0.01
+                    || (container_frame.size.height - target_height).abs() > 0.01
                 {
                     container.setFrame(NSRect::new(
-                        NSPoint::new(container_frame.origin.x, target_y),
-                        NSSize::new(container_frame.size.width, target_height),
+                        NSPoint::new(target_x, target_y),
+                        NSSize::new(target_width, target_height),
                     ));
                 }
                 let bounds = container.bounds().size;
                 let titlebar_frame = titlebar_view.frame();
-                if (titlebar_frame.size.height - bounds.height).abs() > 0.01
+                if (titlebar_frame.origin.x).abs() > 0.01
+                    || (titlebar_frame.origin.y).abs() > 0.01
+                    || (titlebar_frame.size.height - bounds.height).abs() > 0.01
                     || (titlebar_frame.size.width - bounds.width).abs() > 0.01
                 {
                     titlebar_view.setFrame(NSRect::new(
@@ -234,11 +276,12 @@ impl MacTitlebarButtons {
                         NSSize::new(bounds.width, bounds.height),
                     ));
                 }
-                let natural_y = ivars.natural_button_y.get();
+                let natural_center_y = ivars.natural_center_y.get();
                 for button in &buttons {
                     let frame = button.frame();
-                    if (frame.origin.y - natural_y).abs() > 0.01 {
-                        button.setFrameOrigin(NSPoint::new(frame.origin.x, natural_y));
+                    let target_button_y = natural_center_y - frame.size.height * 0.5;
+                    if (frame.origin.y - target_button_y).abs() > 0.01 {
+                        button.setFrameOrigin(NSPoint::new(frame.origin.x, target_button_y));
                     }
                 }
             }
@@ -246,8 +289,10 @@ impl MacTitlebarButtons {
         ivars.repositioning.set(false);
     }
 
-    fn set_center_from_top(&self, center_from_top: f64) {
-        self.ivars().center_from_top.set(center_from_top);
+    fn set_layout(&self, tab_position: TabBarPosition, ui_scale: f64) {
+        let ivars = self.ivars();
+        ivars.tab_position.set(tab_position);
+        ivars.ui_scale.set(ui_scale);
         self.reposition();
     }
 
@@ -388,7 +433,8 @@ impl Context {
         let mac_titlebar_buttons = if mac_integrated_titlebar {
             Self::configure_macos_integrated_titlebar(
                 window.as_ref().as_ref(),
-                Self::macos_titlebar_center_from_top(conf.scale_factor),
+                conf.scale_factor,
+                conf.tab.position,
             )
         } else {
             None
@@ -469,6 +515,7 @@ impl Context {
         let decorations_style_changed = self.config.window.decorations != conf.window.decorations;
         let is_decorations_changed =
             self.config.window.toolbar != conf.window.toolbar || decorations_style_changed;
+        let is_tab_position_changed = self.config.tab.position != conf.tab.position;
         let is_pane_changed = self.config.pane.border != conf.pane.border
             || self.config.pane.focused_color != conf.pane.focused_color
             || (self.config.pane.padding - conf.pane.padding).abs() > f32::EPSILON;
@@ -487,9 +534,8 @@ impl Context {
         #[cfg(target_os = "macos")]
         if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
             buttons.set_appearance_mode(conf.appearance, is_dark);
-            if scale_factor_changed {
-                buttons
-                    .set_center_from_top(Self::macos_titlebar_center_from_top(conf.scale_factor));
+            if scale_factor_changed || is_tab_position_changed {
+                buttons.set_layout(conf.tab.position, conf.scale_factor);
             }
         }
         if is_font_changed {
@@ -526,8 +572,11 @@ impl Context {
                 Some(ToastAction::Restart),
             );
         }
-        let changed =
-            is_appearance_changed || is_decorations_changed || is_pane_changed || is_font_changed;
+        let changed = is_appearance_changed
+            || is_decorations_changed
+            || is_pane_changed
+            || is_font_changed
+            || is_tab_position_changed;
         if changed {
             self.window.request_redraw();
         }
@@ -627,7 +676,8 @@ impl Context {
     #[cfg(target_os = "macos")]
     fn configure_macos_integrated_titlebar(
         window: &dyn Window,
-        center_from_top: f64,
+        ui_scale: f64,
+        tab_position: TabBarPosition,
     ) -> Option<Retained<MacTitlebarButtons>> {
         use objc2::{msg_send, sel};
         use objc2_app_kit::NSTitlebarSeparatorStyle;
@@ -644,7 +694,7 @@ impl Context {
         if responds {
             ns_window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         }
-        MacTitlebarButtons::install(&ns_window, center_from_top)
+        MacTitlebarButtons::install(&ns_window, ui_scale, tab_position)
     }
 
     #[cfg(target_os = "macos")]
@@ -728,9 +778,36 @@ mod font_family_change_tests {
         // titlebar origin y=9. Centering at 20.5 pt below the top needs a
         // 36.5 pt titlebar container while leaving the button origin intact,
         // so AppKit's hover-glyph tracking keeps working.
-        let height = titlebar_container_height(center, 9.0, 14.0);
+        let height = titlebar_container_height(center, 16.0);
         assert!((height - 36.5).abs() < f64::EPSILON);
         assert!((Context::macos_titlebar_center_from_top(1.5) - 30.75).abs() < f64::EPSILON);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn titlebar_buttons_follow_tab_bar_position() {
+        use super::titlebar_container_frame;
+        use crate::manifest::TabBarPosition;
+
+        let (w, h) = (1200.0, 800.0);
+        // Native macOS 27 traffic lights: 14 pt buttons at natural x=9, y=9.
+        let (cx, cy) = (16.0, 16.0);
+        let close_center = |frame: (f64, f64, f64, f64)| (frame.0 + cx, frame.1 + cy);
+
+        let top = titlebar_container_frame(w, h, 1.0, TabBarPosition::Top, cx, cy);
+        let left = titlebar_container_frame(w, h, 1.0, TabBarPosition::Left, cx, cy);
+        let bottom = titlebar_container_frame(w, h, 1.0, TabBarPosition::Bottom, cx, cy);
+        let right = titlebar_container_frame(w, h, 1.0, TabBarPosition::Right, cx, cy);
+
+        assert_eq!(top, left);
+        assert!((close_center(top).0 - 20.5).abs() < f64::EPSILON);
+        assert!((close_center(top).1 - (h - 20.5)).abs() < f64::EPSILON);
+        assert!((close_center(bottom).0 - 20.5).abs() < f64::EPSILON);
+        assert!((close_center(bottom).1 - 20.5).abs() < f64::EPSILON);
+        assert!((close_center(right).0 - (w - 220.0 + 20.5)).abs() < f64::EPSILON);
+        assert!((close_center(right).1 - (h - 20.5)).abs() < f64::EPSILON);
+        assert!(right.2 > 0.0 && right.0 + right.2 <= w + 1e-6);
+        assert!(bottom.3 > 0.0 && bottom.1 >= 0.0);
     }
 
     #[test]
