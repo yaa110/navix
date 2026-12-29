@@ -1001,7 +1001,11 @@ impl TabBar {
         use crate::gui::widgets::PANE_BORDER_HIT_AREA;
 
         if self.is_empty() {
-            return HitObject::None;
+            return if show_toolbar && self.in_zone(x, y) {
+                HitObject::TabBarEmpty
+            } else {
+                HitObject::None
+            };
         }
 
         if !show_toolbar || !self.in_zone(x, y) {
@@ -1037,7 +1041,7 @@ impl TabBar {
                 }
             }
             let Some(index) = hit_index else {
-                return HitObject::None;
+                return HitObject::TabBarEmpty;
             };
             let id = self.tabs[index].id;
             let pinned = index < pc;
@@ -1064,12 +1068,12 @@ impl TabBar {
             if scrolled < pinned_w {
                 let i = (scrolled / TAB_PINNED_WIDTH) as usize;
                 if i >= pc {
-                    return HitObject::None;
+                    return HitObject::TabBarEmpty;
                 }
                 i
             } else {
                 if self.tab_width <= 0.0 {
-                    return HitObject::None;
+                    return HitObject::TabBarEmpty;
                 }
                 let off = scrolled - pinned_w;
                 pc + (off / self.tab_width) as usize
@@ -1077,19 +1081,19 @@ impl TabBar {
         } else if local_x_raw < pinned_w {
             let i = (local_x_raw / TAB_PINNED_WIDTH) as usize;
             if i >= pc {
-                return HitObject::None;
+                return HitObject::TabBarEmpty;
             }
             i
         } else {
             if self.tab_width <= 0.0 {
-                return HitObject::None;
+                return HitObject::TabBarEmpty;
             }
             let off = local_x_raw - pinned_w + self.state.scroll_offset;
             pc + (off / self.tab_width) as usize
         };
 
         if index >= self.tabs.len() {
-            return HitObject::None;
+            return HitObject::TabBarEmpty;
         }
 
         let id = self.tabs[index].id;
@@ -1362,5 +1366,68 @@ impl TabBar {
 impl Default for TabBar {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod empty_area_tests {
+    use super::*;
+
+    fn single_tab_bar(position: TabBarPosition) -> TabBar {
+        let mut bar = TabBar::new();
+        bar.position = position;
+        bar.tab_width = 100.0;
+        bar.bounds = match position {
+            TabBarPosition::Left | TabBarPosition::Right => TabBarBounds {
+                x: 0.0,
+                y: 30.0,
+                width: 200.0,
+                height: 300.0,
+            },
+            TabBarPosition::Top | TabBarPosition::Bottom => TabBarBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 300.0,
+                height: TAB_HEIGHT,
+            },
+        };
+        bar.tabs.push(Tab {
+            id: 1,
+            title: "one".to_owned(),
+            pinned: false,
+            custom_title: false,
+            last_shell_title_key: (0, 0),
+            last_panes_title_gen_sum: 0,
+            last_bell_gen_sum: 0,
+            has_bell: false,
+            is_settings: false,
+            history_loading: None,
+            visual_offset_x: 0.0,
+        });
+        bar.state.selected = 1;
+        bar
+    }
+
+    #[test]
+    fn empty_tab_bar_space_reports_tab_bar_empty() {
+        let top = single_tab_bar(TabBarPosition::Top);
+        assert!(matches!(
+            top.hit_test(250.0, 10.0, true, false),
+            HitObject::TabBarEmpty
+        ));
+        assert!(matches!(
+            top.hit_test(50.0, 10.0, true, false),
+            HitObject::Tab(1, false)
+        ));
+
+        let left = single_tab_bar(TabBarPosition::Left);
+        assert!(matches!(
+            left.hit_test(50.0, 200.0, true, false),
+            HitObject::TabBarEmpty
+        ));
+        assert!(matches!(
+            left.hit_test(50.0, 45.0, true, false),
+            HitObject::Tab(1, false)
+        ));
     }
 }

@@ -1,8 +1,11 @@
-use crate::gui::{
-    Context,
-    handlers::{Action, HitObject, ShortcutTarget},
-    uniforms::MenuUniform,
-    widgets::TabId,
+use crate::{
+    gui::{
+        Context,
+        handlers::{Action, HitObject, ShortcutTarget},
+        uniforms::MenuUniform,
+        widgets::TabId,
+    },
+    manifest::TabBarPosition,
 };
 
 pub const MENU_WIDTH: f32 = 200.0;
@@ -133,6 +136,7 @@ pub enum MenuCacheKey {
     OverflowMenu,
     PinnedTabMenu,
     TabMenu,
+    TabBarMenu,
     Shortcuts,
     /// Busy-close confirmation dialog.
     CloseConfirm,
@@ -794,6 +798,52 @@ impl MenuItem {
         ]
     }
 
+    /// Generates context menu items for empty tab bar space.
+    pub fn tab_bar_context_items(current_position: TabBarPosition) -> Vec<Self> {
+        let mut items = Vec::new();
+        for (position, action, label, icon) in [
+            (
+                TabBarPosition::Top,
+                Action::MoveTabBarTop,
+                "Move to Top",
+                "\u{f062}",
+            ),
+            (
+                TabBarPosition::Left,
+                Action::MoveTabBarLeft,
+                "Move to Left",
+                "\u{f060}",
+            ),
+            (
+                TabBarPosition::Right,
+                Action::MoveTabBarRight,
+                "Move to Right",
+                "\u{f061}",
+            ),
+            (
+                TabBarPosition::Bottom,
+                Action::MoveTabBarBottom,
+                "Move to Bottom",
+                "\u{f063}",
+            ),
+        ] {
+            if position != current_position {
+                items.push(MenuItem::Action {
+                    action,
+                    label,
+                    icon,
+                });
+            }
+        }
+        items.push(MenuItem::Splitter);
+        items.push(MenuItem::Action {
+            action: Action::ToggleTabBar,
+            label: "Hide Tab Bar",
+            icon: "\u{f070}",
+        });
+        items
+    }
+
     /// Generates items for the toolbar overflow menu.
     pub fn overflow_items(scale_factor: f64, font_size: f32) -> Vec<Self> {
         vec![
@@ -1262,6 +1312,67 @@ mod tests {
                 ..
             } if !icon.is_empty()
         )));
+    }
+
+    #[test]
+    fn tab_bar_context_menu_omits_current_position_and_orders_items() {
+        use crate::manifest::TabBarPosition;
+
+        for (current, expected_moves) in [
+            (
+                TabBarPosition::Top,
+                [
+                    (Action::MoveTabBarLeft, "Move to Left"),
+                    (Action::MoveTabBarRight, "Move to Right"),
+                    (Action::MoveTabBarBottom, "Move to Bottom"),
+                ],
+            ),
+            (
+                TabBarPosition::Left,
+                [
+                    (Action::MoveTabBarTop, "Move to Top"),
+                    (Action::MoveTabBarRight, "Move to Right"),
+                    (Action::MoveTabBarBottom, "Move to Bottom"),
+                ],
+            ),
+            (
+                TabBarPosition::Right,
+                [
+                    (Action::MoveTabBarTop, "Move to Top"),
+                    (Action::MoveTabBarLeft, "Move to Left"),
+                    (Action::MoveTabBarBottom, "Move to Bottom"),
+                ],
+            ),
+            (
+                TabBarPosition::Bottom,
+                [
+                    (Action::MoveTabBarTop, "Move to Top"),
+                    (Action::MoveTabBarLeft, "Move to Left"),
+                    (Action::MoveTabBarRight, "Move to Right"),
+                ],
+            ),
+        ] {
+            let items = MenuItem::tab_bar_context_items(current);
+            let mut actual = Vec::new();
+            for item in &items {
+                match item {
+                    MenuItem::Action {
+                        action,
+                        label,
+                        icon,
+                    } => {
+                        assert!(!icon.is_empty());
+                        actual.push((*action, *label));
+                    },
+                    MenuItem::Splitter => actual.push((Action::Escape, "DIVIDER")),
+                    other => panic!("unexpected tab bar menu item: {other:?}"),
+                }
+            }
+            let mut expected = expected_moves.to_vec();
+            expected.push((Action::Escape, "DIVIDER"));
+            expected.push((Action::ToggleTabBar, "Hide Tab Bar"));
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]

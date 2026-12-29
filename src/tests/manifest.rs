@@ -442,7 +442,14 @@ fn test_keymap_defaults_have_no_collisions_and_cover_all_actions() {
                 );
                 continue;
             }
-            if matches!(action, Action::SetDefaultTerminal) {
+            if matches!(
+                action,
+                Action::SetDefaultTerminal
+                    | Action::MoveTabBarTop
+                    | Action::MoveTabBarLeft
+                    | Action::MoveTabBarRight
+                    | Action::MoveTabBarBottom
+            ) {
                 assert_eq!(
                     binding.key,
                     KeyCode::Unidentified,

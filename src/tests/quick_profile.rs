@@ -1,5 +1,9 @@
 use crate::{
-    gui::{AppMode, OverflowProfile, WindowProfile, handlers::Action, widgets::MenuItem},
+    gui::{
+        AppMode, OverflowProfile, WindowProfile,
+        handlers::{Action, tab_bar_position_edit},
+        widgets::MenuItem,
+    },
     manifest::{Config, QuickTerminalPosition, QuickTerminalTabPosition, TabBarPosition},
 };
 
@@ -158,6 +162,42 @@ fn tab_bar_config_availability_and_runtime_visibility_are_separate() {
     let quick_hidden = WindowProfile::for_mode_with_tab_bar_visible(AppMode::Quick, &config, false);
     assert!(quick_hidden.tab_bar_available);
     assert!(!quick_hidden.tab_bar_visible);
+}
+
+#[test]
+fn moving_tab_bar_edits_mode_specific_config_key() {
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Main, TabBarPosition::Top),
+        ("tab.position", "top")
+    );
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Main, TabBarPosition::Left),
+        ("tab.position", "left")
+    );
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Main, TabBarPosition::Right),
+        ("tab.position", "right")
+    );
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Main, TabBarPosition::Bottom),
+        ("tab.position", "bottom")
+    );
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Quick, TabBarPosition::Top),
+        ("quick_terminal.tab_position", "top")
+    );
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Quick, TabBarPosition::Left),
+        ("quick_terminal.tab_position", "left")
+    );
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Quick, TabBarPosition::Right),
+        ("quick_terminal.tab_position", "right")
+    );
+    assert_eq!(
+        tab_bar_position_edit(AppMode::Quick, TabBarPosition::Bottom),
+        ("quick_terminal.tab_position", "bottom")
+    );
 }
 
 #[test]

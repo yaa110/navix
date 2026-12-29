@@ -1778,7 +1778,7 @@ impl PointerButtonHandler {
 
         let bindings = &mut engine.renderer.chrome.pipeline.bindings;
         match bindings.hit_test(logical_mouse_x, logical_mouse_y) {
-            HitObject::Toolbar => {
+            HitObject::Toolbar | HitObject::TabBarEmpty => {
                 bindings.toolbar_double_clicked = bindings
                     .toolbar_double_click
                     .check(logical_mouse_x, logical_mouse_y);
@@ -2044,7 +2044,7 @@ impl PointerButtonHandler {
                 engine.tab_create_new_button(ctx);
                 true
             },
-            HitObject::Toolbar => {
+            HitObject::Toolbar | HitObject::TabBarEmpty => {
                 if bindings.toolbar_double_clicked {
                     bindings.toolbar_double_clicked = false;
                     return ActionHandler::handle(
@@ -2194,8 +2194,8 @@ impl PointerButtonHandler {
             bindings.hit_test(logical_mouse_x, logical_mouse_y)
         };
 
-        if let HitObject::Tab(id, pinned) = tab_hit {
-            let cache_key = if pinned {
+        if let HitObject::Tab(id, pinned) = &tab_hit {
+            let cache_key = if *pinned {
                 MenuCacheKey::PinnedTabMenu
             } else {
                 MenuCacheKey::TabMenu
@@ -2209,9 +2209,25 @@ impl PointerButtonHandler {
                 logical_mouse_x,
                 logical_mouse_y,
                 cache_key,
-                MenuItem::tab_items(id, pinned),
+                MenuItem::tab_items(*id, *pinned),
             );
         };
+
+        if ctx.config.window.toolbar
+            && matches!(tab_hit, HitObject::TabBarEmpty | HitObject::Toolbar)
+        {
+            return Self::show_context_menu(
+                ctx,
+                engine,
+                event_loop,
+                conf_path,
+                position,
+                logical_mouse_x,
+                logical_mouse_y,
+                MenuCacheKey::TabBarMenu,
+                MenuItem::tab_bar_context_items(ctx.config.tab.position),
+            );
+        }
 
         let decorations = ctx.config.window.decorations_state();
         if logical_mouse_y < TOOLBAR_HEIGHT

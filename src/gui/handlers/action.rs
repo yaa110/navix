@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env, fs, panic,
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
@@ -28,7 +28,7 @@ use crate::{
         },
         widgets::{PaneCloseScope, TabId},
     },
-    manifest::TabPosition,
+    manifest::{TabBarPosition, TabPosition},
     quick_terminal::{events::QuickEvent, platform},
     term::pty::{Selection, SelectionMode},
     utils::clipboard,
@@ -94,6 +94,10 @@ pub enum Action {
     WindowMaximize,
     WindowMinimize,
     ToggleTabBar,
+    MoveTabBarTop,
+    MoveTabBarLeft,
+    MoveTabBarRight,
+    MoveTabBarBottom,
 
     ScrollTop,
     ScrollBottom,
@@ -216,7 +220,11 @@ impl Action {
             Self::WindowFullscreen
             | Self::WindowMaximize
             | Self::WindowMinimize
-            | Self::ToggleTabBar => "Window",
+            | Self::ToggleTabBar
+            | Self::MoveTabBarTop
+            | Self::MoveTabBarLeft
+            | Self::MoveTabBarRight
+            | Self::MoveTabBarBottom => "Window",
             _ => "Application",
         }
     }
@@ -1092,6 +1100,57 @@ impl ActionHandler {
                 engine.update_config(ctx);
                 true
             },
+            Action::MoveTabBarTop => move_tab_bar(ctx, engine, conf_path, TabBarPosition::Top),
+            Action::MoveTabBarLeft => move_tab_bar(ctx, engine, conf_path, TabBarPosition::Left),
+            Action::MoveTabBarRight => move_tab_bar(ctx, engine, conf_path, TabBarPosition::Right),
+            Action::MoveTabBarBottom => {
+                move_tab_bar(ctx, engine, conf_path, TabBarPosition::Bottom)
+            },
         }
+    }
+}
+
+pub(crate) fn tab_bar_position_edit(
+    mode: AppMode,
+    position: TabBarPosition,
+) -> (&'static str, &'static str) {
+    let key = match mode {
+        AppMode::Main => "tab.position",
+        AppMode::Quick => "quick_terminal.tab_position",
+    };
+    let value = match position {
+        TabBarPosition::Top => "top",
+        TabBarPosition::Left => "left",
+        TabBarPosition::Right => "right",
+        TabBarPosition::Bottom => "bottom",
+    };
+    (key, value)
+}
+
+fn move_tab_bar(
+    ctx: &mut Context,
+    engine: &mut Engine,
+    conf_path: &str,
+    position: TabBarPosition,
+) -> bool {
+    if !ctx.profile.tab_bar_available || ctx.config.tab.position == position {
+        return false;
+    }
+    let (key, value) = tab_bar_position_edit(ctx.mode, position);
+    let edits = BTreeMap::from([(key.to_owned(), value.to_owned())]);
+    if let Err(err) = navix_settings::save_config(conf_path, &edits) {
+        error!(error = %err, path = conf_path, "failed to save tab bar position");
+        return false;
+    }
+    match ctx.reload_config(engine, conf_path) {
+        Ok(_) => true,
+        Err(err) => {
+            error!(
+                error = %err,
+                path = conf_path,
+                "failed to reload config after moving tab bar"
+            );
+            false
+        },
     }
 }

@@ -527,6 +527,10 @@ impl Action {
             Self::TabNew(_) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::empty()},
             Self::TabPin(_) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL},
             Self::ToggleTabBar => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::ALT},
+            Self::MoveTabBarTop
+            | Self::MoveTabBarLeft
+            | Self::MoveTabBarRight
+            | Self::MoveTabBarBottom => KeyBinding::disabled(),
             Self::WindowFullscreen => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::SHIFT},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::SHIFT},
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::empty()},
@@ -629,6 +633,10 @@ impl Action {
             Self::TabNew(_) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabPin(_) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::ToggleTabBar => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
+            Self::MoveTabBarTop
+            | Self::MoveTabBarLeft
+            | Self::MoveTabBarRight
+            | Self::MoveTabBarBottom => KeyBinding::disabled(),
             Self::WindowFullscreen => KeyBinding{key: KeyCode::F11, modifiers: ModifiersState::empty()},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
@@ -720,6 +728,10 @@ impl Action {
             Self::TabNew(_) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::META},
             Self::TabPin(_) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::ToggleTabBar => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::META | ModifiersState::ALT},
+            Self::MoveTabBarTop
+            | Self::MoveTabBarLeft
+            | Self::MoveTabBarRight
+            | Self::MoveTabBarBottom => KeyBinding::disabled(),
             Self::WindowFullscreen => KeyBinding{key: KeyCode::KeyF, modifiers: ModifiersState::META | ModifiersState::CONTROL},
             Self::WindowMaximize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META | ModifiersState::CONTROL},
             Self::WindowMinimize => KeyBinding{key: KeyCode::KeyM, modifiers: ModifiersState::META},

@@ -23,6 +23,7 @@ pub enum HitObject {
     PaneBorder(NodeId, Split),
     Pane(NodeId),
     Tab(TabId, bool),
+    TabBarEmpty,
     TabCloseButton(TabId),
     TabNewButton,
     TabsScrollbarThumb,

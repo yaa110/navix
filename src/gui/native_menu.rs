@@ -760,7 +760,17 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
             }
         },
         Action::WindowFullscreen => "arrow.up.left.and.arrow.down.right",
-        Action::ToggleTabBar => "menubar.rectangle",
+        Action::ToggleTabBar => {
+            if label == "Hide Tab Bar" {
+                "eye.slash"
+            } else {
+                "menubar.rectangle"
+            }
+        },
+        Action::MoveTabBarTop => "arrow.up.to.line",
+        Action::MoveTabBarLeft => "arrow.left.to.line",
+        Action::MoveTabBarRight => "arrow.right.to.line",
+        Action::MoveTabBarBottom => "arrow.down.to.line",
         Action::CaptureScreenshot => "camera",
         Action::SettingsOpen => "gearshape",
         Action::KeyboardShortcuts => "keyboard",
@@ -773,7 +783,7 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::{MenuStepperKind, NativeStepperValue, sf_symbol_for};
-    use crate::gui::widgets::MenuItem;
+    use crate::{gui::widgets::MenuItem, manifest::TabBarPosition};
 
     #[test]
     fn all_overflow_menu_actions_have_sf_symbol_icons() {
@@ -800,6 +810,25 @@ mod tests {
                     sf_symbol_for(action, label).is_some(),
                     "missing native icon for {action:?} ({label})"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn tab_bar_context_menu_actions_have_sf_symbol_icons() {
+        for current in [
+            TabBarPosition::Top,
+            TabBarPosition::Left,
+            TabBarPosition::Right,
+            TabBarPosition::Bottom,
+        ] {
+            for item in MenuItem::tab_bar_context_items(current) {
+                if let MenuItem::Action { action, label, .. } = item {
+                    assert!(
+                        sf_symbol_for(action, label).is_some(),
+                        "missing native icon for {action:?} ({label})"
+                    );
+                }
             }
         }
     }
