@@ -46,6 +46,7 @@ if [[ "$NAVIX_SHELL_FEATURES" == *ssh-* ]]; then
 fi
 
 _navix_executing=""
+_navix_ready=0
 _navix_last_reported_cwd=""
 
 function __navix_urlencode() {
@@ -127,8 +128,40 @@ function __navix_preexec() {
 # that break the history-based approach).
 if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
   __navix_debug_trap() {
-    if [[ -n "$__navix_debug_active" ]]; then
+    if [[ "${_navix_ready:-0}" != "1" || -n "$__navix_debug_active" ]]; then
       return
+    fi
+    # PROMPT_COMMAND hooks (including systemd's OSC 3008 hook) must not be
+    # mistaken for user commands; doing so clears PS1 before the prompt renders.
+    if [[ -n "${PROMPT_COMMAND+x}" ]]; then
+      local _navix_is_prompt=0
+      if [[ "$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a "* ]]; then
+        local _navix_pc
+        for _navix_pc in "${PROMPT_COMMAND[@]}"; do
+          if [[ "$BASH_COMMAND" == "$_navix_pc" ]]; then
+            _navix_is_prompt=1
+            builtin break
+          fi
+        done
+      else
+        local _navix_rest="$PROMPT_COMMAND" _navix_cmd
+        while [[ -n "$_navix_rest" ]]; do
+          if [[ "$_navix_rest" == *";"* ]]; then
+            _navix_cmd="${_navix_rest%%;*}"
+            _navix_rest="${_navix_rest#*;}"
+          else
+            _navix_cmd="$_navix_rest"
+            _navix_rest=""
+          fi
+          _navix_cmd="${_navix_cmd#"${_navix_cmd%%[![:space:]]*}"}"
+          _navix_cmd="${_navix_cmd%"${_navix_cmd##*[![:space:]]}"}"
+          if [[ "$BASH_COMMAND" == "$_navix_cmd" ]]; then
+            _navix_is_prompt=1
+            builtin break
+          fi
+        done
+      fi
+      ((_navix_is_prompt)) && return
     fi
     case "$BASH_COMMAND" in
       __navix_*) return ;;
@@ -186,3 +219,4 @@ else
     fi
   fi
 fi
+_navix_ready=1
