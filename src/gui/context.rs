@@ -498,6 +498,16 @@ impl Context {
         }
     }
 
+    /// Sets the OS window title and restores macOS titlebar button centering;
+    /// AppKit re-lays out the standard buttons whenever the title changes.
+    pub fn set_window_title(&self, title: &str) {
+        self.window.set_title(title);
+        #[cfg(target_os = "macos")]
+        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
+            buttons.reposition();
+        }
+    }
+
     fn publish_theme_colors_for(conf: &Config, is_dark: bool) {
         let theme = conf.theme(is_dark);
         let fg = &theme.surface.primary.foreground;

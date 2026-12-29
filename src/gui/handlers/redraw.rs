@@ -75,7 +75,7 @@ impl RedrawRequestedHandler {
         };
         if engine.last_window_title != selected_title {
             let next = selected_title.to_owned();
-            ctx.window.set_title(&next);
+            ctx.set_window_title(&next);
             engine.last_window_title = next;
         }
 
