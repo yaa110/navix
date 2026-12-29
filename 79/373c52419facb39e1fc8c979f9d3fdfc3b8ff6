@@ -1,0 +1,30 @@
+src/gui/uniforms/theme_colors.rs
+  s_95b9d6083b27d1::t_ef0ff16a0a2f51 3-12,28-36,38-49,52-55
+src/gui/render/components/pane/text.rs
+  s_95b9d6083b27d1::t_1871fddd30d335 158,593,601,708,710-711
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_1d19c5f38bf90e 182,184,196
+  s_95b9d6083b27d1::t_a212a3cbcca1ce 87,89,92
+  s_95b9d6083b27d1::t_994ad0eca1c882 99,124-125,128-129
+  s_95b9d6083b27d1::t_a46b100e97d572 216
+  s_95b9d6083b27d1::t_8acd531edf3e84 98
+src/gui/uniforms/pane.rs
+  s_95b9d6083b27d1::t_41e09df82fe2f8 95,97,106-112
+  s_95b9d6083b27d1::t_1c3c9b863ac734 33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "79373c52419facb39e1fc8c979f9d3fdfc3b8ff6",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
