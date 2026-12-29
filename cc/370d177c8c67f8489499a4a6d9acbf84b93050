@@ -1,0 +1,19 @@
+README.md
+  s_95b9d6083b27d1::t_d725e69512d2b7 139-140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cc370d177c8c67f8489499a4a6d9acbf84b93050",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
