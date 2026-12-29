@@ -68,8 +68,7 @@ pub struct PaneState {
     scale_factor: f32,
     last_pty_resize: Instant,
     pending_resize: bool,
-    /// Configured padding plus the border style that decides whether panes
-    /// are drawn as titled frames (which doubles the inner padding).
+    /// Configured padding plus the border style.
     padding: PanePadding,
     /// Padding the current PTY sizes were computed with. The effective
     /// padding also depends on pane count and zoom, which change without a
@@ -227,7 +226,7 @@ impl PaneState {
         self.sync_rects_inner(true);
     }
 
-    /// Updates the border style; framed panes double their inner padding.
+    /// Updates the border style.
     pub fn set_border_style(&mut self, border_style: PaneBorderStyle) {
         self.padding = self.padding.with_border(border_style);
         self.sync_rects_inner(true);
@@ -319,7 +318,7 @@ impl PaneState {
             .effective(self.total_panes(), self.zoomed.is_some())
     }
 
-    /// Configured padding, before the titled-frame doubling.
+    /// Configured padding.
     pub fn base_padding(&self) -> f32 {
         self.padding.base()
     }
@@ -660,7 +659,7 @@ impl PaneState {
     pub fn split(&mut self, id: Option<NodeId>, split: Split) {
         self.zoomed = None;
         let policy = self.padding;
-        // Size every PTY for the layout *after* the split: a framed two-pane
+        // Size every PTY for the layout *after* the split: a multi-pane
         // layout must never start at single-pane padding.
         let total_panes = self.total_panes() + 1;
         let id = id.unwrap_or(self.focused);
@@ -776,7 +775,7 @@ impl PaneState {
         }
 
         stack.active %= stack.panes.len();
-        // The pane count just dropped: a framed layout may no longer be framed.
+        // The pane count just dropped: re-layout remaining panes.
         self.sync_rects_inner(true);
         PaneCloseResult::Merge
     }
@@ -1208,28 +1207,23 @@ fn core_count() -> u64 {
     })
 }
 
-/// Padding applied inside a pane: doubled when the pane is drawn as a titled
-/// frame (more than one pane, `Frame` border style, not zoomed), so terminal
-/// content does not crowd the frame and its title.
+/// Padding applied inside a pane. The configured padding is used directly for
+/// every border style and pane count so framed/stacked panes do not silently
+/// inflate the configured spacing.
 pub fn pane_content_padding(
     base: f32,
-    total_panes: usize,
-    zoomed: bool,
-    border: PaneBorderStyle,
+    _total_panes: usize,
+    _zoomed: bool,
+    _border: PaneBorderStyle,
 ) -> f32 {
-    if total_panes >= 2 && !zoomed && matches!(border, PaneBorderStyle::Frame) {
-        base * 2.0
-    } else {
-        base
-    }
+    base
 }
 
 /// Padding policy for a pane layout: the configured padding together with
 /// the border style.
 ///
-/// Every PTY sizing call goes through [`PanePadding::pty_size`], so the frame
-/// doubling can never be skipped for one path and applied in another — which
-/// is what left framed panes with a single-pane grid.
+/// Every PTY sizing call goes through [`PanePadding::pty_size`] so the grid
+/// and rendered viewport always use the same configured padding.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PanePadding {
     base: f32,
@@ -1241,7 +1235,7 @@ impl PanePadding {
         Self { base, border }
     }
 
-    /// Configured padding, before the frame doubling.
+    /// Configured padding.
     pub fn base(&self) -> f32 {
         self.base
     }
@@ -1324,11 +1318,10 @@ mod content_padding_tests {
     }
 
     #[test]
-    fn test_framed_multi_pane_doubles_padding() {
-        // More than one pane + `Frame` border = titled frame: double it.
+    fn test_framed_multi_pane_keeps_configured_padding() {
         assert_close(
             pane_content_padding(8.0, 2, false, PaneBorderStyle::Frame),
-            16.0,
+            8.0,
         );
     }
 
@@ -1379,22 +1372,18 @@ mod content_padding_tests {
     }
 
     #[test]
-    fn test_pty_size_applies_doubled_padding_for_framed_panes() {
-        // Regression: the PTY grid must be derived from the doubled padding,
-        // otherwise a framed pane renders a grid wider than its content area.
+    fn test_pty_size_uses_same_padding_for_framed_and_single_panes() {
         let policy = PanePadding::new(8.0, PaneBorderStyle::Frame);
         let single = policy.pty_size(&rect(), 10.0, 20.0, 1, false);
         let framed = policy.pty_size(&rect(), 10.0, 20.0, 2, false);
 
-        // Single pane: (400 - 2*8) / 10 and (300 - 2*8) / 20.
+        // (400 - 2*8) / 10 and (300 - 2*8) / 20.
         assert_eq!(single, (38, 14));
-        // Framed: (400 - 2*16) / 10 and (300 - 2*16) / 20.
-        assert_eq!(framed, (36, 13));
-        assert!(framed.0 < single.0 && framed.1 < single.1);
+        assert_eq!(framed, single);
     }
 
     #[test]
-    fn test_pty_size_ignores_doubling_when_not_framed() {
+    fn test_pty_size_is_independent_of_border_style_and_pane_count() {
         let framed = PanePadding::new(8.0, PaneBorderStyle::Frame);
         let compact = PanePadding::new(8.0, PaneBorderStyle::Compact);
         let zoomed = framed.pty_size(&rect(), 10.0, 20.0, 2, true);
@@ -1431,7 +1420,6 @@ mod content_padding_tests {
         let restyled = policy.with_border(PaneBorderStyle::Compact);
         assert_close(restyled.base(), 8.0);
         assert_eq!(restyled.border(), PaneBorderStyle::Compact);
-        // Restyling away from `Frame` drops the doubling for multi-pane.
         assert_close(restyled.effective(2, false), 8.0);
     }
 }
