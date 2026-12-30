@@ -1,0 +1,47 @@
+src/gui/render/components/term/renderer.rs
+  s_95b9d6083b27d1::t_06389ea23ffaa9 450-475
+  s_95b9d6083b27d1::t_5c585bcd90d549 690-691,693-695,874-879
+  s_95b9d6083b27d1::t_020b316d24bd57 1788-1791,1793,1842-1847
+  s_95b9d6083b27d1::t_8600f9c74aaff8 2163-2164
+  s_95b9d6083b27d1::t_6afeb546396195 2192,2482
+  s_95b9d6083b27d1::t_95f6979e4f5523 1722-1727
+  s_95b9d6083b27d1::t_7fac28a4722390 227
+  s_95b9d6083b27d1::t_1b80cff119c825 565
+  s_95b9d6083b27d1::t_a38b2c542769f2 1636-1641
+  s_95b9d6083b27d1::t_b620e1375683de 1534-1539
+  s_95b9d6083b27d1::t_e57b5ccae0742c 1462
+  s_95b9d6083b27d1::t_01aa06b6b707f9 22-23,82-84,171-182,692,1792
+src/gui/render/components/term/dirty.rs
+  s_95b9d6083b27d1::t_2051547f01407e 105-132,141-144
+  s_95b9d6083b27d1::t_e6a77ba63d165f 104
+  s_95b9d6083b27d1::t_a244e87b16de13 93-99
+  s_95b9d6083b27d1::t_9a346a375dc06d 550-556,558-564
+  s_95b9d6083b27d1::t_e57b5ccae0742c 1,512,540
+  s_95b9d6083b27d1::t_5c92d40d6dd3cc 543
+  s_95b9d6083b27d1::t_3d05b2c22474a5 557
+  s_95b9d6083b27d1::t_da85a2058d1bff 485-511,513-539,541-542,544-549,565-587,608-609
+  s_95b9d6083b27d1::t_95ea418895ebd6 588-607
+  s_95b9d6083b27d1::t_c8ac4128554467 3,9,12-92,100-103,133-140,145-179
+  s_95b9d6083b27d1::t_e2973f49c24c72 2,180
+src/gui/render/components/term/shaper.rs
+  s_95b9d6083b27d1::t_3d05b2c22474a5 23
+  s_95b9d6083b27d1::t_eeabbb7b0e052e 597
+docs/text-shaping-and-atlas.md
+  s_95b9d6083b27d1::t_ff1a72d6dd335f 34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6de3a545e62486a6db6ff641df688bfdefcdcbd3",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
