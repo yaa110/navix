@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "navix"
-version = "1.8.4"
+version = "1.8.5"
 dependencies = [
  "anyhow",
  "arboard",
