@@ -1,13 +1,182 @@
-use std::sync::atomic::Ordering;
+use std::{collections::BTreeMap, sync::atomic::Ordering};
+
+use rustc_hash::FxHashSet;
 
 #[cfg(test)]
 use crate::term::pty::SelectionMode;
-#[cfg(test)]
-use crate::term::scrollback::WIDE_CONT;
 use crate::term::{
     pty::{PtyHandle, Selection},
-    scrollback::ScrollbackBuffer,
+    scrollback::{self, Cell, ScrollbackBuffer, WIDE_CONT},
 };
+
+/// True when a row contains RTL characters whose shaped glyph runs are emitted
+/// with true vertical metrics and may overhang into neighboring row bands.
+pub(crate) fn row_has_rtl_overhang(cells: &[Cell]) -> bool {
+    cells
+        .iter()
+        .any(|cell| cell.ch != WIDE_CONT && scrollback::is_rtl_char(cell.ch))
+}
+
+/// Tracks logical rows whose previous frame could have painted overhanging RTL
+/// glyph ink outside their nominal row box.
+#[derive(Default)]
+pub(crate) struct RtlOverhangTracker {
+    rows: FxHashSet<usize>,
+}
+
+impl RtlOverhangTracker {
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    pub(crate) fn record_row(&mut self, logical_row: usize, cells: &[Cell]) {
+        if row_has_rtl_overhang(cells) {
+            self.rows.insert(logical_row);
+        } else {
+            self.rows.remove(&logical_row);
+        }
+    }
+
+    pub(crate) fn retain_visible(&mut self, start: usize, end: usize) {
+        self.rows.retain(|&row| row >= start && row < end);
+    }
+
+    /// Expands incremental row damage whenever an RTL shaping run's overhang
+    /// can spill into neighboring rows. ASCII-only damage is returned untouched
+    /// so per-row dirty tracking stays narrow on the normal hot path.
+    pub(crate) fn expand_damage(
+        &self,
+        dirty: DirtyResult,
+        cols: usize,
+        viewport_start: usize,
+        visible_rows: usize,
+    ) -> DirtyResult {
+        let (is_scroll, delta, rows) = match dirty {
+            DirtyResult::Partial(rows) => (false, 0, rows),
+            DirtyResult::Scroll { delta, dirty_rows } => (true, delta, dirty_rows),
+            other => return other,
+        };
+        if cols == 0 || visible_rows == 0 || self.rows.is_empty() {
+            return if is_scroll {
+                DirtyResult::Scroll {
+                    delta,
+                    dirty_rows: rows,
+                }
+            } else {
+                DirtyResult::Partial(rows)
+            };
+        }
+
+        let viewport_end = viewport_start.saturating_add(visible_rows);
+        let mut expanded: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+        let mut add = |row: usize, start: usize, end: usize| {
+            if row < viewport_start || row >= viewport_end {
+                return;
+            }
+            let start = start.min(cols);
+            let end = end.min(cols);
+            if start >= end {
+                return;
+            }
+            expanded
+                .entry(row)
+                .and_modify(|(s, e)| {
+                    *s = (*s).min(start);
+                    *e = (*e).max(end);
+                })
+                .or_insert((start, end));
+        };
+        for &(row, start, end) in &rows {
+            add(row, start, end);
+        }
+
+        // With a downward viewport shift, the overhang lane from the cropped
+        // row just above the new viewport is blitted into the new top row, and
+        // the new top row's own upward overhang is cropped away above the blit.
+        if is_scroll
+            && delta > 0
+            && (self.rows.contains(&viewport_start)
+                || (viewport_start > 0 && self.rows.contains(&(viewport_start - 1))))
+        {
+            add(viewport_start, 0, cols);
+        }
+
+        let force_full = |expanded: &mut BTreeMap<usize, (usize, usize)>, row: usize| {
+            if row < viewport_start || row >= viewport_end {
+                return;
+            }
+            match expanded.get_mut(&row) {
+                Some((start, end)) if *start != 0 || *end != cols => {
+                    *start = 0;
+                    *end = cols;
+                },
+                Some(_) => {},
+                None => {
+                    expanded.insert(row, (0, cols));
+                },
+            }
+        };
+
+        // A changed overhang row must repaint its full horizontal span and both
+        // adjacent row bands where its previous glyph ink could have landed.
+        for &(row, _, _) in &rows {
+            if self.rows.contains(&row) {
+                force_full(&mut expanded, row);
+                force_full(&mut expanded, row.saturating_sub(1));
+                force_full(&mut expanded, row.saturating_add(1));
+            }
+        }
+
+        // Any row we repaint clears its band: if a neighboring row previously
+        // emitted overhanging RTL glyphs, repaint that neighbor too so its ink
+        // is restored after the background clear. Repeat for adjacent RTL rows.
+        loop {
+            let mut changed = false;
+            let keys: Vec<usize> = expanded.keys().copied().collect();
+            for row in keys {
+                for neighbor in [row.checked_sub(1), row.checked_add(1)] {
+                    let Some(neighbor) = neighbor else {
+                        continue;
+                    };
+                    if neighbor < viewport_start
+                        || neighbor >= viewport_end
+                        || !self.rows.contains(&neighbor)
+                    {
+                        continue;
+                    }
+                    match expanded.get_mut(&neighbor) {
+                        Some((start, end)) if *start != 0 || *end != cols => {
+                            *start = 0;
+                            *end = cols;
+                            changed = true;
+                        },
+                        Some(_) => {},
+                        None => {
+                            expanded.insert(neighbor, (0, cols));
+                            changed = true;
+                        },
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        let rows = expanded
+            .into_iter()
+            .map(|(row, (start, end))| (row, start, end))
+            .collect();
+        if is_scroll {
+            DirtyResult::Scroll {
+                delta,
+                dirty_rows: rows,
+            }
+        } else {
+            DirtyResult::Partial(rows)
+        }
+    }
+}
 
 /// Outcome of checking dirty rows for a single frame.
 #[derive(Clone, Debug)]
@@ -312,6 +481,131 @@ impl DirtyTracker {
 mod tests {
     use super::*;
     use crate::term::scrollback::Cell;
+
+    fn cells_with_text(text: &str, cols: usize) -> Vec<Cell> {
+        let mut cells = vec![Cell::BLANK; cols];
+        for (i, ch) in text.chars().take(cols).enumerate() {
+            cells[i].ch = ch;
+        }
+        cells
+    }
+
+    #[test]
+    fn rtl_overhang_tracker_detects_rtl_rows_only() {
+        let cols = 24;
+        let arabic = cells_with_text("سلام دنیاabc", cols);
+        let ascii = cells_with_text("hello world", cols);
+        assert!(row_has_rtl_overhang(&arabic));
+        assert!(!row_has_rtl_overhang(&ascii));
+    }
+
+    #[test]
+    fn clearing_rtl_row_expands_damage_to_overhang_neighbor_rows() {
+        let cols = 24;
+        let arabic = cells_with_text("سلام دنیاabc", cols);
+        let mut tracker = RtlOverhangTracker::default();
+        tracker.record_row(2, &arabic);
+
+        // The shell may only rewrite the prompt columns, but redrawing the row
+        // also has to clear/repaint the row band above and below where shaped
+        // RTL glyphs may have painted overhanging ink.
+        let expanded = tracker.expand_damage(DirtyResult::Partial(vec![(2, 3, 8)]), cols, 0, 5);
+        match expanded {
+            DirtyResult::Partial(rows) => {
+                assert_eq!(rows, vec![(1, 0, cols), (2, 0, cols), (3, 0, cols)]);
+            },
+            other => panic!("expected expanded Partial, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ascii_partial_damage_stays_narrow_without_rtl_overhang() {
+        let cols = 24;
+        let tracker = RtlOverhangTracker::default();
+        let dirty = DirtyResult::Partial(vec![(2, 3, 8)]);
+        let expanded = tracker.expand_damage(dirty.clone(), cols, 0, 5);
+        match expanded {
+            DirtyResult::Partial(rows) => assert_eq!(rows, vec![(2, 3, 8)]),
+            other => panic!("expected unchanged Partial, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn adjacent_rtl_overhang_row_is_repainted_after_neighbor_bg_clear() {
+        let cols = 24;
+        let arabic = cells_with_text("سلام", cols);
+        let mut tracker = RtlOverhangTracker::default();
+        tracker.record_row(1, &arabic);
+
+        let expanded = tracker.expand_damage(DirtyResult::Partial(vec![(2, 3, 8)]), cols, 0, 5);
+        match expanded {
+            DirtyResult::Partial(rows) => {
+                assert_eq!(rows, vec![(1, 0, cols), (2, 3, 8)]);
+            },
+            other => panic!("expected expanded Partial, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cleared_rtl_row_stops_tracking_overhang_after_repaint() {
+        let cols = 24;
+        let arabic = cells_with_text("سلام", cols);
+        let blank = vec![Cell::BLANK; cols];
+        let mut tracker = RtlOverhangTracker::default();
+        tracker.record_row(2, &arabic);
+        tracker.record_row(2, &blank);
+        let expanded = tracker.expand_damage(DirtyResult::Partial(vec![(2, 3, 8)]), cols, 0, 5);
+        match expanded {
+            DirtyResult::Partial(rows) => assert_eq!(rows, vec![(2, 3, 8)]),
+            other => panic!("expected narrow Partial after clear, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scrolling_crops_rtl_overhang_out_of_top_row_damage() {
+        let cols = 24;
+        let arabic = cells_with_text("سلام", cols);
+        let mut tracker = RtlOverhangTracker::default();
+        tracker.record_row(4, &arabic);
+
+        // delta=+1 scrolls the old row 4 overhang lane into the new top row 5.
+        let expanded = tracker.expand_damage(
+            DirtyResult::Scroll {
+                delta: 1,
+                dirty_rows: vec![(7, 0, cols)],
+            },
+            cols,
+            5,
+            4,
+        );
+        match expanded {
+            DirtyResult::Scroll { delta, dirty_rows } => {
+                assert_eq!(delta, 1);
+                assert_eq!(dirty_rows, vec![(5, 0, cols), (7, 0, cols)]);
+            },
+            other => panic!("expected expanded Scroll, got {other:?}"),
+        }
+
+        // The new top row itself can have RTL glyphs whose upward overhang was
+        // cropped above the blitted source rectangle.
+        let mut tracker = RtlOverhangTracker::default();
+        tracker.record_row(5, &arabic);
+        let expanded = tracker.expand_damage(
+            DirtyResult::Scroll {
+                delta: 1,
+                dirty_rows: Vec::new(),
+            },
+            cols,
+            5,
+            4,
+        );
+        match expanded {
+            DirtyResult::Scroll { dirty_rows, .. } => {
+                assert_eq!(dirty_rows, vec![(5, 0, cols)]);
+            },
+            other => panic!("expected expanded Scroll, got {other:?}"),
+        }
+    }
 
     struct Rng(u64);
     impl Rng {

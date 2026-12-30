@@ -20,6 +20,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 use tracing::{debug, warn};
 use wgpu::Queue;
 
+use super::dirty::row_has_rtl_overhang;
 #[cfg(test)]
 use crate::gui::render::components::term::blocks;
 use crate::{
@@ -593,9 +594,7 @@ impl TermShaper {
         // Simple LTR rows (no RTL shaping, no combining suffixes, no ligature
         // operator pairs) use the O(1) per-cell glyph cache instead of shaping
         // the entire row. This keeps typing O(changed cells).
-        let has_rtl = cells
-            .iter()
-            .any(|c| c.ch != WIDE_CONT && scrollback::is_rtl_char(c.ch));
+        let has_rtl = row_has_rtl_overhang(cells);
         let has_suffix = cells.iter().any(|c| {
             c.extra_index != 0
                 && extra_table

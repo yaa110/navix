@@ -19,7 +19,8 @@ use crate::{
             EventListener,
             components::term::{
                 BLINK_HALF_PERIOD_MS, BgVertex, CompositeVertex, DirtyResult, DirtyTracker,
-                GlyphVertex, HoveredUrl, KittyImageDraw, TermPipeline, TermShaper,
+                GlyphVertex, HoveredUrl, KittyImageDraw, RtlOverhangTracker, TermPipeline,
+                TermShaper,
                 overlay::{
                     blink_phase, cursor_screen_row, fp_occluder, push_cursor_vertices,
                     push_hovered_url_underline, push_progress_bar_vertices,
@@ -78,6 +79,9 @@ pub struct TermRenderer {
     shaper: TermShaper,
     vertices: Vertices,
     dirty_trackers: FxHashMap<NodeId, DirtyTracker>,
+    /// Logical rows whose previous frame rendered shaped RTL glyphs which may
+    /// overhang their cell band into neighboring rows.
+    overhang_trackers: FxHashMap<NodeId, RtlOverhangTracker>,
     /// Reusable row buffers returned from the previous frame's snapshot.
     /// Avoids per-frame Vec allocation for each visible terminal row.
     row_pool: Vec<Vec<Cell>>,
@@ -164,6 +168,18 @@ impl Vertices {
     }
 }
 
+fn record_row_overhang(
+    trackers: &mut FxHashMap<NodeId, RtlOverhangTracker>,
+    node_id: NodeId,
+    logical_row: usize,
+    cells: &[Cell],
+) {
+    trackers
+        .entry(node_id)
+        .or_default()
+        .record_row(logical_row, cells);
+}
+
 impl TermRenderer {
     pub fn new(ctx: &Context, device: &Device, format: TextureFormat) -> Self {
         let atlas_size = 8192.min(device.limits().max_texture_dimension_2d);
@@ -208,6 +224,7 @@ impl TermRenderer {
             accum_view,
             atlas,
             dirty_trackers: FxHashMap::default(),
+            overhang_trackers: FxHashMap::default(),
             row_pool: Vec::new(),
             is_dirty: true,
             has_blinking_cursor: false,
@@ -430,6 +447,32 @@ impl TermRenderer {
         self.prev_had_floating = fp_present;
         self.prev_floating_rect = fp_rect;
 
+        // Expand row damage around shaped RTL glyph overhang before choosing
+        // between incremental and full repaint. ASCII rows have no tracked
+        // overhang, so their narrow column ranges remain unchanged.
+        for (&node_id, snap) in pane_snaps.iter_mut() {
+            let Some(tracker) = self.overhang_trackers.get(&node_id) else {
+                continue;
+            };
+            let dirty = std::mem::replace(&mut snap.dirty, DirtyResult::Clean);
+            snap.dirty = tracker.expand_damage(
+                dirty,
+                snap.sb.cols(),
+                snap.viewport_start,
+                snap.visible_rows,
+            );
+        }
+        self.overhang_trackers.retain(|node_id, tracker| {
+            let Some(snap) = pane_snaps.get(node_id) else {
+                return false;
+            };
+            tracker.retain_visible(
+                snap.viewport_start,
+                snap.viewport_start.saturating_add(snap.visible_rows),
+            );
+            true
+        });
+
         // Reset blink & progress animation trackers — re-set if active.
         self.has_blinking_cursor = false;
         self.has_progress_animation = false;
@@ -519,6 +562,7 @@ impl TermRenderer {
 
         self.vertices.clear();
         self.scroll_blits.clear();
+        self.overhang_trackers.clear();
         self.accum_load_op = LoadOp::Clear(Color::TRANSPARENT);
         self.is_dirty = true;
         self.pending_accum_draw = true;
@@ -643,6 +687,12 @@ impl TermRenderer {
                     break;
                 }
                 let logical_row = viewport_start + screen_row;
+                record_row_overhang(
+                    &mut self.overhang_trackers,
+                    *node_id,
+                    logical_row,
+                    sliced_cells,
+                );
                 self.shaper.shape_row(
                     ctx,
                     queue,
@@ -821,6 +871,12 @@ impl TermRenderer {
                     break;
                 }
                 let logical_row = viewport_start + screen_row;
+                record_row_overhang(
+                    &mut self.overhang_trackers,
+                    u64::MAX as NodeId,
+                    logical_row,
+                    sliced_cells,
+                );
                 self.shaper.shape_row(
                     ctx,
                     queue,
@@ -1403,6 +1459,7 @@ impl TermRenderer {
             let full_pane_repaint = matches!(snap.dirty, DirtyResult::All)
                 || (matches!(snap.dirty, DirtyResult::Scroll { .. }) && scroll_fallback_all);
             if full_pane_repaint {
+                self.overhang_trackers.entry(*node_id).or_default().clear();
                 push_pane_full_clear(&mut self.vertices.bg, pane_bounds, bg_rgba);
             } else {
                 // Partial/Scroll frames keep surviving rows inside the grid, but
@@ -1474,6 +1531,12 @@ impl TermRenderer {
                     for (screen_row, logical_row, col_start, col_end, row_buf) in dirty_rows {
                         let row_y = inner_y + screen_row as f32 * glyph_wh.1 + snap.subpixel_y;
                         if row_y < pane_bottom {
+                            record_row_overhang(
+                                &mut self.overhang_trackers,
+                                *node_id,
+                                logical_row,
+                                &row_buf,
+                            );
                             self.shaper.shape_row_range(
                                 ctx,
                                 queue,
@@ -1570,6 +1633,12 @@ impl TermRenderer {
                             break;
                         }
                         let logical_row = snap.viewport_start + screen_row;
+                        record_row_overhang(
+                            &mut self.overhang_trackers,
+                            *node_id,
+                            logical_row,
+                            sliced_cells,
+                        );
                         self.shaper.shape_row(
                             ctx,
                             queue,
@@ -1650,6 +1719,12 @@ impl TermRenderer {
             let bg_start_idx = fp_content_bg_start;
             let sel = fp_pty.selection.get();
             let sel_ref = if sel.active { Some(&sel) } else { None };
+            if matches!(snap.dirty, DirtyResult::All | DirtyResult::Scroll { .. }) {
+                self.overhang_trackers
+                    .entry(u64::MAX as NodeId)
+                    .or_default()
+                    .clear();
+            }
 
             match &snap.dirty {
                 DirtyResult::Clean => {},
@@ -1710,6 +1785,12 @@ impl TermRenderer {
                     };
 
                     for (screen_row, logical_row, col_start, col_end, row_buf) in dirty_rows {
+                        record_row_overhang(
+                            &mut self.overhang_trackers,
+                            u64::MAX as NodeId,
+                            logical_row,
+                            &row_buf,
+                        );
                         let row_y = inner_y + screen_row as f32 * glyph_wh.1;
                         self.shaper.shape_row_range(
                             ctx,
@@ -1758,6 +1839,12 @@ impl TermRenderer {
                             break;
                         }
                         let logical_row = snap.viewport_start + screen_row;
+                        record_row_overhang(
+                            &mut self.overhang_trackers,
+                            u64::MAX as NodeId,
+                            logical_row,
+                            sliced_cells,
+                        );
                         self.shaper.shape_row(
                             ctx,
                             queue,
@@ -2073,6 +2160,8 @@ impl TermRenderer {
     pub fn prune_dirty_tracker(&mut self, pane_state: &PaneState) {
         self.dirty_trackers
             .retain(|node_id, _| *node_id == u64::MAX || pane_state.stacks.contains_key(node_id));
+        self.overhang_trackers
+            .retain(|node_id, _| *node_id == u64::MAX || pane_state.stacks.contains_key(node_id));
         self.force_rebuild = true;
     }
 
@@ -2100,6 +2189,7 @@ impl TermRenderer {
     pub fn clear_caches(&mut self) {
         self.shaper.clear();
         self.dirty_trackers.clear();
+        self.overhang_trackers.clear();
         self.is_dirty = true;
         self.row_pool.clear();
         self.force_rebuild = true;
@@ -2389,6 +2479,7 @@ impl EventListener for TermRenderer {
         // Screen changed (resize, scale). Invalidate all dirty trackers to force
         // a full rebuild since the accum texture was just recreated.
         self.dirty_trackers.clear();
+        self.overhang_trackers.clear();
         self.is_dirty = true;
         self.force_rebuild = true;
         self.bg_count = 0;
