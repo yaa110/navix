@@ -1,0 +1,96 @@
+name: Bug Report
+description: Report a reproducible defect or regression in Navix.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve Navix. Please search existing issues before filing a new report and redact credentials, tokens, or other sensitive information.
+
+  - type: checkboxes
+    id: pre_submission_checks
+    attributes:
+      label: Pre-submission checks
+      description: Confirm the following before submitting this report.
+      options:
+        - label: I have searched existing issues for duplicates.
+          required: true
+        - label: I can reproduce this on the latest Navix release or current source build.
+          required: false
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Provide a concise description of the bug.
+      placeholder: What is broken?
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps_to_reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the minimal, ordered steps needed to reliably reproduce the issue.
+      placeholder: |
+        1.
+        2.
+        3.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual_behavior
+    attributes:
+      label: Actual behavior
+      description: Describe what happened after following the steps, including any error messages.
+      placeholder: Describe the observed behavior.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_behavior
+    attributes:
+      label: Expected behavior
+      description: Describe what you expected to happen instead.
+      placeholder: Describe the expected result.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostic_output
+    attributes:
+      label: Diagnostic output
+      description: Run `navix debug` and paste the complete output. Use `navix debug --paths` only when the configuration or log paths are relevant.
+      placeholder: |
+        $ navix debug
+        navix: ...
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or screen recordings (optional)
+      description: Drag and drop any screenshots or recordings that help illustrate the issue.
+      placeholder: Attach images or recordings here.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional_context
+    attributes:
+      label: Additional context (optional)
+      description: Include relevant logs, workarounds, related issues, or other details.
+      placeholder: Anything else that may help with investigation.
+      render: text
+    validations:
+      required: false
