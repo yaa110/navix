@@ -1,8 +1,9 @@
 pub mod cmd {
     mod args;
+    mod debug;
     mod terminal;
 
-    pub use self::{args::*, terminal::*};
+    pub use self::{args::*, debug::*, terminal::*};
 }
 
 pub mod manifest {

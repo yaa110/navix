@@ -29,6 +29,8 @@ pub enum Commands {
     },
     /// Print the Navix version.
     Version,
+    /// Print diagnostic information for bug reports.
+    Debug,
     /// Internal detached helper for Quick Terminal.
     #[command(hide = true)]
     QuickTerminal {
