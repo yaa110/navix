@@ -232,11 +232,12 @@ impl PtyHandle {
     }
 
     /// Returns true when this pane may enter read-only Helix scrollback mode:
-    /// main screen, scrollback history available, and the shell owning the
-    /// foreground process group. Interactive shell line editors (fish/zsh)
-    /// keep the prompt in non-canonical raw mode for key handling, so termios
-    /// state is not used here; foreground ownership plus the main screen still
-    /// keeps full-screen foreground applications from being eligible.
+    /// main screen and the shell owning the foreground process group. Scrollback
+    /// beyond the visible viewport is not required, so Helix mode also works in
+    /// fresh tabs. Interactive shell line editors (fish/zsh) keep the prompt in
+    /// non-canonical raw mode for key handling, so termios state is not used
+    /// here; foreground ownership plus the main screen still keeps full-screen
+    /// foreground applications from being eligible.
     pub fn helix_eligible(&self) -> bool {
         if self.closed.load(Ordering::Acquire) {
             return false;
@@ -247,7 +248,7 @@ impl PtyHandle {
                 return false;
             }
             let visible = sb.alt_rows.load(Ordering::Acquire);
-            if sb.len() <= visible {
+            if sb.len() == 0 || sb.cols() == 0 || visible == 0 {
                 return false;
             }
         }
