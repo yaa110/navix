@@ -25,6 +25,7 @@ Navix began as a hands-on way to learn how a terminal works—from PTYs and VTE 
 - **Quick Terminal (Quake-style overlay)**: Opt-in global-shortcut dropdown terminal (`quick_terminal.enabled`, default shortcut `F12`) that stays above other windows, docks to the top or bottom of the active display, auto-hides on focus loss, slides smoothly with an optional ~120 ms animation, and supports full tabs and panes plus an in-overlay Settings tab. State and session history are isolated under `quick_terminal/`, with a detached helper process and login auto-start while enabled; disabling removes the helper, auto-start entry, and runtime state. On Wayland sessions without the GlobalShortcuts portal, Quick Terminal falls back to a borderless window without anchor animation and can be toggled from a compositor keybinding via `navix quick-terminal-ctl toggle`.
 - **Persistent floating pane**: A toggleable, draggable, resizable scratchpad pane that persists across all tabs.
 - **Per-pane search (Find)**: Isolated per-pane scrollback history search with an interactive find bar, match counter, case-sensitivity toggle (`Aa` / `Alt+C`), and next/previous/clear shortcuts.
+- **Helix scrollback mode**: Per-pane read-only modal navigation for scrollback with a Helix-style `helix-normal` / `helix-select` model, `Alt+H` toggle, visual cursor/selection highlights, counted word/WORD and character motions (`w`, `e`, `b`, `W`, `E`, `B`), search (`/`, `n`, `N`), jump labels (`gw`), line/document selection (`x`, `%`), selection collapse and trimming (`;`, `_`), click-to-move cursor, clipboard yank (`y`), text objects (`miw`, `miW`, `maw`, `maW`, `mi<char>`, `ma<char>`, `mim`, `mam`), and an `F1` shortcut reference. Mouse-wheel scrolling keeps the cursor visible, and mouse/PTY input and pane layout mutations stay isolated so prompt mode is unchanged.
 - **Background session restore**: Tabs, pinned state, configurable scrollback history (`tab.restore_history: none | pinned | all`), and per-tab BSP pane layouts are persisted asynchronously on layout changes and restored on startup.
 - **Built-in Settings TUI**: Open settings right inside a singleton tab (`navix config`) with fuzzy search, live validation, inline sliders/toggles/color pickers, atomic YAML saves, and instant live reload.
 - **Native & custom menus**: Native macOS `NSMenu` right-click context menus (configurable via `window.context_menu: native | custom`) alongside custom GPU-rendered menus on Linux and macOS.
@@ -45,9 +46,9 @@ Navix began as a hands-on way to learn how a terminal works—from PTYs and VTE 
 | :---: | :---: |
 | ![Navix settings TUI](screenshots/navix-settings.png) | ![Navix theme picker](screenshots/navix-themes.png) |
 
-| Interactive Keymap Editor | Terminal Tests & Benchmarks |
+| Interactive Keymap Editor | Helix Scrollback Mode |
 | :---: | :---: |
-| ![Navix keymap editor](screenshots/navix-keymap.png) | ![Navix terminal feature tests](screenshots/navix-tests.png) |
+| ![Navix keymap editor](screenshots/navix-keymap.png) | ![Navix Helix scrollback mode](screenshots/navix-helix.png) |
 
 ## Installation
 
