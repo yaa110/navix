@@ -26,9 +26,9 @@ pub(crate) fn category_icon(title: &str) -> &'static str {
         "Window" => "▣",
         "Quick Terminal" => "⚡",
         "Tabs" => "▤",
-        "Panes" => "⊞",
+        "Panes" => "◫",
         "Fonts" => "A",
-        "Cursor" => "▮",
+        "Cursor" => "▎",
         "Shell" => "▸",
         _ => "•",
     }
