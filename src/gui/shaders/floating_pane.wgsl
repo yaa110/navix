@@ -11,6 +11,7 @@ struct FloatingPaneUniform {
     top_bar_rgba: vec4<f32>,
     top_bar_border_rgba: vec4<f32>,
     close_rgba: vec4<f32>,
+    close_icon_rgba: vec4<f32>,
     bounds: vec4<f32>,
     resize_icon_rgba: vec4<f32>,
     _padding: vec2<f32>,
@@ -153,8 +154,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         sd_segment(close_local, vec2<f32>(-x_sz, -x_sz), vec2<f32>(x_sz, x_sz)),
         sd_segment(close_local, vec2<f32>(-x_sz, x_sz), vec2<f32>(x_sz, -x_sz)),
     );
-    let x_mask = coverage(x_dist - scale, aa) * is_hover * visibility;
-    color = composite(color, vec3(0.0), x_mask);
+    let x_mask = coverage(x_dist - scale, aa) * is_hover * visibility * fp.close_icon_rgba.a;
+    color = composite(color, fp.close_icon_rgba.rgb, x_mask);
 
     // Resize grip icon: 3 rows of dots (1, 2, 3), right-aligned at bottom-right corner
     let icon_padding = 6.0 * scale;

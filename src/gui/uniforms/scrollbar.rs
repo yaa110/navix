@@ -2,8 +2,11 @@ use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
 use crate::{
-    color::Color,
-    gui::widgets::{SCROLLBAR_HEIGHT, SCROLLBAR_THUMB_RADIUS},
+    gui::{
+        uniforms::foreground_rgba_with_opacity,
+        widgets::{SCROLLBAR_HEIGHT, SCROLLBAR_THUMB_RADIUS},
+    },
+    manifest::Theme,
 };
 
 /// GPU uniform for scrollbars.
@@ -25,10 +28,10 @@ pub struct ScrollbarUniform {
 
 impl ScrollbarUniform {
     /// Creates a new scrollbar uniform.
-    pub fn new(is_dark: bool) -> Self {
+    pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            rgba: Self::color(is_dark),
-            thumb_rgba: Self::thumb_color(is_dark),
+            rgba: Self::color(is_dark, theme),
+            thumb_rgba: Self::thumb_color(is_dark, theme),
             thumb_x: 0.0,
             thumb_width: 0.0,
             track_x: 0.0,
@@ -40,27 +43,17 @@ impl ScrollbarUniform {
         }
     }
 
-    /// Updates colors based on appearance.
-    pub fn set_color(&mut self, is_dark: bool) {
-        self.rgba = Self::color(is_dark);
-        self.thumb_rgba = Self::thumb_color(is_dark);
+    /// Updates colors based on the active theme.
+    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+        self.rgba = Self::color(is_dark, theme);
+        self.thumb_rgba = Self::thumb_color(is_dark, theme);
     }
 
-    fn color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.02)
-        } else {
-            Color::new(0, 0, 0, 0.03)
-        }
-        .into()
+    fn color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(theme, if is_dark { 0.02 } else { 0.03 })
     }
 
-    fn thumb_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.12)
-        } else {
-            Color::new(0, 0, 0, 0.16)
-        }
-        .into()
+    fn thumb_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(theme, if is_dark { 0.12 } else { 0.16 })
     }
 }

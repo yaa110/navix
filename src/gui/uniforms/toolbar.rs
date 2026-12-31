@@ -3,7 +3,7 @@ use navix_macros::Std140;
 
 use crate::{
     color::Color,
-    gui::uniforms::{BUTTON_MARGIN, BUTTON_RADIUS},
+    gui::uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, foreground_rgba_with_opacity},
     manifest::{TabBarPosition, Theme},
 };
 
@@ -29,7 +29,7 @@ impl ToolbarUniform {
     pub fn new(is_dark: bool, theme: &Theme, position: TabBarPosition) -> Self {
         Self {
             rgba: Self::color(is_dark, theme),
-            border_rgba: Self::border_color(is_dark),
+            border_rgba: Self::border_color(theme),
             orientation: position.as_shader_f32(),
             sidebar_width: SIDEBAR_WIDTH,
             height: TOOLBAR_HEIGHT,
@@ -103,17 +103,12 @@ impl ToolbarUniform {
     /// Updates colors based on appearance and theme.
     pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
         self.rgba = Self::color(is_dark, theme);
-        self.border_rgba = Self::border_color(is_dark);
+        self.border_rgba = Self::border_color(theme);
     }
 
-    /// Returns the toolbar border color based on appearance.
-    pub fn border_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(20, 20, 20, 1.0)
-        } else {
-            Color::new(0, 0, 0, 0.25)
-        }
-        .into()
+    /// Returns the theme-derived toolbar border color.
+    pub fn border_color(theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(theme, 0.14)
     }
 
     /// Returns the tab-bar/toolbar background color derived from the active

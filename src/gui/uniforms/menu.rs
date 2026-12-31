@@ -2,11 +2,10 @@ use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
 use crate::{
-    color::Color,
     gui::{
         uniforms::{
             ToolbarUniform, foreground_rgba_with_opacity, hover_foreground_rgba,
-            primary_foreground_rgba,
+            primary_foreground_rgba, shadow_rgba,
         },
         widgets::MenuCacheKey,
     },
@@ -63,7 +62,7 @@ impl MenuUniform {
         Self {
             rgba: ToolbarUniform::color(is_dark, theme),
             border_rgba: foreground_rgba_with_opacity(theme, 0.14),
-            shadow_rgba: Self::shadow_color(is_dark),
+            shadow_rgba: shadow_rgba(theme, if is_dark { 0.50 } else { 0.18 }),
             hover_rgba: hover_foreground_rgba(theme),
             text_rgba: primary_foreground_rgba(theme),
             bounds: [0.0; 4],
@@ -88,6 +87,11 @@ impl MenuUniform {
         self.rgba
     }
 
+    /// Sets the background fill color of the menu surface.
+    pub fn set_background_rgba(&mut self, rgba: [f32; 4]) {
+        self.rgba = rgba;
+    }
+
     /// Refreshes per-corner radii and modal styling from the active menu type.
     pub fn sync_corner_radii(&mut self, cache_key: MenuCacheKey) {
         self.corner_radii = corner_radii_for(cache_key, self.radius);
@@ -97,19 +101,24 @@ impl MenuUniform {
             _ => 16.0,
         };
         let is_dark = self.shadow_rgba[3] > 0.34;
+        let shadow = [
+            self.shadow_rgba[0],
+            self.shadow_rgba[1],
+            self.shadow_rgba[2],
+        ];
         self.backdrop_rgba = match cache_key {
             MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts => {
                 if is_dark {
-                    [0.0, 0.0, 0.0, 0.38]
+                    [shadow[0], shadow[1], shadow[2], 0.38]
                 } else {
-                    [0.0, 0.0, 0.0, 0.16]
+                    [shadow[0], shadow[1], shadow[2], 0.16]
                 }
             },
             MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => {
                 if is_dark {
-                    [0.0, 0.0, 0.0, 0.46]
+                    [shadow[0], shadow[1], shadow[2], 0.46]
                 } else {
-                    [0.0, 0.0, 0.0, 0.24]
+                    [shadow[0], shadow[1], shadow[2], 0.24]
                 }
             },
             _ => [0.0; 4],
@@ -120,18 +129,9 @@ impl MenuUniform {
     pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
         self.rgba = ToolbarUniform::color(is_dark, theme);
         self.border_rgba = foreground_rgba_with_opacity(theme, 0.14);
-        self.shadow_rgba = Self::shadow_color(is_dark);
+        self.shadow_rgba = shadow_rgba(theme, if is_dark { 0.50 } else { 0.18 });
         self.hover_rgba = hover_foreground_rgba(theme);
         self.text_rgba = primary_foreground_rgba(theme);
-    }
-
-    fn shadow_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(0, 0, 0, 0.50)
-        } else {
-            Color::new(0, 0, 0, 0.18)
-        }
-        .into()
     }
 }
 

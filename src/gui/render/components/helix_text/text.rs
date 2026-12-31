@@ -10,7 +10,8 @@ use crate::{
         render::components::menu::MenuText,
         text::{Atlas, TextVertex},
         uniforms::{
-            ToolbarUniform, foreground_rgba_with_opacity, keycap_colors, primary_foreground_rgba,
+            ToolbarUniform, darkest_theme_rgba, foreground_rgba_with_opacity, keycap_colors,
+            primary_foreground_rgba,
         },
         widgets::PaneState,
     },
@@ -115,7 +116,7 @@ fn is_blue_color(color: &Color) -> bool {
     } else {
         60.0 * ((color.red - color.green) / delta + 4.0)
     };
-    (195.0..=265.0).contains(&hue)
+    (180.0..=265.0).contains(&hue)
 }
 
 #[derive(Clone, Copy)]
@@ -143,8 +144,14 @@ impl BadgeStyle {
         let accent: [f32; 4] = match mode {
             HelixMode::Normal => (&theme.palettes.normal.green).into(),
             HelixMode::Select => {
-                if is_blue_color(&theme.palettes.normal.blue) {
-                    (&theme.palettes.normal.blue).into()
+                let candidates = [
+                    &theme.palettes.normal.blue,
+                    &theme.palettes.bright.blue,
+                    &theme.palettes.normal.cyan,
+                    &theme.palettes.bright.cyan,
+                ];
+                if let Some(color) = candidates.into_iter().find(|color| is_blue_color(color)) {
+                    color.into()
                 } else if is_dark {
                     Color::new(0x6c, 0xc8, 0xff, 1.0).into()
                 } else {
@@ -461,7 +468,8 @@ impl HelixText {
         let pad_x = 4.0 * sf;
         let mut label_bg: [f32; 4] = (&theme.palettes.normal.yellow).into();
         label_bg[3] = 0.98;
-        let label_fg = [0.07, 0.08, 0.10, 0.98];
+        let mut label_fg = darkest_theme_rgba(theme);
+        label_fg[3] = 0.98;
         for label in &overlay.labels {
             let Some(screen_row) = label.row.checked_sub(overlay.viewport_start) else {
                 continue;

@@ -2,11 +2,10 @@ use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
 use crate::{
-    color::Color,
     gui::{
         uniforms::{
             ButtonUniform, FLOATING_PANE_RESIZE_ICON_OPACITY, ToolbarUniform, WINDOW_RADIUS,
-            foreground_rgba_with_opacity,
+            foreground_rgba_with_opacity, shadow_rgba,
         },
         widgets::{
             FLOATING_PANE_BORDER_THICKNESS, FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS,
@@ -26,6 +25,7 @@ pub struct FloatingPaneUniform {
     pub top_bar_rgba: [f32; 4],
     pub top_bar_border_rgba: [f32; 4],
     pub close_rgba: [f32; 4],
+    pub close_icon_rgba: [f32; 4],
     pub bounds: [f32; 4],
     pub resize_icon_rgba: [f32; 4],
     _padding: [f32; 2],
@@ -46,11 +46,12 @@ impl FloatingPaneUniform {
     pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
             background_rgba: Self::background_color(theme),
-            border_rgba: Self::border_color(is_dark),
-            shadow_rgba: Self::shadow_color(is_dark),
+            border_rgba: Self::border_color(is_dark, theme),
+            shadow_rgba: Self::shadow_color(is_dark, theme),
             top_bar_rgba: ToolbarUniform::color(is_dark, theme),
-            top_bar_border_rgba: ToolbarUniform::border_color(is_dark),
-            close_rgba: ButtonUniform::color(is_dark),
+            top_bar_border_rgba: ToolbarUniform::border_color(theme),
+            close_rgba: ButtonUniform::color(is_dark, theme),
+            close_icon_rgba: ButtonUniform::icon_color(theme),
             bounds: [0.0; 4],
             resize_icon_rgba: Self::resize_icon_color(theme),
             window_radius: WINDOW_RADIUS,
@@ -70,11 +71,12 @@ impl FloatingPaneUniform {
     /// Updates colors based on theme and appearance.
     pub fn set_colors(&mut self, is_dark: bool, theme: &Theme) {
         self.background_rgba = Self::background_color(theme);
-        self.border_rgba = Self::border_color(is_dark);
-        self.shadow_rgba = Self::shadow_color(is_dark);
+        self.border_rgba = Self::border_color(is_dark, theme);
+        self.shadow_rgba = Self::shadow_color(is_dark, theme);
         self.top_bar_rgba = ToolbarUniform::color(is_dark, theme);
-        self.top_bar_border_rgba = ToolbarUniform::border_color(is_dark);
-        self.close_rgba = ButtonUniform::color(is_dark);
+        self.top_bar_border_rgba = ToolbarUniform::border_color(theme);
+        self.close_rgba = ButtonUniform::color(is_dark, theme);
+        self.close_icon_rgba = ButtonUniform::icon_color(theme);
         self.resize_icon_rgba = Self::resize_icon_color(theme);
     }
 
@@ -84,29 +86,19 @@ impl FloatingPaneUniform {
         c
     }
 
-    fn border_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.08)
-        } else {
-            Color::new(0, 0, 0, 0.7)
-        }
-        .into()
+    fn border_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(theme, if is_dark { 0.08 } else { 0.70 })
     }
 
-    fn shadow_color(is_dark: bool) -> [f32; 4] {
+    fn shadow_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
         #[cfg(target_os = "linux")]
         {
-            let _ = is_dark;
-            Color::new(0, 0, 0, 0.0).into()
+            let _ = (is_dark, theme);
+            shadow_rgba(theme, 0.0)
         }
         #[cfg(not(target_os = "linux"))]
         {
-            if is_dark {
-                Color::new(0, 0, 0, 0.5)
-            } else {
-                Color::new(0, 0, 0, 0.18)
-            }
-            .into()
+            shadow_rgba(theme, if is_dark { 0.5 } else { 0.18 })
         }
     }
 

@@ -4,7 +4,7 @@ use crate::{
         uniforms::{SIDEBAR_WIDTH, ScrollbarUniform, TOOLBAR_HEIGHT},
         widgets::TabBar,
     },
-    manifest::TabBarPosition,
+    manifest::{TabBarPosition, Theme},
 };
 
 pub const SCROLLBAR_HEIGHT: f32 = 3.0;
@@ -27,9 +27,9 @@ pub struct Scrollbar {
 
 impl Scrollbar {
     /// Creates a new scrollbar widget.
-    pub fn new(is_dark: bool) -> Self {
+    pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            uniform: ScrollbarUniform::new(is_dark),
+            uniform: ScrollbarUniform::new(is_dark, theme),
             drag_anchor: None,
             position: TabBarPosition::Top,
             window_width: 0.0,

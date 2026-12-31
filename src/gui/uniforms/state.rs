@@ -1,7 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
-use crate::{color::Color, gui::Screen};
+use crate::{
+    color::Color,
+    gui::{Screen, uniforms::foreground_rgba_with_opacity},
+    manifest::Theme,
+};
 
 #[cfg(target_os = "linux")]
 pub const WINDOW_RADIUS: f32 = 0.0;
@@ -70,13 +74,9 @@ impl StateUniform {
         self.quick_border_edge
     }
 
-    /// Subtle theme-neutral hairline color with good contrast for dark/light modes.
-    pub fn quick_border_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.17).into()
-        } else {
-            Color::new(15, 23, 42, 0.28).into()
-        }
+    /// Subtle theme-derived hairline color for Quick Terminal edges.
+    pub fn quick_border_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(theme, if is_dark { 0.17 } else { 0.28 })
     }
 
     /// Updates visibility flags for UI regions.

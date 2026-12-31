@@ -42,6 +42,30 @@ pub fn rgba_with_opacity(mut color: [f32; 4], opacity: f32) -> [f32; 4] {
     color
 }
 
+fn color_luma(color: &Color) -> f32 {
+    0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
+}
+
+/// Darkest of the theme's primary foreground and background, used for icons,
+/// shadows, and backdrops that need contrast against theme surfaces.
+pub fn darkest_theme_rgba(theme: &Theme) -> [f32; 4] {
+    let bg = &theme.surface.primary.background;
+    let fg = &theme.surface.primary.foreground;
+    let color = if color_luma(bg) <= color_luma(fg) {
+        bg
+    } else {
+        fg
+    };
+    let mut rgba: [f32; 4] = color.into();
+    rgba[3] = 1.0;
+    rgba
+}
+
+/// Shadow/backdrop color derived from the darker theme surface color.
+pub fn shadow_rgba(theme: &Theme, opacity: f32) -> [f32; 4] {
+    rgba_with_opacity(darkest_theme_rgba(theme), opacity)
+}
+
 /// Primary foreground color scaled by a relative opacity.
 pub fn foreground_rgba_with_opacity(theme: &Theme, opacity: f32) -> [f32; 4] {
     let mut color: Color = theme.surface.primary.foreground.clone();

@@ -46,7 +46,7 @@ impl ChromeBindings {
                 decorations.draw_custom_buttons,
                 decorations.toolbar,
             ),
-            button: ButtonUniform::new(ctx.is_dark),
+            button: ButtonUniform::new(ctx.is_dark, theme),
             toolbar: ToolbarUniform::new(ctx.is_dark, theme, ctx.config.tab.position),
             overflow: OverflowUniform::with_theme(ctx.is_dark, theme),
             new_tab: NewTabUniform::with_theme(ctx.is_dark, theme),
@@ -55,7 +55,7 @@ impl ChromeBindings {
                 tb.position = ctx.config.tab.position;
                 tb
             },
-            tabs_scrollbar: Scrollbar::new(ctx.is_dark),
+            tabs_scrollbar: Scrollbar::new(ctx.is_dark, theme),
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
             control_area: decorations.custom_buttons,
@@ -69,6 +69,7 @@ impl ChromeBindings {
 
     /// Applies Quick Terminal's square-corner and exposed-edge border policy.
     pub fn update_quick_style(&mut self, ctx: &Context) {
+        let theme = ctx.config.theme(ctx.is_dark);
         let radius = if ctx.profile.square_corners {
             0.0
         } else {
@@ -81,7 +82,7 @@ impl ChromeBindings {
                 QuickTerminalPosition::Bottom => 2.0,
             };
             self.state
-                .set_quick_border(StateUniform::quick_border_color(ctx.is_dark), edge);
+                .set_quick_border(StateUniform::quick_border_color(ctx.is_dark, theme), edge);
         } else {
             self.state.set_quick_border([0.0; 4], 0.0);
         }
@@ -199,11 +200,11 @@ impl ChromeBindings {
     /// Updates colors for all chrome elements.
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
         self.state.set_color(&theme.surface.primary.background);
-        self.button.set_color(is_dark);
+        self.button.set_color(is_dark, theme);
         self.toolbar.set_color(is_dark, theme);
         self.overflow.set_color(is_dark, theme);
         self.new_tab.set_color(is_dark, theme);
-        self.tabs_scrollbar.uniform.set_color(is_dark);
+        self.tabs_scrollbar.uniform.set_color(is_dark, theme);
     }
 
     /// Updates screen dimensions.
@@ -404,7 +405,7 @@ mod tests {
                 draw_custom_buttons,
                 true,
             ),
-            button: ButtonUniform::new(false),
+            button: ButtonUniform::new(false, &theme),
             toolbar: ToolbarUniform::new(false, &theme, position),
             overflow: OverflowUniform::new(false),
             new_tab: NewTabUniform::new(false),
@@ -413,7 +414,7 @@ mod tests {
                 tab_bar.position = position;
                 tab_bar
             },
-            tabs_scrollbar: Scrollbar::new(false),
+            tabs_scrollbar: Scrollbar::new(false, &theme),
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
             control_area,
@@ -447,12 +448,12 @@ mod tests {
                 false,
                 true,
             ),
-            button: ButtonUniform::new(true),
+            button: ButtonUniform::new(true, &theme),
             toolbar: ToolbarUniform::new(true, &theme, TabBarPosition::Top),
             overflow: OverflowUniform::new(true),
             new_tab: NewTabUniform::new(true),
             tab_bar: TabBar::new(),
-            tabs_scrollbar: Scrollbar::new(true),
+            tabs_scrollbar: Scrollbar::new(true, &theme),
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
             control_area: false,

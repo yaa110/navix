@@ -2,7 +2,7 @@ use crate::{
     gui::{
         Context,
         handlers::{Action, HitObject, ShortcutTarget},
-        uniforms::MenuUniform,
+        uniforms::{MenuUniform, ToolbarUniform},
         widgets::TabId,
     },
     manifest::{TabBarPosition, Theme},
@@ -156,6 +156,19 @@ impl MenuCacheKey {
     pub fn is_dialog(self) -> bool {
         matches!(self, Self::CloseConfirm | Self::CaptureDialog)
     }
+
+    /// Whether this menu is a custom context menu that mirrors native menus.
+    pub fn is_context_menu(self) -> bool {
+        matches!(
+            self,
+            Self::ContextMenu
+                | Self::FloatingPane
+                | Self::OverflowMenu
+                | Self::PinnedTabMenu
+                | Self::TabMenu
+                | Self::TabBarMenu
+        )
+    }
 }
 
 /// Logical state and layout manager for UI menus.
@@ -178,6 +191,12 @@ pub struct Menu {
     pub toast_action_label: &'static str,
     hover_bounds: Option<[f32; 4]>,
     pub uniform: MenuUniform,
+    /// Background fill for menus, modals, search bars, and toasts.
+    pub panel_background_rgba: [f32; 4],
+    /// Background fill for custom context menus, matching native menus.
+    pub context_background_rgba: [f32; 4],
+    /// Theme error accent used by search no-match indicators.
+    pub error_rgba: [f32; 4],
 }
 
 /// Button rendered inside a modal dialog menu.
@@ -258,7 +277,7 @@ impl Menu {
 
     /// Creates a new menu widget with colors derived from an explicit theme.
     pub fn new_with_theme(is_dark: bool, theme: &Theme) -> Self {
-        Self {
+        let mut menu = Self {
             items: Vec::new(),
             cache_key: MenuCacheKey::None,
             height: 0.0,
@@ -273,6 +292,32 @@ impl Menu {
             toast_action_label: TOAST_ACTION_LABEL,
             hover_bounds: None,
             uniform: MenuUniform::with_theme(is_dark, theme),
+            panel_background_rgba: [0.0; 4],
+            context_background_rgba: [0.0; 4],
+            error_rgba: [0.0; 4],
+        };
+        menu.set_theme(is_dark, theme);
+        menu
+    }
+
+    /// Refreshes theme-derived menu colors.
+    pub fn set_theme(&mut self, is_dark: bool, theme: &Theme) {
+        self.panel_background_rgba = ToolbarUniform::color(is_dark, theme);
+        let mut context_background: [f32; 4] = (&theme.surface.primary.background).into();
+        context_background[3] = 1.0;
+        self.context_background_rgba = context_background;
+        self.error_rgba = (&theme.palettes.normal.red).into();
+        self.uniform.set_color(is_dark, theme);
+        self.uniform
+            .set_background_rgba(self.background_rgba_for(self.cache_key));
+    }
+
+    /// Background fill used by the given menu kind.
+    pub fn background_rgba_for(&self, cache_key: MenuCacheKey) -> [f32; 4] {
+        if cache_key.is_context_menu() {
+            self.context_background_rgba
+        } else {
+            self.panel_background_rgba
         }
     }
 
@@ -1123,6 +1168,58 @@ fn point_in_rect(rect: [f32; 4], x: f32, y: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_context_menus_match_native_menu_surface() {
+        use crate::{gui::uniforms::ToolbarUniform, manifest::Theme};
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let menu = Menu::new_with_theme(is_dark, &theme);
+            let mut expected_context: [f32; 4] = (&theme.surface.primary.background).into();
+            expected_context[3] = 1.0;
+            let expected_panel = ToolbarUniform::color(is_dark, &theme);
+            let expected_error: [f32; 4] = (&theme.palettes.normal.red).into();
+            assert_eq!(menu.error_rgba, expected_error);
+            for cache_key in [
+                MenuCacheKey::ContextMenu,
+                MenuCacheKey::FloatingPane,
+                MenuCacheKey::OverflowMenu,
+                MenuCacheKey::PinnedTabMenu,
+                MenuCacheKey::TabMenu,
+                MenuCacheKey::TabBarMenu,
+            ] {
+                assert_eq!(menu.background_rgba_for(cache_key), expected_context);
+            }
+            for cache_key in [
+                MenuCacheKey::Shortcuts,
+                MenuCacheKey::HelixShortcuts,
+                MenuCacheKey::Search,
+                MenuCacheKey::Toast,
+                MenuCacheKey::CloseConfirm,
+                MenuCacheKey::CaptureDialog,
+            ] {
+                assert_eq!(menu.background_rgba_for(cache_key), expected_panel);
+            }
+        }
+    }
+
+    #[test]
+    fn menu_context_surface_refreshes_with_theme() {
+        use crate::{color::Color, manifest::Theme};
+        let mut spec = (*Theme::default_dark()).clone();
+        spec.surface.primary.background = Color::new(10, 20, 30, 1.0);
+        let custom = Theme::Owned(Box::new(spec));
+        let mut menu = Menu::new_with_theme(true, &Theme::default_dark());
+        menu.set_theme(true, &custom);
+        let mut expected: [f32; 4] = (&custom.surface.primary.background).into();
+        expected[3] = 1.0;
+        assert_eq!(
+            menu.background_rgba_for(MenuCacheKey::ContextMenu),
+            expected
+        );
+    }
 
     #[test]
     fn scale_factor_stepper_clamps_and_formats_values() {

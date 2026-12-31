@@ -10,7 +10,9 @@ use crate::{
     gui::{
         Context, FONT_UI, FONT_UI_MEDIUM,
         text::{Atlas, TextVertex, push_rounded_rect},
-        uniforms::{PaneUniform, dim_foreground_rgba, primary_foreground_rgba},
+        uniforms::{
+            PaneUniform, dim_foreground_rgba, hover_foreground_rgba, primary_foreground_rgba,
+        },
         widgets::{
             FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
             FLOATING_PANE_TOP_BAR_HEIGHT, FloatingPane, PANE_BORDER_THICKNESS, PANE_OUTER_GAP,
@@ -152,6 +154,7 @@ impl PaneText {
         let theme = ctx.config.theme(ctx.is_dark);
         let fg_rgba = primary_foreground_rgba(theme);
         let dim_fg_rgba = dim_foreground_rgba(theme, ctx.is_dark);
+        let hover_rgba = hover_foreground_rgba(theme);
         let decorations = ctx.config.window.decorations_state();
 
         let top = PaneState::top(
@@ -320,11 +323,6 @@ impl PaneText {
                         let btn_x = bx_px + bw_px - 24.0 * sf;
                         let btn_y = sy_px + (strip_h_px - btn_sz) * 0.5;
                         if over_close {
-                            let btn_bg = if is_dark {
-                                [1.0, 1.0, 1.0, 0.14]
-                            } else {
-                                [0.0, 0.0, 0.0, 0.10]
-                            };
                             Self::push_rounded_rect(
                                 &mut vertices,
                                 btn_x,
@@ -332,7 +330,7 @@ impl PaneText {
                                 btn_sz,
                                 btn_sz,
                                 5.0 * sf,
-                                btn_bg,
+                                hover_rgba,
                             );
                         }
                         let close_key = "__stack_close__";

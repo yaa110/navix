@@ -84,11 +84,13 @@ impl TextRenderer {
     /// Renders text for the tab bar.
     pub fn render_tabs(
         &mut self,
+        ctx: &Context,
         queue: &Queue,
         tab_bar: &TabBar,
         uniform: &TabUniform,
         scale_factor: f32,
     ) {
+        let theme = ctx.config.theme(ctx.is_dark);
         self.pipeline.bindings.tab.render(
             queue,
             &mut self.atlas,
@@ -96,6 +98,7 @@ impl TextRenderer {
             tab_bar,
             uniform,
             scale_factor,
+            theme,
         );
     }
 

@@ -4,15 +4,19 @@ use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
 use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 
-use crate::gui::{
-    FONT_ICON, FONT_UI, FONT_UI_MEDIUM,
-    text::{Atlas, TextVertex},
-    uniforms::TabUniform,
-    widgets::{
-        SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_PADDING_LEFT, TAB_CLOSE_BG_SIZE, TAB_CLOSE_PADDING_RIGHT,
-        TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT, TAB_PINNED_ICON_FONT_SIZE,
-        TAB_PINNED_NUMBER_FONT_SIZE, TAB_PINNED_OVERFLOW_GLYPH, TAB_TITLE_CAP_HEIGHT, TabBar,
+use crate::{
+    gui::{
+        FONT_ICON, FONT_UI, FONT_UI_MEDIUM,
+        text::{Atlas, TextVertex},
+        uniforms::TabUniform,
+        widgets::{
+            SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_PADDING_LEFT, TAB_CLOSE_BG_SIZE,
+            TAB_CLOSE_PADDING_RIGHT, TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT,
+            TAB_PINNED_ICON_FONT_SIZE, TAB_PINNED_NUMBER_FONT_SIZE, TAB_PINNED_OVERFLOW_GLYPH,
+            TAB_TITLE_CAP_HEIGHT, TabBar,
+        },
     },
+    manifest::Theme,
 };
 
 /// Manages text rendering for tabs, including title and index caching.
@@ -52,6 +56,7 @@ impl TabText {
     }
 
     /// Rasterizes and uploads tab titles and indices to the GPU.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         queue: &Queue,
@@ -60,6 +65,7 @@ impl TabText {
         tab_bar: &TabBar,
         uniform: &TabUniform,
         scale_factor: f32,
+        theme: &Theme,
     ) {
         if tab_bar.is_empty() {
             self.count = 0;
@@ -80,6 +86,10 @@ impl TabText {
             TAB_HEIGHT
         };
         let baseline_offset = ((tab_h_logical + TAB_TITLE_CAP_HEIGHT) * 0.5) * scale_factor;
+        let mut bell_rgba: [f32; 4] = (&theme.palettes.normal.yellow).into();
+        bell_rgba[3] = 1.0;
+        let mut selection_rgba: [f32; 4] = (&theme.surface.selection.background).into();
+        selection_rgba[3] = 0.75;
         let pc = tab_bar.state.pinned_count;
 
         let drag_id = tab_bar.dragging_id();
@@ -196,7 +206,7 @@ impl TabText {
                         tab_x + tab_w - 14.0 * scale_factor,
                         y + 9.0 * scale_factor,
                         10.0 * scale_factor,
-                        [0.95, 0.72, 0.22, 1.0],
+                        bell_rgba,
                     );
                 }
                 continue;
@@ -225,7 +235,7 @@ impl TabText {
                     tab_x + (base_pad - 4.0).max(8.0) * scale_factor,
                     y + (tab_h_logical * 0.5) * scale_factor,
                     bell_size,
-                    [0.95, 0.72, 0.22, 1.0],
+                    bell_rgba,
                 );
                 14.0 * scale_factor
             } else {
@@ -304,14 +314,14 @@ impl TabText {
                         let sel_right = (title_x + end_x + pad_x).min(max_x);
                         let sel_w = (sel_right - sel_x).max(0.0);
                         if sel_w > 0.0 {
-                            // Crisp translucent blue selection highlight behind selected text.
+                            // Theme selection highlight behind selected rename text.
                             Self::push_quad(
                                 &mut vertices,
                                 sel_x,
                                 sel_y,
                                 sel_w,
                                 sel_h,
-                                [0.24, 0.48, 0.90, 0.45],
+                                selection_rgba,
                             );
                         }
                     }

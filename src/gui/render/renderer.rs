@@ -93,6 +93,7 @@ impl Renderer {
                 .is_visible,
         );
         self.text.render_tabs(
+            ctx,
             queue,
             &self.chrome.pipeline.bindings.tab_bar,
             &self.tab.pipeline.bindings.tab,

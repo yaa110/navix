@@ -1,7 +1,13 @@
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
-use crate::{color::Color, gui::handlers::HitObject};
+use crate::{
+    gui::{
+        handlers::HitObject,
+        uniforms::{darkest_theme_rgba, foreground_rgba_with_opacity},
+    },
+    manifest::Theme,
+};
 
 pub const BUTTON_RADIUS: f32 = 6.5;
 pub const BUTTON_MARGIN: f32 = 14.0;
@@ -12,6 +18,7 @@ pub const BUTTON_SPACING: f32 = 22.0;
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
 pub struct ButtonUniform {
     rgba: [f32; 4],
+    pub icon_rgba: [f32; 4],
     radius: f32,
     margin: f32,
     spacing: f32,
@@ -20,9 +27,10 @@ pub struct ButtonUniform {
 
 impl ButtonUniform {
     /// Creates a new button uniform.
-    pub fn new(is_dark: bool) -> Self {
+    pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            rgba: Self::color(is_dark),
+            rgba: Self::color(is_dark, theme),
+            icon_rgba: Self::icon_color(theme),
             radius: BUTTON_RADIUS,
             margin: BUTTON_MARGIN,
             spacing: BUTTON_SPACING,
@@ -30,9 +38,10 @@ impl ButtonUniform {
         }
     }
 
-    /// Updates the button color.
-    pub fn set_color(&mut self, is_dark: bool) {
-        self.rgba = Self::color(is_dark);
+    /// Updates the button colors from the active theme.
+    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+        self.rgba = Self::color(is_dark, theme);
+        self.icon_rgba = Self::icon_color(theme);
     }
 
     /// Performs hit testing for the three control buttons.
@@ -82,13 +91,33 @@ impl ButtonUniform {
             && mouse_y <= origin_y + margin + 2.0 * radius
     }
 
-    /// Returns the button background color based on appearance.
-    pub fn color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(140, 140, 140, 1.0)
-        } else {
-            Color::new(152, 152, 152, 1.0)
+    /// Returns the theme-derived button background color.
+    pub fn color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(theme, if is_dark { 0.30 } else { 0.50 })
+    }
+
+    /// Returns the theme-derived glyph color for window controls.
+    pub fn icon_color(theme: &Theme) -> [f32; 4] {
+        darkest_theme_rgba(theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{gui::uniforms::foreground_rgba_with_opacity, manifest::Theme};
+
+    #[test]
+    fn button_colors_follow_theme_foreground_and_surface_contrast() {
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let uniform = ButtonUniform::new(is_dark, &theme);
+            let expected_fill =
+                foreground_rgba_with_opacity(&theme, if is_dark { 0.30 } else { 0.50 });
+            assert_eq!(uniform.rgba, expected_fill);
+            assert_eq!(uniform.icon_rgba, darkest_theme_rgba(&theme));
         }
-        .into()
     }
 }

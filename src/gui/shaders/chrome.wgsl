@@ -18,6 +18,7 @@ struct StateUniform {
 
 struct ButtonUniform {
     rgba: vec4<f32>,
+    icon_rgba: vec4<f32>,
     radius: f32,
     margin: f32,
     spacing: f32,
@@ -223,11 +224,11 @@ fn apply_button(color: vec4<f32>, pos: vec2<f32>, btn_origin: vec2<f32>, scale: 
     let is_pressed = step(0.5, state.left_is_pressed);
     let click_mask = is_over * is_pressed;
 
-    let icon_mask = coverage(icon_dist - stroke, aa) * buttons_hover;
-    let btn_rgb = mix(button.rgba.rgb, vec3<f32>(0.0), icon_mask);
-    let btn_a = circle_mask * button.rgba.a * mix(1.0, 0.6, click_mask);
+    let circle_a = circle_mask * button.rgba.a * mix(1.0, 0.6, click_mask);
+    let with_circle = composite(color, button.rgba.rgb, circle_a);
+    let icon_mask = coverage(icon_dist - stroke, aa) * buttons_hover * button.icon_rgba.a;
 
-    return composite(color, btn_rgb, btn_a);
+    return composite(with_circle, button.icon_rgba.rgb, icon_mask);
 }
 
 fn apply_scrollbar_vertical(

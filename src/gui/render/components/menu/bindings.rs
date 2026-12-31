@@ -25,6 +25,6 @@ impl MenuBindings {
 
     /// Updates appearance-specific properties (colors).
     pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
-        self.menu.uniform.set_color(is_dark, theme);
+        self.menu.set_theme(is_dark, theme);
     }
 }

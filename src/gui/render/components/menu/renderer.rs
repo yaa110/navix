@@ -42,6 +42,8 @@ impl MenuRenderer {
     pub fn update_menu(&mut self, queue: &Queue) {
         let menu = &mut self.pipeline.bindings.menu;
         let cache_key = menu.cache_key;
+        menu.uniform
+            .set_background_rgba(menu.background_rgba_for(cache_key));
         menu.uniform.sync_corner_radii(cache_key);
         let hover = menu.hover_bounds();
         let text_rgba = menu.uniform.text_rgba;

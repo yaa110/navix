@@ -875,11 +875,12 @@ impl MenuText {
             let pill_y = top_y + (bar_h - pill_h) * 0.5;
 
             let fg = menu.uniform.text_rgba;
+            let error = menu.error_rgba;
             let (pill_bg, pill_border, pill_text) = if search.no_matches {
                 (
-                    [0.92, 0.32, 0.32, 0.16],
-                    [0.95, 0.42, 0.42, 0.35],
-                    [0.96, 0.46, 0.46, 0.95],
+                    rgba_with_opacity(error, 0.16),
+                    rgba_with_opacity(error, 0.35),
+                    rgba_with_opacity(error, 0.95),
                 )
             } else {
                 (
@@ -1337,7 +1338,7 @@ impl MenuText {
         if search.badge_width > 0.0 {
             let badge_x = right_edge - search.badge_width;
             let badge_color = if search.no_matches {
-                [0.95, 0.44, 0.44, 0.92]
+                rgba_with_opacity(menu.error_rgba, 0.92)
             } else {
                 muted
             };

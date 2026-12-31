@@ -2,7 +2,6 @@ use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
 use crate::{
-    color::Color,
     gui::{
         uniforms::{
             TOOLBAR_BORDER_THICKNESS, ToolbarUniform, dim_foreground_rgba,
@@ -50,10 +49,10 @@ impl TabUniform {
     /// Creates a new tab uniform.
     pub fn new(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            normal_rgba: Self::normal_color(is_dark),
+            normal_rgba: Self::normal_color(theme),
             selected_rgba: theme.surface.primary.background.clone().into(),
             hover_rgba: Self::hover_color(theme),
-            border_selected_rgba: ToolbarUniform::border_color(is_dark),
+            border_selected_rgba: ToolbarUniform::border_color(theme),
             title_normal_rgba: Self::title_normal_color(is_dark, theme),
             title_selected_rgba: Self::title_selected_color(theme),
             title_hover_rgba: Self::title_hover_color(theme),
@@ -81,10 +80,10 @@ impl TabUniform {
 
     /// Updates tab colors based on theme and appearance.
     pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
-        self.normal_rgba = Self::normal_color(is_dark);
+        self.normal_rgba = Self::normal_color(theme);
         self.selected_rgba = theme.surface.primary.background.clone().into();
         self.hover_rgba = Self::hover_color(theme);
-        self.border_selected_rgba = ToolbarUniform::border_color(is_dark);
+        self.border_selected_rgba = ToolbarUniform::border_color(theme);
         self.title_normal_rgba = Self::title_normal_color(is_dark, theme);
         self.title_selected_rgba = Self::title_selected_color(theme);
         self.title_hover_rgba = Self::title_hover_color(theme);
@@ -104,13 +103,10 @@ impl TabUniform {
         primary_foreground_rgba(theme)
     }
 
-    fn normal_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(0, 0, 0, 0.0)
-        } else {
-            Color::new(255, 255, 255, 0.0)
-        }
-        .into()
+    fn normal_color(theme: &Theme) -> [f32; 4] {
+        let mut color: [f32; 4] = (&theme.surface.primary.foreground).into();
+        color[3] = 0.0;
+        color
     }
 
     fn hover_color(theme: &Theme) -> [f32; 4] {
