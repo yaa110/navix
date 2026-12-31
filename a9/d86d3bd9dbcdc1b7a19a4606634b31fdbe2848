@@ -1,0 +1,21 @@
+src/gui/text/atlas.rs
+  s_95b9d6083b27d1::t_2be2a1ee015f88 241-247,431-442,665-666,668-669
+  s_95b9d6083b27d1::t_734f22888443f0 209-210,236-237,320,380,399,412-430,656-664,667
+  s_95b9d6083b27d1::t_a4e2a4d5b0186c 670-671
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a9d86d3bd9dbcdc1b7a19a4606634b31fdbe2848",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
