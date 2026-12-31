@@ -12,6 +12,8 @@ use crate::{
     manifest::Theme,
 };
 
+const TAB_SPLITTER_OPACITY: f32 = 0.30;
+
 /// GPU uniform for terminal tabs.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Std140)]
@@ -70,7 +72,7 @@ impl TabUniform {
             border_thickness: TOOLBAR_BORDER_THICKNESS,
             splitter_height: 16.0,
             splitter_thickness: 2.0,
-            splitter_opacity: Self::splitter_opacity(is_dark),
+            splitter_opacity: TAB_SPLITTER_OPACITY,
             hover_inset: 4.0,
             hover_radius: 6.0,
             orientation: 0.0,
@@ -92,7 +94,7 @@ impl TabUniform {
         self.index_rgba = Self::index_color(is_dark, theme);
         self.pinned_index_rgba = Self::pinned_index_color(theme);
         self.toolbar_bg_rgba = ToolbarUniform::color(is_dark, theme);
-        self.splitter_opacity = Self::splitter_opacity(is_dark);
+        self.splitter_opacity = TAB_SPLITTER_OPACITY;
     }
 
     fn index_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
@@ -125,10 +127,6 @@ impl TabUniform {
         primary_foreground_rgba(theme)
     }
 
-    fn splitter_opacity(is_dark: bool) -> f32 {
-        if is_dark { 1.0 } else { 0.45 }
-    }
-
     fn close_icon_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
         foreground_rgba_with_opacity(theme, if is_dark { 0.72 } else { 0.68 })
     }
@@ -144,14 +142,14 @@ mod tests {
     use crate::manifest::Theme;
 
     #[test]
-    fn tab_splitters_use_theme_background_color() {
+    fn tab_splitters_use_primary_foreground_at_30_percent() {
         let shader = include_str!("../shaders/tab.wgsl");
         let splitter = shader
             .split("let splitter_half_w")
             .nth(1)
             .and_then(|section| section.split("// Close button").next())
             .expect("splitter shader block");
-        assert!(splitter.contains("tab.selected_rgba"));
+        assert!(splitter.contains("tab.title_selected_rgba"));
         assert!(splitter.contains("tab.splitter_opacity"));
         assert!(!splitter.contains("tab.hover_rgba"));
     }
@@ -201,8 +199,8 @@ mod tests {
         }
         let dark = TabUniform::new(true, &Theme::default_dark());
         let light = TabUniform::new(false, &Theme::default_light());
-        assert_eq!(dark.splitter_opacity, 1.0);
-        assert!(light.splitter_opacity < dark.splitter_opacity);
+        assert_eq!(dark.splitter_opacity, 0.30);
+        assert_eq!(light.splitter_opacity, 0.30);
     }
 
     #[test]
