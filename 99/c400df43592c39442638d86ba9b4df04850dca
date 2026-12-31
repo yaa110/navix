@@ -1,0 +1,26 @@
+src/manifest/theme_impl.rs
+  s_95b9d6083b27d1::t_177f3df163159b 138,143
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_177f3df163159b 347,358,396-408
+  s_95b9d6083b27d1::t_236478f1be5b77 362
+  s_95b9d6083b27d1::t_3dcfe639914c48 409-410
+src/gui/uniforms/theme_colors.rs
+  s_95b9d6083b27d1::t_177f3df163159b 19,66
+  s_95b9d6083b27d1::t_41ddd77fc66420 18,42-43,52,54,197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "99c400df43592c39442638d86ba9b4df04850dca",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
