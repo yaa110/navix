@@ -1,0 +1,60 @@
+src/gui/uniforms/theme_colors.rs
+  s_95b9d6083b27d1::t_39ce8f0a513017 1,18-27,37,39-44,81-112,114-115,117-130,135-138
+  s_95b9d6083b27d1::t_ae39a53af9c99d 16-17,28,34-36
+  s_95b9d6083b27d1::t_529e818fe53658 113,116,131-134
+  s_95b9d6083b27d1::t_0a3b8cb93dc4e8 38
+src/gui/render/components/menu/bindings.rs
+  s_95b9d6083b27d1::t_0c9e6232f048c4 1-4,17,27-28
+src/gui/render/engine.rs
+  s_95b9d6083b27d1::t_5a3f91a484c711 23
+  s_95b9d6083b27d1::t_c8ed27f2b942ac 32,648
+src/gui/render/components/menu/text.rs
+  s_95b9d6083b27d1::t_236f33d96b5177 10-13,288,608,886-888,1058,1201-1202,1379-1382
+  s_95b9d6083b27d1::t_5a3f91a484c711 7-9,14-18
+  s_95b9d6083b27d1::t_c8ed27f2b942ac 488
+  s_95b9d6083b27d1::t_529e818fe53658 1383
+  s_95b9d6083b27d1::t_58c0cd52bd4dfe 650
+  s_95b9d6083b27d1::t_f193bc6cf958f6 607,833,877,880,947,998,1066,1102,1134,1154,1276,1368,1377-1378
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_ae39a53af9c99d 8-9,55,59-61,86,90-92,116-117,124-125,136-137,140-141,191-195,203,222,226
+src/gui/uniforms/new_tab.rs
+  s_95b9d6083b27d1::t_0c9e6232f048c4 45
+  s_95b9d6083b27d1::t_ae39a53af9c99d 48,60-61,63
+src/gui/widgets/menu.rs
+  s_95b9d6083b27d1::t_14edf80d72bb81 8
+  s_95b9d6083b27d1::t_0c9e6232f048c4 249,251-260,275
+src/gui/render/components/helix_text/text.rs
+  s_95b9d6083b27d1::t_236f33d96b5177 12-14,17,140-142,163-168,176-180,800-803,805-835
+  s_95b9d6083b27d1::t_14edf80d72bb81 174
+  s_95b9d6083b27d1::t_4174c96331e776 804
+  s_95b9d6083b27d1::t_bc09b03f4a4a86 139
+  s_95b9d6083b27d1::t_03edcb9dd9ecad 836
+src/gui/uniforms/menu.rs
+  s_95b9d6083b27d1::t_d81a9daaad0136 99
+  s_95b9d6083b27d1::t_0c9e6232f048c4 4-14,51,53-62,64-65,67-68,86-88,119-122,124-125
+  s_95b9d6083b27d1::t_4174c96331e776 89,162-227
+  s_95b9d6083b27d1::t_1fa79bfe00c182 90
+src/gui/uniforms/overflow.rs
+  s_95b9d6083b27d1::t_ae39a53af9c99d 4-7,40,56-58,61-62,64
+  s_95b9d6083b27d1::t_0c9e6232f048c4 37
+  s_95b9d6083b27d1::t_4174c96331e776 102-139
+src/gui/render/components/menu/renderer.rs
+  s_95b9d6083b27d1::t_0c9e6232f048c4 9,36-37,47,56,58,64-65,79-83,85-87,93,99
+  s_95b9d6083b27d1::t_bc09b03f4a4a86 94,100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d75b52bfb1d14ed49e92dc7e5bfe044acd1c90a6",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
