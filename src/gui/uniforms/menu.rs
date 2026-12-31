@@ -222,7 +222,7 @@ mod menu_uniform_tests {
             );
             assert_eq!(
                 menu.hover_rgba[3],
-                crate::gui::uniforms::HOVER_FOREGROUND_OPACITY
+                crate::gui::uniforms::hover_foreground_opacity(&theme)
             );
         }
     }

@@ -55,17 +55,23 @@ impl MenuRenderer {
         if cache_key == MenuCacheKey::CloseConfirm
             && let Some(layout) = menu.close_confirm_layout()
         {
+            let hover_alpha = menu.uniform.hover_rgba[3];
             secondary_bounds = layout.cancel;
-            secondary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.cancel), false);
+            secondary_rgba =
+                dialog_button_fill(text_rgba, hover == Some(layout.cancel), false, hover_alpha);
             primary_bounds = layout.confirm;
-            primary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.confirm), true);
+            primary_rgba =
+                dialog_button_fill(text_rgba, hover == Some(layout.confirm), true, hover_alpha);
         } else if cache_key == MenuCacheKey::CaptureDialog
             && let Some(layout) = menu.capture_dialog_layout()
         {
+            let hover_alpha = menu.uniform.hover_rgba[3];
             secondary_bounds = layout.pane;
             primary_bounds = layout.tab;
-            secondary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.pane), false);
-            primary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.tab), false);
+            secondary_rgba =
+                dialog_button_fill(text_rgba, hover == Some(layout.pane), false, hover_alpha);
+            primary_rgba =
+                dialog_button_fill(text_rgba, hover == Some(layout.tab), false, hover_alpha);
         }
         menu.uniform.secondary_button_bounds = secondary_bounds;
         menu.uniform.secondary_button_rgba = secondary_rgba;
@@ -79,9 +85,14 @@ impl MenuRenderer {
     }
 }
 
-fn dialog_button_fill(mut text_rgba: [f32; 4], hovered: bool, emphasized: bool) -> [f32; 4] {
+fn dialog_button_fill(
+    mut text_rgba: [f32; 4],
+    hovered: bool,
+    emphasized: bool,
+    hover_alpha: f32,
+) -> [f32; 4] {
     text_rgba[3] = if hovered {
-        crate::gui::uniforms::HOVER_FOREGROUND_OPACITY
+        hover_alpha
     } else if emphasized {
         0.03
     } else {

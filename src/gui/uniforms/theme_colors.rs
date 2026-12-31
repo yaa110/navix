@@ -15,6 +15,10 @@ pub const FLOATING_PANE_RESIZE_ICON_OPACITY: f32 = 0.55;
 
 /// Opacity used for hover surfaces across UI chrome, menus, and modals.
 pub const HOVER_FOREGROUND_OPACITY: f32 = 0.05;
+/// Stronger hover opacity used when primary text is dark or near black.
+pub const HOVER_FOREGROUND_OPACITY_DARK_TEXT: f32 = 0.10;
+/// Foreground luma below which the stronger dark-text hover opacity applies.
+pub const DARK_FOREGROUND_LUMA_THRESHOLD: f32 = 0.25;
 /// How much lighter a custom context menu is than the theme background.
 pub const CONTEXT_MENU_BACKGROUND_LIGHTEN: f32 = 0.05;
 /// Opacity of the custom context menu border in the primary foreground color.
@@ -35,9 +39,19 @@ pub fn primary_foreground_rgba(theme: &Theme) -> [f32; 4] {
     (&theme.surface.primary.foreground).into()
 }
 
-/// Hover surface color: primary foreground with 5% opacity.
+/// Hover opacity for the theme: 10% when primary text is dark or near black,
+/// otherwise 5%.
+pub fn hover_foreground_opacity(theme: &Theme) -> f32 {
+    if color_luma(&theme.surface.primary.foreground) < DARK_FOREGROUND_LUMA_THRESHOLD {
+        HOVER_FOREGROUND_OPACITY_DARK_TEXT
+    } else {
+        HOVER_FOREGROUND_OPACITY
+    }
+}
+
+/// Hover surface color: primary foreground with adaptive 5% or 10% opacity.
 pub fn hover_foreground_rgba(theme: &Theme) -> [f32; 4] {
-    foreground_rgba_with_opacity(theme, HOVER_FOREGROUND_OPACITY)
+    foreground_rgba_with_opacity(theme, hover_foreground_opacity(theme))
 }
 
 /// Custom context menu background: theme primary background lightened by 5%.
@@ -157,13 +171,33 @@ mod tests {
     use crate::manifest::Theme;
 
     #[test]
-    fn hover_color_is_primary_foreground_at_5_percent() {
+    fn hover_color_is_primary_foreground_with_adaptive_opacity() {
         for theme in [Theme::default_dark(), Theme::default_light()] {
             let hover = hover_foreground_rgba(&theme);
             let mut expected = primary_foreground_rgba(&theme);
-            expected[3] *= HOVER_FOREGROUND_OPACITY;
+            expected[3] *= hover_foreground_opacity(&theme);
             assert_eq!(hover, expected);
         }
+    }
+
+    #[test]
+    fn hover_opacity_doubles_for_dark_or_near_black_primary_text() {
+        assert_eq!(
+            hover_foreground_opacity(&Theme::default_dark()),
+            HOVER_FOREGROUND_OPACITY
+        );
+        assert_eq!(
+            hover_foreground_opacity(&Theme::default_light()),
+            HOVER_FOREGROUND_OPACITY_DARK_TEXT
+        );
+
+        let mut spec = (*Theme::default_dark()).clone();
+        spec.surface.primary.foreground = Color::new(0, 0, 0, 1.0);
+        let black = Theme::Owned(Box::new(spec));
+        assert_eq!(
+            hover_foreground_opacity(&black),
+            HOVER_FOREGROUND_OPACITY_DARK_TEXT
+        );
     }
 
     #[test]
