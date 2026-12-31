@@ -869,25 +869,25 @@ impl MenuItem {
                 TabBarPosition::Top,
                 Action::MoveTabBarTop,
                 "Move to Top",
-                "\u{f062}",
+                "\u{e070}",
             ),
             (
                 TabBarPosition::Left,
                 Action::MoveTabBarLeft,
                 "Move to Left",
-                "\u{f060}",
+                "\u{e06e}",
             ),
             (
                 TabBarPosition::Right,
                 Action::MoveTabBarRight,
                 "Move to Right",
-                "\u{f061}",
+                "\u{e06f}",
             ),
             (
                 TabBarPosition::Bottom,
                 Action::MoveTabBarBottom,
                 "Move to Bottom",
-                "\u{f063}",
+                "\u{e06d}",
             ),
         ] {
             if position != current_position {
@@ -902,7 +902,7 @@ impl MenuItem {
         items.push(MenuItem::Action {
             action: Action::ToggleTabBar,
             label: "Hide Tab Bar",
-            icon: "\u{f070}",
+            icon: "\u{e0bb}",
         });
         items
     }
@@ -1127,7 +1127,7 @@ impl MenuItem {
             items.push(MenuItem::Action {
                 action: Action::ToggleTabBar,
                 label: "Toggle Tab Bar",
-                icon: "\u{f0c9}",
+                icon: "\u{e8a2}",
             });
         }
         items.push(MenuItem::Action {
@@ -1219,6 +1219,78 @@ mod tests {
             menu.background_rgba_for(MenuCacheKey::ContextMenu),
             expected
         );
+    }
+
+    #[test]
+    fn tab_bar_context_menus_use_requested_lucide_icons() {
+        use crate::manifest::TabBarPosition;
+        let items = MenuItem::context_items(0.0, 0.0, true);
+        let toggle = items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Action {
+                    action: Action::ToggleTabBar,
+                    icon,
+                    ..
+                } => Some(*icon),
+                _ => None,
+            })
+            .expect("Toggle Tab Bar item");
+        assert_eq!(toggle, "\u{e8a2}");
+
+        let expected = [
+            (
+                TabBarPosition::Left,
+                Action::MoveTabBarTop,
+                "Move to Top",
+                "\u{e070}",
+            ),
+            (
+                TabBarPosition::Top,
+                Action::MoveTabBarLeft,
+                "Move to Left",
+                "\u{e06e}",
+            ),
+            (
+                TabBarPosition::Top,
+                Action::MoveTabBarRight,
+                "Move to Right",
+                "\u{e06f}",
+            ),
+            (
+                TabBarPosition::Top,
+                Action::MoveTabBarBottom,
+                "Move to Bottom",
+                "\u{e06d}",
+            ),
+        ];
+        for (current, action, label, icon) in expected {
+            let found = MenuItem::tab_bar_context_items(current)
+                .into_iter()
+                .find_map(|item| match item {
+                    MenuItem::Action {
+                        action: item_action,
+                        label: item_label,
+                        icon: item_icon,
+                    } if item_action == action && item_label == label => Some(item_icon),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"));
+            assert_eq!(found, icon, "icon mismatch for {label}");
+        }
+
+        let hide = MenuItem::tab_bar_context_items(TabBarPosition::Top)
+            .into_iter()
+            .find_map(|item| match item {
+                MenuItem::Action {
+                    action: Action::ToggleTabBar,
+                    label: "Hide Tab Bar",
+                    icon,
+                } => Some(icon),
+                _ => None,
+            })
+            .expect("Hide Tab Bar item");
+        assert_eq!(hide, "\u{e0bb}");
     }
 
     #[test]
