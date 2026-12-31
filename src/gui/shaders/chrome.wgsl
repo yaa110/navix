@@ -364,10 +364,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     color = apply_button(color, local_pos, btn_origin, scale, 1.0, minimize_dist, buttons_hover);
 
     let max_local = local_pos - (btn_origin + vec2<f32>(margin_radius + 2.0 * spacing, margin_radius));
-    let diag_dist = sd_segment(max_local, vec2(-sz, sz), vec2(sz, -sz));
+    // Two separate outward-pointing arrowheads (top-right and bottom-left)
+    // with no diagonal line connecting them.
     let cap1_dist = min(sd_segment(max_local, vec2(-sz, sz), vec2(-sz + 2.5 * scale, sz)), sd_segment(max_local, vec2(-sz, sz), vec2(-sz, sz - 2.5 * scale)));
     let cap2_dist = min(sd_segment(max_local, vec2(sz, -sz), vec2(sz - 2.5 * scale, -sz)), sd_segment(max_local, vec2(sz, -sz), vec2(sz, -sz + 2.5 * scale)));
-    let maximize_dist = min(diag_dist, min(cap1_dist, cap2_dist));
+    let maximize_dist = min(cap1_dist, cap2_dist);
     color = apply_button(color, local_pos, btn_origin, scale, 2.0, maximize_dist, buttons_hover);
 
     let centered_pos = local_pos - res * 0.5;
