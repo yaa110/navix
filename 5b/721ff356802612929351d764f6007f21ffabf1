@@ -1,0 +1,23 @@
+crates/settings/src/palette.rs
+  s_95b9d6083b27d1::t_00fdd0eddcdc5a 29-32,43-45,56-60,116-123,125,136-137,155-174
+  s_95b9d6083b27d1::t_fc3e096a438f6f 113,138-142,149-154
+src/gui/uniforms/button.rs
+  s_95b9d6083b27d1::t_00fdd0eddcdc5a 7,15-18,103,105,112,125-130,132,135-141
+  s_95b9d6083b27d1::t_671b9e7dfc3932 142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5b721ff356802612929351d764f6007f21ffabf1",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
