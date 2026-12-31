@@ -696,16 +696,21 @@ impl Context {
         }
     }
 
+    /// Re-centers the native macOS traffic-light buttons in the active tab bar.
+    pub fn reposition_mac_titlebar_buttons(&self) {
+        #[cfg(target_os = "macos")]
+        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
+            buttons.reposition();
+        }
+    }
+
     /// Keeps native window chrome in sync with the selected theme.
     pub fn sync_native_theme(&self) {
         self.window.set_theme(Self::desired_window_theme(
             self.config.theme.is_inherit(),
             &self.theme,
         ));
-        #[cfg(target_os = "macos")]
-        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
-            buttons.reposition();
-        }
+        self.reposition_mac_titlebar_buttons();
     }
 
     /// Returns whether the OS itself currently prefers a dark theme. This is

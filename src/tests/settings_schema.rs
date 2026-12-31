@@ -13,33 +13,80 @@ fn test_every_leaf_has_description_and_category() {
         assert!(!f.description.is_empty(), "missing description {}", f.path);
     }
     let cats = Config::categories();
-    assert_eq!(cats.len(), 8);
-    assert!(
-        cats.iter()
-            .any(|(t, paths)| *t == "Theme" && paths.contains(&"theme"))
+    let titles: Vec<&str> = cats.iter().map(|(title, _)| *title).collect();
+    assert_eq!(
+        titles,
+        vec![
+            "Terminal",
+            "Window",
+            "Quick Terminal",
+            "Tabs",
+            "Panes",
+            "Fonts",
+            "Cursor",
+            "Shell",
+        ]
     );
-    assert!(
-        Config::fields()
-            .into_iter()
-            .any(|f| f.path == "terminal.scroll_speed"),
-        "terminal.scroll_speed must be exposed to the settings TUI"
-    );
-    assert!(
-        cats.iter()
-            .any(|(t, paths)| *t == "Terminal" && paths.contains(&"terminal.scroll_speed")),
-        "terminal.scroll_speed must appear in the Terminal settings category"
-    );
-    assert!(
-        Config::fields()
-            .into_iter()
-            .any(|f| f.path == "tab.restore_history"),
-        "tab.restore_history must be exposed to the settings TUI"
-    );
-    assert!(
-        cats.iter()
-            .any(|(t, paths)| *t == "Tabs" && paths.contains(&"tab.restore_history")),
-        "tab.restore_history must appear in the Tabs settings category"
-    );
+    let terminal = &cats[0].1;
+    for path in [
+        "scale_factor",
+        "theme",
+        "keymap",
+        "terminal.scrollback_size",
+        "terminal.scroll_speed",
+        "terminal.copy_on_select",
+        "terminal.middle_click_paste",
+        "terminal.close_confirmation",
+    ] {
+        assert!(
+            terminal.contains(&path),
+            "{path} must appear in the Terminal settings category"
+        );
+    }
+    let fonts = &cats[5].1;
+    for path in [
+        "terminal.font_family.perso_arabic",
+        "terminal.font_family.latin",
+        "terminal.font_family.cjk",
+        "terminal.font_size",
+        "terminal.ligatures",
+    ] {
+        assert!(fonts.contains(&path), "{path} must appear in Fonts");
+    }
+    let cursor = &cats[6].1;
+    for path in [
+        "terminal.cursor.shape",
+        "terminal.cursor.blink",
+        "terminal.cursor.blink_interval",
+        "terminal.cursor.thickness",
+        "terminal.cursor.unfocused",
+    ] {
+        assert!(cursor.contains(&path), "{path} must appear in Cursor");
+    }
+    let shell = &cats[7].1;
+    for path in [
+        "terminal.shell.command",
+        "terminal.shell.args",
+        "terminal.shell.envs",
+        "terminal.shell.integration",
+        "terminal.shell.login",
+    ] {
+        assert!(shell.contains(&path), "{path} must appear in Shell");
+    }
+
+    let all_fields: Vec<&str> = Config::fields().iter().map(|f| f.path).collect();
+    for field in &all_fields {
+        let count = cats
+            .iter()
+            .filter(|(_, paths)| paths.contains(field))
+            .count();
+        assert_eq!(count, 1, "{field} must belong to exactly one category");
+    }
+    for (_, paths) in &cats {
+        for path in paths {
+            assert!(all_fields.contains(path), "unknown category field {path}");
+        }
+    }
 }
 
 #[test]

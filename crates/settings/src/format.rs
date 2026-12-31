@@ -22,14 +22,14 @@ pub(crate) fn keycap(label: &'static str, p: &Palette) -> Span<'static> {
 
 pub(crate) fn category_icon(title: &str) -> &'static str {
     match title {
-        "General" => "◐",
+        "Terminal" => "⌘",
         "Window" => "▣",
+        "Quick Terminal" => "⚡",
         "Tabs" => "▤",
         "Panes" => "⊞",
-        "Terminal" => "⌘",
+        "Fonts" => "A",
+        "Cursor" => "▮",
         "Shell" => "▸",
-        "Theme" => "◈",
-        "Keymap" => "⌨",
         _ => "•",
     }
 }

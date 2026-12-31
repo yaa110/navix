@@ -43,7 +43,7 @@ duration-str = {version = "0.21", default-features = false, features = ["serde"]
 libc = "0.2"
 rustc-hash = "2.1"
 serde = {version = "1.0", features = ["derive"]}
-serde-saphyr = "3.1"
+serde-saphyr = "3.2"
 serde_json = "1.0"
 tempfile = "3.27"
 navix-bsp-tree = {path = "crates/bsp-tree", version = "1.0"}
@@ -63,8 +63,7 @@ cursor-icon = "1.2"
 directories = "6.0"
 duration-str.workspace = true
 etagere = "0.3"
-flate2 = "1.1"
-fontdb = "0.23"
+flate2 = "1.2"
 image = {version = "0.25", default-features = false, features = ["png"]}
 libc.workspace = true
 lru = {version = "0.19", default-features = false}
@@ -94,7 +93,7 @@ navix-settings.workspace = true
 navix-vte.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", features = ["randr"] }
+x11rb = { version = "0.14", features = ["randr"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

@@ -4,11 +4,11 @@ use std::{
     time::Duration,
 };
 
+use cosmic_text::fontdb::Database;
 use cosmic_text::{
     Attrs, Buffer, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Weight, fontdb,
 };
 use duration_str::deserialize_duration;
-use fontdb::Database;
 use navix_macros::ConfigMeta;
 use serde::Deserialize;
 use unicode_script::Script;
@@ -637,7 +637,19 @@ impl Config {
     /// Sidebar categories for the settings TUI: `(title, field paths)`.
     pub fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
         vec![
-            ("General", vec!["scale_factor"]),
+            (
+                "Terminal",
+                vec![
+                    "scale_factor",
+                    "theme",
+                    "keymap",
+                    "terminal.scrollback_size",
+                    "terminal.scroll_speed",
+                    "terminal.copy_on_select",
+                    "terminal.middle_click_paste",
+                    "terminal.close_confirmation",
+                ],
+            ),
             (
                 "Window",
                 vec![
@@ -646,10 +658,6 @@ impl Config {
                     "window.maximized",
                     "window.context_menu",
                 ],
-            ),
-            (
-                "Tabs",
-                vec!["tab.position", "tab.new_position", "tab.restore_history"],
             ),
             (
                 "Quick Terminal",
@@ -664,6 +672,10 @@ impl Config {
                 ],
             ),
             (
+                "Tabs",
+                vec!["tab.position", "tab.new_position", "tab.restore_history"],
+            ),
+            (
                 "Panes",
                 vec![
                     "pane.border",
@@ -674,23 +686,18 @@ impl Config {
                 ],
             ),
             (
-                "Terminal",
+                "Fonts",
                 vec![
-                    "terminal.shell.command",
-                    "terminal.shell.args",
-                    "terminal.shell.envs",
-                    "terminal.shell.integration",
-                    "terminal.shell.login",
-                    "terminal.scrollback_size",
-                    "terminal.scroll_speed",
                     "terminal.font_family.perso_arabic",
                     "terminal.font_family.latin",
                     "terminal.font_family.cjk",
                     "terminal.font_size",
                     "terminal.ligatures",
-                    "terminal.copy_on_select",
-                    "terminal.middle_click_paste",
-                    "terminal.close_confirmation",
+                ],
+            ),
+            (
+                "Cursor",
+                vec![
                     "terminal.cursor.shape",
                     "terminal.cursor.blink",
                     "terminal.cursor.blink_interval",
@@ -698,8 +705,16 @@ impl Config {
                     "terminal.cursor.unfocused",
                 ],
             ),
-            ("Theme", vec!["theme"]),
-            ("Keymap", vec!["keymap"]),
+            (
+                "Shell",
+                vec![
+                    "terminal.shell.command",
+                    "terminal.shell.args",
+                    "terminal.shell.envs",
+                    "terminal.shell.integration",
+                    "terminal.shell.login",
+                ],
+            ),
         ]
     }
 }

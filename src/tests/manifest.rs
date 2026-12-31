@@ -243,6 +243,42 @@ hide_on_focus_loss: false
 }
 
 #[test]
+fn test_config_manifests_include_every_field() {
+    use navix_schema::ConfigMeta as _;
+
+    fn has_path(value: &serde_json::Value, path: &str) -> bool {
+        let mut current = value;
+        for part in path.split('.') {
+            let Some(map) = current.as_object() else {
+                return false;
+            };
+            let Some(next) = map.get(part) else {
+                return false;
+            };
+            current = next;
+        }
+        true
+    }
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for relative in ["example/config.yaml", "data/config.yaml"] {
+        let source = fs::read_to_string(root.join(relative)).expect("read config manifest");
+        let manifest: serde_json::Value =
+            serde_saphyr::from_str(&source).expect("parse config manifest as value");
+        let spec = &manifest["spec"];
+        for field in Config::fields() {
+            assert!(
+                has_path(spec, field.path),
+                "{relative} is missing field {}",
+                field.path
+            );
+        }
+    }
+    Config::new(root.join("example/config.yaml")).expect("example config must load");
+    Config::new(root.join("data/config.yaml")).expect("data config must load");
+}
+
+#[test]
 fn test_key_binding_parse_config_canonicalizes_and_rejects_invalid() {
     assert_eq!(
         KeyBinding::parse_config("F12").unwrap().to_config_string(),

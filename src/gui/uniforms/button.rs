@@ -116,7 +116,10 @@ impl ButtonUniform {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{gui::uniforms::foreground_rgba_with_opacity, manifest::Theme};
+    use crate::{
+        gui::uniforms::{TOOLBAR_HEIGHT, foreground_rgba_with_opacity},
+        manifest::Theme,
+    };
 
     #[test]
     fn button_colors_follow_theme_foreground_and_surface_contrast() {
@@ -139,5 +142,10 @@ mod tests {
         let light = ButtonUniform::new(&Theme::default_light());
         assert_ne!(dark.rgba, light.rgba);
         assert_ne!(dark.icon_rgba, light.icon_rgba);
+    }
+
+    #[test]
+    fn control_buttons_are_vertically_centered_in_toolbar() {
+        assert!((BUTTON_MARGIN + BUTTON_RADIUS - TOOLBAR_HEIGHT * 0.5).abs() < f32::EPSILON);
     }
 }

@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::Result;
-use fontdb::Database;
+use cosmic_text::fontdb::Database;
 use navix_settings::{Host, KeymapData, KeymapEntry, ThemePreview};
 use serde_json::json;
 use strum::IntoEnumIterator as _;

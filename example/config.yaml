@@ -4,14 +4,14 @@
 version: v1
 kind: Config
 spec:
-  # UI scale multiplier (0.5 - 4.0)
+  # UI scale multiplier (0.5 - 3.0)
   scale_factor: 1.0
 
   # Built-in theme name, custom Theme manifest path, or Inherit to follow OS theme
   theme: Inherit
 
-  # Optional path to a custom Keymap manifest (empty = built-in defaults)
-  # keymap: /path/to/keymap.yaml
+  # Path to a custom Keymap manifest, or `default` for built-in bindings
+  keymap: default
 
   window:
     # custom | hidden | native
@@ -29,10 +29,10 @@ spec:
     # none | pinned | all
     restore_history: pinned
 
-  # Quake-style global overlay terminal (disabled by default)
+  # Quake-style global overlay terminal
   quick_terminal:
     enabled: false
-    # Global show/hide shortcut; None disables the shortcut
+    # Global show/hide shortcut
     shortcut: F12
     # top | bottom
     position: top
@@ -49,9 +49,9 @@ spec:
   pane:
     # frame | outline | compact | borderless
     border: compact
-    # Named tint (foreground, black, red, green, yellow, blue, magenta, cyan, white)
-    focused_color: green
-    resize_step: 4
+    # foreground | black | red | green | yellow | blue | magenta | cyan | white | "#rrggbb"
+    focused_color: foreground
+    resize_step: 16
     # Inner viewport padding in logical pixels (0.0 - 64.0)
     padding: 8.0
     # area | axis
@@ -69,13 +69,13 @@ spec:
     copy_on_select: false
     # Paste clipboard contents on middle mouse button click
     middle_click_paste: false
-    # Skip close confirmation for busy panes, tabs, and windows
+    # Confirm before closing busy panes, tabs, and windows
     close_confirmation: true
-    # Leave omitted to use bundled JetBrains Mono + Noto Sans Arabic
-    # font_family:
-    #   latin: JetBrains Mono
-    #   perso_arabic: Noto Sans Arabic
-    #   cjk: Hiragino Sans
+    # Use null to keep the bundled/default fonts, or set custom family names
+    font_family:
+      perso_arabic: null
+      latin: null
+      cjk: null
     cursor:
       # block | beam | underline
       shape: beam
@@ -84,12 +84,11 @@ spec:
       thickness: 2.0
       # hidden | hollow | steady
       unfocused: hollow
-    # Optional custom shell override (omit to use $SHELL)
-    # shell:
-    #   command: /opt/homebrew/bin/fish
-    #   args: []
-    #   envs:
-    #     EDITOR: hx
-    #   # ash | bash | fish | nushell | posix | zsh | none
-    #   integration: fish
-    #   login: true
+    # Custom shell override (omit or set null to use $SHELL); example uses /bin/sh
+    shell:
+      command: /bin/sh
+      args: []
+      envs: {}
+      # ash | bash | fish | nushell | posix | zsh | none
+      integration: none
+      login: true

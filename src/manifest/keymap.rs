@@ -217,6 +217,9 @@ impl<'de> Deserialize<'de> for Keymap {
         D: Deserializer<'de>,
     {
         let path = String::deserialize(deserializer)?;
+        if path.trim().is_empty() || path.trim().eq_ignore_ascii_case("default") {
+            return Ok(Self::default());
+        }
         Ok(Self::load(path.as_str())
             .map(|mut k| {
                 k.generate_bindings();
