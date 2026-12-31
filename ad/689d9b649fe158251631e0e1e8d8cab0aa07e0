@@ -1,0 +1,65 @@
+src/gui/render/components/helix_text/text.rs
+  s_95b9d6083b27d1::t_9852691bf61a69 13-14,119,147-154,471-472
+src/gui/shaders/floating_pane.wgsl
+  s_95b9d6083b27d1::t_1adbd1ea30736b 14,157-158
+src/gui/render/components/chrome/bindings.rs
+  s_95b9d6083b27d1::t_1adbd1ea30736b 49,58,72,85,203,207,408,417,451,456
+src/gui/uniforms/state.rs
+  s_95b9d6083b27d1::t_1adbd1ea30736b 4-8,77-79
+src/gui/shaders/chrome.wgsl
+  s_95b9d6083b27d1::t_1adbd1ea30736b 21,227-229,231
+src/gui/uniforms/button.rs
+  s_95b9d6083b27d1::t_7b12f84dc476e9 104-120
+  s_95b9d6083b27d1::t_1adbd1ea30736b 4-10,21,30,32-33,41-44,94-102
+  s_95b9d6083b27d1::t_b3b36669ba3ac3 103
+src/gui/render/components/menu/bindings.rs
+  s_95b9d6083b27d1::t_364e2d5eadf5d9 28
+src/gui/uniforms/menu.rs
+  s_95b9d6083b27d1::t_9852691bf61a69 104-108
+  s_95b9d6083b27d1::t_364e2d5eadf5d9 8,65,90-94,112,114,119,121,132
+src/gui/widgets/menu.rs
+  s_95b9d6083b27d1::t_364e2d5eadf5d9 5,159-171,194-199,280,295-310,313-320
+  s_95b9d6083b27d1::t_7d0e12f0e64a3a 311-312
+  s_95b9d6083b27d1::t_7b12f84dc476e9 1172-1223
+src/gui/render/components/pane/text.rs
+  s_95b9d6083b27d1::t_9852691bf61a69 13-15,157,333
+src/gui/uniforms/scrollbar.rs
+  s_95b9d6083b27d1::t_1adbd1ea30736b 5-9,31,33-34,46-49,52-53,56-57
+src/gui/render/components/tab/text.rs
+  s_95b9d6083b27d1::t_fe827fe625bba4 59
+  s_95b9d6083b27d1::t_9852691bf61a69 7-17,19,68,89-92,209,238,317,324
+src/gui/uniforms/toolbar.rs
+  s_95b9d6083b27d1::t_1adbd1ea30736b 6,32,106,109-111
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_9e67545f534960 52,55,83,86,106-109
+src/gui/render/components/menu/text.rs
+  s_95b9d6083b27d1::t_364e2d5eadf5d9 878,881-883,1341
+src/gui/render/components/menu/renderer.rs
+  s_95b9d6083b27d1::t_364e2d5eadf5d9 45-46
+src/gui/uniforms/theme_colors.rs
+  s_95b9d6083b27d1::t_1adbd1ea30736b 45-68
+src/gui/render/renderer.rs
+  s_95b9d6083b27d1::t_9852691bf61a69 96
+src/gui/text/renderer.rs
+  s_95b9d6083b27d1::t_9852691bf61a69 87,93,101
+src/gui/widgets/scrollbar.rs
+  s_95b9d6083b27d1::t_1adbd1ea30736b 7,30,32
+src/gui/uniforms/floating_pane.rs
+  s_95b9d6083b27d1::t_1adbd1ea30736b 8,28,49-50,52-54,74-75,77-79,89-90,93,96-97,101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ad689d9b649fe158251631e0e1e8d8cab0aa07e0",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
