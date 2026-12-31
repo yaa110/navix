@@ -1,0 +1,19 @@
+src/gui/uniforms/button.rs
+  s_95b9d6083b27d1::t_0b430824a1627c 5,12-15,95,97,100-102,115,118,120-121,126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "46f1857b62da209b9910800e033ff0b95bef3f13",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
