@@ -28,8 +28,8 @@ use crate::{
     gui::{
         Context, OverflowProfile,
         handlers::{
-            Action, ActionHandler, CloseHandler, HitObject, ScreenshotHandler, SearchHandler,
-            ShortcutsHandler, close_window,
+            Action, ActionHandler, CloseHandler, HelixController, HitObject, ScreenshotHandler,
+            SearchHandler, ShortcutsHandler, close_window,
         },
         render::{
             Engine, ToastAction,
@@ -1626,6 +1626,35 @@ impl PointerButtonHandler {
         else {
             return;
         };
+        if pty.helix.borrow().is_some() {
+            let (visual_col, logical_row) = {
+                let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                let alt_rows = sb.alt_rows.load(Ordering::Acquire);
+                let total = sb.len();
+                let is_alt = sb.is_alt.load(Ordering::Acquire);
+                let reader = if is_alt {
+                    0
+                } else {
+                    sb.reader.load(Ordering::Acquire).max(0) as usize
+                };
+                let cols = sb.cols();
+                let (visual_col, _, logical_row) = metrics.hit_test_logical_cell_bounds(
+                    logical_mouse_x,
+                    logical_mouse_y,
+                    cols,
+                    alt_rows,
+                    total,
+                    reader,
+                    pty.scroll_accum.get(),
+                    is_alt,
+                );
+                (visual_col, logical_row)
+            };
+            if HelixController::move_cursor_by_click(pty, logical_row, visual_col) {
+                ctx.window.request_redraw();
+            }
+            return;
+        }
         // Don't start selection if mouse tracking is on (unless Shift is held to override),
         // but still clear any existing active selection on an unmodified click.
         let shift_held = ctx.key_modifiers.shift_key();
@@ -1765,6 +1794,9 @@ impl PointerButtonHandler {
                     return true;
                 },
                 HitObject::FloatingPaneResize => {
+                    if HelixController::has_any_helix(engine) {
+                        HelixController::exit_all_helix(ctx, engine);
+                    }
                     engine.floating_pane_resize_begin(logical_mouse_x, logical_mouse_y);
                     return true;
                 },
@@ -1846,6 +1878,9 @@ impl PointerButtonHandler {
                 dirty
             },
             HitObject::PaneBorder(split_id, direction) => {
+                if HelixController::has_any_helix(engine) {
+                    HelixController::exit_all_helix(ctx, engine);
+                }
                 engine.pane_border_drag_begin(
                     split_id,
                     direction,
@@ -2010,7 +2045,11 @@ impl PointerButtonHandler {
                 return false;
             },
             HitObject::SearchToggleCase => {
-                return SearchHandler::toggle_case(ctx, engine);
+                return if HelixController::is_active_focused(engine) {
+                    HelixController::toggle_search_case(ctx, engine)
+                } else {
+                    SearchHandler::toggle_case(ctx, engine)
+                };
             },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => return engine.escape(ctx),
@@ -2182,7 +2221,11 @@ impl PointerButtonHandler {
                 return dirty;
             },
             HitObject::SearchToggleCase => {
-                return SearchHandler::toggle_case(ctx, engine);
+                return if HelixController::is_active_focused(engine) {
+                    HelixController::toggle_search_case(ctx, engine)
+                } else {
+                    SearchHandler::toggle_case(ctx, engine)
+                };
             },
             HitObject::MenuSplitter => return false,
             HitObject::MenuOutside => (),

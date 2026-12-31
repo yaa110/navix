@@ -8,7 +8,9 @@ use winit::{
 use crate::{
     gui::{
         Context, handlers,
-        handlers::{Action, ActionHandler, CloseHandler, SearchHandler, ShortcutsHandler},
+        handlers::{
+            Action, ActionHandler, CloseHandler, HelixController, SearchHandler, ShortcutsHandler,
+        },
         render::{
             Engine,
             operators::{MenuOperator, TabOperator},
@@ -233,11 +235,54 @@ impl KeyboardInputHandler {
             }
         }
 
+        let app_modifier = ctx
+            .key_modifiers
+            .intersects(ModifiersState::CONTROL | ModifiersState::META | ModifiersState::ALT);
+
+        // Helix F1 shortcut dialog is modal; Escape/F1 close it and arrows scroll it.
+        let helix_dialog_open = {
+            let menu = &engine.renderer.menu.pipeline.bindings.menu;
+            menu.is_visible && menu.cache_key == MenuCacheKey::HelixShortcuts
+        };
+        if is_pressed && !Self::is_modifier(key) && helix_dialog_open {
+            if matches!(key, KeyCode::Escape | KeyCode::F1) {
+                engine.escape(ctx);
+                ctx.window.request_redraw();
+                return;
+            }
+            if !app_modifier
+                && !matches!(
+                    key,
+                    KeyCode::ArrowUp
+                        | KeyCode::ArrowDown
+                        | KeyCode::PageUp
+                        | KeyCode::PageDown
+                        | KeyCode::Home
+                        | KeyCode::End
+                )
+            {
+                return;
+            }
+        }
+
         // While a menu is open, arrow/Page/Home/End keys scroll it instead of
         // being forwarded to the shell. (The shortcuts table can be long.)
+        // In Helix mode, an open non-modal context menu must not steal the
+        // Helix cursor movement keys.
+        let helix_focused = HelixController::is_active_focused(engine);
+        let helix_context_menu_open = helix_focused
+            && !matches!(
+                engine.renderer.menu.pipeline.bindings.menu.cache_key,
+                MenuCacheKey::Search | MenuCacheKey::HelixShortcuts | MenuCacheKey::Shortcuts
+            );
+        let helix_skip_menu_scroll = helix_focused
+            && (app_modifier
+                || engine.renderer.menu.pipeline.bindings.menu.cache_key == MenuCacheKey::Search);
         if is_pressed
             && !Self::is_modifier(key)
             && engine.renderer.menu.pipeline.bindings.menu.is_visible
+            && !helix_context_menu_open
+            && !helix_skip_menu_scroll
         {
             let moved = {
                 let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
@@ -271,12 +316,29 @@ impl KeyboardInputHandler {
             }
         }
 
+        // Per-pane Helix scrollback mode captures keys before prompt-mode
+        // search, keymap, and PTY routing. Modified keys fall through to app
+        // shortcuts unless the Helix search field is open. When a prefix
+        // keymap is waiting for its second key, let the keymap resolve it
+        // first so global prefix shortcuts keep working in Helix panes.
+        let helix_prefix_pending = ctx.config.keymap.in_prefix_mode() && helix_focused;
+        if is_pressed
+            && !Self::is_modifier(key)
+            && !helix_prefix_pending
+            && let Some(dirty) = HelixController::handle_key(ctx, engine, key, &event)
+        {
+            if dirty {
+                ctx.window.request_redraw();
+            }
+            return;
+        }
+
         // Floating per-pane search bar input capture:
         // - Type to filter matches in the focused shell pane
         // - Enter closes the search bar and keeps the current match selected
         // - Esc closes the search bar and clears the match highlight
         // - SearchNext / SearchPrevious / SearchClear shortcuts still work
-        if is_pressed && !Self::is_modifier(key) {
+        if is_pressed && !Self::is_modifier(key) && !helix_prefix_pending && !helix_focused {
             let search_open = {
                 let menu = &engine.renderer.menu.pipeline.bindings.menu;
                 menu.is_visible && menu.cache_key == MenuCacheKey::Search
@@ -395,19 +457,28 @@ impl KeyboardInputHandler {
             && !pty_captures_all_keys
             && let Some(action) = ctx.config.keymap.action(binding)
         {
-            if !event.repeat || Self::allow_repeat(action) {
-                let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
-                if dirty {
-                    ctx.window.request_redraw();
+            let shell_screen = SearchHandler::focused_pane_pty_and_bounds(engine)
+                .is_some_and(|(pty, _)| SearchHandler::is_shell_screen(pty));
+            if !Self::should_bypass_helix_toggle(action, shell_screen) {
+                if !event.repeat || Self::allow_repeat(action) {
+                    let dirty = ActionHandler::handle(ctx, engine, event_loop, conf_path, action);
+                    if dirty {
+                        ctx.window.request_redraw();
+                        return;
+                    }
+                    // If Escape had no UI overlay/menu to dismiss, forward it to the PTY!
+                    if !matches!(action, Action::Escape) {
+                        return;
+                    }
+                } else {
                     return;
                 }
-                // If Escape had no UI overlay/menu to dismiss, forward it to the PTY!
-                if !matches!(action, Action::Escape) {
-                    return;
-                }
-            } else {
-                return;
             }
+        }
+
+        // In Helix mode, unhandled modified keys must never reach the PTY.
+        if is_pressed && HelixController::is_active_focused(engine) {
+            return;
         }
 
         if is_pressed {
@@ -501,6 +572,10 @@ impl KeyboardInputHandler {
             return;
         }
 
+        if HelixController::is_active_focused(engine) {
+            return;
+        }
+
         // Release events: also check floating pane first.
         let fp_visible = engine
             .renderer
@@ -529,6 +604,13 @@ impl KeyboardInputHandler {
                 pty.write(encoded.as_bytes());
             }
         }
+    }
+
+    /// Full-screen / alt-screen programs own all keyboard input, so the Helix
+    /// toggle binding must fall through to the PTY instead of being handled by
+    /// the app keymap (or showing an entry-failure toast).
+    fn should_bypass_helix_toggle(action: Action, shell_screen: bool) -> bool {
+        matches!(action, Action::ToggleHelixMode) && !shell_screen
     }
 
     fn allow_repeat(action: Action) -> bool {
@@ -645,6 +727,25 @@ mod tests {
             ModifiersState::empty(),
             false,
             0,
+        ));
+    }
+
+    #[test]
+    fn helix_toggle_bypasses_keymap_in_alt_screen_programs() {
+        use crate::gui::handlers::Action;
+
+        assert!(KeyboardInputHandler::should_bypass_helix_toggle(
+            Action::ToggleHelixMode,
+            false
+        ));
+        assert!(!KeyboardInputHandler::should_bypass_helix_toggle(
+            Action::ToggleHelixMode,
+            true
+        ));
+        // Other app shortcuts remain unaffected by this bypass rule.
+        assert!(!KeyboardInputHandler::should_bypass_helix_toggle(
+            Action::Copy,
+            false
         ));
     }
 }

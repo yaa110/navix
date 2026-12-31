@@ -5,7 +5,10 @@ use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 use crate::{
     gui::{
         Context,
-        handlers::mouse::{mouse_mods, pty_under_cursor, send_mouse_wheel_event},
+        handlers::{
+            HelixController,
+            mouse::{mouse_mods, pty_under_cursor, send_mouse_wheel_event},
+        },
         render::{
             Engine,
             operators::{MenuOperator, TabOperator},
@@ -249,13 +252,26 @@ fn scroll_pty_wheel(
         MouseScrollDelta::PixelDelta(_) => {
             // Trackpad: immediate sub-pixel tracking scaled by scroll_speed.
             pty.scroll_target.set(None);
+            let previous_viewport = pty
+                .helix
+                .borrow()
+                .is_some()
+                .then(|| HelixController::scroll_viewport_start(pty));
             let next = pty.current_scroll_pos() + raw_dy * scroll_speed;
             if pty.set_scroll_pos(next) {
+                if let Some(previous_viewport) = previous_viewport {
+                    HelixController::sync_cursor_after_scroll(pty, previous_viewport);
+                }
                 ctx.window.request_redraw();
             }
         },
         MouseScrollDelta::LineDelta(_, dy) => {
             // Mouse wheel: smoothly animate toward the target row.
+            let previous_viewport = pty
+                .helix
+                .borrow()
+                .is_some()
+                .then(|| HelixController::scroll_viewport_start(pty));
             let max_reader = pty.scroll_max_reader() as f32;
             let base = pty
                 .scroll_target
@@ -264,6 +280,9 @@ fn scroll_pty_wheel(
             let target = (base + dy * 3.0 * scroll_speed).clamp(0.0, max_reader);
             pty.scroll_target.set(Some(target));
             pty.tick_smooth_scroll();
+            if let Some(previous_viewport) = previous_viewport {
+                HelixController::sync_cursor_after_scroll(pty, previous_viewport);
+            }
             ctx.window.request_redraw();
         },
         _ => {},

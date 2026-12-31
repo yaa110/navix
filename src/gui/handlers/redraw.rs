@@ -115,20 +115,51 @@ impl RedrawRequestedHandler {
         let active: Vec<_> = tab_bar.active_ptys();
         let mut smooth_scrolling = false;
         for pty in &active {
+            let previous_viewport = (pty.helix.borrow().is_some()
+                && pty.scroll_target.get().is_some())
+            .then(|| handlers::HelixController::scroll_viewport_start(pty));
             if pty.tick_smooth_scroll() {
                 smooth_scrolling = true;
+            }
+            if let Some(previous_viewport) = previous_viewport {
+                handlers::HelixController::sync_cursor_after_scroll(pty, previous_viewport);
             }
             pty.drain_clipboard();
         }
         if let Some(ref fp_pty) = engine.floating_pane_pty {
+            let previous_viewport = (fp_pty.helix.borrow().is_some()
+                && fp_pty.scroll_target.get().is_some())
+            .then(|| handlers::HelixController::scroll_viewport_start(fp_pty));
             if fp_pty.tick_smooth_scroll() {
                 smooth_scrolling = true;
+            }
+            if let Some(previous_viewport) = previous_viewport {
+                handlers::HelixController::sync_cursor_after_scroll(fp_pty, previous_viewport);
             }
             fp_pty.drain_clipboard();
         }
         drop(active);
         if smooth_scrolling {
             // Pace directly to display VSync/ProMotion without spawning OS threads.
+            ctx.window.request_redraw();
+        }
+
+        let (helix_exited, hide_helix_menu) = handlers::HelixController::sync_live_output(engine);
+        if helix_exited {
+            let hide_menu = hide_helix_menu && {
+                let menu = &engine.renderer.menu.pipeline.bindings.menu;
+                menu.is_visible
+                    && !matches!(
+                        menu.cache_key,
+                        MenuCacheKey::Toast
+                            | MenuCacheKey::CloseConfirm
+                            | MenuCacheKey::CaptureDialog
+                    )
+            };
+            if hide_menu {
+                engine.renderer.menu.pipeline.bindings.menu.hide();
+                engine.renderer.render_menu(ctx, &engine.queue);
+            }
             ctx.window.request_redraw();
         }
 
@@ -404,6 +435,15 @@ impl RedrawRequestedHandler {
                 pass.draw_term_cursor(&term.pipeline, 0..tiled_cursor_end);
             }
 
+            let helix_text = &engine.renderer.text.pipeline.bindings.helix;
+            if helix_text.should_render() {
+                pass.draw_text(
+                    &engine.renderer.text.pipeline,
+                    &helix_text.buffer,
+                    0..helix_text.count,
+                );
+            }
+
             // Draw the horizontal tab bar scrollbar overlay above terminal panes
             // so it is never occluded by pane backgrounds.
             pass.draw_chrome_scrollbar(&engine.renderer.chrome.pipeline);
@@ -431,6 +471,14 @@ impl RedrawRequestedHandler {
             // floating pane body.
             if tiled_cursor_end < total_cursor {
                 pass.draw_term_cursor(&term.pipeline, tiled_cursor_end..total_cursor);
+            }
+
+            if helix_text.should_render_floating() {
+                pass.draw_text(
+                    &engine.renderer.text.pipeline,
+                    &helix_text.fp_buffer,
+                    0..helix_text.fp_count,
+                );
             }
 
             pass.draw_menu(&engine.renderer.menu.pipeline);
