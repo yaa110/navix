@@ -112,8 +112,7 @@ jobs:
             # macOS apps are bundled and signed on the macOS packaging job.
             cp "target/${{ matrix.target }}/release/navix" "dist/navix-${{ matrix.target }}"
           else
-            TAG="${GITHUB_REF_NAME}"
-            ARCHIVE="navix-${TAG}-${{ matrix.target }}.tar.gz"
+            ARCHIVE="navix-${{ matrix.target }}.tar.gz"
             STAGE="dist/stage"
             mkdir -p "${STAGE}"
             cp "target/${{ matrix.target }}/release/navix" "${STAGE}/navix"
@@ -164,7 +163,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
           mkdir -p dist
 
           for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -173,7 +171,7 @@ jobs:
             codesign --force --deep --sign - "${STAGE}/Navix.app"
             cp LICENSE README.md "${STAGE}/"
 
-            ARCHIVE="navix-${TAG}-${TARGET}.tar.gz"
+            ARCHIVE="navix-${TARGET}.tar.gz"
             tar -C "${STAGE}" -czf "dist/${ARCHIVE}" .
             (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
 
@@ -212,7 +210,7 @@ jobs:
           cat artifacts/*.sha256 | sort -k2 > artifacts/SHA256SUMS.txt
 
           sha_for() {
-            awk -v f="navix-${TAG}-$1.tar.gz" '$2 == f { print $1 }' artifacts/SHA256SUMS.txt
+            awk -v f="navix-$1.tar.gz" '$2 == f { print $1 }' artifacts/SHA256SUMS.txt
           }
 
           MAC_ARM64="$(sha_for aarch64-apple-darwin)"
@@ -226,7 +224,7 @@ jobs:
             sha256 arm:   "${MAC_ARM64}",
                    intel: "${MAC_X64}"
 
-            url "https://github.com/yaa110/navix/releases/download/v#{version}/navix-v#{version}-#{arch}-apple-darwin.tar.gz"
+            url "https://github.com/yaa110/navix/releases/download/v#{version}/navix-#{arch}-apple-darwin.tar.gz"
             name "Navix"
             desc "High-performance, GPU-accelerated terminal emulator written in Rust"
             homepage "https://github.com/yaa110/navix"
