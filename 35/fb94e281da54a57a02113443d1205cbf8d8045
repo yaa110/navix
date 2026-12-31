@@ -1,0 +1,19 @@
+docs/superpowers/specs/2026-12-31-theme-inherit-refactor-design.md
+  s_95b9d6083b27d1::t_5a9c068c822c1b 1-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "35fb94e281da54a57a02113443d1205cbf8d8045",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
