@@ -87,13 +87,7 @@ impl Host for NavixHost {
         let val = match path {
             "theme" => "Inherit",
             "scale_factor" => "1.0",
-            "window.decorations" => {
-                if cfg!(target_os = "linux") {
-                    "native"
-                } else {
-                    "custom"
-                }
-            },
+            "window.decorations" => "custom",
             "window.toolbar" => "true",
             "window.maximized" => "true",
             "window.context_menu" => {

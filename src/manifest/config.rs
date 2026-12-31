@@ -100,13 +100,16 @@ impl Default for ContextMenuStyle {
 }
 
 /// Window decoration style.
+///
+/// `native` is accepted as a legacy alias for `custom` so existing configs
+/// always use Navix's own themed window controls.
 #[derive(Deserialize, Debug, PartialEq, Default, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum Decorations {
     #[default]
+    #[serde(alias = "native")]
     Custom,
     Hidden,
-    Native,
 }
 
 /// Tab-specific configuration.
@@ -453,11 +456,7 @@ pub enum ShellIntegrationName {
 impl Default for Window {
     fn default() -> Self {
         Self {
-            decorations: if cfg!(target_os = "linux") {
-                Decorations::Native
-            } else {
-                Decorations::Custom
-            },
+            decorations: Decorations::Custom,
             toolbar: true,
             maximized: true,
             context_menu: ContextMenuStyle::default(),
@@ -510,7 +509,6 @@ impl Window {
     /// Returns the current decoration visibility state.
     pub fn decorations_state(&self) -> DecorationsState {
         let (native, custom_buttons, draw_custom_buttons) = match self.decorations {
-            Decorations::Native => (true, false, false),
             Decorations::Hidden => (false, false, false),
             Decorations::Custom => {
                 if cfg!(target_os = "macos") {
@@ -571,11 +569,7 @@ impl Default for Config {
             keymap: Keymap::default(),
             scale_factor: 1.0,
             window: Window {
-                decorations: if cfg!(target_os = "linux") {
-                    Decorations::Native
-                } else {
-                    Decorations::Custom
-                },
+                decorations: Decorations::Custom,
                 toolbar: true,
                 maximized: true,
                 context_menu: ContextMenuStyle::default(),

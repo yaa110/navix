@@ -112,9 +112,7 @@ impl Context {
         let mac_integrated_titlebar = cfg!(target_os = "macos")
             && matches!(mode, AppMode::Main)
             && matches!(conf.window.decorations, Decorations::Custom);
-        let native_window_frame = (matches!(conf.window.decorations, Decorations::Native)
-            && profile.show_decorations)
-            || mac_integrated_titlebar;
+        let native_window_frame = mac_integrated_titlebar;
         let mut attrs = WindowAttributes::default()
             .with_title(env!("CARGO_PKG_NAME"))
             .with_transparent(true)

@@ -14,7 +14,7 @@ spec:
   keymap: default
 
   window:
-    # custom | hidden | native
+    # custom | hidden (legacy "native" is treated as custom)
     decorations: custom
     toolbar: true
     maximized: true

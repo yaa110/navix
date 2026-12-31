@@ -25,7 +25,7 @@ fn test_spec_new_valid_config() {
 
     assert_eq!(config.theme, ThemeSetting::Inherit);
     assert!((config.scale_factor - 1.2).abs() < 1e-5);
-    assert_eq!(config.window.decorations, Decorations::Native);
+    assert_eq!(config.window.decorations, Decorations::Custom);
     assert!(!config.window.toolbar);
 }
 
@@ -64,14 +64,7 @@ fn test_config_defaults() {
     assert_eq!(config.terminal.scrollback_size, 16 * 1024 * 1024);
     assert!((config.terminal.scroll_speed - 1.0).abs() < f32::EPSILON);
     assert!((config.terminal.font_size - 14.0).abs() < f32::EPSILON);
-    assert_eq!(
-        config.window.decorations,
-        if cfg!(target_os = "linux") {
-            Decorations::Native
-        } else {
-            Decorations::Custom
-        }
-    );
+    assert_eq!(config.window.decorations, Decorations::Custom);
 }
 
 #[test]
@@ -90,12 +83,6 @@ fn test_decorations_state_uses_custom_gpu_controls_for_custom_chrome() {
     } else {
         assert!(!custom.native);
     }
-
-    window.decorations = Decorations::Native;
-    let native = window.decorations_state();
-    assert!(native.native);
-    assert!(!native.custom_buttons);
-    assert!(!native.draw_custom_buttons);
 
     window.decorations = Decorations::Hidden;
     let hidden = window.decorations_state();
