@@ -74,22 +74,6 @@ function __navix_setup --on-event fish_prompt
         fish_add_path --global --path --append "$NAVIX_BIN_DIR"
     end
 
-    if string match -q 'cursor*' -- $features
-        set -l cursor 5
-        contains cursor:steady $features && set cursor 6
-
-        function __navix_set_cursor_beam --on-event fish_prompt -V cursor
-            if not functions -q fish_vi_cursor_handle
-                echo -en "\e[$cursor q"
-            end
-        end
-        function __navix_reset_cursor --on-event fish_preexec
-            if not functions -q fish_vi_cursor_handle
-                echo -en "\e[0 q"
-            end
-        end
-    end
-
     if contains title $features
         function __navix_set_title_prompt --on-event fish_prompt
             printf '\e]2;%s\a' (string replace -ra '[[:cntrl:]]' '' -- (prompt_pwd))
@@ -158,9 +142,6 @@ function __navix_setup --on-event fish_prompt
         printf \e\]7\;file://%s%s\a $host (__navix_urlencode "$PWD")
     end
 
-    if string match -q 'cursor*' -- $features
-        __navix_set_cursor_beam
-    end
     __navix_mark_prompt_start
     __navix_update_cwd_osc
 end

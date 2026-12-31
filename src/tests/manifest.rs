@@ -394,6 +394,18 @@ fn test_default_dark_theme_is_one_dark_two() {
 }
 
 #[test]
+fn test_default_cursor_shape_is_beam() {
+    assert_eq!(
+        Config::default().terminal.cursor.shape,
+        crate::manifest::CursorShape::Beam
+    );
+    assert_eq!(
+        crate::manifest::CursorShape::default(),
+        crate::manifest::CursorShape::Beam
+    );
+}
+
+#[test]
 fn test_default_light_theme_is_ayu_light() {
     assert_eq!(Theme::default_light_name(), "Ayu Light");
     let default = Theme::default_light();

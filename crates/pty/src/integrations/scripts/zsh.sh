@@ -132,19 +132,6 @@ _navix_deferred_init() {
           builtin print -rnu $_navix_fd \$'\\e]2;'\"\${1//[[:cntrl:]]}\"\$'\\a'"
     fi
 
-    if [[ "$NAVIX_SHELL_FEATURES" == *"cursor"* ]]; then
-      _navix_zle_line_init _navix_zle_line_finish _navix_zle_keymap_select() {
-        builtin local steady=0
-        [[ "$NAVIX_SHELL_FEATURES" == *"cursor:steady"* ]] && steady=1
-        case ${KEYMAP-} in
-            vicmd|visual) builtin print -nu "$_navix_fd" "\e[$(( 1 + steady )) q" ;;
-            *)            builtin print -nu "$_navix_fd" "\e[$(( 5 + steady )) q" ;;
-        esac
-      }
-      functions[_navix_preexec]+="
-          builtin print -rnu $_navix_fd \$'\\e[0 q'"
-    fi
-
     (( $+functions[_navix_zle_line_init] )) || _navix_zle_line_init() { builtin true; }
     functions[_navix_zle_line_init]="
         if [[ \$PS1 != *$'%{\\e]133;A'* ]]; then

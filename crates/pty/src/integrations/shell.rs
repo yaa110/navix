@@ -16,7 +16,7 @@ impl ShellIntegration {
             ("TERM_PROGRAM_VERSION".into(), term_version.into()),
             (
                 "NAVIX_SHELL_FEATURES".into(),
-                "cursor,sudo,ssh-env,path,title".into(),
+                "sudo,ssh-env,path,title".into(),
             ),
         ]
     }

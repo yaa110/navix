@@ -11,7 +11,30 @@ fn test_environment() {
         env.iter()
             .any(|(k, v)| k == "TERM_PROGRAM_VERSION" && v == "1.0")
     );
-    assert!(env.iter().any(|(k, _)| k == "NAVIX_SHELL_FEATURES"));
+    let features = env
+        .iter()
+        .find(|(k, _)| k == "NAVIX_SHELL_FEATURES")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or_default();
+    assert!(
+        !features
+            .split(',')
+            .any(|feature| feature.starts_with("cursor"))
+    );
+}
+
+#[test]
+fn test_integration_scripts_do_not_override_cursor_shape() {
+    for (name, script) in [
+        ("bash", ShellIntegration::bash_integration_script()),
+        ("zsh", ShellIntegration::zsh_integration_script()),
+        ("fish", ShellIntegration::fish_integration_script()),
+    ] {
+        assert!(
+            !script.contains("cursor"),
+            "{name} integration must not override the configured cursor shape"
+        );
+    }
 }
 
 #[test]

@@ -82,14 +82,6 @@ function __navix_precmd() {
       PS1="${PS1//\\n/\\n\\[\\e]133;P;k=s\\a\\]}"
     fi
 
-    if [[ "$NAVIX_SHELL_FEATURES" == *"cursor"* ]]; then
-      builtin local cursor=5
-      [[ "$NAVIX_SHELL_FEATURES" == *"cursor:steady"* ]] && cursor=6
-
-      [[ "$PS1" != *"\[\e[${cursor} q\]"* ]] && PS1=$PS1"\[\e[${cursor} q\]"
-      [[ "$PS0" != *$'\e[0 q'* ]] && PS0=$PS0$'\e[0 q'
-    fi
-
     if [[ "$NAVIX_SHELL_FEATURES" == *"title"* ]]; then
       PS1=$PS1'\[\e]2;\w\a\]'
     fi

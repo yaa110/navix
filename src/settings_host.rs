@@ -128,7 +128,7 @@ impl Host for NavixHost {
             "terminal.copy_on_select" => "false",
             "terminal.middle_click_paste" => "false",
             "terminal.close_confirmation" => "true",
-            "terminal.cursor.shape" => "block",
+            "terminal.cursor.shape" => "beam",
             "terminal.cursor.blink" => "true",
             "terminal.cursor.blink_interval" => "530ms",
             "terminal.cursor.thickness" => "2.0",
