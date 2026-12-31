@@ -1,0 +1,21 @@
+src/gui/shaders/tab.wgsl
+  s_95b9d6083b27d1::t_c7b4dc7203a63e 207,210-211
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_c7b4dc7203a63e 15-16,75,97,145,152,202-203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d7c35aca737e6995c6f739d144e9b8f6cbd58854",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
