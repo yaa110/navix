@@ -44,6 +44,7 @@ impl MenuRenderer {
         let cache_key = menu.cache_key;
         menu.uniform
             .set_background_rgba(menu.background_rgba_for(cache_key));
+        menu.uniform.border_rgba = menu.border_rgba_for(cache_key);
         menu.uniform.sync_corner_radii(cache_key);
         let hover = menu.hover_bounds();
         let text_rgba = menu.uniform.text_rgba;
@@ -80,11 +81,11 @@ impl MenuRenderer {
 
 fn dialog_button_fill(mut text_rgba: [f32; 4], hovered: bool, emphasized: bool) -> [f32; 4] {
     text_rgba[3] = if hovered {
-        0.30
+        crate::gui::uniforms::HOVER_FOREGROUND_OPACITY
     } else if emphasized {
-        0.22
+        0.03
     } else {
-        0.15
+        0.015
     };
     text_rgba
 }

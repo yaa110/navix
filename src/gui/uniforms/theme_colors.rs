@@ -14,7 +14,11 @@ pub const UNSELECTED_PANE_BORDER_OPACITY_LIGHT: f32 = 0.55;
 pub const FLOATING_PANE_RESIZE_ICON_OPACITY: f32 = 0.55;
 
 /// Opacity used for hover surfaces across UI chrome, menus, and modals.
-pub const HOVER_FOREGROUND_OPACITY: f32 = 0.30;
+pub const HOVER_FOREGROUND_OPACITY: f32 = 0.05;
+/// How much lighter a custom context menu is than the theme background.
+pub const CONTEXT_MENU_BACKGROUND_LIGHTEN: f32 = 0.05;
+/// Opacity of the custom context menu border in the primary foreground color.
+pub const CONTEXT_MENU_BORDER_OPACITY: f32 = 0.50;
 /// Opacity used for the active mode badge background in shortcuts overlays.
 pub const MODE_BADGE_BACKGROUND_OPACITY: f32 = 0.40;
 /// Keycap face opacity (primary foreground over the surface background).
@@ -31,9 +35,29 @@ pub fn primary_foreground_rgba(theme: &Theme) -> [f32; 4] {
     (&theme.surface.primary.foreground).into()
 }
 
-/// Hover surface color: primary foreground with 30% opacity.
+/// Hover surface color: primary foreground with 5% opacity.
 pub fn hover_foreground_rgba(theme: &Theme) -> [f32; 4] {
     foreground_rgba_with_opacity(theme, HOVER_FOREGROUND_OPACITY)
+}
+
+/// Custom context menu background: theme primary background lightened by 5%.
+pub fn context_menu_background_rgba(theme: &Theme) -> [f32; 4] {
+    let bg = &theme.surface.primary.background;
+    let lighten = |channel: f32| {
+        (channel + (1.0 - channel) * CONTEXT_MENU_BACKGROUND_LIGHTEN).clamp(0.0, 1.0)
+    };
+    Color {
+        red: lighten(bg.red),
+        green: lighten(bg.green),
+        blue: lighten(bg.blue),
+        alpha: 1.0,
+    }
+    .into()
+}
+
+/// Custom context menu border: primary foreground at 50% opacity.
+pub fn context_menu_border_rgba(theme: &Theme) -> [f32; 4] {
+    foreground_rgba_with_opacity(theme, CONTEXT_MENU_BORDER_OPACITY)
 }
 
 /// Multiplies an RGBA color's alpha by a relative opacity.
@@ -133,12 +157,30 @@ mod tests {
     use crate::manifest::Theme;
 
     #[test]
-    fn hover_color_is_primary_foreground_at_30_percent() {
+    fn hover_color_is_primary_foreground_at_5_percent() {
         for theme in [Theme::default_dark(), Theme::default_light()] {
             let hover = hover_foreground_rgba(&theme);
             let mut expected = primary_foreground_rgba(&theme);
             expected[3] *= HOVER_FOREGROUND_OPACITY;
             assert_eq!(hover, expected);
+        }
+    }
+
+    #[test]
+    fn context_menu_background_is_5_percent_lighter_and_border_is_half_foreground() {
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let bg = &theme.surface.primary.background;
+            let expected_bg: [f32; 4] = Color {
+                red: bg.red + (1.0 - bg.red) * 0.05,
+                green: bg.green + (1.0 - bg.green) * 0.05,
+                blue: bg.blue + (1.0 - bg.blue) * 0.05,
+                alpha: 1.0,
+            }
+            .into();
+            assert_eq!(context_menu_background_rgba(&theme), expected_bg);
+            let mut expected_border = primary_foreground_rgba(&theme);
+            expected_border[3] *= 0.50;
+            assert_eq!(context_menu_border_rgba(&theme), expected_border);
         }
     }
 

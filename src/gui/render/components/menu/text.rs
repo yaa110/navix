@@ -460,7 +460,7 @@ impl MenuText {
                             line_y,
                             line_w,
                             line_h,
-                            menu.uniform.border_rgba,
+                            rgba_with_opacity(menu.uniform.text_rgba, 0.14),
                         );
                     },
                     _ => {},
@@ -923,7 +923,7 @@ impl MenuText {
             top_y + bar_h - div_h,
             (menu_w - 2.0 * sf).max(1.0),
             div_h,
-            menu.uniform.border_rgba,
+            rgba_with_opacity(menu.uniform.text_rgba, 0.14),
         );
     }
 
@@ -1042,7 +1042,7 @@ impl MenuText {
             footer_y,
             (menu_w - 2.0 * sf).max(1.0),
             div_h,
-            menu.uniform.border_rgba,
+            rgba_with_opacity(menu.uniform.text_rgba, 0.14),
         );
 
         let hint_cap_h = 11.0 * 0.73 * sf;

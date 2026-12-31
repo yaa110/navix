@@ -200,6 +200,34 @@ mod menu_uniform_tests {
     }
 
     #[test]
+    fn custom_menu_hover_matches_tab_and_small_button_hover() {
+        use crate::{
+            gui::uniforms::{NewTabUniform, OverflowUniform, TabUniform},
+            manifest::Theme,
+        };
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let menu = MenuUniform::with_theme(is_dark, &theme);
+            let tab = TabUniform::new(is_dark, &theme);
+            let overflow = OverflowUniform::new(is_dark);
+            let new_tab = NewTabUniform::new(is_dark);
+            assert_eq!(menu.hover_rgba, tab.hover_rgba);
+            assert_eq!(menu.hover_rgba, overflow.hover_rgba);
+            assert_eq!(menu.hover_rgba, new_tab.hover_rgba);
+            assert_eq!(
+                menu.hover_rgba,
+                crate::gui::uniforms::hover_foreground_rgba(&theme)
+            );
+            assert_eq!(
+                menu.hover_rgba[3],
+                crate::gui::uniforms::HOVER_FOREGROUND_OPACITY
+            );
+        }
+    }
+
+    #[test]
     fn menu_colors_refresh_when_theme_changes() {
         use crate::{
             color::Color,
