@@ -1,0 +1,21 @@
+crates/settings/src/app.rs
+  s_95b9d6083b27d1::t_14eff5464920fe 38-39,1514-1515,2019
+crates/settings/src/format.rs
+  s_95b9d6083b27d1::t_14eff5464920fe 37-64,291-320
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7b4425d30f27b66188f45741c600a72f0ef37f26",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
