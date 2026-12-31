@@ -92,6 +92,22 @@ fn test_editing_buffer_is_shown_for_selected_row() {
 }
 
 #[test]
+fn test_scrollback_value_is_formatted_but_edit_buffer_stays_raw() {
+    assert_eq!(
+        render_value("terminal.scrollback_size", "2000000", None),
+        "2,000,000 Bytes"
+    );
+    assert_eq!(
+        render_value(
+            "terminal.scrollback_size",
+            "2000000",
+            Some(("terminal.scrollback_size", "2000000"))
+        ),
+        "2000000"
+    );
+}
+
+#[test]
 fn test_corrupt_file_produces_startup_banner() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.yaml");
