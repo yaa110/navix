@@ -1831,7 +1831,7 @@ dependencies = [
 
 [[package]]
 name = "navix-macros"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "navix-macros",
  "navix-schema",
@@ -1857,7 +1857,7 @@ version = "1.1.0"
 
 [[package]]
 name = "navix-settings"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "anyhow",
  "crossterm",
