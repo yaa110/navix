@@ -1,7 +1,10 @@
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
-use crate::{color::Color, gui::uniforms::primary_foreground_rgba, manifest::Theme};
+use crate::{
+    gui::uniforms::{hover_foreground_rgba, primary_foreground_rgba},
+    manifest::Theme,
+};
 
 /// GPU uniform for the toolbar overflow menu button.
 #[repr(C)]
@@ -31,10 +34,10 @@ impl OverflowUniform {
     }
 
     /// Creates a new overflow button uniform for an explicit theme.
-    pub fn with_theme(is_dark: bool, theme: &Theme) -> Self {
+    pub fn with_theme(_is_dark: bool, theme: &Theme) -> Self {
         Self {
             icon_rgba: Self::icon_color(theme),
-            hover_rgba: Self::hover_color(is_dark),
+            hover_rgba: Self::hover_color(theme),
             size: 14.0,
             margin_right: 22.0,
             dot_radius: 1.5,
@@ -50,20 +53,15 @@ impl OverflowUniform {
         primary_foreground_rgba(theme)
     }
 
-    /// Returns the hover background color based on appearance.
-    pub fn hover_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(60, 60, 60, 1.0)
-        } else {
-            Color::new(195, 195, 195, 1.0)
-        }
-        .into()
+    /// Returns the theme-derived hover background color.
+    pub fn hover_color(theme: &Theme) -> [f32; 4] {
+        hover_foreground_rgba(theme)
     }
 
-    /// Updates colors based on appearance and active theme.
-    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+    /// Updates colors based on the active theme.
+    pub fn set_color(&mut self, _is_dark: bool, theme: &Theme) {
         self.icon_rgba = Self::icon_color(theme);
-        self.hover_rgba = Self::hover_color(is_dark);
+        self.hover_rgba = Self::hover_color(theme);
     }
 
     /// Performs hit testing for the overflow button.
@@ -99,6 +97,44 @@ mod tests {
             assert_eq!(OverflowUniform::new(is_dark).icon_rgba, expected);
             assert_eq!(NewTabUniform::new(is_dark).icon_rgba, expected);
         }
+    }
+
+    #[test]
+    fn overflow_and_new_tab_hover_use_theme_primary_foreground_at_30_percent() {
+        use crate::{gui::uniforms::NewTabUniform, manifest::Theme};
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let expected = crate::gui::uniforms::hover_foreground_rgba(&theme);
+            assert_eq!(OverflowUniform::new(is_dark).hover_rgba, expected);
+            assert_eq!(
+                OverflowUniform::with_theme(is_dark, &theme).hover_rgba,
+                expected
+            );
+            assert_eq!(NewTabUniform::new(is_dark).hover_rgba, expected);
+            assert_eq!(
+                NewTabUniform::with_theme(is_dark, &theme).hover_rgba,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn overflow_and_new_tab_hover_refresh_when_theme_changes() {
+        use crate::{color::Color, gui::uniforms::NewTabUniform, manifest::Theme};
+        let mut spec = (*Theme::default_dark()).clone();
+        spec.surface.primary.foreground = Color::new(12, 34, 56, 1.0);
+        let custom = Theme::Owned(Box::new(spec));
+        let expected = crate::gui::uniforms::hover_foreground_rgba(&custom);
+
+        let mut overflow = OverflowUniform::new(true);
+        overflow.set_color(true, &custom);
+        assert_eq!(overflow.hover_rgba, expected);
+
+        let mut new_tab = NewTabUniform::new(true);
+        new_tab.set_color(true, &custom);
+        assert_eq!(new_tab.hover_rgba, expected);
     }
 
     #[test]

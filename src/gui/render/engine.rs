@@ -20,7 +20,7 @@ use winit::{
 
 use crate::{
     click::DoubleClick,
-    color::{Color, SRGB_SUPPORTED},
+    color::SRGB_SUPPORTED,
     gui::{
         AppMode, Context,
         handlers::{CloseConfirmState, PendingScreenshot, ShortcutEntry, ShortcutTarget},
@@ -29,6 +29,7 @@ use crate::{
             operators::{FloatingResizeThrottle, PaneBorderDrag},
         },
         session,
+        uniforms::rgba_with_opacity,
         widgets::{
             MENU_FONT_SIZE, MENU_HEADER_HEIGHT, MENU_PADDING, MENU_TEXT_PADDING_X, MENU_WIDTH,
             MenuCacheKey, MenuItem, PaneState, TOAST_ACTION_LABEL, TOAST_RESTART_LABEL, TabId,
@@ -644,7 +645,7 @@ impl Engine {
             let [bx, by, bw, bh] = toast_button_rect(x, y, width, label_w);
             menu.toast_action_label = label;
             menu.uniform.button_bounds = [bx, by, bw, bh];
-            menu.uniform.button_rgba = Color::new(74, 222, 128, 1.0).into();
+            menu.uniform.button_rgba = rgba_with_opacity(menu.uniform.text_rgba, 0.15);
         } else {
             menu.uniform.button_bounds = [0.0; 4];
             menu.uniform.button_rgba = [0.0; 4];

@@ -5,7 +5,7 @@ use crate::{
         uniforms::MenuUniform,
         widgets::TabId,
     },
-    manifest::TabBarPosition,
+    manifest::{TabBarPosition, Theme},
 };
 
 pub const MENU_WIDTH: f32 = 200.0;
@@ -246,8 +246,18 @@ pub enum MenuItem {
 }
 
 impl Menu {
-    /// Creates a new menu widget.
+    /// Creates a new menu widget for the default appearance theme.
     pub fn new(is_dark: bool) -> Self {
+        let theme = if is_dark {
+            Theme::default_dark()
+        } else {
+            Theme::default_light()
+        };
+        Self::new_with_theme(is_dark, &theme)
+    }
+
+    /// Creates a new menu widget with colors derived from an explicit theme.
+    pub fn new_with_theme(is_dark: bool, theme: &Theme) -> Self {
         Self {
             items: Vec::new(),
             cache_key: MenuCacheKey::None,
@@ -262,7 +272,7 @@ impl Menu {
             cursor_visible: true,
             toast_action_label: TOAST_ACTION_LABEL,
             hover_bounds: None,
-            uniform: MenuUniform::new(is_dark),
+            uniform: MenuUniform::with_theme(is_dark, theme),
         }
     }
 

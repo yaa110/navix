@@ -1,7 +1,17 @@
 use bytemuck::{Pod, Zeroable};
 use navix_macros::Std140;
 
-use crate::{color::Color, gui::widgets::MenuCacheKey};
+use crate::{
+    color::Color,
+    gui::{
+        uniforms::{
+            ToolbarUniform, foreground_rgba_with_opacity, hover_foreground_rgba,
+            primary_foreground_rgba,
+        },
+        widgets::MenuCacheKey,
+    },
+    manifest::Theme,
+};
 
 /// GPU uniform for context menus.
 #[repr(C)]
@@ -38,14 +48,24 @@ pub struct MenuUniform {
 }
 
 impl MenuUniform {
-    /// Creates a new menu uniform.
+    /// Creates a new menu uniform for the default appearance theme.
     pub fn new(is_dark: bool) -> Self {
+        let theme = if is_dark {
+            Theme::default_dark()
+        } else {
+            Theme::default_light()
+        };
+        Self::with_theme(is_dark, &theme)
+    }
+
+    /// Creates a new menu uniform derived from the active theme.
+    pub fn with_theme(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            rgba: Self::color(is_dark),
-            border_rgba: Self::border_color(is_dark),
+            rgba: ToolbarUniform::color(is_dark, theme),
+            border_rgba: foreground_rgba_with_opacity(theme, 0.14),
             shadow_rgba: Self::shadow_color(is_dark),
-            hover_rgba: Self::hover_color(is_dark),
-            text_rgba: Self::text_color(is_dark),
+            hover_rgba: hover_foreground_rgba(theme),
+            text_rgba: primary_foreground_rgba(theme),
             bounds: [0.0; 4],
             hover_bounds: [0.0; 4],
             is_visible: 0.0,
@@ -63,6 +83,11 @@ impl MenuUniform {
         }
     }
 
+    /// Background fill color of the menu surface.
+    pub fn background_rgba(&self) -> [f32; 4] {
+        self.rgba
+    }
+
     /// Refreshes per-corner radii and modal styling from the active menu type.
     pub fn sync_corner_radii(&mut self, cache_key: MenuCacheKey) {
         self.corner_radii = corner_radii_for(cache_key, self.radius);
@@ -71,25 +96,7 @@ impl MenuUniform {
             MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => 20.0,
             _ => 16.0,
         };
-        let is_dark = self.text_rgba[0] > 0.5;
-        self.rgba = match cache_key {
-            MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => if is_dark {
-                Color::new(30, 30, 32, 1.0)
-            } else {
-                Color::new(250, 250, 252, 1.0)
-            }
-            .into(),
-            _ => Self::color(is_dark),
-        };
-        self.border_rgba = match cache_key {
-            MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => if is_dark {
-                Color::new(255, 255, 255, 0.12)
-            } else {
-                Color::new(0, 0, 0, 0.12)
-            }
-            .into(),
-            _ => Self::border_color(is_dark),
-        };
+        let is_dark = self.shadow_rgba[3] > 0.34;
         self.backdrop_rgba = match cache_key {
             MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts => {
                 if is_dark {
@@ -109,31 +116,13 @@ impl MenuUniform {
         };
     }
 
-    /// Updates all menu colors based on appearance.
-    pub fn set_color(&mut self, is_dark: bool) {
-        self.rgba = Self::color(is_dark);
-        self.border_rgba = Self::border_color(is_dark);
+    /// Updates all menu colors from the active theme.
+    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+        self.rgba = ToolbarUniform::color(is_dark, theme);
+        self.border_rgba = foreground_rgba_with_opacity(theme, 0.14);
         self.shadow_rgba = Self::shadow_color(is_dark);
-        self.hover_rgba = Self::hover_color(is_dark);
-        self.text_rgba = Self::text_color(is_dark);
-    }
-
-    pub(crate) fn color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(34, 34, 38, 1.0)
-        } else {
-            Color::new(248, 248, 250, 1.0)
-        }
-        .into()
-    }
-
-    pub(crate) fn border_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.14)
-        } else {
-            Color::new(0, 0, 0, 0.14)
-        }
-        .into()
+        self.hover_rgba = hover_foreground_rgba(theme);
+        self.text_rgba = primary_foreground_rgba(theme);
     }
 
     fn shadow_color(is_dark: bool) -> [f32; 4] {
@@ -141,24 +130,6 @@ impl MenuUniform {
             Color::new(0, 0, 0, 0.50)
         } else {
             Color::new(0, 0, 0, 0.18)
-        }
-        .into()
-    }
-
-    fn hover_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.12)
-        } else {
-            Color::new(0, 0, 0, 0.10)
-        }
-        .into()
-    }
-
-    pub(crate) fn text_color(is_dark: bool) -> [f32; 4] {
-        if is_dark {
-            Color::new(255, 255, 255, 0.92)
-        } else {
-            Color::new(0, 0, 0, 0.88)
         }
         .into()
     }
@@ -186,6 +157,72 @@ mod menu_uniform_tests {
     fn test_default_corners_are_uniformly_rounded() {
         let uniform = MenuUniform::new(true);
         assert_eq!(uniform.corner_radii, [10.0, 10.0, 10.0, 10.0]);
+    }
+
+    #[test]
+    fn menu_colors_derive_from_tab_bar_surface_and_primary_foreground() {
+        use crate::{
+            gui::uniforms::{
+                ToolbarUniform, foreground_rgba_with_opacity, hover_foreground_rgba,
+                primary_foreground_rgba,
+            },
+            manifest::Theme,
+        };
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let uniform = MenuUniform::with_theme(is_dark, &theme);
+            let expected_bg = ToolbarUniform::color(is_dark, &theme);
+            let expected_text = primary_foreground_rgba(&theme);
+            let expected_hover = hover_foreground_rgba(&theme);
+            let expected_border = foreground_rgba_with_opacity(&theme, 0.14);
+            assert_eq!(uniform.background_rgba(), expected_bg);
+            assert_eq!(uniform.text_rgba, expected_text);
+            assert_eq!(uniform.hover_rgba, expected_hover);
+            assert_eq!(uniform.border_rgba, expected_border);
+            for cache_key in [
+                MenuCacheKey::ContextMenu,
+                MenuCacheKey::Shortcuts,
+                MenuCacheKey::HelixShortcuts,
+                MenuCacheKey::CloseConfirm,
+                MenuCacheKey::CaptureDialog,
+                MenuCacheKey::Toast,
+            ] {
+                let mut synced = uniform;
+                synced.sync_corner_radii(cache_key);
+                assert_eq!(synced.background_rgba(), expected_bg);
+                assert_eq!(synced.text_rgba, expected_text);
+                assert_eq!(synced.hover_rgba, expected_hover);
+                assert_eq!(synced.border_rgba, expected_border);
+            }
+        }
+    }
+
+    #[test]
+    fn menu_colors_refresh_when_theme_changes() {
+        use crate::{
+            color::Color,
+            gui::uniforms::{ToolbarUniform, hover_foreground_rgba, primary_foreground_rgba},
+            manifest::Theme,
+        };
+        let mut spec = (*Theme::default_dark()).clone();
+        spec.surface.primary.background = Color::new(10, 20, 30, 1.0);
+        spec.surface.primary.foreground = Color::new(240, 230, 220, 1.0);
+        let custom = Theme::Owned(Box::new(spec));
+
+        let mut uniform = MenuUniform::with_theme(true, &Theme::default_dark());
+        assert_ne!(
+            uniform.background_rgba(),
+            ToolbarUniform::color(true, &custom)
+        );
+        uniform.set_color(true, &custom);
+        assert_eq!(
+            uniform.background_rgba(),
+            ToolbarUniform::color(true, &custom)
+        );
+        assert_eq!(uniform.text_rgba, primary_foreground_rgba(&custom));
+        assert_eq!(uniform.hover_rgba, hover_foreground_rgba(&custom));
     }
 
     #[test]

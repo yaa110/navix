@@ -9,9 +9,12 @@ use crate::{
         handlers::HELIX_BADGE_HEIGHT,
         render::components::menu::MenuText,
         text::{Atlas, TextVertex},
-        uniforms::MenuUniform,
+        uniforms::{
+            ToolbarUniform, foreground_rgba_with_opacity, keycap_colors, primary_foreground_rgba,
+        },
         widgets::PaneState,
     },
+    manifest::Theme,
     term::{
         helix::{HelixMode, HelixWordLabel},
         pty::PtyHandle,
@@ -133,6 +136,10 @@ impl BadgeStyle {
     fn for_mode(ctx: &Context, mode: HelixMode) -> Self {
         let is_dark = ctx.is_dark;
         let theme = ctx.config.theme(is_dark);
+        Self::for_theme(is_dark, theme, mode)
+    }
+
+    fn for_theme(is_dark: bool, theme: &Theme, mode: HelixMode) -> Self {
         let accent: [f32; 4] = match mode {
             HelixMode::Normal => (&theme.palettes.normal.green).into(),
             HelixMode::Select => {
@@ -145,8 +152,6 @@ impl BadgeStyle {
                 }
             },
         };
-        let background: [f32; 4] = (&theme.surface.primary.background).into();
-        let foreground: [f32; 4] = (&theme.surface.primary.foreground).into();
         let black = [0.0, 0.0, 0.0, 1.0];
         let white = [1.0, 1.0, 1.0, 1.0];
         let readable_accent = if is_dark {
@@ -155,41 +160,24 @@ impl BadgeStyle {
             mix_rgb(accent, black, 0.32)
         };
 
-        // Match the toast surface: same background, border color/width, and
-        // top-left-only corner radius. Only the mode label carries green/blue.
-        let fill = MenuUniform::color(is_dark);
-        let border = MenuUniform::border_color(is_dark);
-        let toast_text = MenuUniform::text_color(is_dark);
-        let divider = with_alpha(foreground, if is_dark { 0.26 } else { 0.20 });
-        let keycap_face = with_alpha(
-            mix_rgb(background, foreground, if is_dark { 0.13 } else { 0.08 }),
-            if is_dark { 0.97 } else { 0.98 },
-        );
-        let keycap_lip = with_alpha(
-            if is_dark {
-                mix_rgb(background, black, 0.45)
-            } else {
-                mix_rgb(background, foreground, 0.18)
-            },
-            if is_dark { 0.62 } else { 0.30 },
-        );
-        let keycap_border = with_alpha(
-            mix_rgb(background, foreground, if is_dark { 0.26 } else { 0.24 }),
-            if is_dark { 0.58 } else { 0.50 },
-        );
-        let keycap_sheen = with_alpha(white, if is_dark { 0.07 } else { 0.50 });
+        // Use the same surface, text, and keycap logic as menus.
+        let fill = ToolbarUniform::color(is_dark, theme);
+        let border = foreground_rgba_with_opacity(theme, 0.14);
+        let text = primary_foreground_rgba(theme);
+        let divider = foreground_rgba_with_opacity(theme, if is_dark { 0.26 } else { 0.20 });
+        let keycap = keycap_colors(is_dark, theme);
 
         Self {
             fill,
             border,
             accent: with_alpha(readable_accent, 0.98),
-            hint: with_alpha(toast_text, if is_dark { 0.74 } else { 0.70 }),
+            hint: text,
             divider,
-            keycap_lip,
-            keycap_border,
-            keycap_face,
-            keycap_sheen,
-            keycap_text: toast_text,
+            keycap_lip: keycap.lip,
+            keycap_border: keycap.border,
+            keycap_face: keycap.face,
+            keycap_sheen: keycap.sheen,
+            keycap_text: keycap.text,
         }
     }
 }
@@ -808,4 +796,41 @@ fn grid_clip_bounds(
     let grid_height = (visible_rows as f32 * glyph_wh.1).round();
     let grid_bottom = (top + grid_height).min(bottom);
     [left, top, grid_right.max(left), grid_bottom.max(top)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{gui::uniforms::KEYCAP_FACE_OPACITY, manifest::Theme};
+
+    #[test]
+    fn helix_badge_uses_tab_bar_surface_primary_text_and_shared_keycaps() {
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let style = BadgeStyle::for_theme(is_dark, &theme, HelixMode::Normal);
+            assert_eq!(style.fill, ToolbarUniform::color(is_dark, &theme));
+            assert_eq!(style.border, foreground_rgba_with_opacity(&theme, 0.14));
+            assert_eq!(style.hint, primary_foreground_rgba(&theme));
+            let keycaps = keycap_colors(is_dark, &theme);
+            assert_eq!(style.keycap_lip, keycaps.lip);
+            assert_eq!(style.keycap_border, keycaps.border);
+            assert_eq!(style.keycap_face, keycaps.face);
+            assert_eq!(style.keycap_sheen, keycaps.sheen);
+            assert_eq!(style.keycap_text, keycaps.text);
+            assert_eq!(style.keycap_face[3], KEYCAP_FACE_OPACITY);
+        }
+    }
+
+    #[test]
+    fn helix_badge_keeps_normal_green_and_select_blue_accents() {
+        let theme = Theme::default_dark();
+        let normal = BadgeStyle::for_theme(true, &theme, HelixMode::Normal);
+        let select = BadgeStyle::for_theme(true, &theme, HelixMode::Select);
+        assert!(normal.accent[1] > normal.accent[0] && normal.accent[1] > normal.accent[2]);
+        assert!(select.accent[2] > select.accent[0] && select.accent[2] > select.accent[1]);
+        assert_eq!(normal.fill, select.fill);
+        assert_eq!(normal.hint, select.hint);
+    }
 }

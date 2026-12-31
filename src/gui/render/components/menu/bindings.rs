@@ -1,4 +1,7 @@
-use crate::gui::{Context, Screen, uniforms::ScreenUniform, widgets::Menu};
+use crate::{
+    gui::{Context, Screen, uniforms::ScreenUniform, widgets::Menu},
+    manifest::Theme,
+};
 
 /// High-level CPU-side state for the menu renderer.
 pub struct MenuBindings {
@@ -11,7 +14,7 @@ impl MenuBindings {
     pub fn new(ctx: &Context) -> Self {
         Self {
             screen: ScreenUniform::new(ctx.screen.scale_factor),
-            menu: Menu::new(ctx.is_dark),
+            menu: Menu::new_with_theme(ctx.is_dark, ctx.config.theme(ctx.is_dark)),
         }
     }
 
@@ -21,7 +24,7 @@ impl MenuBindings {
     }
 
     /// Updates appearance-specific properties (colors).
-    pub fn update_appearance(&mut self, is_dark: bool) {
-        self.menu.uniform.set_color(is_dark);
+    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
+        self.menu.uniform.set_color(is_dark, theme);
     }
 }

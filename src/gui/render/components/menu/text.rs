@@ -4,17 +4,18 @@ use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use rustc_hash::FxHashMap;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
-use crate::{
-    color::Color,
-    gui::{
-        FONT_ICON, FONT_UI,
-        text::{Atlas, TextVertex, push_quad, push_rounded_rect, push_top_left_rounded_rect},
-        widgets::{
-            CLOSE_DIALOG_BODY_LINE_HEIGHT, DialogButton, MENU_FONT_SIZE, MENU_GUTTER_WIDTH,
-            MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT,
-            MENU_PADDING, MENU_SHORTCUTS_BODY_PADDING, MENU_SPLITTER_HEIGHT,
-            MENU_SPLITTER_LINE_THICKNESS, MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem,
-        },
+use crate::gui::{
+    FONT_ICON, FONT_UI,
+    text::{Atlas, TextVertex, push_quad, push_rounded_rect, push_top_left_rounded_rect},
+    uniforms::{
+        KEYCAP_BORDER_OPACITY, KEYCAP_FACE_OPACITY, KEYCAP_LIP_OPACITY, KEYCAP_SHEEN_OPACITY,
+        MODE_BADGE_BACKGROUND_OPACITY, rgba_with_opacity,
+    },
+    widgets::{
+        CLOSE_DIALOG_BODY_LINE_HEIGHT, DialogButton, MENU_FONT_SIZE, MENU_GUTTER_WIDTH,
+        MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT, MENU_PADDING,
+        MENU_SHORTCUTS_BODY_PADDING, MENU_SPLITTER_HEIGHT, MENU_SPLITTER_LINE_THICKNESS,
+        MENU_TEXT_PADDING_X, Menu, MenuCacheKey, MenuItem,
     },
 };
 
@@ -152,7 +153,6 @@ impl MenuText {
         let menu_y = menu.y * scale_factor;
         let menu_w = menu.width * scale_factor;
         let menu_vis_h = menu.visible_height * scale_factor;
-        let is_dark = menu.uniform.text_rgba[0] > 0.5;
         let is_shortcuts = matches!(
             menu.cache_key,
             MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts
@@ -180,7 +180,6 @@ impl MenuText {
                 menu,
                 shapes,
                 scale_factor,
-                is_dark,
             );
         } else if menu.cache_key == MenuCacheKey::CaptureDialog {
             Self::render_capture_dialog(
@@ -216,7 +215,6 @@ impl MenuText {
                     menu_w,
                     pinned_top_h,
                     scale_factor,
-                    is_dark,
                 );
             }
 
@@ -261,7 +259,6 @@ impl MenuText {
                             menu_w,
                             item_h,
                             scale_factor,
-                            is_dark,
                             has_scrollbar,
                             *selected,
                         );
@@ -288,11 +285,7 @@ impl MenuText {
                 let thumb_y = track_top + (track_h - thumb_h) * progress;
                 let thumb_w = 4.0 * scale_factor;
                 let thumb_x = menu_x + menu_w - 8.0 * scale_factor;
-                let thumb_color = if is_dark {
-                    [1.0, 1.0, 1.0, 0.22]
-                } else {
-                    [0.0, 0.0, 0.0, 0.20]
-                };
+                let thumb_color = rgba_with_opacity(menu.uniform.text_rgba, 0.22);
                 Self::push_rounded_rect(
                     &mut vertices,
                     thumb_x,
@@ -323,7 +316,6 @@ impl MenuText {
                     menu_w,
                     pinned_bottom_h,
                     scale_factor,
-                    is_dark,
                 );
             }
         } else {
@@ -390,7 +382,6 @@ impl MenuText {
                             stepper,
                             item_top,
                             scale_factor,
-                            is_dark,
                             *can_dec,
                             *can_inc,
                         );
@@ -422,7 +413,6 @@ impl MenuText {
                             menu_w,
                             item_h,
                             scale_factor,
-                            is_dark,
                             false,
                             *selected,
                         );
@@ -495,7 +485,7 @@ impl MenuText {
                 let tx = bx * scale_factor + ((bw * scale_factor) - text_w) * 0.5;
                 let ty = by * scale_factor
                     + (bh * scale_factor + MENU_LABEL_CAP_HEIGHT * scale_factor) * 0.5;
-                let btn_text_color = [0.04, 0.08, 0.05, 1.0];
+                let btn_text_color = menu.uniform.text_rgba;
                 vertices.extend(TextVertex::new(
                     &btn_buf,
                     atlas,
@@ -531,7 +521,6 @@ impl MenuText {
         menu: &Menu,
         shapes: &[CachedShape],
         sf: f32,
-        is_dark: bool,
     ) {
         let Some(layout) = menu.close_confirm_layout() else {
             return;
@@ -615,11 +604,8 @@ impl MenuText {
             } else {
                 &checkbox.unchecked
             };
-            let icon_color = if is_dark {
-                dialog_color(255, 255, 255, if checked { 0.92 } else { 0.44 })
-            } else {
-                dialog_color(0, 0, 0, if checked { 0.86 } else { 0.38 })
-            };
+            let icon_color =
+                rgba_with_opacity(menu.uniform.text_rgba, if checked { 0.96 } else { 0.44 });
             vertices.extend(TextVertex::new(
                 icon,
                 atlas,
@@ -661,7 +647,7 @@ impl MenuText {
             font_system,
             layout.confirm,
             confirm_label,
-            dialog_color(255, 255, 255, 1.0),
+            menu.uniform.text_rgba,
             sf,
         );
     }
@@ -820,7 +806,6 @@ impl MenuText {
         menu_w: f32,
         bar_h: f32,
         sf: f32,
-        is_dark: bool,
     ) {
         let mut muted = menu.uniform.text_rgba;
         muted[3] *= 0.48;
@@ -845,11 +830,7 @@ impl MenuText {
         {
             let sel_h = ((MENU_FONT_SIZE + 6.0) * sf).round().max(1.0);
             let sel_y = top_y + (bar_h - sel_h) * 0.5;
-            let sel_col = if is_dark {
-                [0.35, 0.55, 0.95, 0.34]
-            } else {
-                [0.18, 0.45, 0.92, 0.22]
-            };
+            let sel_col = menu.uniform.hover_rgba;
             Self::push_rounded_rect(
                 vertices,
                 text_x + sel_start,
@@ -893,23 +874,18 @@ impl MenuText {
             let pill_x = menu_x + menu_w - 16.0 * sf - pill_w;
             let pill_y = top_y + (bar_h - pill_h) * 0.5;
 
+            let fg = menu.uniform.text_rgba;
             let (pill_bg, pill_border, pill_text) = if search.no_matches {
                 (
-                    [0.92, 0.32, 0.32, if is_dark { 0.18 } else { 0.14 }],
+                    [0.92, 0.32, 0.32, 0.16],
                     [0.95, 0.42, 0.42, 0.35],
                     [0.96, 0.46, 0.46, 0.95],
                 )
-            } else if is_dark {
-                (
-                    [1.0, 1.0, 1.0, 0.07],
-                    [1.0, 1.0, 1.0, 0.10],
-                    [1.0, 1.0, 1.0, 0.62],
-                )
             } else {
                 (
-                    [0.0, 0.0, 0.0, 0.05],
-                    [0.0, 0.0, 0.0, 0.09],
-                    [0.0, 0.0, 0.0, 0.58],
+                    rgba_with_opacity(fg, 0.07),
+                    rgba_with_opacity(fg, 0.10),
+                    rgba_with_opacity(fg, 0.62),
                 )
             };
 
@@ -963,17 +939,12 @@ impl MenuText {
         menu_w: f32,
         item_h: f32,
         sf: f32,
-        is_dark: bool,
         has_scrollbar: bool,
         selected: bool,
     ) {
         if selected {
             let pad = 8.0 * sf;
-            let sel_col = if is_dark {
-                [1.0, 1.0, 1.0, 0.09]
-            } else {
-                [0.0, 0.0, 0.0, 0.07]
-            };
+            let sel_col = menu.uniform.hover_rgba;
             Self::push_rounded_rect(
                 vertices,
                 menu_x + pad,
@@ -1024,11 +995,10 @@ impl MenuText {
                     cap_w,
                     cap_h,
                     sf,
-                    is_dark,
+                    menu,
                     tok_buf,
                     *tok_w,
                     key_cap_h,
-                    menu.uniform.text_rgba,
                 );
                 right_x = cap_x - cap_gap;
             }
@@ -1062,7 +1032,6 @@ impl MenuText {
         menu_w: f32,
         footer_h: f32,
         sf: f32,
-        is_dark: bool,
     ) {
         // Subtle top divider.
         let div_h = (1.0 * sf).round().max(1.0);
@@ -1086,11 +1055,7 @@ impl MenuText {
         let pill_w = footer.mode_width + pill_pad_x * 2.0;
         let pill_x = menu_x + 16.0 * sf;
         let pill_y = footer_y + (footer_h - pill_h) * 0.5;
-        let pill_bg = if is_dark {
-            [1.0, 1.0, 1.0, 0.06]
-        } else {
-            [0.0, 0.0, 0.0, 0.05]
-        };
+        let pill_bg = rgba_with_opacity(menu.uniform.text_rgba, MODE_BADGE_BACKGROUND_OPACITY);
         Self::push_rounded_rect(vertices, pill_x, pill_y, pill_w, pill_h, 5.0 * sf, pill_bg);
         vertices.extend(TextVertex::new(
             &footer.mode,
@@ -1098,7 +1063,7 @@ impl MenuText {
             queue,
             font_system,
             (pill_x + pill_pad_x, label_baseline),
-            muted,
+            menu.uniform.background_rgba(),
         ));
 
         // Right: mini keycap hints `[↑] [↓] Scroll   [Esc] Close`.
@@ -1134,11 +1099,10 @@ impl MenuText {
             esc_w,
             cap_h,
             sf,
-            is_dark,
+            menu,
             &footer.esc_key.0,
             footer.esc_key.1,
             key_cap_h,
-            muted,
         );
         rx -= 14.0 * sf;
 
@@ -1167,11 +1131,10 @@ impl MenuText {
             down_w,
             cap_h,
             sf,
-            is_dark,
+            menu,
             &footer.down_key.0,
             footer.down_key.1,
             key_cap_h,
-            muted,
         );
         rx -= 3.0 * sf;
 
@@ -1188,11 +1151,10 @@ impl MenuText {
             up_w,
             cap_h,
             sf,
-            is_dark,
+            menu,
             &footer.up_key.0,
             footer.up_key.1,
             key_cap_h,
-            muted,
         );
     }
 
@@ -1206,7 +1168,6 @@ impl MenuText {
         stepper: &CachedStepper,
         item_top: f32,
         sf: f32,
-        is_dark: bool,
         can_dec: bool,
         can_inc: bool,
     ) {
@@ -1237,16 +1198,8 @@ impl MenuText {
             menu.uniform.text_rgba,
         ));
 
-        let fill = if is_dark {
-            [1.0, 1.0, 1.0, 0.08]
-        } else {
-            [0.0, 0.0, 0.0, 0.06]
-        };
-        let disabled_fill = if is_dark {
-            [1.0, 1.0, 1.0, 0.03]
-        } else {
-            [0.0, 0.0, 0.0, 0.025]
-        };
+        let fill = rgba_with_opacity(menu.uniform.text_rgba, 0.08);
+        let disabled_fill = rgba_with_opacity(menu.uniform.text_rgba, 0.03);
         let mut disabled_color = menu.uniform.text_rgba;
         disabled_color[3] *= 0.32;
 
@@ -1320,8 +1273,7 @@ impl MenuText {
         {
             let sel_h = ((MENU_FONT_SIZE + 5.0) * scale_factor).round().max(1.0);
             let sel_y = box_y + (box_h - sel_h) * 0.5;
-            let mut sel_col = menu.uniform.hover_rgba;
-            sel_col[3] = sel_col[3].max(0.45);
+            let sel_col = menu.uniform.hover_rgba;
             Self::push_quad(
                 vertices,
                 text_x + sel_start,
@@ -1413,31 +1365,22 @@ impl MenuText {
         w: f32,
         h: f32,
         sf: f32,
-        is_dark: bool,
+        menu: &Menu,
         tok_buf: &TextBuffer,
         tok_w: f32,
         key_cap_h: f32,
-        text_color: [f32; 4],
     ) {
         let radius = 5.5 * sf;
         let bt = (1.0 * sf).round().max(1.0);
         let lip = (1.5 * sf).round().max(1.0);
 
-        let (lip_col, border_col, face_col, sheen_col) = if is_dark {
-            (
-                [0.03, 0.03, 0.05, 0.72],
-                [1.0, 1.0, 1.0, 0.16],
-                [0.21, 0.22, 0.25, 0.98],
-                [1.0, 1.0, 1.0, 0.10],
-            )
-        } else {
-            (
-                [0.0, 0.0, 0.0, 0.14],
-                [0.0, 0.0, 0.0, 0.16],
-                [1.0, 1.0, 1.0, 0.98],
-                [1.0, 1.0, 1.0, 0.85],
-            )
-        };
+        let fg = menu.uniform.text_rgba;
+        let bg = menu.uniform.background_rgba();
+        let lip_col = rgba_with_opacity(fg, KEYCAP_LIP_OPACITY);
+        let border_col = rgba_with_opacity(fg, KEYCAP_BORDER_OPACITY);
+        let face_col = rgba_with_opacity(fg, KEYCAP_FACE_OPACITY);
+        let sheen_col = rgba_with_opacity(bg, KEYCAP_SHEEN_OPACITY);
+        let text_color = [bg[0], bg[1], bg[2], 1.0];
 
         // 1. Subtle physical bottom lip / drop shadow.
         Self::push_rounded_rect(out, x, y + lip, w, h, radius, lip_col);
@@ -1814,10 +1757,6 @@ impl MenuText {
     ) {
         push_top_left_rounded_rect(out, x, y, w, h, radius, color);
     }
-}
-
-fn dialog_color(red: u8, green: u8, blue: u8, alpha: f32) -> [f32; 4] {
-    Color::new(red, green, blue, alpha).into()
 }
 
 /// Splits a formatted shortcut string (e.g. `"Cmd+Shift+D"` or `"Ctrl+B ,"`)

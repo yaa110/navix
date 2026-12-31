@@ -1,4 +1,4 @@
-use crate::{color::Color, manifest::Theme};
+use crate::{color::Color, gui::uniforms::ToolbarUniform, manifest::Theme};
 
 /// Opacity used for secondary/dimmed UI elements in dark appearance.
 pub const DIM_FOREGROUND_OPACITY_DARK: f32 = 0.7;
@@ -13,9 +13,33 @@ pub const UNSELECTED_PANE_BORDER_OPACITY_LIGHT: f32 = 0.55;
 /// Opacity used for the floating pane's bottom-right resize grip.
 pub const FLOATING_PANE_RESIZE_ICON_OPACITY: f32 = 0.55;
 
+/// Opacity used for hover surfaces across UI chrome, menus, and modals.
+pub const HOVER_FOREGROUND_OPACITY: f32 = 0.30;
+/// Opacity used for the active mode badge background in shortcuts overlays.
+pub const MODE_BADGE_BACKGROUND_OPACITY: f32 = 0.40;
+/// Keycap face opacity (primary foreground over the surface background).
+pub const KEYCAP_FACE_OPACITY: f32 = 0.60;
+/// Keycap border opacity.
+pub const KEYCAP_BORDER_OPACITY: f32 = 0.78;
+/// Keycap bottom lip opacity.
+pub const KEYCAP_LIP_OPACITY: f32 = 0.35;
+/// Keycap top sheen opacity, tinted with the surface background.
+pub const KEYCAP_SHEEN_OPACITY: f32 = 0.18;
+
 /// Primary foreground color of the active theme, converted for GPU use.
 pub fn primary_foreground_rgba(theme: &Theme) -> [f32; 4] {
     (&theme.surface.primary.foreground).into()
+}
+
+/// Hover surface color: primary foreground with 30% opacity.
+pub fn hover_foreground_rgba(theme: &Theme) -> [f32; 4] {
+    foreground_rgba_with_opacity(theme, HOVER_FOREGROUND_OPACITY)
+}
+
+/// Multiplies an RGBA color's alpha by a relative opacity.
+pub fn rgba_with_opacity(mut color: [f32; 4], opacity: f32) -> [f32; 4] {
+    color[3] = (color[3] * opacity).clamp(0.0, 1.0);
+    color
 }
 
 /// Primary foreground color scaled by a relative opacity.
@@ -53,4 +77,62 @@ pub fn unselected_pane_border_opacity(is_dark: bool) -> f32 {
 /// dividers.
 pub fn unselected_pane_border_rgba(theme: &Theme, is_dark: bool) -> [f32; 4] {
     foreground_rgba_with_opacity(theme, unselected_pane_border_opacity(is_dark))
+}
+
+/// Colors shared by shortcut and Helix badge keycaps: primary-foreground key
+/// surfaces over a background-colored label so high-opacity faces stay legible.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeycapColors {
+    pub lip: [f32; 4],
+    pub border: [f32; 4],
+    pub face: [f32; 4],
+    pub sheen: [f32; 4],
+    pub text: [f32; 4],
+}
+
+/// Derives keycap colors from the active theme and appearance.
+pub fn keycap_colors(is_dark: bool, theme: &Theme) -> KeycapColors {
+    let fg = primary_foreground_rgba(theme);
+    let bg = ToolbarUniform::color(is_dark, theme);
+    KeycapColors {
+        lip: rgba_with_opacity(fg, KEYCAP_LIP_OPACITY),
+        border: rgba_with_opacity(fg, KEYCAP_BORDER_OPACITY),
+        face: rgba_with_opacity(fg, KEYCAP_FACE_OPACITY),
+        sheen: rgba_with_opacity(bg, KEYCAP_SHEEN_OPACITY),
+        text: [bg[0], bg[1], bg[2], 1.0],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::Theme;
+
+    #[test]
+    fn hover_color_is_primary_foreground_at_30_percent() {
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let hover = hover_foreground_rgba(&theme);
+            let mut expected = primary_foreground_rgba(&theme);
+            expected[3] *= HOVER_FOREGROUND_OPACITY;
+            assert_eq!(hover, expected);
+        }
+    }
+
+    #[test]
+    fn keycap_colors_use_theme_foreground_and_background() {
+        for (is_dark, theme) in [
+            (true, Theme::default_dark()),
+            (false, Theme::default_light()),
+        ] {
+            let colors = keycap_colors(is_dark, &theme);
+            let mut fg = primary_foreground_rgba(&theme);
+            fg[3] = 1.0;
+            let bg = ToolbarUniform::color(is_dark, &theme);
+            assert_eq!(colors.face, rgba_with_opacity(fg, KEYCAP_FACE_OPACITY));
+            assert_eq!(colors.border, rgba_with_opacity(fg, KEYCAP_BORDER_OPACITY));
+            assert_eq!(colors.lip, rgba_with_opacity(fg, KEYCAP_LIP_OPACITY));
+            assert_eq!(colors.sheen, rgba_with_opacity(bg, KEYCAP_SHEEN_OPACITY));
+            assert_eq!(colors.text, [bg[0], bg[1], bg[2], 1.0]);
+        }
+    }
 }

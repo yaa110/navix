@@ -42,10 +42,10 @@ impl NewTabUniform {
     }
 
     /// Creates a new "New Tab" button uniform for an explicit theme.
-    pub fn with_theme(is_dark: bool, theme: &Theme) -> Self {
+    pub fn with_theme(_is_dark: bool, theme: &Theme) -> Self {
         Self {
             icon_rgba: primary_foreground_rgba(theme),
-            hover_rgba: OverflowUniform::hover_color(is_dark),
+            hover_rgba: OverflowUniform::hover_color(theme),
             size: NEW_TAB_SIZE_FIXED,
             center_x: 0.0,
             center_y: 0.0,
@@ -57,10 +57,10 @@ impl NewTabUniform {
         }
     }
 
-    /// Updates colors based on appearance and active theme.
-    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+    /// Updates colors based on the active theme.
+    pub fn set_color(&mut self, _is_dark: bool, theme: &Theme) {
         self.icon_rgba = primary_foreground_rgba(theme);
-        self.hover_rgba = OverflowUniform::hover_color(is_dark);
+        self.hover_rgba = OverflowUniform::hover_color(theme);
     }
 
     /// Updates the button's screen position based on tab bar state.

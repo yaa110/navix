@@ -1,12 +1,12 @@
 use wgpu::{Device, Queue, TextureFormat};
 
 use crate::{
-    color::Color,
     gui::{
         Context, Screen,
         render::{EventListener, components::menu::MenuPipeline},
         widgets::MenuCacheKey,
     },
+    manifest::Theme,
 };
 
 /// Specialized renderer for UI menus.
@@ -33,8 +33,8 @@ impl MenuRenderer {
     }
 
     /// Updates appearance-specific properties (colors) and re-syncs the buffer.
-    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool) {
-        self.pipeline.bindings.update_appearance(is_dark);
+    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
+        self.pipeline.bindings.update_appearance(is_dark, theme);
         self.update_menu(queue);
     }
 
@@ -44,7 +44,7 @@ impl MenuRenderer {
         let cache_key = menu.cache_key;
         menu.uniform.sync_corner_radii(cache_key);
         let hover = menu.hover_bounds();
-        let is_dark = menu.uniform.text_rgba[0] > 0.5;
+        let text_rgba = menu.uniform.text_rgba;
         let mut secondary_bounds = [0.0; 4];
         let mut secondary_rgba = [0.0; 4];
         let mut primary_bounds = [0.0; 4];
@@ -52,27 +52,17 @@ impl MenuRenderer {
         if cache_key == MenuCacheKey::CloseConfirm
             && let Some(layout) = menu.close_confirm_layout()
         {
-            let cancel_hover = hover == Some(layout.cancel);
-            let confirm_hover = hover == Some(layout.confirm);
             secondary_bounds = layout.cancel;
-            secondary_rgba = if is_dark {
-                dialog_color(255, 255, 255, if cancel_hover { 0.12 } else { 0.07 })
-            } else {
-                dialog_color(0, 0, 0, if cancel_hover { 0.09 } else { 0.055 })
-            };
+            secondary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.cancel), false);
             primary_bounds = layout.confirm;
-            primary_rgba = if is_dark {
-                dialog_color(255, 255, 255, if confirm_hover { 0.48 } else { 0.39 })
-            } else {
-                dialog_color(0, 0, 0, if confirm_hover { 0.66 } else { 0.78 })
-            };
+            primary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.confirm), true);
         } else if cache_key == MenuCacheKey::CaptureDialog
             && let Some(layout) = menu.capture_dialog_layout()
         {
             secondary_bounds = layout.pane;
             primary_bounds = layout.tab;
-            secondary_rgba = capture_fill(is_dark, hover == Some(layout.pane));
-            primary_rgba = capture_fill(is_dark, hover == Some(layout.tab));
+            secondary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.pane), false);
+            primary_rgba = dialog_button_fill(text_rgba, hover == Some(layout.tab), false);
         }
         menu.uniform.secondary_button_bounds = secondary_bounds;
         menu.uniform.secondary_button_rgba = secondary_rgba;
@@ -86,27 +76,28 @@ impl MenuRenderer {
     }
 }
 
-fn dialog_color(red: u8, green: u8, blue: u8, alpha: f32) -> [f32; 4] {
-    Color::new(red, green, blue, alpha).into()
-}
-
-fn capture_fill(is_dark: bool, hovered: bool) -> [f32; 4] {
-    if is_dark {
-        dialog_color(255, 255, 255, if hovered { 0.14 } else { 0.08 })
+fn dialog_button_fill(mut text_rgba: [f32; 4], hovered: bool, emphasized: bool) -> [f32; 4] {
+    text_rgba[3] = if hovered {
+        0.30
+    } else if emphasized {
+        0.22
     } else {
-        dialog_color(0, 0, 0, if hovered { 0.10 } else { 0.06 })
-    }
+        0.15
+    };
+    text_rgba
 }
 
 impl EventListener for MenuRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
         self.update_screen(queue, &ctx.screen);
-        self.update_appearance(queue, ctx.is_dark);
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_appearance(queue, ctx.is_dark, theme);
         self.update_menu(queue);
     }
 
     fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
-        self.update_appearance(queue, ctx.is_dark);
+        let theme = ctx.config.theme(ctx.is_dark);
+        self.update_appearance(queue, ctx.is_dark, theme);
     }
 
     fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
