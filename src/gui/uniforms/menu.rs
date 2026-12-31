@@ -4,7 +4,7 @@ use navix_macros::Std140;
 use crate::{
     gui::{
         uniforms::{
-            ToolbarUniform, foreground_rgba_with_opacity, hover_foreground_rgba,
+            context_menu_background_rgba, context_menu_border_rgba, hover_foreground_rgba,
             primary_foreground_rgba, shadow_rgba,
         },
         widgets::MenuCacheKey,
@@ -60,8 +60,8 @@ impl MenuUniform {
     /// Creates a new menu uniform derived from the active theme.
     pub fn with_theme(is_dark: bool, theme: &Theme) -> Self {
         Self {
-            rgba: ToolbarUniform::color(is_dark, theme),
-            border_rgba: foreground_rgba_with_opacity(theme, 0.14),
+            rgba: context_menu_background_rgba(theme),
+            border_rgba: context_menu_border_rgba(theme),
             shadow_rgba: shadow_rgba(theme, if is_dark { 0.50 } else { 0.18 }),
             hover_rgba: hover_foreground_rgba(theme),
             text_rgba: primary_foreground_rgba(theme),
@@ -127,8 +127,8 @@ impl MenuUniform {
 
     /// Updates all menu colors from the active theme.
     pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
-        self.rgba = ToolbarUniform::color(is_dark, theme);
-        self.border_rgba = foreground_rgba_with_opacity(theme, 0.14);
+        self.rgba = context_menu_background_rgba(theme);
+        self.border_rgba = context_menu_border_rgba(theme);
         self.shadow_rgba = shadow_rgba(theme, if is_dark { 0.50 } else { 0.18 });
         self.hover_rgba = hover_foreground_rgba(theme);
         self.text_rgba = primary_foreground_rgba(theme);
@@ -163,7 +163,7 @@ mod menu_uniform_tests {
     fn menu_colors_derive_from_tab_bar_surface_and_primary_foreground() {
         use crate::{
             gui::uniforms::{
-                ToolbarUniform, foreground_rgba_with_opacity, hover_foreground_rgba,
+                context_menu_background_rgba, context_menu_border_rgba, hover_foreground_rgba,
                 primary_foreground_rgba,
             },
             manifest::Theme,
@@ -173,10 +173,10 @@ mod menu_uniform_tests {
             (false, Theme::default_light()),
         ] {
             let uniform = MenuUniform::with_theme(is_dark, &theme);
-            let expected_bg = ToolbarUniform::color(is_dark, &theme);
+            let expected_bg = context_menu_background_rgba(&theme);
             let expected_text = primary_foreground_rgba(&theme);
             let expected_hover = hover_foreground_rgba(&theme);
-            let expected_border = foreground_rgba_with_opacity(&theme, 0.14);
+            let expected_border = context_menu_border_rgba(&theme);
             assert_eq!(uniform.background_rgba(), expected_bg);
             assert_eq!(uniform.text_rgba, expected_text);
             assert_eq!(uniform.hover_rgba, expected_hover);
@@ -231,7 +231,9 @@ mod menu_uniform_tests {
     fn menu_colors_refresh_when_theme_changes() {
         use crate::{
             color::Color,
-            gui::uniforms::{ToolbarUniform, hover_foreground_rgba, primary_foreground_rgba},
+            gui::uniforms::{
+                context_menu_background_rgba, hover_foreground_rgba, primary_foreground_rgba,
+            },
             manifest::Theme,
         };
         let mut spec = (*Theme::default_dark()).clone();
@@ -242,12 +244,12 @@ mod menu_uniform_tests {
         let mut uniform = MenuUniform::with_theme(true, &Theme::default_dark());
         assert_ne!(
             uniform.background_rgba(),
-            ToolbarUniform::color(true, &custom)
+            context_menu_background_rgba(&custom)
         );
         uniform.set_color(true, &custom);
         assert_eq!(
             uniform.background_rgba(),
-            ToolbarUniform::color(true, &custom)
+            context_menu_background_rgba(&custom)
         );
         assert_eq!(uniform.text_rgba, primary_foreground_rgba(&custom));
         assert_eq!(uniform.hover_rgba, hover_foreground_rgba(&custom));

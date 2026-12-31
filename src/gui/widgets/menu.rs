@@ -2,10 +2,7 @@ use crate::{
     gui::{
         Context,
         handlers::{Action, HitObject, ShortcutTarget},
-        uniforms::{
-            MenuUniform, ToolbarUniform, context_menu_background_rgba, context_menu_border_rgba,
-            foreground_rgba_with_opacity,
-        },
+        uniforms::{MenuUniform, context_menu_background_rgba, context_menu_border_rgba},
         widgets::TabId,
     },
     manifest::{TabBarPosition, Theme},
@@ -311,10 +308,10 @@ impl Menu {
 
     /// Refreshes theme-derived menu colors.
     pub fn set_theme(&mut self, is_dark: bool, theme: &Theme) {
-        self.panel_background_rgba = ToolbarUniform::color(is_dark, theme);
-        self.context_background_rgba = context_menu_background_rgba(theme);
-        self.panel_border_rgba = foreground_rgba_with_opacity(theme, 0.14);
-        self.context_border_rgba = context_menu_border_rgba(theme);
+        self.panel_background_rgba = context_menu_background_rgba(theme);
+        self.context_background_rgba = self.panel_background_rgba;
+        self.panel_border_rgba = context_menu_border_rgba(theme);
+        self.context_border_rgba = self.panel_border_rgba;
         self.error_rgba = (&theme.palettes.normal.red).into();
         self.uniform.set_color(is_dark, theme);
         self.uniform
@@ -1189,12 +1186,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn custom_context_menus_match_native_menu_surface() {
+    fn all_menus_modals_and_toasts_match_custom_context_menu_surface() {
         use crate::{
-            gui::uniforms::{
-                ToolbarUniform, context_menu_background_rgba, context_menu_border_rgba,
-                foreground_rgba_with_opacity,
-            },
+            gui::uniforms::{context_menu_background_rgba, context_menu_border_rgba},
             manifest::Theme,
         };
         for (is_dark, theme) in [
@@ -1202,10 +1196,8 @@ mod tests {
             (false, Theme::default_light()),
         ] {
             let menu = Menu::new_with_theme(is_dark, &theme);
-            let expected_context = context_menu_background_rgba(&theme);
-            let expected_context_border = context_menu_border_rgba(&theme);
-            let expected_panel = ToolbarUniform::color(is_dark, &theme);
-            let expected_panel_border = foreground_rgba_with_opacity(&theme, 0.14);
+            let expected_bg = context_menu_background_rgba(&theme);
+            let expected_border = context_menu_border_rgba(&theme);
             let expected_error: [f32; 4] = (&theme.palettes.normal.red).into();
             assert_eq!(menu.error_rgba, expected_error);
             for cache_key in [
@@ -1215,11 +1207,6 @@ mod tests {
                 MenuCacheKey::PinnedTabMenu,
                 MenuCacheKey::TabMenu,
                 MenuCacheKey::TabBarMenu,
-            ] {
-                assert_eq!(menu.background_rgba_for(cache_key), expected_context);
-                assert_eq!(menu.border_rgba_for(cache_key), expected_context_border);
-            }
-            for cache_key in [
                 MenuCacheKey::Shortcuts,
                 MenuCacheKey::HelixShortcuts,
                 MenuCacheKey::Search,
@@ -1227,8 +1214,8 @@ mod tests {
                 MenuCacheKey::CloseConfirm,
                 MenuCacheKey::CaptureDialog,
             ] {
-                assert_eq!(menu.background_rgba_for(cache_key), expected_panel);
-                assert_eq!(menu.border_rgba_for(cache_key), expected_panel_border);
+                assert_eq!(menu.background_rgba_for(cache_key), expected_bg);
+                assert_eq!(menu.border_rgba_for(cache_key), expected_border);
             }
         }
     }
