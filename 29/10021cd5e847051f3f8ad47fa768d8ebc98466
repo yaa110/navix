@@ -1,0 +1,21 @@
+.github/PULL_REQUEST_TEMPLATE.md
+  s_95b9d6083b27d1::t_d1c233b00ee0ed 1-10
+CONTRIBUTING.md
+  s_95b9d6083b27d1::t_40d8911d9f0326 8-10,20-21,23-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2910021cd5e847051f3f8ad47fa768d8ebc98466",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
