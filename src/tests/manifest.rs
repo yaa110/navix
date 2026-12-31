@@ -75,7 +75,7 @@ fn test_config_defaults() {
 }
 
 #[test]
-fn test_decorations_state_uses_native_macos_controls_for_custom_chrome() {
+fn test_decorations_state_uses_custom_gpu_controls_for_custom_chrome() {
     let mut window = Window {
         decorations: Decorations::Custom,
         toolbar: true,
@@ -83,14 +83,12 @@ fn test_decorations_state_uses_native_macos_controls_for_custom_chrome() {
         context_menu: ContextMenuStyle::Native,
     };
     let custom = window.decorations_state();
+    assert!(custom.custom_buttons);
+    assert!(custom.draw_custom_buttons);
     if cfg!(target_os = "macos") {
         assert!(custom.native);
-        assert!(custom.custom_buttons);
-        assert!(!custom.draw_custom_buttons);
     } else {
         assert!(!custom.native);
-        assert!(custom.custom_buttons);
-        assert!(custom.draw_custom_buttons);
     }
 
     window.decorations = Decorations::Native;
@@ -123,9 +121,6 @@ fn hiding_tab_bar_disables_custom_controls_and_layout_reservation() {
     let shown = window.decorations_state();
     assert!(shown.toolbar);
     assert!(shown.custom_buttons);
-    #[cfg(target_os = "macos")]
-    assert!(!shown.draw_custom_buttons);
-    #[cfg(not(target_os = "macos"))]
     assert!(shown.draw_custom_buttons);
 }
 

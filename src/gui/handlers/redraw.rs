@@ -41,9 +41,9 @@ pub struct RedrawRequestedHandler;
 impl RedrawRequestedHandler {
     /// Executes a full render pass, drawing all UI components.
     pub fn handle(ctx: &Context, engine: &mut Engine) {
-        // AppKit can reset titlebar button geometry after appearance or title
-        // changes; re-center them before drawing each frame.
-        ctx.reposition_mac_titlebar_buttons();
+        // Keep AppKit's native traffic lights hidden while themed GPU controls
+        // are used, including after appearance or title changes.
+        ctx.ensure_mac_controls_hidden();
 
         // Dismiss an expired toast before anything draws this frame.
         engine.tick_toast(ctx);

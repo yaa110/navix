@@ -1,28 +1,14 @@
-#[cfg(target_os = "macos")]
-use std::cell::Cell;
 use std::sync::Arc;
 
 use anyhow::Result;
 use cosmic_text::FontSystem;
 use navix_pty::EventLoopConfig;
 #[cfg(target_os = "macos")]
-use objc2::{
-    AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send,
-    rc::Retained,
-    runtime::{AnyObject, NSObject},
-    sel,
-};
+use objc2::rc::Retained;
 #[cfg(target_os = "macos")]
-use objc2_app_kit::{
-    NSApplication, NSButton, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSViewFrameDidChangeNotification, NSWindow, NSWindowButton, NSWindowDidBecomeKeyNotification,
-    NSWindowDidBecomeMainNotification, NSWindowDidDeminiaturizeNotification,
-    NSWindowDidExitFullScreenNotification, NSWindowDidResizeNotification, NSWindowStyleMask,
-};
+use objc2_app_kit::{NSApplication, NSView, NSWindow, NSWindowButton};
 #[cfg(target_os = "macos")]
-use objc2_foundation::{
-    MainThreadMarker, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize,
-};
+use objc2_foundation::MainThreadMarker;
 use tracing::{error, warn};
 #[cfg(target_os = "macos")]
 use winit::dpi::LogicalPosition;
@@ -55,11 +41,6 @@ use crate::{
         vte::state,
     },
 };
-#[cfg(target_os = "macos")]
-use crate::{
-    gui::uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT},
-    manifest::TabBarPosition,
-};
 
 /// Shared state for the GUI and renderer.
 pub struct Context {
@@ -76,7 +57,7 @@ pub struct Context {
     pub pty_pool: Arc<ThreadPool>,
     pub event_loop_proxy: EventLoopProxy,
     #[cfg(target_os = "macos")]
-    mac_titlebar_buttons: Option<Retained<MacTitlebarButtons>>,
+    mac_window: Option<Retained<NSWindow>>,
     pub window: Arc<Box<dyn Window>>,
     pub screen: Screen,
     /// Whether the OS currently reports a dark theme. Used only to resolve
@@ -98,315 +79,6 @@ pub struct Screen {
     pub scale_factor: f32,
     pub width: u32,
     pub height: u32,
-}
-
-#[cfg(target_os = "macos")]
-struct MacTitlebarButtonsIvars {
-    window: Retained<NSWindow>,
-    ui_scale: Cell<f64>,
-    tab_position: Cell<TabBarPosition>,
-    natural_center_x: Cell<f64>,
-    natural_center_y: Cell<f64>,
-    native_container_height: Cell<f64>,
-    repositioning: Cell<bool>,
-}
-
-#[cfg(target_os = "macos")]
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[ivars = MacTitlebarButtonsIvars]
-    struct MacTitlebarButtons;
-
-    impl MacTitlebarButtons {
-        #[unsafe(method(layoutChanged:))]
-        fn layout_changed(&self, _notification: &NSNotification) {
-            self.reposition();
-        }
-    }
-);
-
-/// AppKit frame `(x, y, width, height)` for the native titlebar container that
-/// keeps the traffic-light cluster aligned with the GPU control-button origin
-/// for the active tab-bar position.
-#[cfg(target_os = "macos")]
-#[allow(clippy::too_many_arguments)]
-fn titlebar_container_frame(
-    window_width: f64,
-    window_height: f64,
-    ui_scale: f64,
-    backing_scale: f64,
-    position: TabBarPosition,
-    natural_center_x: f64,
-    natural_center_y: f64,
-    native_height: f64,
-) -> (f64, f64, f64, f64) {
-    let center_offset = Context::macos_titlebar_center_from_top(ui_scale);
-    let toolbar_height = f64::from(TOOLBAR_HEIGHT) * ui_scale;
-    let sidebar_width = f64::from(SIDEBAR_WIDTH) * ui_scale;
-    // Origin of the active toolbar/header region in AppKit bottom-left coords.
-    let (origin_x, origin_y) = match position {
-        TabBarPosition::Top | TabBarPosition::Left => (0.0, window_height - toolbar_height),
-        TabBarPosition::Bottom => (0.0, 0.0),
-        TabBarPosition::Right => (window_width - sidebar_width, window_height - toolbar_height),
-    };
-    let snap = |value: f64| {
-        if backing_scale > 0.0 {
-            (value * backing_scale).round() / backing_scale
-        } else {
-            value
-        }
-    };
-    let x = snap((origin_x + center_offset - natural_center_x).max(0.0));
-    let y = snap(origin_y + center_offset - natural_center_y);
-    // Keep AppKit's native titlebar container height and full width so the
-    // standard traffic-light cells keep their native rendering quality; only
-    // translate the container to the active tab-bar corner.
-    (x, y, window_width, native_height)
-}
-
-/// Returns the AppKit tracking rectangle covering the whole traffic-light
-/// cluster (including gaps between circular buttons), matching the area
-/// AppKit uses to reveal all control glyphs together.
-#[cfg(target_os = "macos")]
-fn titlebar_cluster_tracking_rect(first: NSRect, last: NSRect) -> NSRect {
-    let min_x = first.origin.x.min(last.origin.x);
-    let max_x = (first.origin.x + first.size.width).max(last.origin.x + last.size.width);
-    let min_y = first.origin.y.min(last.origin.y);
-    let max_y = (first.origin.y + first.size.height).max(last.origin.y + last.size.height);
-    NSRect::new(
-        NSPoint::new(min_x, min_y),
-        NSSize::new((max_x - min_x).max(0.0), (max_y - min_y).max(0.0)),
-    )
-}
-
-#[cfg(target_os = "macos")]
-fn rect_approx_eq(lhs: NSRect, rhs: NSRect) -> bool {
-    (lhs.origin.x - rhs.origin.x).abs() < 0.01
-        && (lhs.origin.y - rhs.origin.y).abs() < 0.01
-        && (lhs.size.width - rhs.size.width).abs() < 0.01
-        && (lhs.size.height - rhs.size.height).abs() < 0.01
-}
-
-#[cfg(target_os = "macos")]
-impl MacTitlebarButtons {
-    fn current_buttons(window: &NSWindow) -> Vec<Retained<NSButton>> {
-        [
-            NSWindowButton::CloseButton,
-            NSWindowButton::MiniaturizeButton,
-            NSWindowButton::ZoomButton,
-        ]
-        .into_iter()
-        .filter_map(|kind| window.standardWindowButton(kind))
-        .collect()
-    }
-
-    fn install(
-        ns_window: &Retained<NSWindow>,
-        ui_scale: f64,
-        tab_position: TabBarPosition,
-    ) -> Option<Retained<Self>> {
-        use objc2_foundation::MainThreadMarker;
-
-        let mtm = MainThreadMarker::new()?;
-        // The GPU chrome owns the toolbar/tab-bar drag interactions. Disabling
-        // AppKit's native titlebar drag prevents it from stealing mouse drags
-        // from tabs while `performWindowDragWithEvent` still works for empty
-        // toolbar areas.
-        ns_window.setMovable(false);
-        let buttons = Self::current_buttons(ns_window);
-        let first = buttons.first()?;
-        let titlebar_view = unsafe { first.superview() }?;
-        titlebar_view.setPostsFrameChangedNotifications(true);
-        let first_frame = first.frame();
-
-        let this = Self::alloc(mtm).set_ivars(MacTitlebarButtonsIvars {
-            window: ns_window.clone(),
-            ui_scale: Cell::new(ui_scale),
-            tab_position: Cell::new(tab_position),
-            natural_center_x: Cell::new(first_frame.origin.x + first_frame.size.width * 0.5),
-            natural_center_y: Cell::new(first_frame.origin.y + first_frame.size.height * 0.5),
-            native_container_height: Cell::new(
-                (unsafe { titlebar_view.superview() })
-                    .map(|container| container.frame().size.height)
-                    .unwrap_or(32.0),
-            ),
-            repositioning: Cell::new(false),
-        });
-        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
-
-        let center = NSNotificationCenter::defaultCenter();
-        let observer: &AnyObject = &this;
-        let titlebar_obj: &AnyObject = &titlebar_view;
-        let ns_window_ref: &NSWindow = ns_window;
-        let window_obj: &AnyObject = ns_window_ref;
-        unsafe {
-            center.addObserver_selector_name_object(
-                observer,
-                sel!(layoutChanged:),
-                Some(NSViewFrameDidChangeNotification),
-                Some(titlebar_obj),
-            );
-            for name in [
-                NSWindowDidResizeNotification,
-                NSWindowDidBecomeKeyNotification,
-                NSWindowDidBecomeMainNotification,
-                NSWindowDidDeminiaturizeNotification,
-                NSWindowDidExitFullScreenNotification,
-            ] {
-                center.addObserver_selector_name_object(
-                    observer,
-                    sel!(layoutChanged:),
-                    Some(name),
-                    Some(window_obj),
-                );
-            }
-        }
-        this.reposition();
-        Some(this)
-    }
-
-    fn reposition(&self) {
-        let ivars = self.ivars();
-        if ivars.repositioning.get() {
-            return;
-        }
-        ivars.repositioning.set(true);
-        if ivars
-            .window
-            .styleMask()
-            .contains(NSWindowStyleMask::FullScreen)
-        {
-            ivars.repositioning.set(false);
-            return;
-        }
-        ivars.window.setMovable(false);
-        let buttons = Self::current_buttons(&ivars.window);
-        if let Some(first) = buttons.first()
-            && let Some(titlebar_view) = (unsafe { first.superview() })
-            && let Some(container) = (unsafe { titlebar_view.superview() })
-        {
-            let button_height = first.frame().size.height;
-            if button_height > 0.0 {
-                let window_size = ivars.window.frame().size;
-                let (target_x, target_y, target_width, target_height) = titlebar_container_frame(
-                    window_size.width,
-                    window_size.height,
-                    ivars.ui_scale.get(),
-                    ivars.window.backingScaleFactor(),
-                    ivars.tab_position.get(),
-                    ivars.natural_center_x.get(),
-                    ivars.natural_center_y.get(),
-                    ivars.native_container_height.get(),
-                );
-                let container_frame = container.frame();
-                if (container_frame.origin.x - target_x).abs() > 0.01
-                    || (container_frame.origin.y - target_y).abs() > 0.01
-                    || (container_frame.size.width - target_width).abs() > 0.01
-                    || (container_frame.size.height - target_height).abs() > 0.01
-                {
-                    container.setFrame(NSRect::new(
-                        NSPoint::new(target_x, target_y),
-                        NSSize::new(target_width, target_height),
-                    ));
-                }
-                let bounds = container.bounds().size;
-                let titlebar_frame = titlebar_view.frame();
-                if (titlebar_frame.origin.x).abs() > 0.01
-                    || (titlebar_frame.origin.y).abs() > 0.01
-                    || (titlebar_frame.size.height - bounds.height).abs() > 0.01
-                    || (titlebar_frame.size.width - bounds.width).abs() > 0.01
-                {
-                    titlebar_view.setFrame(NSRect::new(
-                        NSPoint::new(0.0, 0.0),
-                        NSSize::new(bounds.width, bounds.height),
-                    ));
-                }
-                let natural_center_y = ivars.natural_center_y.get();
-                for button in &buttons {
-                    let frame = button.frame();
-                    let target_button_y = natural_center_y - frame.size.height * 0.5;
-                    if (frame.origin.y - target_button_y).abs() > 0.01 {
-                        button.setFrameOrigin(NSPoint::new(frame.origin.x, target_button_y));
-                    }
-                }
-                if let Some(theme) = unsafe { container.superview() } {
-                    Self::sync_cluster_tracking(&theme, &buttons);
-                }
-            }
-        }
-        ivars.repositioning.set(false);
-    }
-
-    fn sync_cluster_tracking(theme: &NSView, buttons: &[Retained<NSButton>]) {
-        let (Some(first), Some(last)) = (buttons.first(), buttons.last()) else {
-            return;
-        };
-        let first_rect = first.convertRect_toView(first.bounds(), Some(theme));
-        let last_rect = last.convertRect_toView(last.bounds(), Some(theme));
-        let target = titlebar_cluster_tracking_rect(first_rect, last_rect);
-        let mut has_target = false;
-        let areas = theme.trackingAreas();
-        for area in areas.iter() {
-            let Some(owner) = area.owner() else {
-                continue;
-            };
-            let owner_is_theme = std::ptr::eq(
-                Retained::as_ptr(&owner).cast::<NSView>(),
-                theme as *const NSView,
-            );
-            let options = area.options();
-            let is_cluster = owner_is_theme
-                && options.contains(NSTrackingAreaOptions::MouseEnteredAndExited)
-                && !options.contains(NSTrackingAreaOptions::MouseMoved);
-            if !is_cluster {
-                continue;
-            }
-            if rect_approx_eq(area.rect(), target) {
-                has_target = true;
-            } else {
-                theme.removeTrackingArea(&area);
-            }
-        }
-        if !has_target {
-            let theme_obj: &AnyObject = unsafe { &*(theme as *const NSView).cast::<AnyObject>() };
-            let tracking = unsafe {
-                NSTrackingArea::initWithRect_options_owner_userInfo(
-                    NSTrackingArea::alloc(),
-                    target,
-                    NSTrackingAreaOptions::MouseEnteredAndExited
-                        | NSTrackingAreaOptions::ActiveAlways,
-                    Some(theme_obj),
-                    None,
-                )
-            };
-            theme.addTrackingArea(&tracking);
-        }
-    }
-
-    fn set_layout(&self, tab_position: TabBarPosition, ui_scale: f64) {
-        let ivars = self.ivars();
-        ivars.tab_position.set(tab_position);
-        ivars.ui_scale.set(ui_scale);
-        self.reposition();
-    }
-
-    fn set_visible(&self, visible: bool) {
-        for button in Self::current_buttons(&self.ivars().window) {
-            button.setHidden(!visible);
-        }
-        self.reposition();
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for MacTitlebarButtons {
-    fn drop(&mut self) {
-        let center = NSNotificationCenter::defaultCenter();
-        unsafe {
-            center.removeObserver(self);
-        }
-    }
 }
 
 /// Returns true when any configured font family changed, requiring cell
@@ -512,12 +184,8 @@ impl Context {
 
         let window = Arc::new(event_loop.create_window(attrs)?);
         #[cfg(target_os = "macos")]
-        let mac_titlebar_buttons = if mac_integrated_titlebar {
-            Self::configure_macos_integrated_titlebar(
-                window.as_ref().as_ref(),
-                conf.scale_factor,
-                conf.tab.position,
-            )
+        let mac_window = if mac_integrated_titlebar {
+            Self::configure_macos_integrated_titlebar(window.as_ref().as_ref())
         } else {
             None
         };
@@ -533,10 +201,6 @@ impl Context {
         let os_dark = Self::os_is_dark(window.as_ref().as_ref());
         let theme = conf.resolve_theme(os_dark);
         window.set_theme(Self::desired_window_theme(conf.theme.is_inherit(), &theme));
-        #[cfg(target_os = "macos")]
-        if let Some(buttons) = mac_titlebar_buttons.as_ref() {
-            buttons.set_visible(conf.window.toolbar);
-        }
         Self::publish_theme_colors_for(&theme);
 
         Ok(Self {
@@ -554,7 +218,7 @@ impl Context {
             keyboard_encoder: KeyboardEncoder::default(),
             screen,
             #[cfg(target_os = "macos")]
-            mac_titlebar_buttons,
+            mac_window,
             window,
             event_loop_proxy: event_loop_proxy.clone(),
             pty_pool: Arc::new(ThreadPool::new(
@@ -607,13 +271,6 @@ impl Context {
             conf.theme.is_inherit(),
             &self.theme,
         ));
-        #[cfg(target_os = "macos")]
-        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
-            buttons.set_visible(conf.window.toolbar);
-            if scale_factor_changed || is_tab_position_changed {
-                buttons.set_layout(conf.tab.position, conf.scale_factor);
-            }
-        }
         if is_font_changed {
             self.font_size = conf.terminal.font_size;
             self.screen.scale_factor = (self.window.scale_factor() * conf.scale_factor) as f32;
@@ -667,10 +324,6 @@ impl Context {
         }
         self.tab_bar_user_visible = self.profile.tab_bar_visible;
         self.config.window.toolbar = self.profile.tab_bar_visible;
-        #[cfg(target_os = "macos")]
-        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
-            buttons.set_visible(self.config.window.toolbar);
-        }
         true
     }
 
@@ -696,11 +349,12 @@ impl Context {
         }
     }
 
-    /// Re-centers the native macOS traffic-light buttons in the active tab bar.
-    pub fn reposition_mac_titlebar_buttons(&self) {
+    /// Keeps the native macOS titlebar buttons hidden while our themed GPU
+    /// controls are used.
+    pub fn ensure_mac_controls_hidden(&self) {
         #[cfg(target_os = "macos")]
-        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
-            buttons.reposition();
+        if let Some(window) = self.mac_window.as_ref() {
+            Self::hide_native_mac_controls(window);
         }
     }
 
@@ -710,7 +364,7 @@ impl Context {
             self.config.theme.is_inherit(),
             &self.theme,
         ));
-        self.reposition_mac_titlebar_buttons();
+        self.ensure_mac_controls_hidden();
     }
 
     /// Returns whether the OS itself currently prefers a dark theme. This is
@@ -725,14 +379,9 @@ impl Context {
         !matches!(window.theme(), Some(WindowTheme::Light))
     }
 
-    /// Sets the OS window title and restores macOS titlebar button centering;
-    /// AppKit re-lays out the standard buttons whenever the title changes.
+    /// Sets the OS window title.
     pub fn set_window_title(&self, title: &str) {
         self.window.set_title(title);
-        #[cfg(target_os = "macos")]
-        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
-            buttons.reposition();
-        }
     }
 
     fn publish_theme_colors_for(theme: &ColorTheme) {
@@ -802,14 +451,10 @@ impl Context {
     }
 
     /// Configures the custom full-size titlebar used by the normal macOS
-    /// window: removes the titlebar separator and centers the standard window
-    /// buttons inside the tab bar height.
+    /// window: removes the titlebar separator and hides AppKit's native
+    /// traffic lights because the themed GPU controls manage them instead.
     #[cfg(target_os = "macos")]
-    fn configure_macos_integrated_titlebar(
-        window: &dyn Window,
-        ui_scale: f64,
-        tab_position: TabBarPosition,
-    ) -> Option<Retained<MacTitlebarButtons>> {
+    fn configure_macos_integrated_titlebar(window: &dyn Window) -> Option<Retained<NSWindow>> {
         use objc2::{msg_send, sel};
         use objc2_app_kit::NSTitlebarSeparatorStyle;
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -825,12 +470,22 @@ impl Context {
         if responds {
             ns_window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         }
-        MacTitlebarButtons::install(&ns_window, ui_scale, tab_position)
+        ns_window.setMovable(false);
+        Self::hide_native_mac_controls(&ns_window);
+        Some(ns_window)
     }
 
     #[cfg(target_os = "macos")]
-    fn macos_titlebar_center_from_top(ui_scale: f64) -> f64 {
-        f64::from(TOOLBAR_HEIGHT) * ui_scale * 0.5
+    fn hide_native_mac_controls(ns_window: &NSWindow) {
+        for kind in [
+            NSWindowButton::CloseButton,
+            NSWindowButton::MiniaturizeButton,
+            NSWindowButton::ZoomButton,
+        ] {
+            if let Some(button) = ns_window.standardWindowButton(kind) {
+                button.setHidden(true);
+            }
+        }
     }
 
     /// Returns `(x, y, width, height)` in top-left logical coordinates for the
@@ -897,62 +552,6 @@ impl Screen {
 mod font_family_change_tests {
     use super::font_family_changed;
     use crate::manifest::FontFamily;
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn titlebar_buttons_follow_tab_bar_position() {
-        use super::titlebar_container_frame;
-        use crate::manifest::TabBarPosition;
-
-        let (w, h) = (1200.0, 800.0);
-        // Native macOS 27 traffic lights: 14 pt buttons at natural x=9, y=9.
-        let (cx, cy) = (16.0, 16.0);
-        let close_center = |frame: (f64, f64, f64, f64)| (frame.0 + cx, frame.1 + cy);
-
-        let top = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Top, cx, cy, 32.0);
-        let left = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Left, cx, cy, 32.0);
-        let bottom = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Bottom, cx, cy, 32.0);
-        let right = titlebar_container_frame(w, h, 1.0, 2.0, TabBarPosition::Right, cx, cy, 32.0);
-
-        assert_eq!(top, left);
-        assert_eq!(top.3, 32.0);
-        assert_eq!(top.2, w);
-        assert!((close_center(top).0 - 20.5).abs() < f64::EPSILON);
-        assert!((close_center(top).1 - (h - 20.5)).abs() < f64::EPSILON);
-        assert!((close_center(bottom).0 - 20.5).abs() < f64::EPSILON);
-        assert!((close_center(bottom).1 - 20.5).abs() < f64::EPSILON);
-        assert!((close_center(right).0 - (w - 220.0 + 20.5)).abs() < f64::EPSILON);
-        assert!((close_center(right).1 - (h - 20.5)).abs() < f64::EPSILON);
-        assert_eq!(bottom.3, 32.0);
-        assert!(bottom.1 >= 0.0);
-
-        // Pixel-snap container origins on 1x displays for crisp native controls.
-        let snapped = titlebar_container_frame(w, h, 1.0, 1.0, TabBarPosition::Top, cx, cy, 32.0);
-        assert!((snapped.0 - snapped.0.round()).abs() < f64::EPSILON);
-        assert!((snapped.1 - snapped.1.round()).abs() < f64::EPSILON);
-        assert!((super::Context::macos_titlebar_center_from_top(1.0) - 20.5).abs() < f64::EPSILON);
-        assert!((super::Context::macos_titlebar_center_from_top(1.5) - 30.75).abs() < f64::EPSILON);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn titlebar_tracking_area_covers_gaps_between_buttons() {
-        use objc2_foundation::{NSPoint, NSRect, NSSize};
-
-        use super::titlebar_cluster_tracking_rect;
-
-        let first = NSRect::new(NSPoint::new(10.0, 20.0), NSSize::new(14.0, 14.0));
-        let last = NSRect::new(NSPoint::new(56.0, 20.0), NSSize::new(14.0, 14.0));
-        let rect = titlebar_cluster_tracking_rect(first, last);
-        assert_eq!(rect.origin.x, 10.0);
-        assert_eq!(rect.origin.y, 20.0);
-        assert_eq!(rect.size.width, 60.0);
-        assert_eq!(rect.size.height, 14.0);
-        // The gap midpoint between the first two buttons lies inside the
-        // cluster tracking area so hover glyphs stay visible between buttons.
-        assert!(rect.origin.x <= 33.0 && 33.0 <= rect.origin.x + rect.size.width);
-        assert!(rect.origin.y <= 27.0 && 27.0 <= rect.origin.y + rect.size.height);
-    }
 
     #[test]
     fn detects_latin_perso_and_cjk_font_changes() {

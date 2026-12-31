@@ -514,9 +514,10 @@ impl Window {
             Decorations::Hidden => (false, false, false),
             Decorations::Custom => {
                 if cfg!(target_os = "macos") {
-                    // macOS uses AppKit's native traffic lights over the custom
-                    // full-size transparent titlebar/tab bar.
-                    (true, true, false)
+                    // macOS keeps the native transparent full-size titlebar for
+                    // correct window corners and dragging, but hides AppKit's
+                    // traffic lights and draws theme-aware GPU controls instead.
+                    (true, true, true)
                 } else {
                     (false, true, true)
                 }
