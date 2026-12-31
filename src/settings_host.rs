@@ -114,7 +114,7 @@ impl Host for NavixHost {
             "pane.resize_step" => "16",
             "pane.padding" => "8.0",
             "pane.equalize_mode" => "axis",
-            "terminal.scrollback_size" => "2097152",
+            "terminal.scrollback_size" => "16777216",
             "terminal.scroll_speed" => "1.0",
             "terminal.font_family.perso_arabic"
             | "terminal.font_family.latin"

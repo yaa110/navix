@@ -61,6 +61,7 @@ fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.appearance, Appearance::System);
     assert!(config.window.toolbar);
+    assert_eq!(config.terminal.scrollback_size, 16 * 1024 * 1024);
     assert!((config.terminal.scroll_speed - 1.0).abs() < f32::EPSILON);
     assert!((config.terminal.font_size - 14.0).abs() < f32::EPSILON);
     assert_eq!(
