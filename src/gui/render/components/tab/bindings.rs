@@ -19,7 +19,7 @@ impl TabBindings {
     pub fn new(ctx: &Context) -> Self {
         Self {
             screen: ScreenUniform::new(ctx.screen.scale_factor),
-            tab: TabUniform::new(ctx.is_dark, ctx.config.theme(ctx.is_dark)),
+            tab: TabUniform::new(ctx.active_theme()),
             vertices: Vec::new(),
         }
     }
@@ -29,8 +29,8 @@ impl TabBindings {
         self.screen.update(screen);
     }
 
-    /// Updates appearance-specific properties (colors).
-    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
-        self.tab.set_color(is_dark, theme);
+    /// Updates theme-derived properties (colors).
+    pub fn update_theme(&mut self, theme: &Theme) {
+        self.tab.set_color(theme);
     }
 }

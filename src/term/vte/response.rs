@@ -232,7 +232,7 @@ pub fn respond_decrqm(handler: &mut TermHandler, mode: u16, is_private: bool) {
 
 pub fn respond_color_scheme(handler: &mut TermHandler) {
     handler.color.sync_theme();
-    let v = if handler.color.is_dark_scheme { 1 } else { 2 };
+    let v = if handler.color.dark_scheme { 1 } else { 2 };
     let response = format!("\x1b[?997;{}n", v);
     queue(handler, response.as_bytes());
 }

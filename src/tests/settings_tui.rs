@@ -21,17 +21,17 @@ fn test_save_preserves_unknown_keys_and_applies_edit() {
     let path = dir.path().join("navix.yaml");
     fs::write(
         &path,
-        "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n  future_key_xyz: 42\n",
+        "version: \"1.0\"\nkind: Config\nspec:\n  theme: Inherit\n  future_key_xyz: 42\n",
     )
     .unwrap();
     save_config(
         path.to_str().unwrap(),
-        &BTreeMap::from([("appearance".to_owned(), "light".to_owned())]),
+        &BTreeMap::from([("theme".to_owned(), "One Dark Two".to_owned())]),
     )
     .unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.contains("future_key_xyz"), "unknown key lost:\n{raw}");
-    assert!(raw.contains("light"), "edit missing:\n{raw}");
+    assert!(raw.contains("One Dark Two"), "edit missing:\n{raw}");
     assert!(Config::new(&path).is_ok());
 }
 
@@ -41,20 +41,20 @@ fn test_save_adds_keys_missing_from_original_file() {
     let path = dir.path().join("navix.yaml");
     fs::write(
         &path,
-        "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n",
+        "version: \"1.0\"\nkind: Config\nspec:\n  theme: Inherit\n",
     )
     .unwrap();
     save_config(
         path.to_str().unwrap(),
         &BTreeMap::from([
             ("terminal.font_size".to_owned(), "18.0".to_owned()),
-            ("appearance".to_owned(), "light".to_owned()),
+            ("theme".to_owned(), "One Dark Two".to_owned()),
         ]),
     )
     .unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.contains("font_size"), "new nested key missing:\n{raw}");
-    assert!(raw.contains("light"), "edit missing:\n{raw}");
+    assert!(raw.contains("One Dark Two"), "edit missing:\n{raw}");
     let cfg = Config::new(&path).unwrap();
     assert!((cfg.terminal.font_size - 18.0).abs() < f32::EPSILON);
 }
@@ -85,10 +85,10 @@ fn test_editing_buffer_is_shown_for_selected_row() {
         Some(("terminal.font_size", "18")),
     );
     assert_eq!(shown, "18");
-    let other = render_value("terminal.font_size", "14.0", Some(("appearance", "18")));
+    let other = render_value("terminal.font_size", "14.0", Some(("scale_factor", "18")));
     assert_eq!(other, "14.0");
-    let none = render_value("appearance", "dark", None);
-    assert_eq!(none, "dark");
+    let none = render_value("theme", "Inherit", None);
+    assert_eq!(none, "Inherit");
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn test_corrupt_file_produces_startup_banner() {
     let good = dir.path().join("good.yaml");
     fs::write(
         &good,
-        "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n",
+        "version: \"1.0\"\nkind: Config\nspec:\n  theme: Inherit\n",
     )
     .unwrap();
     assert_eq!(startup_status(good.to_str().unwrap()), None);
@@ -136,7 +136,7 @@ fn test_corrupt_file_falls_back_without_panic() {
     assert!(Config::new(&path).is_err());
     save_config(
         path.to_str().unwrap(),
-        &BTreeMap::from([("appearance".to_owned(), "dark".to_owned())]),
+        &BTreeMap::from([("theme".to_owned(), "Inherit".to_owned())]),
     )
     .unwrap();
     assert!(Config::new(&path).is_ok());
@@ -166,11 +166,14 @@ fn test_fuzzy_filter_matches_description_and_path() {
 #[test]
 fn test_host_bridges_manifest_registry_and_categories() {
     // The settings crate owns no manifest data; the host must supply it.
-    assert!(NavixHost::enum_variants("Appearance").is_some_and(|v| v.contains(&"dark")));
+    assert!(NavixHost::enum_variants("Appearance").is_none());
     assert!(NavixHost::enum_variants("NoSuchEnum").is_none());
     let cats = NavixHost::categories();
-    assert_eq!(cats.len(), 9);
-    assert!(cats.iter().any(|(t, _)| *t == "Theme Dark"));
+    assert_eq!(cats.len(), 8);
+    assert!(
+        cats.iter()
+            .any(|(t, paths)| *t == "Theme" && paths.contains(&"theme"))
+    );
 }
 
 #[test]
@@ -230,12 +233,16 @@ fn to_rgb(c: &Color) -> [u8; 3] {
 #[test]
 fn test_host_defaults_and_keymap_round_trip() {
     assert_eq!(
-        NavixHost::default_value("theme.dark").as_deref(),
-        Some(Theme::default_dark_name())
+        NavixHost::default_value("theme").as_deref(),
+        Some("Inherit")
     );
     assert_eq!(
-        NavixHost::default_value("theme.light").as_deref(),
-        Some(Theme::default_light_name())
+        NavixHost::adaptive_theme_name(true),
+        Theme::default_dark_name()
+    );
+    assert_eq!(
+        NavixHost::adaptive_theme_name(false),
+        Theme::default_light_name()
     );
     assert_eq!(
         NavixHost::default_value("keymap").as_deref(),

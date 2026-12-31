@@ -527,7 +527,7 @@ impl TermRenderer {
         // background so new cell/pane backgrounds cleanly replace old pixels.
         // If a floating pane is visible and a background pane is dirty, do a
         // full rebuild so background rows cannot paint over the floating pane.
-        let bg_rgba: [f32; 4] = (&ctx.config.theme(ctx.is_dark).surface.primary.background).into();
+        let bg_rgba: [f32; 4] = (&ctx.active_theme().surface.primary.background).into();
         let opaque_bg = bg_rgba[3] >= 0.999;
         let bg_dirty_under_floating = fp_present
             && pane_snaps
@@ -2508,7 +2508,7 @@ impl EventListener for TermRenderer {
         self.force_rebuild = true;
     }
 
-    fn on_appearance(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {
+    fn on_theme(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {
         self.force_rebuild = true;
     }
 

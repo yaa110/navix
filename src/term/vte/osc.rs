@@ -167,7 +167,7 @@ pub fn dispatch_end(handler: &mut TermHandler) {
                     handler.color.default_bg = (r, g, b);
                     // Derive dark/light scheme from relative luminance.
                     let luma = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
-                    handler.color.is_dark_scheme = luma < 128.0;
+                    handler.color.dark_scheme = luma < 128.0;
                 }
             },
             12 => {

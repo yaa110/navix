@@ -10,7 +10,7 @@ use super::super::types::ColorEntry;
 /// the real active theme palette, foreground, background, and dark/light mode.
 #[derive(Clone, Copy, Debug)]
 pub struct PublishedThemeColors {
-    pub is_dark: bool,
+    pub dark_scheme: bool,
     pub fg: (u8, u8, u8),
     pub bg: (u8, u8, u8),
     pub palette: [(u8, u8, u8); 16],
@@ -26,14 +26,14 @@ const DEFAULT_BG_RGB: (u8, u8, u8) = (26, 26, 26);
 /// bytes, and 16-color ANSI palette so all PTY handlers answer OSC 4/10/11 and
 /// DSR 996 accurately.
 pub fn publish_theme_colors(
-    is_dark: bool,
+    dark_scheme: bool,
     fg: (u8, u8, u8),
     bg: (u8, u8, u8),
     palette: [(u8, u8, u8); 16],
 ) {
     if let Ok(mut guard) = THEME_COLORS.write() {
         *guard = Some(PublishedThemeColors {
-            is_dark,
+            dark_scheme,
             fg,
             bg,
             palette,
@@ -42,7 +42,7 @@ pub fn publish_theme_colors(
     THEME_COLOR_GEN.fetch_add(1, Ordering::AcqRel);
 }
 
-/// Snapshot of `(is_dark, default_fg_rgb, default_bg_rgb, optional_palette_16, generation)`.
+/// Snapshot of `(dark_scheme, default_fg_rgb, default_bg_rgb, optional_palette_16, generation)`.
 pub type ThemeColorSnapshot = (
     bool,
     (u8, u8, u8),
@@ -51,7 +51,7 @@ pub type ThemeColorSnapshot = (
     u64,
 );
 
-/// Returns `(is_dark, default_fg, default_bg, palette_16, gen)` from the latest
+/// Returns `(dark_scheme, default_fg, default_bg, palette_16, gen)` from the latest
 /// published theme, or sensible dark-theme defaults before the GUI publishes.
 pub fn current_theme_colors() -> ThemeColorSnapshot {
     let cur_gen = THEME_COLOR_GEN.load(Ordering::Acquire);
@@ -59,7 +59,7 @@ pub fn current_theme_colors() -> ThemeColorSnapshot {
         && let Some(colors) = *guard
     {
         return (
-            colors.is_dark,
+            colors.dark_scheme,
             colors.fg,
             colors.bg,
             Some(colors.palette),
@@ -76,13 +76,13 @@ pub struct ColorState {
     pub highlight_fg: Option<(u8, u8, u8)>,
     pub default_fg: (u8, u8, u8),
     pub default_bg: (u8, u8, u8),
-    pub is_dark_scheme: bool,
+    pub dark_scheme: bool,
     pub theme_gen: u64,
 }
 
 impl Default for ColorState {
     fn default() -> Self {
-        let (is_dark_scheme, default_fg, default_bg, theme_palette, theme_gen) =
+        let (dark_scheme, default_fg, default_bg, theme_palette, theme_gen) =
             current_theme_colors();
         let mut palette = Self::xterm_palette();
         if let Some(p16) = theme_palette {
@@ -96,21 +96,21 @@ impl Default for ColorState {
             highlight_fg: None,
             default_fg,
             default_bg,
-            is_dark_scheme,
+            dark_scheme,
             theme_gen,
         }
     }
 }
 
 impl ColorState {
-    /// Refreshes `is_dark_scheme`, `default_fg`, `default_bg`, and ANSI
-    /// `palette[0..16]` if the GUI has published a newer theme/appearance since
+    /// Refreshes `dark_scheme`, `default_fg`, `default_bg`, and ANSI
+    /// `palette[0..16]` if the GUI has published a newer theme since
     /// the last sync.
     pub fn sync_theme(&mut self) {
         let cur_gen = THEME_COLOR_GEN.load(Ordering::Acquire);
         if cur_gen != self.theme_gen {
-            let (is_dark, fg, bg, theme_palette, latest_gen) = current_theme_colors();
-            self.is_dark_scheme = is_dark;
+            let (dark_scheme, fg, bg, theme_palette, latest_gen) = current_theme_colors();
+            self.dark_scheme = dark_scheme;
             self.default_fg = fg;
             self.default_bg = bg;
             if let Some(p16) = theme_palette {

@@ -46,9 +46,9 @@ impl TabRenderer {
         );
     }
 
-    /// Updates appearance-specific properties (colors) and re-syncs the buffer.
-    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
-        self.pipeline.bindings.update_appearance(is_dark, theme);
+    /// Updates theme-derived properties (colors) and re-syncs the buffer.
+    pub fn update_theme(&mut self, queue: &Queue, theme: &Theme) {
+        self.pipeline.bindings.update_theme(theme);
         queue.write_buffer(
             &self.pipeline.buffers.tab,
             0,
@@ -258,13 +258,13 @@ impl TabRenderer {
 
 impl EventListener for TabRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
-        let theme = ctx.config.theme(ctx.is_dark);
-        self.update_appearance(queue, ctx.is_dark, theme);
+        let theme = ctx.active_theme();
+        self.update_theme(queue, theme);
     }
 
-    fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
-        let theme = ctx.config.theme(ctx.is_dark);
-        self.update_appearance(queue, ctx.is_dark, theme);
+    fn on_theme(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.active_theme();
+        self.update_theme(queue, theme);
     }
 
     fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {

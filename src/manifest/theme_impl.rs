@@ -1,11 +1,14 @@
 use std::ops::Deref;
 
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize, Deserializer,
+    de::{IgnoredAny, MapAccess, Visitor},
+};
 use tracing::warn;
 
 use crate::{
     color::Color,
-    manifest::{Kind, Palette, Palettes, Spec, Surface, TextColor, Theme, ThemeSpec},
+    manifest::{Kind, Palette, Palettes, Spec, Surface, TextColor, Theme, ThemeSetting, ThemeSpec},
 };
 
 include!(concat!(env!("OUT_DIR"), "/themes_generated.rs"));
@@ -13,6 +16,83 @@ include!(concat!(env!("OUT_DIR"), "/themes_generated.rs"));
 impl Spec for ThemeSpec {
     fn kind() -> Kind {
         Kind::Theme
+    }
+}
+
+impl ThemeSetting {
+    /// Whether this setting follows OS theme.
+    pub fn is_inherit(&self) -> bool {
+        matches!(self, Self::Inherit)
+    }
+
+    /// Resolves the active theme for the current OS theme.
+    pub fn resolve(&self, os_dark: bool) -> Theme {
+        match self {
+            Self::Inherit => Theme::default_for_os(os_dark),
+            Self::Theme(theme) => theme.clone(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ThemeSetting {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct ThemeSettingVisitor;
+
+        impl<'de> Visitor<'de> for ThemeSettingVisitor {
+            type Value = ThemeSetting;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a theme name, theme path, or Inherit")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                let value = value.trim();
+                if value.eq_ignore_ascii_case("inherit") {
+                    Ok(ThemeSetting::Inherit)
+                } else {
+                    Ok(ThemeSetting::Theme(Theme::load(value)))
+                }
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                self.visit_str(&value)
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                while map.next_key::<IgnoredAny>()?.is_some() {
+                    let _: IgnoredAny = map.next_value()?;
+                }
+                Ok(ThemeSetting::Inherit)
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(ThemeSetting::Inherit)
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(ThemeSetting::Inherit)
+            }
+        }
+
+        deserializer.deserialize_any(ThemeSettingVisitor)
     }
 }
 
@@ -61,6 +141,24 @@ impl Theme {
     /// Built-in name of the default light theme.
     pub fn default_light_name() -> &'static str {
         "GitHub Light Default"
+    }
+
+    /// Returns the adaptive default theme for the OS theme.
+    pub fn default_for_os(os_dark: bool) -> Self {
+        if os_dark {
+            Self::default_dark()
+        } else {
+            Self::default_light()
+        }
+    }
+
+    /// Built-in name of the adaptive default theme for the OS theme.
+    pub fn default_name_for_os(os_dark: bool) -> &'static str {
+        if os_dark {
+            Self::default_dark_name()
+        } else {
+            Self::default_light_name()
+        }
     }
 
     /// Returns the default dark theme.

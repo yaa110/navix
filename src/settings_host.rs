@@ -45,6 +45,10 @@ impl Host for NavixHost {
         Theme::all()
     }
 
+    fn adaptive_theme_name(dark_os: bool) -> &'static str {
+        Theme::default_name_for_os(dark_os)
+    }
+
     fn theme_preview(name: &str) -> ThemePreview {
         let theme = Theme::load(name);
         let n = &theme.palettes.normal;
@@ -81,7 +85,7 @@ impl Host for NavixHost {
 
     fn default_value(path: &str) -> Option<String> {
         let val = match path {
-            "appearance" => "system",
+            "theme" => "Inherit",
             "scale_factor" => "1.0",
             "window.decorations" => {
                 if cfg!(target_os = "linux") {
@@ -129,8 +133,6 @@ impl Host for NavixHost {
             "terminal.cursor.blink_interval" => "530ms",
             "terminal.cursor.thickness" => "2.0",
             "terminal.cursor.unfocused" => "hollow",
-            "theme.dark" => Theme::default_dark_name(),
-            "theme.light" => Theme::default_light_name(),
             "keymap" => "default",
             _ => return None,
         };

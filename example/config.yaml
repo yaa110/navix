@@ -4,15 +4,11 @@
 version: v1
 kind: Config
 spec:
-  # Appearance mode: system | dark | light
-  appearance: system
   # UI scale multiplier (0.5 - 4.0)
   scale_factor: 1.0
 
-  theme:
-    # Built-in theme name (from `themes/`) or path to a custom Theme manifest
-    dark: One Dark Two
-    light: GitHub Light Default
+  # Built-in theme name, custom Theme manifest path, or Inherit to follow OS theme
+  theme: Inherit
 
   # Optional path to a custom Keymap manifest (empty = built-in defaults)
   # keymap: /path/to/keymap.yaml

@@ -70,6 +70,16 @@ pub trait Host {
     /// when the name is unknown.
     fn theme_preview(name: &str) -> ThemePreview;
 
+    /// Built-in default theme name for an OS dark/light state, used to resolve
+    /// the adaptive `Inherit` theme setting.
+    fn adaptive_theme_name(dark_os: bool) -> &'static str {
+        if dark_os {
+            Self::theme_names().first().copied().unwrap_or("")
+        } else {
+            Self::theme_names().last().copied().unwrap_or("")
+        }
+    }
+
     /// Built-in default value for a dotted config path, shown when the field is
     /// unset (or points to a legacy bundled default path).
     fn default_value(_path: &str) -> Option<String> {

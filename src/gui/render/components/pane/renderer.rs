@@ -32,17 +32,9 @@ impl PaneRenderer {
         }
     }
 
-    /// Updates appearance-specific properties (colors) and re-syncs the buffer.
-    pub fn update_appearance(
-        &mut self,
-        queue: &Queue,
-        theme: &Theme,
-        focused_color: &Tint,
-        is_dark: bool,
-    ) {
-        self.pipeline
-            .bindings
-            .update_appearance(theme, focused_color, is_dark);
+    /// Updates theme-derived properties (colors) and re-syncs the buffer.
+    pub fn update_theme(&mut self, queue: &Queue, theme: &Theme, focused_color: &Tint) {
+        self.pipeline.bindings.update_theme(theme, focused_color);
         self.update_pane(queue);
     }
 
@@ -446,25 +438,25 @@ impl PaneRenderer {
 
 impl EventListener for PaneRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         self.pipeline.bindings.pane.inner_padding = ctx.config.pane.padding;
         self.pipeline.bindings.pane.border_radius = if ctx.profile.square_corners {
             0.0
         } else {
             PANE_BORDER_RADIUS
         };
-        self.update_appearance(queue, theme, &ctx.config.pane.focused_color, ctx.is_dark);
+        self.update_theme(queue, theme, &ctx.config.pane.focused_color);
         self.update_border_style(queue, ctx.config.pane.border);
     }
 
-    fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
-        let theme = ctx.config.theme(ctx.is_dark);
+    fn on_theme(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.active_theme();
         self.pipeline.bindings.pane.border_radius = if ctx.profile.square_corners {
             0.0
         } else {
             PANE_BORDER_RADIUS
         };
-        self.update_appearance(queue, theme, &ctx.config.pane.focused_color, ctx.is_dark);
+        self.update_theme(queue, theme, &ctx.config.pane.focused_color);
     }
 
     fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {

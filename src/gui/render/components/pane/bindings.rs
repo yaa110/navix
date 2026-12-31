@@ -20,7 +20,7 @@ impl PaneBindings {
     pub fn new(ctx: &Context) -> Self {
         Self {
             screen: ScreenUniform::new(ctx.screen.scale_factor),
-            pane: PaneUniform::new(&ctx.config, ctx.is_dark),
+            pane: PaneUniform::new(&ctx.config, ctx.active_theme()),
             vertices: Vec::new(),
             border: ctx.config.pane.border,
         }
@@ -31,9 +31,9 @@ impl PaneBindings {
         self.screen.update(screen);
     }
 
-    /// Updates appearance-specific properties (colors).
-    pub fn update_appearance(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {
-        self.pane.set_color(theme, focused_color, is_dark);
+    /// Updates theme-derived properties (colors).
+    pub fn update_theme(&mut self, theme: &Theme, focused_color: &Tint) {
+        self.pane.set_color(theme, focused_color);
     }
 
     /// Updates the pane border style.

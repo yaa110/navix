@@ -14,7 +14,7 @@ impl MenuBindings {
     pub fn new(ctx: &Context) -> Self {
         Self {
             screen: ScreenUniform::new(ctx.screen.scale_factor),
-            menu: Menu::new_with_theme(ctx.is_dark, ctx.config.theme(ctx.is_dark)),
+            menu: Menu::new(ctx.active_theme()),
         }
     }
 
@@ -23,8 +23,8 @@ impl MenuBindings {
         self.screen.update(screen);
     }
 
-    /// Updates appearance-specific properties (colors).
-    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
-        self.menu.set_theme(is_dark, theme);
+    /// Updates theme-derived properties (colors).
+    pub fn update_theme(&mut self, theme: &Theme) {
+        self.menu.set_theme(theme);
     }
 }

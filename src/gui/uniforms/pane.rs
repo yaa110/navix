@@ -27,10 +27,9 @@ pub struct PaneUniform {
 
 impl PaneUniform {
     /// Creates a new pane uniform.
-    pub fn new(conf: &Config, is_dark: bool) -> Self {
-        let theme = conf.theme(is_dark);
+    pub fn new(conf: &Config, theme: &Theme) -> Self {
         Self {
-            border_rgba: Self::border_color(theme, is_dark),
+            border_rgba: Self::border_color(theme),
             focused_rgba: conf.pane.focused_color.to_color(theme).into(),
             broadcast_rgba: Self::foreground_color(theme),
             focused_rect: [0.0; 4],
@@ -44,8 +43,8 @@ impl PaneUniform {
     }
 
     /// Updates colors based on theme and focus state.
-    pub fn set_color(&mut self, theme: &Theme, focused_color: &Tint, is_dark: bool) {
-        self.border_rgba = Self::border_color(theme, is_dark);
+    pub fn set_color(&mut self, theme: &Theme, focused_color: &Tint) {
+        self.border_rgba = Self::border_color(theme);
         self.focused_rgba = focused_color.to_color(theme).into();
         self.broadcast_rgba = Self::foreground_color(theme);
     }
@@ -55,8 +54,8 @@ impl PaneUniform {
         self.border_style = style.as_f32();
     }
 
-    fn border_color(theme: &Theme, is_dark: bool) -> [f32; 4] {
-        unselected_pane_border_rgba(theme, is_dark)
+    fn border_color(theme: &Theme) -> [f32; 4] {
+        unselected_pane_border_rgba(theme)
     }
 
     fn foreground_color(theme: &Theme) -> [f32; 4] {
@@ -84,15 +83,12 @@ mod tests {
 
     #[test]
     fn pane_border_and_broadcast_colors_follow_theme_foreground() {
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let uniform = PaneUniform::new(&Config::default(), is_dark);
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let uniform = PaneUniform::new(&Config::default(), &theme);
             let fg = expected_foreground(&theme);
             assert_eq!(uniform.focused_rgba, fg);
             assert_eq!(uniform.broadcast_rgba, fg);
-            let opacity = if is_dark { 0.5 } else { 0.55 };
+            let opacity = crate::gui::uniforms::unselected_pane_border_opacity(&theme);
             assert_eq!(uniform.border_rgba[..3], fg[..3]);
             assert!((uniform.border_rgba[3] - fg[3] * opacity).abs() < f32::EPSILON);
         }
@@ -101,15 +97,14 @@ mod tests {
     #[test]
     fn pane_colors_refresh_when_theme_changes() {
         let custom = theme_with_foreground(Color::new(12, 34, 56, 1.0));
-        let mut uniform = PaneUniform::new(&Config::default(), true);
+        let mut uniform = PaneUniform::new(&Config::default(), &Theme::default_dark());
         let fg = expected_foreground(&custom);
-        for (is_dark, opacity) in [(true, 0.5), (false, 0.55)] {
-            uniform.set_color(&custom, &Tint::Foreground, is_dark);
-            assert_eq!(uniform.focused_rgba, fg);
-            assert_eq!(uniform.broadcast_rgba, fg);
-            assert_eq!(uniform.border_rgba[..3], fg[..3]);
-            assert!((uniform.border_rgba[3] - opacity).abs() < f32::EPSILON);
-        }
+        uniform.set_color(&custom, &Tint::Foreground);
+        assert_eq!(uniform.focused_rgba, fg);
+        assert_eq!(uniform.broadcast_rgba, fg);
+        assert_eq!(uniform.border_rgba[..3], fg[..3]);
+        let opacity = crate::gui::uniforms::unselected_pane_border_opacity(&custom);
+        assert!((uniform.border_rgba[3] - opacity).abs() < f32::EPSILON);
     }
 
     #[test]

@@ -302,14 +302,14 @@ impl EventListener for Renderer {
         self.render_pane_chrome(ctx, device, queue);
     }
 
-    fn on_appearance(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
-        self.chrome.on_appearance(ctx, device, queue);
-        self.floating_pane.on_appearance(ctx, device, queue);
-        self.menu.on_appearance(ctx, device, queue);
-        self.pane.on_appearance(ctx, device, queue);
-        self.tab.on_appearance(ctx, device, queue);
-        self.text.on_appearance(ctx, device, queue);
-        self.term.on_appearance(ctx, device, queue);
+    fn on_theme(&mut self, ctx: &Context, device: &Device, queue: &Queue) {
+        self.chrome.on_theme(ctx, device, queue);
+        self.floating_pane.on_theme(ctx, device, queue);
+        self.menu.on_theme(ctx, device, queue);
+        self.pane.on_theme(ctx, device, queue);
+        self.tab.on_theme(ctx, device, queue);
+        self.text.on_theme(ctx, device, queue);
+        self.term.on_theme(ctx, device, queue);
 
         self.render_menu(ctx, queue);
         self.render_tabs(ctx, queue);

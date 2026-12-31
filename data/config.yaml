@@ -1,6 +1,6 @@
 kind: Config
 spec:
-  appearance: system
+  theme: Inherit
   pane:
     border: compact
     equalize_mode: axis

@@ -37,7 +37,7 @@ impl ChromeBindings {
     /// Creates new chrome bindings based on the application context.
     pub fn new(ctx: &Context) -> Self {
         let decorations = ctx.config.window.decorations_state();
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         let mut bindings = Self {
             state: StateUniform::new(
                 &theme.surface.primary.background,
@@ -46,16 +46,16 @@ impl ChromeBindings {
                 decorations.draw_custom_buttons,
                 decorations.toolbar,
             ),
-            button: ButtonUniform::new(ctx.is_dark, theme),
-            toolbar: ToolbarUniform::new(ctx.is_dark, theme, ctx.config.tab.position),
-            overflow: OverflowUniform::with_theme(ctx.is_dark, theme),
-            new_tab: NewTabUniform::with_theme(ctx.is_dark, theme),
+            button: ButtonUniform::new(theme),
+            toolbar: ToolbarUniform::new(theme, ctx.config.tab.position),
+            overflow: OverflowUniform::new(theme),
+            new_tab: NewTabUniform::new(theme),
             tab_bar: {
                 let mut tb = TabBar::new();
                 tb.position = ctx.config.tab.position;
                 tb
             },
-            tabs_scrollbar: Scrollbar::new(ctx.is_dark, theme),
+            tabs_scrollbar: Scrollbar::new(theme),
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
             control_area: decorations.custom_buttons,
@@ -69,7 +69,7 @@ impl ChromeBindings {
 
     /// Applies Quick Terminal's square-corner and exposed-edge border policy.
     pub fn update_quick_style(&mut self, ctx: &Context) {
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         let radius = if ctx.profile.square_corners {
             0.0
         } else {
@@ -82,7 +82,7 @@ impl ChromeBindings {
                 QuickTerminalPosition::Bottom => 2.0,
             };
             self.state
-                .set_quick_border(StateUniform::quick_border_color(ctx.is_dark, theme), edge);
+                .set_quick_border(StateUniform::quick_border_color(theme), edge);
         } else {
             self.state.set_quick_border([0.0; 4], 0.0);
         }
@@ -198,13 +198,13 @@ impl ChromeBindings {
     }
 
     /// Updates colors for all chrome elements.
-    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
+    pub fn update_theme(&mut self, theme: &Theme) {
         self.state.set_color(&theme.surface.primary.background);
-        self.button.set_color(is_dark, theme);
-        self.toolbar.set_color(is_dark, theme);
-        self.overflow.set_color(is_dark, theme);
-        self.new_tab.set_color(is_dark, theme);
-        self.tabs_scrollbar.uniform.set_color(is_dark, theme);
+        self.button.set_color(theme);
+        self.toolbar.set_color(theme);
+        self.overflow.set_color(theme);
+        self.new_tab.set_color(theme);
+        self.tabs_scrollbar.uniform.set_color(theme);
     }
 
     /// Updates screen dimensions.
@@ -233,11 +233,6 @@ impl ChromeBindings {
     /// Updates the primary mouse button state.
     pub fn update_mouse_pressed(&mut self, is_pressed: bool) {
         self.state.left_is_pressed = is_pressed.into();
-    }
-
-    /// Updates the theme-specific background color.
-    pub fn update_theme(&mut self, theme: &Theme) {
-        self.state.set_color(&theme.surface.primary.background);
     }
 
     /// Performs picking on chrome elements.
@@ -405,16 +400,16 @@ mod tests {
                 draw_custom_buttons,
                 true,
             ),
-            button: ButtonUniform::new(false, &theme),
-            toolbar: ToolbarUniform::new(false, &theme, position),
-            overflow: OverflowUniform::new(false),
-            new_tab: NewTabUniform::new(false),
+            button: ButtonUniform::new(&theme),
+            toolbar: ToolbarUniform::new(&theme, position),
+            overflow: OverflowUniform::new(&theme),
+            new_tab: NewTabUniform::new(&theme),
             tab_bar: {
                 let mut tab_bar = TabBar::new();
                 tab_bar.position = position;
                 tab_bar
             },
-            tabs_scrollbar: Scrollbar::new(false, &theme),
+            tabs_scrollbar: Scrollbar::new(&theme),
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
             control_area,
@@ -433,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn update_appearance_refreshes_toolbar_action_icon_colors() {
+    fn update_theme_refreshes_toolbar_action_icon_colors() {
         let theme = Theme::default_dark();
         let screen = Screen {
             scale_factor: 1.0,
@@ -448,12 +443,12 @@ mod tests {
                 false,
                 true,
             ),
-            button: ButtonUniform::new(true, &theme),
-            toolbar: ToolbarUniform::new(true, &theme, TabBarPosition::Top),
-            overflow: OverflowUniform::new(true),
-            new_tab: NewTabUniform::new(true),
+            button: ButtonUniform::new(&theme),
+            toolbar: ToolbarUniform::new(&theme, TabBarPosition::Top),
+            overflow: OverflowUniform::new(&theme),
+            new_tab: NewTabUniform::new(&theme),
             tab_bar: TabBar::new(),
-            tabs_scrollbar: Scrollbar::new(true, &theme),
+            tabs_scrollbar: Scrollbar::new(&theme),
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
             control_area: false,
@@ -463,7 +458,7 @@ mod tests {
         let mut spec = (*theme).clone();
         spec.surface.primary.foreground = crate::color::Color::new(12, 34, 56, 1.0);
         let custom = Theme::Owned(Box::new(spec));
-        bindings.update_appearance(false, &custom);
+        bindings.update_theme(&custom);
         let expected: [f32; 4] = (&custom.surface.primary.foreground).into();
         assert_eq!(bindings.overflow.icon_rgba, expected);
         assert_eq!(bindings.new_tab.icon_rgba, expected);

@@ -1584,12 +1584,7 @@ impl HelixController {
             case_sensitive: Some(data.case_sensitive),
         }];
         engine.search_cursor_epoch = std::time::Instant::now();
-        let accent: [f32; 4] = (&ctx
-            .config
-            .pane
-            .focused_color
-            .to_color(ctx.config.theme(ctx.is_dark)))
-            .into();
+        let accent: [f32; 4] = (&ctx.config.pane.focused_color.to_color(ctx.active_theme())).into();
         let menu = &mut engine.renderer.menu.pipeline.bindings.menu;
         menu.set_items(MenuCacheKey::Search, items).set_width(width);
         menu.cursor_visible = true;

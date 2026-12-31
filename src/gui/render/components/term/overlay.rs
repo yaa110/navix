@@ -80,7 +80,7 @@ pub(super) fn push_hovered_url_underline(
     if occluder.is_some_and(|r| rects_overlap([x0, y0, x1, y0 + thickness], r)) {
         return;
     }
-    let theme = ctx.config.theme(ctx.is_dark);
+    let theme = ctx.active_theme();
     let color: [f32; 4] = (&theme.surface.primary.foreground).into();
     out.push(BgVertex {
         origin: [x0, y0],
@@ -153,7 +153,7 @@ pub(super) fn push_cursor_vertices(
         return;
     }
 
-    let theme = ctx.config.theme(ctx.is_dark);
+    let theme = ctx.active_theme();
     let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
 
     // Unfocused panes never blink; render according to `cursor.unfocused`.
@@ -323,7 +323,7 @@ pub(super) fn push_helix_overlay_vertices(
     if sb.cols() == 0 || visible_rows == 0 {
         return;
     }
-    let theme = ctx.config.theme(ctx.is_dark);
+    let theme = ctx.active_theme();
     let geometry = HelixOverlayGeometry {
         sb,
         viewport_start,
@@ -338,7 +338,11 @@ pub(super) fn push_helix_overlay_vertices(
 
     if let Some(selection) = state.active_selection() {
         let mut color: [f32; 4] = (&theme.surface.selection.background).into();
-        color[3] = if ctx.is_dark { 0.62 } else { 0.32 };
+        color[3] = if crate::gui::uniforms::has_dark_primary_text(theme) {
+            0.32
+        } else {
+            0.62
+        };
         push_helix_selection(&geometry, selection, color, out);
     }
 
@@ -471,7 +475,7 @@ pub(super) fn push_progress_bar_vertices(
         return;
     }
     let progress = (packed & 0x7f).min(100) as f32 / 100.0;
-    let theme = ctx.config.theme(ctx.is_dark);
+    let theme = ctx.active_theme();
     let thickness = (1.5 * scale_factor).round().max(1.0);
     let fixed_x = match edge {
         TabBarPosition::Right => pane_x + pane_w - thickness,

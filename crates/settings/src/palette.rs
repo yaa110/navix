@@ -1,6 +1,8 @@
 use ratatui::style::Color;
 
-/// Adaptive color palette for the settings TUI (dark and light terminal themes).
+use crate::host::ThemePreview;
+
+/// UI palette derived from the active terminal theme for the settings TUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub accent: Color,
@@ -25,61 +27,114 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Returns the dark or light palette depending on `is_dark`.
+    /// Builds every UI color from the active terminal theme preview.
     #[must_use]
-    pub const fn for_mode(is_dark: bool) -> Self {
-        if is_dark { Self::dark() } else { Self::light() }
-    }
+    pub fn from_preview(theme: &ThemePreview) -> Self {
+        let bg = theme.background;
+        let fg = theme.foreground;
+        let accent = theme.normal[2];
+        let info = theme.normal[6];
+        let warn = theme.normal[3];
+        let error = theme.normal[1];
+        let selection_bg = theme.selection_background;
+        let selection_fg = theme.selection_foreground;
 
-    /// Palette tuned for dark terminal backgrounds.
-    #[must_use]
-    pub const fn dark() -> Self {
         Self {
-            accent: Color::Rgb(74, 222, 128),
-            accent_fg: Color::Rgb(15, 20, 24),
-            text: Color::White,
-            text_secondary: Color::Rgb(205, 211, 222),
-            text_muted: Color::Rgb(140, 148, 162),
-            border: Color::Rgb(68, 76, 88),
-            divider: Color::Rgb(50, 56, 68),
-            track: Color::Rgb(45, 50, 60),
-            sel_bg: Color::Rgb(36, 43, 56),
-            pill_bg: Color::Rgb(50, 56, 68),
-            pill_fg: Color::Rgb(180, 186, 198),
-            keycap_bg: Color::Rgb(46, 54, 70),
-            keycap_fg: Color::Rgb(236, 240, 248),
-            modal_bg: Color::Rgb(22, 26, 34),
-            info: Color::Cyan,
-            info_fg: Color::Rgb(15, 20, 24),
-            warn: Color::Rgb(250, 204, 21),
-            warn_fg: Color::Rgb(20, 18, 10),
-            error: Color::LightRed,
+            accent: rgb(accent),
+            accent_fg: rgb(contrast_color(accent, bg, fg)),
+            text: rgb(fg),
+            text_secondary: rgb(blend(fg, bg, 0.80)),
+            text_muted: rgb(blend(fg, bg, 0.58)),
+            border: rgb(blend(fg, bg, 0.34)),
+            divider: rgb(blend(fg, bg, 0.22)),
+            track: rgb(blend(fg, bg, 0.16)),
+            sel_bg: rgb(selection_bg),
+            pill_bg: rgb(selection_bg),
+            pill_fg: rgb(selection_fg),
+            keycap_bg: rgb(selection_bg),
+            keycap_fg: rgb(selection_fg),
+            modal_bg: rgb(blend(fg, bg, 0.06)),
+            info: rgb(info),
+            info_fg: rgb(contrast_color(info, bg, fg)),
+            warn: rgb(warn),
+            warn_fg: rgb(contrast_color(warn, bg, fg)),
+            error: rgb(error),
         }
     }
+}
 
-    /// Palette tuned for light terminal backgrounds (WCAG AA+ contrast).
-    #[must_use]
-    pub const fn light() -> Self {
-        Self {
-            accent: Color::Rgb(22, 138, 66),
-            accent_fg: Color::Rgb(255, 255, 255),
-            text: Color::Rgb(24, 28, 36),
-            text_secondary: Color::Rgb(55, 65, 81),
-            text_muted: Color::Rgb(100, 110, 126),
-            border: Color::Rgb(176, 184, 196),
-            divider: Color::Rgb(206, 213, 222),
-            track: Color::Rgb(204, 211, 222),
-            sel_bg: Color::Rgb(219, 230, 244),
-            pill_bg: Color::Rgb(222, 228, 237),
-            pill_fg: Color::Rgb(71, 85, 105),
-            keycap_bg: Color::Rgb(222, 228, 238),
-            keycap_fg: Color::Rgb(30, 41, 59),
-            modal_bg: Color::Rgb(246, 248, 251),
-            info: Color::Rgb(2, 119, 189),
-            info_fg: Color::Rgb(255, 255, 255),
-            warn: Color::Rgb(180, 110, 0),
-            warn_fg: Color::Rgb(255, 255, 255),
-            error: Color::Rgb(200, 30, 30),
-        }
+fn rgb(color: [u8; 3]) -> Color {
+    Color::Rgb(color[0], color[1], color[2])
+}
+
+fn blend(fg: [u8; 3], bg: [u8; 3], amount: f32) -> [u8; 3] {
+    let amount = amount.clamp(0.0, 1.0);
+    let mix =
+        |fg: u8, bg: u8| (f32::from(fg) * amount + f32::from(bg) * (1.0 - amount)).round() as u8;
+    [mix(fg[0], bg[0]), mix(fg[1], bg[1]), mix(fg[2], bg[2])]
+}
+
+fn srgb_to_linear(channel: u8) -> f32 {
+    let value = f32::from(channel) / 255.0;
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(color: [u8; 3]) -> f32 {
+    0.2126 * srgb_to_linear(color[0])
+        + 0.7152 * srgb_to_linear(color[1])
+        + 0.0722 * srgb_to_linear(color[2])
+}
+
+fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+fn contrast_color(color: [u8; 3], bg: [u8; 3], fg: [u8; 3]) -> [u8; 3] {
+    if contrast_ratio(color, bg) >= contrast_ratio(color, fg) {
+        bg
+    } else {
+        fg
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Palette;
+    use crate::ThemePreview;
+
+    #[test]
+    fn palette_uses_theme_colors() {
+        let preview = ThemePreview {
+            background: [20, 30, 40],
+            foreground: [230, 235, 240],
+            selection_background: [60, 70, 90],
+            selection_foreground: [250, 250, 250],
+            cursor_background: [200, 200, 200],
+            cursor_foreground: [10, 10, 10],
+            normal: [
+                [10, 10, 10],
+                [200, 40, 40],
+                [60, 190, 90],
+                [220, 190, 40],
+                [70, 110, 220],
+                [170, 80, 200],
+                [40, 180, 200],
+                [235, 235, 235],
+            ],
+            bright: [[0; 3]; 8],
+        };
+        let palette = Palette::from_preview(&preview);
+        assert_eq!(palette.text, ratatui::style::Color::Rgb(230, 235, 240));
+        assert_eq!(palette.accent, ratatui::style::Color::Rgb(60, 190, 90));
+        assert_eq!(palette.info, ratatui::style::Color::Rgb(40, 180, 200));
+        assert_eq!(palette.warn, ratatui::style::Color::Rgb(220, 190, 40));
+        assert_eq!(palette.error, ratatui::style::Color::Rgb(200, 40, 40));
+        assert_eq!(palette.sel_bg, ratatui::style::Color::Rgb(60, 70, 90));
     }
 }

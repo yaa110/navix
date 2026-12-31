@@ -3,7 +3,10 @@ use navix_macros::Std140;
 
 use crate::{
     color::Color,
-    gui::{Screen, uniforms::foreground_rgba_with_opacity},
+    gui::{
+        Screen,
+        uniforms::{foreground_rgba_with_opacity, has_dark_primary_text},
+    },
     manifest::Theme,
 };
 
@@ -75,8 +78,15 @@ impl StateUniform {
     }
 
     /// Subtle theme-derived hairline color for Quick Terminal edges.
-    pub fn quick_border_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        foreground_rgba_with_opacity(theme, if is_dark { 0.17 } else { 0.28 })
+    pub fn quick_border_color(theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(
+            theme,
+            if has_dark_primary_text(theme) {
+                0.28
+            } else {
+                0.17
+            },
+        )
     }
 
     /// Updates visibility flags for UI regions.

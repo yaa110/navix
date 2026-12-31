@@ -12,10 +12,10 @@ pub struct FloatingPaneBindings {
 impl FloatingPaneBindings {
     /// Creates new floating pane bindings based on the application context.
     pub fn new(ctx: &Context) -> Self {
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         Self {
             screen: ScreenUniform::new(ctx.screen.scale_factor),
-            floating_pane: FloatingPane::new(ctx.is_dark, theme),
+            floating_pane: FloatingPane::new(theme),
         }
     }
 
@@ -24,8 +24,8 @@ impl FloatingPaneBindings {
         self.screen.update(screen);
     }
 
-    /// Updates appearance-specific properties (colors).
-    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
-        self.floating_pane.update_appearance(is_dark, theme);
+    /// Updates theme-derived properties (colors).
+    pub fn update_theme(&mut self, theme: &Theme) {
+        self.floating_pane.update_theme(theme);
     }
 }

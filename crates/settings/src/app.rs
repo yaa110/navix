@@ -32,7 +32,7 @@ use ratatui::{
 use serde_json::Value;
 
 use crate::{
-    Host,
+    Host, ThemePreview,
     filter::rank_fields,
     format::{
         category_icon, centered, format_display_value, format_modern_control,
@@ -146,7 +146,7 @@ struct App<H: Host> {
     keymap_editor: Option<KeymapEditor>,
     /// Whether `REPORT_ALL_KEYS_AS_ESCAPE_CODES` is currently pushed for key recording.
     recording_kitty_pushed: bool,
-    /// Detected OS / hosting terminal appearance (`true` = dark, `false` = light).
+    /// Detected OS/host dark state, used only to resolve `Inherit`.
     system_is_dark: bool,
     /// Cached UI color palette derived from the active saved theme's background luminance.
     palette: Palette,
@@ -204,7 +204,7 @@ impl<H: Host> App<H> {
             keymap_editor: None,
             recording_kitty_pushed: false,
             system_is_dark: detect_system_is_dark(),
-            palette: Palette::dark(),
+            palette: Palette::from_preview(&ThemePreview::default()),
             saved: false,
             _host: PhantomData,
         };
@@ -407,6 +407,9 @@ impl<H: Host> App<H> {
         } else {
             self.unset.remove(path);
         }
+        if path == "theme" {
+            self.palette = self.compute_palette();
+        }
     }
 
     fn reset_category(&mut self, ci: usize) {
@@ -482,7 +485,7 @@ impl<H: Host> App<H> {
             _ if is_font_family_path(meta.path) => {
                 self.start_font_picker(&cur);
             },
-            _ if meta.path == "theme.dark" || meta.path == "theme.light" => {
+            _ if meta.path == "theme" => {
                 self.theme_query.clear();
                 self.theme_scroll = 0;
                 let all = H::theme_names();
@@ -629,14 +632,15 @@ impl<H: Host> App<H> {
                 self.recording_kitty_pushed = want_record_kitty;
             }
             term.draw(|f| self.render(f))?;
-            // Poll with a short timeout so live OS appearance switches (when
-            // `appearance: system`) update the TUI palette even while idle.
+            // Poll with a short timeout so live OS theme switches update the
+            // settings palette while the `Inherit` theme is active.
             loop {
                 if event::poll(Duration::from_millis(500))? {
                     break;
                 }
-                let appearance = self.saved_value("appearance");
-                if appearance.is_empty() || appearance.eq_ignore_ascii_case("system") {
+                let configured = self.effective_theme_value();
+                if configured.trim().is_empty() || configured.trim().eq_ignore_ascii_case("inherit")
+                {
                     let now_dark = detect_system_is_dark();
                     if now_dark != self.system_is_dark {
                         self.system_is_dark = now_dark;
@@ -985,6 +989,7 @@ impl<H: Host> App<H> {
                     && let Some(meta) = self.field_at_sel()
                 {
                     self.set_edit(meta.path, chosen.to_owned());
+                    self.palette = self.compute_palette();
                 }
                 self.mode = Mode::Browse;
             },
@@ -1101,29 +1106,30 @@ impl<H: Host> App<H> {
         }
     }
 
-    /// Resolves the active TUI palette from the saved `appearance` and active theme's
-    /// background luminance so TUI colors always match the terminal's actual background
-    /// (including when a light theme is chosen in dark mode or vice versa).
+    fn effective_theme_value(&self) -> String {
+        if self.unset.contains("theme") {
+            return "Inherit".to_owned();
+        }
+        if let Some(value) = self.edited.get("theme") {
+            return value.clone();
+        }
+        self.saved_value("theme")
+    }
+
+    fn effective_theme_name(&self) -> String {
+        let configured = self.effective_theme_value();
+        let trimmed = configured.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("inherit") {
+            H::adaptive_theme_name(self.system_is_dark).to_owned()
+        } else {
+            trimmed.to_owned()
+        }
+    }
+
+    /// Builds the settings TUI palette from the active terminal theme preview.
     fn compute_palette(&self) -> Palette {
-        let appearance = self.saved_value("appearance");
-        let appearance_is_dark = match appearance.trim().to_ascii_lowercase().as_str() {
-            "light" => false,
-            "dark" => true,
-            _ => self.system_is_dark,
-        };
-        let theme_path = if appearance_is_dark {
-            "theme.dark"
-        } else {
-            "theme.light"
-        };
-        let theme_name = self.saved_value(theme_path);
-        let bg_is_dark = if theme_name.is_empty() {
-            appearance_is_dark
-        } else {
-            let [r, g, b] = H::theme_preview(&theme_name).background;
-            is_dark_rgb(r, g, b)
-        };
-        Palette::for_mode(bg_is_dark)
+        let theme_name = self.effective_theme_name();
+        Palette::from_preview(&H::theme_preview(&theme_name))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1492,7 +1498,7 @@ impl<H: Host> App<H> {
                             .fg(if is_def { p.accent } else { p.info })
                             .add_modifier(Modifier::BOLD),
                     ));
-                } else if field.path == "theme.dark" || field.path == "theme.light" {
+                } else if field.path == "theme" {
                     let is_def = self.is_using_default(field.path);
                     spans.push(Span::styled(" [ ◈ ", Style::default().fg(p.accent)));
                     spans.push(Span::styled(
@@ -1562,7 +1568,7 @@ impl<H: Host> App<H> {
                 "font family  (Enter to choose a system monospace font)".to_owned()
             } else if field.path == "keymap" {
                 "keymap  (Enter to open interactive shortcut editor)".to_owned()
-            } else if field.path == "theme.dark" || field.path == "theme.light" {
+            } else if field.path == "theme" {
                 "theme  (Enter to open theme picker with live preview)".to_owned()
             } else {
                 match &field.kind {
@@ -1690,14 +1696,14 @@ impl<H: Host> App<H> {
             .into_iter()
             .enumerate()
             .map(|(i, n)| {
-                let swatch = parse_swatch_color(&n);
+                let swatch = parse_swatch_color(&n, p.text_muted);
                 let label_style = Style::default().fg(if i == self.popup_sel {
                     p.text
                 } else {
                     p.text_secondary
                 });
                 if i == custom_idx && self.popup_sel == i {
-                    let custom_swatch = parse_swatch_color(&self.buffer);
+                    let custom_swatch = parse_swatch_color(&self.buffer, p.text_muted);
                     ListItem::new(Line::from(vec![
                         Span::styled(" ██ ", Style::default().fg(custom_swatch)),
                         Span::styled(format!("{n}  "), label_style),
@@ -1909,7 +1915,7 @@ impl<H: Host> App<H> {
 
     fn render_theme_picker(&mut self, f: &mut ratatui::Frame, p: &Palette) {
         let target_path = self.field_at_sel().map(|m| m.path).unwrap_or("theme");
-        let active_theme = self.shown(target_path).0;
+        let active_theme = self.effective_theme_name();
         render_theme_picker::<H>(
             f,
             target_path,
@@ -1973,13 +1979,6 @@ fn font_edit_value(choice: &str) -> &str {
     }
 }
 
-/// Returns true when the given RGB background color is perceived as dark
-/// (Rec. 709 relative luminance < 128).
-fn is_dark_rgb(r: u8, g: u8, b: u8) -> bool {
-    let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
-    luma < 128.0
-}
-
 /// Detects whether the hosting terminal / OS is currently in dark mode.
 fn detect_system_is_dark() -> bool {
     #[cfg(target_os = "macos")]
@@ -1994,12 +1993,13 @@ fn detect_system_is_dark() -> bool {
                     .eq_ignore_ascii_case("dark");
         }
     }
-    if let Ok(val) = env::var("NAVIX_APPEARANCE") {
-        if val.eq_ignore_ascii_case("light") {
-            return false;
-        }
-        if val.eq_ignore_ascii_case("dark") {
+    if let Ok(val) = env::var("NAVIX_SYSTEM_DARK") {
+        let val = val.trim();
+        if val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("dark") {
             return true;
+        }
+        if val == "0" || val.eq_ignore_ascii_case("false") || val.eq_ignore_ascii_case("light") {
+            return false;
         }
     }
     true
@@ -2216,7 +2216,7 @@ mod font_default_tests {
         }
 
         fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
-            vec![("Theme Dark", vec!["theme.dark"])]
+            vec![("Theme", vec!["theme"])]
         }
 
         fn theme_names() -> &'static [&'static str] {
@@ -2228,7 +2228,7 @@ mod font_default_tests {
         }
 
         fn default_value(path: &str) -> Option<String> {
-            (path == "theme.dark").then(|| "One Dark Two".to_owned())
+            (path == "theme").then(|| "Inherit".to_owned())
         }
     }
 
@@ -2238,34 +2238,31 @@ mod font_default_tests {
         let path = dir.path().join("navix.yaml");
         fs::write(
             &path,
-            "version: \"1.0\"\nkind: Config\nspec:\n  theme:\n    dark: Monokai CE Spectrum\n",
+            "version: \"1.0\"\nkind: Config\nspec:\n  theme: Monokai CE Spectrum\n",
         )
         .unwrap();
         let fields = [FieldMeta {
-            path: "theme.dark",
-            display_name: "Dark theme",
-            description: "Theme used in dark mode",
+            path: "theme",
+            display_name: "Theme",
+            description: "Theme name or path, or Inherit to follow the OS theme",
             kind: FieldKind::Str {
                 placeholder: "",
                 secret: false,
             },
         }];
-        let mut app = App::<ThemeHost>::new(
-            path.to_str().unwrap(),
-            &fields,
-            &[("Theme Dark", vec!["theme.dark"])],
-        );
+        let mut app =
+            App::<ThemeHost>::new(path.to_str().unwrap(), &fields, &[("Theme", vec!["theme"])]);
 
-        assert_eq!(app.shown("theme.dark").0, "Monokai CE Spectrum");
-        app.reset_field("theme.dark");
+        assert_eq!(app.shown("theme").0, "Monokai CE Spectrum");
+        app.reset_field("theme");
 
-        assert_eq!(app.shown("theme.dark").0, "One Dark Two");
-        assert!(app.is_dirty("theme.dark"));
+        assert_eq!(app.shown("theme").0, "Inherit");
+        assert!(app.is_dirty("theme"));
 
         app.do_save();
 
-        assert_eq!(app.shown("theme.dark").0, "One Dark Two");
-        assert!(!app.is_dirty("theme.dark"));
+        assert_eq!(app.shown("theme").0, "Inherit");
+        assert!(!app.is_dirty("theme"));
         let raw = fs::read_to_string(&path).unwrap();
         assert!(!raw.contains("Monokai CE Spectrum"), "{raw}");
     }
@@ -2316,7 +2313,7 @@ mod font_default_tests {
 
 #[cfg(test)]
 mod palette_tests {
-    use super::{font_edit_value, font_picker_options, is_dark_rgb};
+    use super::{font_edit_value, font_picker_options};
 
     #[test]
     fn test_font_picker_options_puts_default_first_and_dedups() {
@@ -2335,14 +2332,95 @@ mod palette_tests {
         assert_eq!(font_edit_value("default"), "null");
         assert_eq!(font_edit_value("Menlo"), "Menlo");
     }
+}
+
+#[cfg(test)]
+mod theme_palette_tests {
+    use std::fs;
+
+    use navix_schema::FieldKind;
+    use ratatui::style::Color;
+
+    use super::{App, Host, ThemePreview};
+
+    struct PaletteHost;
+
+    impl Host for PaletteHost {
+        fn enum_variants(_type_name: &str) -> Option<&'static [&'static str]> {
+            None
+        }
+
+        fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
+            vec![("Theme", vec!["theme"])]
+        }
+
+        fn theme_names() -> &'static [&'static str] {
+            &["Dark Example", "Light Example"]
+        }
+
+        fn theme_preview(name: &str) -> ThemePreview {
+            let (background, foreground) = if name == "Dark Example" {
+                ([10, 10, 10], [240, 240, 240])
+            } else {
+                ([250, 250, 250], [20, 20, 20])
+            };
+            ThemePreview {
+                background,
+                foreground,
+                selection_background: [80, 80, 80],
+                selection_foreground: [250, 250, 250],
+                cursor_background: [200, 200, 200],
+                cursor_foreground: [10, 10, 10],
+                normal: [[1, 2, 3]; 8],
+                bright: [[4, 5, 6]; 8],
+            }
+        }
+
+        fn adaptive_theme_name(dark_os: bool) -> &'static str {
+            if dark_os {
+                "Dark Example"
+            } else {
+                "Light Example"
+            }
+        }
+
+        fn default_value(path: &str) -> Option<String> {
+            (path == "theme").then(|| "Inherit".to_owned())
+        }
+    }
 
     #[test]
-    fn test_is_dark_rgb_distinguishes_dark_and_light_theme_backgrounds() {
-        // One Dark Two (#21252b) and Dracula (#282a36) -> dark
-        assert!(is_dark_rgb(0x21, 0x25, 0x2b));
-        assert!(is_dark_rgb(0x28, 0x2a, 0x36));
-        // Atom One Light (#f9f9f9) and Catppuccin Latte (#eff1f5) -> light
-        assert!(!is_dark_rgb(0xf9, 0xf9, 0xf9));
-        assert!(!is_dark_rgb(0xef, 0xf1, 0xf5));
+    fn settings_palette_tracks_theme_selection_and_inherit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("navix.yaml");
+        fs::write(
+            &path,
+            "version: \"1.0\"\nkind: Config\nspec:\n  theme: Dark Example\n",
+        )
+        .unwrap();
+        let fields = [navix_schema::FieldMeta {
+            path: "theme",
+            display_name: "Theme",
+            description: "Theme name or path, or Inherit to follow the OS theme",
+            kind: FieldKind::Str {
+                placeholder: "",
+                secret: false,
+            },
+        }];
+        let mut app =
+            App::<PaletteHost>::new(path.to_str().unwrap(), &fields, &[("Theme", vec!["theme"])]);
+        assert_eq!(app.palette.text, Color::Rgb(240, 240, 240));
+
+        app.set_edit("theme", "Light Example".to_owned());
+        app.palette = app.compute_palette();
+        assert_eq!(app.palette.text, Color::Rgb(20, 20, 20));
+
+        app.reset_field("theme");
+        app.system_is_dark = true;
+        app.palette = app.compute_palette();
+        assert_eq!(app.palette.text, Color::Rgb(240, 240, 240));
+        app.system_is_dark = false;
+        app.palette = app.compute_palette();
+        assert_eq!(app.palette.text, Color::Rgb(20, 20, 20));
     }
 }

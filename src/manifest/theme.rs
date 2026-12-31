@@ -14,6 +14,17 @@ pub enum Theme {
     Owned(Box<ThemeSpec>),
 }
 
+/// Theme selection: either inherit the smart default from the OS theme or
+/// pin an explicit built-in theme name or theme file path.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum ThemeSetting {
+    /// Follow the OS theme using the built-in adaptive default.
+    #[default]
+    Inherit,
+    /// Use an explicitly selected theme.
+    Theme(Theme),
+}
+
 /// Root specification of a theme.
 #[derive(Deserialize, Clone, Debug, PartialEq, ConfigMeta)]
 pub struct ThemeSpec {

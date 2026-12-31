@@ -29,7 +29,7 @@ use crate::{
     gui::{
         Context, OverflowProfile,
         handlers::Action,
-        uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT},
+        uniforms::{SIDEBAR_WIDTH, TOOLBAR_HEIGHT, has_dark_primary_text},
         widgets::{
             FONT_SIZE_MAX, FONT_SIZE_MIN, MENU_ITEM_HEIGHT, MENU_STEPPER_BUTTON_SIZE,
             MENU_STEPPER_GAP, MENU_STEPPER_RIGHT_PADDING, MENU_STEPPER_VALUE_WIDTH, MENU_WIDTH,
@@ -618,8 +618,8 @@ enum MenuPlacement {
     },
 }
 
-fn menu_appearance(is_dark: bool) -> Option<Retained<NSAppearance>> {
-    let name = NSString::from_str(if is_dark {
+fn menu_theme(dark_theme: bool) -> Option<Retained<NSAppearance>> {
+    let name = NSString::from_str(if dark_theme {
         "NSAppearanceNameDarkAqua"
     } else {
         "NSAppearanceNameAqua"
@@ -635,7 +635,7 @@ fn defer_menu_popup(
     item_target: Retained<NavixMenuTarget>,
     actions: Vec<Action>,
 ) -> bool {
-    let appearance = menu_appearance(ctx.is_dark);
+    let appearance = menu_theme(!has_dark_primary_text(ctx.active_theme()));
     menu.setAppearance(appearance.as_deref());
     item_target.set_appearance(appearance.as_deref());
     let Ok(handle) = ctx.window.window_handle() else {

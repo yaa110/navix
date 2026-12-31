@@ -559,9 +559,9 @@ impl Engine {
         self.renderer.on_config(ctx, &self.device, &self.queue);
     }
 
-    /// Notifies the renderer of an appearance (theme) change.
-    pub fn update_appearance(&mut self, ctx: &Context) {
-        self.renderer.on_appearance(ctx, &self.device, &self.queue);
+    /// Notifies the renderer of a theme change.
+    pub fn update_theme(&mut self, ctx: &Context) {
+        self.renderer.on_theme(ctx, &self.device, &self.queue);
     }
 
     /// Notifies the renderer of a screen dimension or scale change.

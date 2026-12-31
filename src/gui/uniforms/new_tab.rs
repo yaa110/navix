@@ -30,19 +30,8 @@ pub struct NewTabUniform {
 }
 
 impl NewTabUniform {
-    /// Creates a new "New Tab" button uniform for the default appearance
-    /// palette.
-    pub fn new(is_dark: bool) -> Self {
-        let theme = if is_dark {
-            Theme::default_dark()
-        } else {
-            Theme::default_light()
-        };
-        Self::with_theme(is_dark, &theme)
-    }
-
-    /// Creates a new "New Tab" button uniform for an explicit theme.
-    pub fn with_theme(_is_dark: bool, theme: &Theme) -> Self {
+    /// Creates a new "New Tab" button uniform from the active theme.
+    pub fn new(theme: &Theme) -> Self {
         Self {
             icon_rgba: primary_foreground_rgba(theme),
             hover_rgba: OverflowUniform::hover_color(theme),
@@ -58,7 +47,7 @@ impl NewTabUniform {
     }
 
     /// Updates colors based on the active theme.
-    pub fn set_color(&mut self, _is_dark: bool, theme: &Theme) {
+    pub fn set_color(&mut self, theme: &Theme) {
         self.icon_rgba = primary_foreground_rgba(theme);
         self.hover_rgba = OverflowUniform::hover_color(theme);
     }

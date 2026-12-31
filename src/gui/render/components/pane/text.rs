@@ -151,9 +151,9 @@ impl PaneText {
         }
 
         let font_size = PANE_TITLE_FONT_SIZE * ctx.screen.scale_factor;
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         let fg_rgba = primary_foreground_rgba(theme);
-        let dim_fg_rgba = dim_foreground_rgba(theme, ctx.is_dark);
+        let dim_fg_rgba = dim_foreground_rgba(theme);
         let hover_rgba = hover_foreground_rgba(theme);
         let decorations = ctx.config.window.decorations_state();
 
@@ -223,7 +223,6 @@ impl PaneText {
                 let badge_cap_h = badge_font_size * 0.73;
                 let close_font_size = 14.0 * sf;
                 let close_cap_h = close_font_size * 0.62;
-                let is_dark = ctx.is_dark;
                 let strip_h_px = stack_offset * sf;
                 let bx_px = box_x * sf;
                 let bw_px = box_w * sf;
@@ -285,7 +284,7 @@ impl PaneText {
                     let title_x = bx_px + 18.0 * sf;
                     let title_y = sy_px + (strip_h_px + cap_h) * 0.5;
                     let mut row_color = fg_rgba;
-                    let opacity = stacked_title_opacity(is_dark, is_active, is_focused, is_hovered);
+                    let opacity = stacked_title_opacity(theme, is_active, is_focused, is_hovered);
                     row_color[3] = (row_color[3] * opacity).clamp(0.0, 1.0);
                     vertices.extend(TextVertex::new(
                         &cached.buffer,
@@ -513,7 +512,7 @@ fn pane_title_attrs(medium: bool) -> &'static Attrs<'static> {
 }
 
 fn stacked_title_opacity(
-    is_dark: bool,
+    theme: &crate::manifest::Theme,
     is_active: bool,
     _is_focused: bool,
     _is_hovered: bool,
@@ -521,7 +520,7 @@ fn stacked_title_opacity(
     if is_active {
         1.0
     } else {
-        crate::gui::uniforms::dim_foreground_opacity(is_dark)
+        crate::gui::uniforms::dim_foreground_opacity(theme)
     }
 }
 
@@ -622,15 +621,17 @@ mod pane_title_tests {
     }
     #[test]
     fn stacked_titles_use_full_opacity_for_active_and_dim_for_inactive() {
-        assert!((stacked_title_opacity(false, true, true, false) - 1.0).abs() < f32::EPSILON);
-        assert!((stacked_title_opacity(true, true, false, false) - 1.0).abs() < f32::EPSILON);
-        assert!((stacked_title_opacity(false, true, false, true) - 1.0).abs() < f32::EPSILON);
-        for is_dark in [false, true] {
+        let dark = crate::manifest::Theme::default_dark();
+        let light = crate::manifest::Theme::default_light();
+        for theme in [&dark, &light] {
+            assert!((stacked_title_opacity(theme, true, true, false) - 1.0).abs() < f32::EPSILON);
+            assert!((stacked_title_opacity(theme, true, false, false) - 1.0).abs() < f32::EPSILON);
+            assert!((stacked_title_opacity(theme, true, false, true) - 1.0).abs() < f32::EPSILON);
+            let expected = crate::gui::uniforms::dim_foreground_opacity(theme);
             for is_focused in [false, true] {
                 for is_hovered in [false, true] {
-                    let expected = if is_dark { 0.7 } else { 0.8 };
                     assert!(
-                        (stacked_title_opacity(is_dark, false, is_focused, is_hovered) - expected)
+                        (stacked_title_opacity(theme, false, is_focused, is_hovered) - expected)
                             .abs()
                             < f32::EPSILON
                     );

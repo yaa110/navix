@@ -6,9 +6,9 @@ use winit::keyboard::{KeyCode, ModifiersState};
 use crate::{
     gui::handlers::Action,
     manifest::{
-        Appearance, Config, ContextMenuStyle, Decorations, KeyBinding, Keymap, KeymapSpec,
-        PaneBorderStyle, QuickTerminal, QuickTerminalPosition, QuickTerminalScreen,
-        QuickTerminalTabPosition, Spec, Terminal, Theme, ThemeSpec, Tint, Window,
+        Config, ContextMenuStyle, Decorations, KeyBinding, Keymap, KeymapSpec, PaneBorderStyle,
+        QuickTerminal, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition, Spec,
+        Terminal, Theme, ThemeSetting, ThemeSpec, Tint, Window,
     },
 };
 
@@ -23,7 +23,7 @@ fn test_spec_new_valid_config() {
     let path = get_test_data_path("valid_config.yaml");
     let config = Config::new(path).expect("Failed to load valid config");
 
-    assert_eq!(config.appearance, Appearance::Dark);
+    assert_eq!(config.theme, ThemeSetting::Inherit);
     assert!((config.scale_factor - 1.2).abs() < 1e-5);
     assert_eq!(config.window.decorations, Decorations::Native);
     assert!(!config.window.toolbar);
@@ -59,7 +59,7 @@ fn test_spec_new_non_existent() {
 #[test]
 fn test_config_defaults() {
     let config = Config::default();
-    assert_eq!(config.appearance, Appearance::System);
+    assert_eq!(config.theme, ThemeSetting::Inherit);
     assert!(config.window.toolbar);
     assert_eq!(config.terminal.scrollback_size, 16 * 1024 * 1024);
     assert!((config.terminal.scroll_speed - 1.0).abs() < f32::EPSILON);
@@ -285,14 +285,64 @@ fn test_terminal_close_confirmation_defaults_true_and_parses() {
 #[test]
 fn test_config_theme_selection() {
     let config = Config::default();
-    match config.theme(true) {
-        Theme::Builtin(_) => (),
-        _ => panic!("Expected builtin dark theme"),
-    }
-    match config.theme(false) {
-        Theme::Builtin(_) => (),
-        _ => panic!("Expected builtin light theme"),
-    }
+    assert!(matches!(config.resolve_theme(true), Theme::Builtin(_)));
+    assert!(matches!(config.resolve_theme(false), Theme::Builtin(_)));
+    assert_eq!(
+        config.resolve_theme(true).surface.primary.background,
+        Theme::default_dark().surface.primary.background
+    );
+    assert_eq!(
+        config.resolve_theme(false).surface.primary.background,
+        Theme::default_light().surface.primary.background
+    );
+}
+
+#[test]
+fn test_theme_inherit_and_explicit_selection() {
+    let config = Config::default();
+    assert_eq!(config.theme, ThemeSetting::Inherit);
+    assert_eq!(config.resolve_theme(true), Theme::default_dark());
+    assert_eq!(config.resolve_theme(false), Theme::default_light());
+
+    let dark_name = ThemeSetting::Theme(Theme::load("One Dark Two"));
+    assert_eq!(dark_name.resolve(true), Theme::default_dark());
+    assert_eq!(dark_name.resolve(false), Theme::default_dark());
+
+    let light_name = ThemeSetting::Theme(Theme::load("GitHub Light Default"));
+    assert_eq!(light_name.resolve(true), Theme::default_light());
+    assert_eq!(light_name.resolve(false), Theme::default_light());
+}
+
+#[test]
+fn test_config_parses_single_theme_and_legacy_mapping_as_inherit() {
+    let dir = tempfile::tempdir().unwrap();
+    let single = dir.path().join("single.yaml");
+    fs::write(
+        &single,
+        "version: \"1.0\"\nkind: Config\nspec:\n  theme: GitHub Light Default\n",
+    )
+    .unwrap();
+    let config = Config::new(&single).unwrap();
+    assert_eq!(
+        config.theme,
+        ThemeSetting::Theme(Theme::load("GitHub Light Default"))
+    );
+
+    let adaptive = dir.path().join("adaptive.yaml");
+    fs::write(
+        &adaptive,
+        "version: \"1.0\"\nkind: Config\nspec:\n  theme: Inherit\n",
+    )
+    .unwrap();
+    assert_eq!(Config::new(&adaptive).unwrap().theme, ThemeSetting::Inherit);
+
+    let legacy = dir.path().join("legacy.yaml");
+    fs::write(
+        &legacy,
+        "version: \"1.0\"\nkind: Config\nspec:\n  appearance: dark\n  theme:\n    dark: One Dark Two\n    light: GitHub Light Default\n",
+    )
+    .unwrap();
+    assert_eq!(Config::new(&legacy).unwrap().theme, ThemeSetting::Inherit);
 }
 
 #[test]

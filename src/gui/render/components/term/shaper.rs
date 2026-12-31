@@ -570,7 +570,7 @@ impl TermShaper {
 
         self.sync_atlas_gen(atlas);
 
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         let scaled_font_size = ctx.font_size * ctx.screen.scale_factor;
         if scaled_font_size <= 0.0
             || scaled_font_size.is_nan()

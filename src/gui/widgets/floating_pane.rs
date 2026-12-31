@@ -47,7 +47,7 @@ pub struct FloatingPane {
 
 impl FloatingPane {
     /// Creates a new floating pane widget.
-    pub fn new(is_dark: bool, theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> Self {
         Self {
             title_color: Self::title_color(theme),
             x: 0.0,
@@ -65,7 +65,7 @@ impl FloatingPane {
             resize_grab_y: 0.0,
             resize_grab_w: 0.0,
             resize_grab_h: 0.0,
-            uniform: FloatingPaneUniform::new(is_dark, theme),
+            uniform: FloatingPaneUniform::new(theme),
             first_open: true,
         }
     }
@@ -196,9 +196,9 @@ impl FloatingPane {
         self.sync_uniform();
     }
 
-    /// Updates appearance-specific properties (colors).
-    pub fn update_appearance(&mut self, is_dark: bool, theme: &Theme) {
-        self.uniform.set_colors(is_dark, theme);
+    /// Updates theme-derived properties (colors).
+    pub fn update_theme(&mut self, theme: &Theme) {
+        self.uniform.set_colors(theme);
         self.title_color = Self::title_color(theme);
     }
 
@@ -275,14 +275,14 @@ mod tests {
     #[test]
     fn floating_pane_title_is_foreground_and_refreshes_with_theme() {
         let dark = Theme::default_dark();
-        let mut pane = FloatingPane::new(true, &dark);
+        let mut pane = FloatingPane::new(&dark);
         let dark_fg: [f32; 4] = (&dark.surface.primary.foreground).into();
         assert_eq!(pane.title_color, dark_fg);
 
         let mut spec = (*dark).clone();
         spec.surface.primary.foreground = Color::new(12, 34, 56, 1.0);
         let custom = Theme::Owned(Box::new(spec));
-        pane.update_appearance(false, &custom);
+        pane.update_theme(&custom);
         let custom_fg: [f32; 4] = (&custom.surface.primary.foreground).into();
         assert_eq!(pane.title_color, custom_fg);
         let expected_resize: [f32; 4] = {
@@ -290,7 +290,7 @@ mod tests {
             c.alpha *= 0.55;
             (&c).into()
         };
-        let _ = FloatingPaneUniform::new(false, &custom);
+        let _ = FloatingPaneUniform::new(&custom);
         assert_eq!(pane.uniform.resize_icon_rgba, expected_resize);
     }
 }

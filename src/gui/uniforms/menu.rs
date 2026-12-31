@@ -4,8 +4,8 @@ use navix_macros::Std140;
 use crate::{
     gui::{
         uniforms::{
-            context_menu_background_rgba, context_menu_border_rgba, hover_foreground_rgba,
-            primary_foreground_rgba, shadow_rgba,
+            context_menu_background_rgba, context_menu_border_rgba, has_dark_primary_text,
+            hover_foreground_rgba, primary_foreground_rgba, shadow_rgba,
         },
         widgets::MenuCacheKey,
     },
@@ -47,22 +47,19 @@ pub struct MenuUniform {
 }
 
 impl MenuUniform {
-    /// Creates a new menu uniform for the default appearance theme.
-    pub fn new(is_dark: bool) -> Self {
-        let theme = if is_dark {
-            Theme::default_dark()
-        } else {
-            Theme::default_light()
-        };
-        Self::with_theme(is_dark, &theme)
-    }
-
     /// Creates a new menu uniform derived from the active theme.
-    pub fn with_theme(is_dark: bool, theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> Self {
         Self {
             rgba: context_menu_background_rgba(theme),
             border_rgba: context_menu_border_rgba(theme),
-            shadow_rgba: shadow_rgba(theme, if is_dark { 0.50 } else { 0.18 }),
+            shadow_rgba: shadow_rgba(
+                theme,
+                if has_dark_primary_text(theme) {
+                    0.18
+                } else {
+                    0.50
+                },
+            ),
             hover_rgba: hover_foreground_rgba(theme),
             text_rgba: primary_foreground_rgba(theme),
             bounds: [0.0; 4],
@@ -100,7 +97,7 @@ impl MenuUniform {
             MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => 20.0,
             _ => 16.0,
         };
-        let is_dark = self.shadow_rgba[3] > 0.34;
+        let light_theme = self.shadow_rgba[3] <= 0.34;
         let shadow = [
             self.shadow_rgba[0],
             self.shadow_rgba[1],
@@ -108,17 +105,17 @@ impl MenuUniform {
         ];
         self.backdrop_rgba = match cache_key {
             MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts => {
-                if is_dark {
-                    [shadow[0], shadow[1], shadow[2], 0.38]
-                } else {
+                if light_theme {
                     [shadow[0], shadow[1], shadow[2], 0.16]
+                } else {
+                    [shadow[0], shadow[1], shadow[2], 0.38]
                 }
             },
             MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => {
-                if is_dark {
-                    [shadow[0], shadow[1], shadow[2], 0.46]
-                } else {
+                if light_theme {
                     [shadow[0], shadow[1], shadow[2], 0.24]
+                } else {
+                    [shadow[0], shadow[1], shadow[2], 0.46]
                 }
             },
             _ => [0.0; 4],
@@ -126,10 +123,17 @@ impl MenuUniform {
     }
 
     /// Updates all menu colors from the active theme.
-    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
+    pub fn set_color(&mut self, theme: &Theme) {
         self.rgba = context_menu_background_rgba(theme);
         self.border_rgba = context_menu_border_rgba(theme);
-        self.shadow_rgba = shadow_rgba(theme, if is_dark { 0.50 } else { 0.18 });
+        self.shadow_rgba = shadow_rgba(
+            theme,
+            if has_dark_primary_text(theme) {
+                0.18
+            } else {
+                0.50
+            },
+        );
         self.hover_rgba = hover_foreground_rgba(theme);
         self.text_rgba = primary_foreground_rgba(theme);
     }
@@ -155,7 +159,7 @@ mod menu_uniform_tests {
 
     #[test]
     fn test_default_corners_are_uniformly_rounded() {
-        let uniform = MenuUniform::new(true);
+        let uniform = MenuUniform::new(&crate::manifest::Theme::default_dark());
         assert_eq!(uniform.corner_radii, [10.0, 10.0, 10.0, 10.0]);
     }
 
@@ -168,11 +172,8 @@ mod menu_uniform_tests {
             },
             manifest::Theme,
         };
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let uniform = MenuUniform::with_theme(is_dark, &theme);
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let uniform = MenuUniform::new(&theme);
             let expected_bg = context_menu_background_rgba(&theme);
             let expected_text = primary_foreground_rgba(&theme);
             let expected_hover = hover_foreground_rgba(&theme);
@@ -205,14 +206,11 @@ mod menu_uniform_tests {
             gui::uniforms::{NewTabUniform, OverflowUniform, TabUniform},
             manifest::Theme,
         };
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let menu = MenuUniform::with_theme(is_dark, &theme);
-            let tab = TabUniform::new(is_dark, &theme);
-            let overflow = OverflowUniform::new(is_dark);
-            let new_tab = NewTabUniform::new(is_dark);
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let menu = MenuUniform::new(&theme);
+            let tab = TabUniform::new(&theme);
+            let overflow = OverflowUniform::new(&theme);
+            let new_tab = NewTabUniform::new(&theme);
             assert_eq!(menu.hover_rgba, tab.hover_rgba);
             assert_eq!(menu.hover_rgba, overflow.hover_rgba);
             assert_eq!(menu.hover_rgba, new_tab.hover_rgba);
@@ -241,12 +239,12 @@ mod menu_uniform_tests {
         spec.surface.primary.foreground = Color::new(240, 230, 220, 1.0);
         let custom = Theme::Owned(Box::new(spec));
 
-        let mut uniform = MenuUniform::with_theme(true, &Theme::default_dark());
+        let mut uniform = MenuUniform::new(&Theme::default_dark());
         assert_ne!(
             uniform.background_rgba(),
             context_menu_background_rgba(&custom)
         );
-        uniform.set_color(true, &custom);
+        uniform.set_color(&custom);
         assert_eq!(
             uniform.background_rgba(),
             context_menu_background_rgba(&custom)

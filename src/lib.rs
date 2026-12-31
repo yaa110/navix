@@ -40,7 +40,6 @@ pub mod gui {
 
     pub mod handlers {
         mod action;
-        mod appearance;
         mod close;
         mod focused;
         mod helix;
@@ -54,12 +53,13 @@ pub mod gui {
         mod screenshot;
         mod search;
         mod shortcuts;
+        mod theme;
         mod wheel;
 
         pub use self::{
-            action::*, appearance::*, close::*, focused::*, helix::*, hit::*, keyboard::*,
-            mouse::*, occluded::*, redraw::*, resize::*, scale_factor::*, screenshot::*, search::*,
-            shortcuts::*, wheel::*,
+            action::*, close::*, focused::*, helix::*, hit::*, keyboard::*, mouse::*, occluded::*,
+            redraw::*, resize::*, scale_factor::*, screenshot::*, search::*, shortcuts::*,
+            theme::*, wheel::*,
         };
     }
 

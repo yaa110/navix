@@ -27,9 +27,9 @@ pub struct Scrollbar {
 
 impl Scrollbar {
     /// Creates a new scrollbar widget.
-    pub fn new(is_dark: bool, theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> Self {
         Self {
-            uniform: ScrollbarUniform::new(is_dark, theme),
+            uniform: ScrollbarUniform::new(theme),
             drag_anchor: None,
             position: TabBarPosition::Top,
             window_width: 0.0,

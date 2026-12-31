@@ -6,8 +6,8 @@ use crate::gui::Context;
 pub trait EventListener {
     /// Invoked when the application configuration is reloaded.
     fn on_config(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {}
-    /// Invoked when the system theme or appearance mode changes.
-    fn on_appearance(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {}
+    /// Invoked when the active theme changes.
+    fn on_theme(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {}
     /// Invoked when screen dimensions or scale factor change.
     fn on_screen(&mut self, _ctx: &Context, _device: &Device, _queue: &Queue) {}
     /// Invoked when the mouse cursor moves.

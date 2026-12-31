@@ -63,7 +63,7 @@ fn set_dotted(root: &mut Map<String, Value>, path: &str, value: Value) {
     if parts.is_empty() {
         return;
     }
-    // All edits apply under `spec:`; accept both `appearance` and `spec.appearance`.
+    // All edits apply under `spec:`; accept both `theme` and `spec.theme`.
     if parts.first().is_some_and(|p| *p == "spec") {
         parts.remove(0);
     }

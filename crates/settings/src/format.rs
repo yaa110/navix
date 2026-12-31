@@ -22,13 +22,13 @@ pub(crate) fn keycap(label: &'static str, p: &Palette) -> Span<'static> {
 
 pub(crate) fn category_icon(title: &str) -> &'static str {
     match title {
-        "Appearance" => "◐",
+        "General" => "◐",
         "Window" => "▣",
         "Tabs" => "▤",
         "Panes" => "⊞",
         "Terminal" => "⌘",
         "Shell" => "▸",
-        "Theme" | "Theme Dark" | "Theme Light" => "◈",
+        "Theme" => "◈",
         "Keymap" => "⌨",
         _ => "•",
     }
@@ -116,7 +116,7 @@ pub(crate) fn format_modern_control(
             Span::styled(" ]", Style::default().fg(p.text_muted)),
         ],
         FieldKind::Color => {
-            let swatch = parse_swatch_color(val);
+            let swatch = parse_swatch_color(val, p.text_muted);
             vec![
                 Span::styled(" ██ ", Style::default().fg(swatch)),
                 Span::styled(val.to_owned(), Style::default().fg(val_color)),
@@ -162,7 +162,7 @@ fn slider_spans(ratio: f64, val: &str, val_color: Color, p: &Palette) -> Vec<Spa
     ]
 }
 
-pub(crate) fn parse_swatch_color(name: &str) -> Color {
+pub(crate) fn parse_swatch_color(name: &str, fallback: Color) -> Color {
     match name.trim().to_ascii_lowercase().as_str() {
         "black" => Color::Black,
         "red" => Color::Red,
@@ -183,7 +183,7 @@ pub(crate) fn parse_swatch_color(name: &str) -> Color {
             {
                 Color::Rgb(r, g, b)
             } else {
-                Color::DarkGray
+                fallback
             }
         },
     }
@@ -203,8 +203,7 @@ pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
 pub(crate) fn is_legacy_default_path(path: &str, val: &str) -> bool {
     let v = val.trim();
     match path {
-        "theme.dark" => v == "data/theme-dark.yaml",
-        "theme.light" => v == "data/theme-light.yaml",
+        "theme" => v == "data/theme-dark.yaml" || v == "data/theme-light.yaml",
         "keymap" => v == "data/keymap.yaml",
         _ => false,
     }

@@ -14,14 +14,15 @@ use objc2::{
 };
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSButton, NSTrackingArea, NSTrackingAreaOptions,
-    NSView, NSViewFrameDidChangeNotification, NSWindow, NSWindowButton,
-    NSWindowDidBecomeKeyNotification, NSWindowDidBecomeMainNotification,
-    NSWindowDidDeminiaturizeNotification, NSWindowDidExitFullScreenNotification,
-    NSWindowDidResizeNotification, NSWindowStyleMask,
+    NSApplication, NSButton, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSViewFrameDidChangeNotification, NSWindow, NSWindowButton, NSWindowDidBecomeKeyNotification,
+    NSWindowDidBecomeMainNotification, NSWindowDidDeminiaturizeNotification,
+    NSWindowDidExitFullScreenNotification, NSWindowDidResizeNotification, NSWindowStyleMask,
 };
 #[cfg(target_os = "macos")]
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize,
+};
 use tracing::{error, warn};
 #[cfg(target_os = "macos")]
 use winit::dpi::LogicalPosition;
@@ -36,7 +37,7 @@ use winit::platform::macos::WindowAttributesMacOS;
 use winit::{
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
-    window::{Theme, Window, WindowAttributes, WindowButtons, WindowLevel},
+    window::{Theme as WindowTheme, Window, WindowAttributes, WindowButtons, WindowLevel},
 };
 
 use crate::{
@@ -44,8 +45,9 @@ use crate::{
     gui::{
         AppMode, WindowProfile, render,
         render::{Engine, ToastAction},
+        uniforms::has_dark_primary_text,
     },
-    manifest::{Appearance, Config, Decorations, FontFamily, Spec},
+    manifest::{Config, Decorations, FontFamily, Spec, Theme as ColorTheme},
     quick_terminal::{controller, events::QuickEventQueue},
     term::{
         KeyboardEncoder,
@@ -77,7 +79,11 @@ pub struct Context {
     mac_titlebar_buttons: Option<Retained<MacTitlebarButtons>>,
     pub window: Arc<Box<dyn Window>>,
     pub screen: Screen,
-    pub is_dark: bool,
+    /// Whether the OS currently reports a dark theme. Used only to resolve
+    /// the `Inherit` theme; UI colors derive from the selected theme.
+    pub os_dark: bool,
+    /// Active resolved theme used by every renderer and widget.
+    pub theme: ColorTheme,
     pub key_modifiers: ModifiersState,
     pub shell: Arc<Shell>,
     pub keyboard_encoder: KeyboardEncoder,
@@ -391,23 +397,6 @@ impl MacTitlebarButtons {
         }
         self.reposition();
     }
-
-    fn set_appearance_mode(&self, mode: Appearance, is_dark: bool) {
-        let appearance = if matches!(mode, Appearance::System) {
-            None
-        } else {
-            let name = NSString::from_str(if is_dark {
-                "NSAppearanceNameDarkAqua"
-            } else {
-                "NSAppearanceNameAqua"
-            });
-            NSAppearance::appearanceNamed(&name)
-        };
-        let appearance = appearance.as_deref();
-        let ivars = self.ivars();
-        ivars.window.setAppearance(appearance);
-        self.reposition();
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -541,20 +530,22 @@ impl Context {
         };
 
         let font_size = conf.terminal.font_size;
-        let is_dark = Self::determine_is_dark(window.as_ref().as_ref(), conf.appearance, None);
+        let os_dark = Self::os_is_dark(window.as_ref().as_ref());
+        let theme = conf.resolve_theme(os_dark);
+        window.set_theme(Self::desired_window_theme(conf.theme.is_inherit(), &theme));
         #[cfg(target_os = "macos")]
         if let Some(buttons) = mac_titlebar_buttons.as_ref() {
-            buttons.set_appearance_mode(conf.appearance, is_dark);
             buttons.set_visible(conf.window.toolbar);
         }
-        Self::publish_theme_colors_for(&conf, is_dark);
+        Self::publish_theme_colors_for(&theme);
 
         Ok(Self {
             mode,
             profile,
             tab_bar_user_visible: true,
             quick_events: None,
-            is_dark,
+            os_dark,
+            theme,
             shell: Self::create_shell(&conf),
             glyph_size: Self::measure_glyph(&conf, font_size, screen.scale_factor),
             font_size,
@@ -574,27 +565,6 @@ impl Context {
         })
     }
 
-    pub fn determine_is_dark(
-        window: &dyn Window,
-        appearance: Appearance,
-        system_theme: Option<Theme>,
-    ) -> bool {
-        match appearance {
-            Appearance::System => {
-                window.set_theme(None);
-                !matches!(system_theme.or_else(|| window.theme()), Some(Theme::Light))
-            },
-            Appearance::Light => {
-                window.set_theme(Some(Theme::Light));
-                false
-            },
-            Appearance::Dark => {
-                window.set_theme(Some(Theme::Dark));
-                true
-            },
-        }
-    }
-
     /// Reloads the configuration and updates the engine.
     pub fn reload_config(&mut self, engine: &mut Engine, conf_path: &str) -> Result<bool> {
         let mut conf = Config::new(conf_path)?;
@@ -608,9 +578,11 @@ impl Context {
             conf.window.decorations = Decorations::Hidden;
         }
         conf.window.toolbar = profile.tab_bar_visible;
-        let is_dark = Self::determine_is_dark(self.window.as_ref().as_ref(), conf.appearance, None);
-
-        let is_appearance_changed = self.config.theme != conf.theme || self.is_dark != is_dark;
+        let os_dark = Self::os_is_dark(self.window.as_ref().as_ref());
+        let new_theme = conf.resolve_theme(os_dark);
+        let is_theme_changed = self.theme != new_theme
+            || self.os_dark != os_dark
+            || self.config.theme.is_inherit() != conf.theme.is_inherit();
         let decorations_style_changed = self.config.window.decorations != conf.window.decorations;
         let is_decorations_changed =
             self.config.window.toolbar != conf.window.toolbar || decorations_style_changed;
@@ -628,11 +600,15 @@ impl Context {
                 &conf.terminal.font_family,
             );
 
-        self.is_dark = is_dark;
+        self.os_dark = os_dark;
+        self.theme = new_theme;
         self.shell = Self::create_shell(&conf);
+        self.window.set_theme(Self::desired_window_theme(
+            conf.theme.is_inherit(),
+            &self.theme,
+        ));
         #[cfg(target_os = "macos")]
         if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
-            buttons.set_appearance_mode(conf.appearance, is_dark);
             buttons.set_visible(conf.window.toolbar);
             if scale_factor_changed || is_tab_position_changed {
                 buttons.set_layout(conf.tab.position, conf.scale_factor);
@@ -672,7 +648,7 @@ impl Context {
                 Some(ToastAction::Restart),
             );
         }
-        let changed = is_appearance_changed
+        let changed = is_theme_changed
             || is_decorations_changed
             || is_pane_changed
             || is_font_changed
@@ -702,15 +678,46 @@ impl Context {
     /// colors to PTY VTE handlers so TUI apps receive accurate OSC 10/11 and
     /// DSR 996 color-scheme responses.
     pub fn publish_theme_colors(&self) {
-        Self::publish_theme_colors_for(&self.config, self.is_dark);
+        Self::publish_theme_colors_for(&self.theme);
     }
 
-    /// Keeps native macOS controls in sync with a light/dark appearance change.
-    #[cfg(target_os = "macos")]
-    pub fn sync_macos_appearance(&self) {
-        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
-            buttons.set_appearance_mode(self.config.appearance, self.is_dark);
+    /// Returns the active resolved theme.
+    pub fn active_theme(&self) -> &ColorTheme {
+        &self.theme
+    }
+
+    fn desired_window_theme(inherit: bool, theme: &ColorTheme) -> Option<WindowTheme> {
+        if inherit {
+            None
+        } else if has_dark_primary_text(theme) {
+            Some(WindowTheme::Light)
+        } else {
+            Some(WindowTheme::Dark)
         }
+    }
+
+    /// Keeps native window chrome in sync with the selected theme.
+    pub fn sync_native_theme(&self) {
+        self.window.set_theme(Self::desired_window_theme(
+            self.config.theme.is_inherit(),
+            &self.theme,
+        ));
+        #[cfg(target_os = "macos")]
+        if let Some(buttons) = self.mac_titlebar_buttons.as_ref() {
+            buttons.reposition();
+        }
+    }
+
+    /// Returns whether the OS itself currently prefers a dark theme. This is
+    /// independent of any explicit Navix theme override.
+    fn os_is_dark(window: &dyn Window) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(mtm) = MainThreadMarker::new() {
+            let app = NSApplication::sharedApplication(mtm);
+            let name = app.effectiveAppearance().name().to_string();
+            return name.to_ascii_lowercase().contains("dark");
+        }
+        !matches!(window.theme(), Some(WindowTheme::Light))
     }
 
     /// Sets the OS window title and restores macOS titlebar button centering;
@@ -723,8 +730,7 @@ impl Context {
         }
     }
 
-    fn publish_theme_colors_for(conf: &Config, is_dark: bool) {
-        let theme = conf.theme(is_dark);
+    fn publish_theme_colors_for(theme: &ColorTheme) {
         let fg = &theme.surface.primary.foreground;
         let bg = &theme.surface.primary.background;
         let to_rgb = |c: &Color| {
@@ -740,7 +746,12 @@ impl Context {
                 *slot = to_rgb(c);
             }
         }
-        state::publish_theme_colors(is_dark, to_rgb(fg), to_rgb(bg), palette);
+        state::publish_theme_colors(
+            !has_dark_primary_text(theme),
+            to_rgb(fg),
+            to_rgb(bg),
+            palette,
+        );
     }
 
     fn create_shell(conf: &Config) -> Arc<Shell> {

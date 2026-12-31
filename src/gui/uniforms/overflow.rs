@@ -22,19 +22,8 @@ pub struct OverflowUniform {
 }
 
 impl OverflowUniform {
-    /// Creates a new overflow button uniform for the default appearance
-    /// palette.
-    pub fn new(is_dark: bool) -> Self {
-        let theme = if is_dark {
-            Theme::default_dark()
-        } else {
-            Theme::default_light()
-        };
-        Self::with_theme(is_dark, &theme)
-    }
-
-    /// Creates a new overflow button uniform for an explicit theme.
-    pub fn with_theme(_is_dark: bool, theme: &Theme) -> Self {
+    /// Creates a new overflow button uniform from the active theme.
+    pub fn new(theme: &Theme) -> Self {
         Self {
             icon_rgba: Self::icon_color(theme),
             hover_rgba: Self::hover_color(theme),
@@ -59,7 +48,7 @@ impl OverflowUniform {
     }
 
     /// Updates colors based on the active theme.
-    pub fn set_color(&mut self, _is_dark: bool, theme: &Theme) {
+    pub fn set_color(&mut self, theme: &Theme) {
         self.icon_rgba = Self::icon_color(theme);
         self.hover_rgba = Self::hover_color(theme);
     }
@@ -85,61 +74,45 @@ impl OverflowUniform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{gui::uniforms::NewTabUniform, manifest::Theme};
 
     #[test]
     fn overflow_icon_and_new_tab_icon_use_theme_foreground() {
-        use crate::{gui::uniforms::NewTabUniform, manifest::Theme};
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
+        for theme in [Theme::default_dark(), Theme::default_light()] {
             let expected: [f32; 4] = (&theme.surface.primary.foreground).into();
-            assert_eq!(OverflowUniform::new(is_dark).icon_rgba, expected);
-            assert_eq!(NewTabUniform::new(is_dark).icon_rgba, expected);
+            assert_eq!(OverflowUniform::new(&theme).icon_rgba, expected);
+            assert_eq!(NewTabUniform::new(&theme).icon_rgba, expected);
         }
     }
 
     #[test]
-    fn overflow_and_new_tab_hover_use_theme_primary_foreground_at_30_percent() {
-        use crate::{gui::uniforms::NewTabUniform, manifest::Theme};
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let expected = crate::gui::uniforms::hover_foreground_rgba(&theme);
-            assert_eq!(OverflowUniform::new(is_dark).hover_rgba, expected);
-            assert_eq!(
-                OverflowUniform::with_theme(is_dark, &theme).hover_rgba,
-                expected
-            );
-            assert_eq!(NewTabUniform::new(is_dark).hover_rgba, expected);
-            assert_eq!(
-                NewTabUniform::with_theme(is_dark, &theme).hover_rgba,
-                expected
-            );
+    fn overflow_and_new_tab_hover_use_theme_primary_foreground() {
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let expected = hover_foreground_rgba(&theme);
+            assert_eq!(OverflowUniform::new(&theme).hover_rgba, expected);
+            assert_eq!(NewTabUniform::new(&theme).hover_rgba, expected);
         }
     }
 
     #[test]
     fn overflow_and_new_tab_hover_refresh_when_theme_changes() {
-        use crate::{color::Color, gui::uniforms::NewTabUniform, manifest::Theme};
         let mut spec = (*Theme::default_dark()).clone();
-        spec.surface.primary.foreground = Color::new(12, 34, 56, 1.0);
+        spec.surface.primary.foreground = crate::color::Color::new(12, 34, 56, 1.0);
         let custom = Theme::Owned(Box::new(spec));
-        let expected = crate::gui::uniforms::hover_foreground_rgba(&custom);
+        let expected = hover_foreground_rgba(&custom);
 
-        let mut overflow = OverflowUniform::new(true);
-        overflow.set_color(true, &custom);
+        let mut overflow = OverflowUniform::new(&Theme::default_dark());
+        overflow.set_color(&custom);
         assert_eq!(overflow.hover_rgba, expected);
 
-        let mut new_tab = NewTabUniform::new(true);
-        new_tab.set_color(true, &custom);
+        let mut new_tab = NewTabUniform::new(&Theme::default_dark());
+        new_tab.set_color(&custom);
         assert_eq!(new_tab.hover_rgba, expected);
     }
 
     #[test]
     fn overflow_icon_uses_three_vertical_dots() {
-        let uniform = OverflowUniform::new(true);
+        let uniform = OverflowUniform::new(&Theme::default_dark());
         assert!(uniform.dot_radius > 0.0);
         assert!(
             uniform.dot_gap > uniform.dot_radius * 2.0,

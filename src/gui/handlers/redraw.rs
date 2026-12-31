@@ -523,7 +523,7 @@ impl RedrawRequestedHandler {
                 let height = y1.saturating_sub(y0);
                 (width > 0 && height > 0).then_some((x0, y0, width, height))
             });
-            let bg = &ctx.config.theme(ctx.is_dark).surface.primary.background;
+            let bg = &ctx.active_theme().surface.primary.background;
             let bg_rgb = [
                 (bg.red * 255.0).round().clamp(0.0, 255.0) as u8,
                 (bg.green * 255.0).round().clamp(0.0, 255.0) as u8,

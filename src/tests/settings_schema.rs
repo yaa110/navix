@@ -13,8 +13,11 @@ fn test_every_leaf_has_description_and_category() {
         assert!(!f.description.is_empty(), "missing description {}", f.path);
     }
     let cats = Config::categories();
-    assert_eq!(cats.len(), 9);
-    assert!(cats.iter().any(|(t, _)| *t == "Theme Dark"));
+    assert_eq!(cats.len(), 8);
+    assert!(
+        cats.iter()
+            .any(|(t, paths)| *t == "Theme" && paths.contains(&"theme"))
+    );
     assert!(
         Config::fields()
             .into_iter()
@@ -42,7 +45,6 @@ fn test_every_leaf_has_description_and_category() {
 #[test]
 fn test_enum_variants_cover_all_select_types() {
     for name in [
-        "Appearance",
         "ContextMenuStyle",
         "Decorations",
         "TabRestoreHistory",
@@ -65,15 +67,11 @@ fn test_enum_variants_cover_all_select_types() {
         enum_variants("TabRestoreHistory"),
         Some(&["none", "pinned", "all"][..])
     );
-    // Enum-typed fields point at the registry via type_name.
-    let appearance = Config::fields()
+    // The single theme field accepts arbitrary names and paths.
+    let theme = Config::fields()
         .into_iter()
-        .find(|f| f.path == "appearance")
+        .find(|f| f.path == "theme")
         .unwrap();
-    match appearance.kind {
-        FieldKind::Enum { type_name } => {
-            assert!(enum_variants(type_name).is_some());
-        },
-        other => panic!("appearance should be Enum, got {other:?}"),
-    }
+    assert!(matches!(theme.kind, FieldKind::Str { .. }));
+    assert!(Config::fields().iter().all(|f| f.path != "appearance"));
 }

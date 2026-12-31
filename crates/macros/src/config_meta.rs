@@ -225,7 +225,7 @@ fn kind_tokens(
         .to_string();
     match base.as_str() {
         "bool" => quote!(::navix_schema::FieldKind::Bool),
-        "Theme" | "Keymap" => {
+        "Theme" | "ThemeSetting" | "Keymap" => {
             quote!(::navix_schema::FieldKind::Str { placeholder: #placeholder, secret: #secret })
         },
         "f32" | "f64" => {

@@ -16,25 +16,23 @@ use unicode_script::Script;
 use super::{QuickTerminal, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition};
 use crate::{
     color::Color,
-    manifest::{Keymap, Kind, Spec, Theme},
+    manifest::{Keymap, Kind, Spec, Theme, ThemeSetting},
 };
 
 /// Root configuration structure.
 #[derive(Deserialize, Debug, ConfigMeta)]
 #[serde(default)]
 pub struct Config {
-    #[config(display_name = "Theme", description = "Dark and light color themes")]
-    pub theme: ColorTheme,
+    #[config(
+        display_name = "Theme",
+        description = "Theme name or path, or Inherit to follow the OS theme"
+    )]
+    pub theme: ThemeSetting,
     #[config(
         display_name = "Keymap",
         description = "Path to the keymap file or keymap settings"
     )]
     pub keymap: Keymap,
-    #[config(
-        display_name = "Appearance",
-        description = "System-wide appearance mode"
-    )]
-    pub appearance: Appearance,
     #[config(
         display_name = "Scale factor",
         description = "Global UI scale multiplier",
@@ -64,32 +62,6 @@ pub struct Config {
         description = "Font, shell, cursor and scrollback"
     )]
     pub terminal: Terminal,
-}
-
-/// System-wide appearance mode.
-#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq, ConfigMeta)]
-#[serde(rename_all = "lowercase")]
-pub enum Appearance {
-    Dark,
-    Light,
-    #[default]
-    System,
-}
-
-/// Theme configuration for dark and light modes.
-#[derive(Deserialize, Debug, PartialEq, ConfigMeta)]
-#[serde(default)]
-pub struct ColorTheme {
-    #[config(
-        display_name = "Dark theme",
-        description = "Theme used in dark mode (builtin name or file path)"
-    )]
-    pub dark: Theme,
-    #[config(
-        display_name = "Light theme",
-        description = "Theme used in light mode (builtin name or file path)"
-    )]
-    pub light: Theme,
 }
 
 /// Window-specific configuration.
@@ -493,15 +465,6 @@ impl Default for Window {
     }
 }
 
-impl Default for ColorTheme {
-    fn default() -> Self {
-        Self {
-            dark: Theme::default_dark(),
-            light: Theme::default_light(),
-        }
-    }
-}
-
 impl Default for Shell {
     fn default() -> Self {
         Self {
@@ -603,12 +566,8 @@ pub enum Tint {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: ColorTheme {
-                dark: Theme::default_dark(),
-                light: Theme::default_light(),
-            },
+            theme: ThemeSetting::default(),
             keymap: Keymap::default(),
-            appearance: Appearance::default(),
             scale_factor: 1.0,
             window: Window {
                 decorations: if cfg!(target_os = "linux") {
@@ -656,7 +615,6 @@ impl Default for Config {
 pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
     use navix_schema::EnumMeta as _;
     Some(match type_name {
-        "Appearance" => Appearance::VARIANTS,
         "ContextMenuStyle" => ContextMenuStyle::VARIANTS,
         "Decorations" => Decorations::VARIANTS,
         "TabBarPosition" => TabBarPosition::VARIANTS,
@@ -679,7 +637,7 @@ impl Config {
     /// Sidebar categories for the settings TUI: `(title, field paths)`.
     pub fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
         vec![
-            ("Appearance", vec!["appearance", "scale_factor"]),
+            ("General", vec!["scale_factor"]),
             (
                 "Window",
                 vec![
@@ -740,8 +698,7 @@ impl Config {
                     "terminal.cursor.unfocused",
                 ],
             ),
-            ("Theme Dark", vec!["theme.dark"]),
-            ("Theme Light", vec!["theme.light"]),
+            ("Theme", vec!["theme"]),
             ("Keymap", vec!["keymap"]),
         ]
     }
@@ -916,13 +873,9 @@ impl Fallback for NerdFontFallback {
 }
 
 impl Config {
-    /// Returns the active theme based on the current appearance mode.
-    pub fn theme(&self, is_dark: bool) -> &Theme {
-        if is_dark {
-            &self.theme.dark
-        } else {
-            &self.theme.light
-        }
+    /// Resolves the active theme for the current OS theme.
+    pub fn resolve_theme(&self, os_dark: bool) -> Theme {
+        self.theme.resolve(os_dark)
     }
 
     /// Measures a single monospace character cell in logical pixels.

@@ -5,7 +5,7 @@ use crate::{
     gui::{
         uniforms::{
             ButtonUniform, FLOATING_PANE_RESIZE_ICON_OPACITY, ToolbarUniform, WINDOW_RADIUS,
-            foreground_rgba_with_opacity, shadow_rgba,
+            foreground_rgba_with_opacity, has_dark_primary_text, shadow_rgba,
         },
         widgets::{
             FLOATING_PANE_BORDER_THICKNESS, FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS,
@@ -43,14 +43,14 @@ pub struct FloatingPaneUniform {
 
 impl FloatingPaneUniform {
     /// Creates a new floating pane uniform.
-    pub fn new(is_dark: bool, theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> Self {
         Self {
             background_rgba: Self::background_color(theme),
-            border_rgba: Self::border_color(is_dark, theme),
-            shadow_rgba: Self::shadow_color(is_dark, theme),
-            top_bar_rgba: ToolbarUniform::color(is_dark, theme),
+            border_rgba: Self::border_color(theme),
+            shadow_rgba: Self::shadow_color(theme),
+            top_bar_rgba: ToolbarUniform::color(theme),
             top_bar_border_rgba: ToolbarUniform::border_color(theme),
-            close_rgba: ButtonUniform::color(is_dark, theme),
+            close_rgba: ButtonUniform::color(theme),
             close_icon_rgba: ButtonUniform::icon_color(theme),
             bounds: [0.0; 4],
             resize_icon_rgba: Self::resize_icon_color(theme),
@@ -68,14 +68,14 @@ impl FloatingPaneUniform {
         }
     }
 
-    /// Updates colors based on theme and appearance.
-    pub fn set_colors(&mut self, is_dark: bool, theme: &Theme) {
+    /// Updates colors based on the active theme.
+    pub fn set_colors(&mut self, theme: &Theme) {
         self.background_rgba = Self::background_color(theme);
-        self.border_rgba = Self::border_color(is_dark, theme);
-        self.shadow_rgba = Self::shadow_color(is_dark, theme);
-        self.top_bar_rgba = ToolbarUniform::color(is_dark, theme);
+        self.border_rgba = Self::border_color(theme);
+        self.shadow_rgba = Self::shadow_color(theme);
+        self.top_bar_rgba = ToolbarUniform::color(theme);
         self.top_bar_border_rgba = ToolbarUniform::border_color(theme);
-        self.close_rgba = ButtonUniform::color(is_dark, theme);
+        self.close_rgba = ButtonUniform::color(theme);
         self.close_icon_rgba = ButtonUniform::icon_color(theme);
         self.resize_icon_rgba = Self::resize_icon_color(theme);
     }
@@ -86,19 +86,32 @@ impl FloatingPaneUniform {
         c
     }
 
-    fn border_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        foreground_rgba_with_opacity(theme, if is_dark { 0.08 } else { 0.70 })
+    fn border_color(theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(
+            theme,
+            if has_dark_primary_text(theme) {
+                0.70
+            } else {
+                0.08
+            },
+        )
     }
 
-    fn shadow_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
+    fn shadow_color(theme: &Theme) -> [f32; 4] {
         #[cfg(target_os = "linux")]
         {
-            let _ = (is_dark, theme);
             shadow_rgba(theme, 0.0)
         }
         #[cfg(not(target_os = "linux"))]
         {
-            shadow_rgba(theme, if is_dark { 0.5 } else { 0.18 })
+            shadow_rgba(
+                theme,
+                if has_dark_primary_text(theme) {
+                    0.18
+                } else {
+                    0.5
+                },
+            )
         }
     }
 
@@ -130,7 +143,7 @@ mod tests {
 
     #[test]
     fn floating_pane_shadow_is_disabled_on_linux_only() {
-        let uniform = FloatingPaneUniform::new(true, &Theme::default_dark());
+        let uniform = FloatingPaneUniform::new(&Theme::default_dark());
         #[cfg(target_os = "linux")]
         assert_eq!(uniform.shadow_rgba[3], 0.0);
         #[cfg(not(target_os = "linux"))]
@@ -139,14 +152,11 @@ mod tests {
 
     #[test]
     fn floating_pane_top_bar_matches_tab_bar_and_resize_icon_is_dimmed_foreground() {
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let uniform = FloatingPaneUniform::new(is_dark, &theme);
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let uniform = FloatingPaneUniform::new(&theme);
             assert_eq!(
                 uniform.top_bar_rgba,
-                ToolbarUniform::color(is_dark, &theme),
+                ToolbarUniform::color(&theme),
                 "floating top bar must match the tab bar background"
             );
             assert_dim_resize_icon(&uniform, &theme);
@@ -156,9 +166,9 @@ mod tests {
     #[test]
     fn floating_pane_colors_refresh_when_theme_changes() {
         let custom = theme_with_foreground(Color::new(12, 34, 56, 1.0));
-        let mut uniform = FloatingPaneUniform::new(true, &Theme::default_dark());
-        uniform.set_colors(false, &custom);
+        let mut uniform = FloatingPaneUniform::new(&Theme::default_dark());
+        uniform.set_colors(&custom);
         assert_dim_resize_icon(&uniform, &custom);
-        assert_eq!(uniform.top_bar_rgba, ToolbarUniform::color(false, &custom));
+        assert_eq!(uniform.top_bar_rgba, ToolbarUniform::color(&custom));
     }
 }

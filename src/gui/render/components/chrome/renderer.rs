@@ -25,12 +25,6 @@ impl ChromeRenderer {
         }
     }
 
-    /// Updates the theme used by chrome elements.
-    pub fn update_theme(&mut self, queue: &Queue, theme: &Theme) {
-        self.pipeline.bindings.update_theme(theme);
-        self.update_state(queue);
-    }
-
     /// Updates the visibility of chrome elements and re-syncs buffers.
     pub fn update_visibility(
         &mut self,
@@ -52,9 +46,9 @@ impl ChromeRenderer {
         self.update_tabs_scrollbar(queue);
     }
 
-    /// Updates appearance-specific properties (colors).
-    pub fn update_appearance(&mut self, queue: &Queue, is_dark: bool, theme: &Theme) {
-        self.pipeline.bindings.update_appearance(is_dark, theme);
+    /// Updates theme-derived properties (colors).
+    pub fn update_theme(&mut self, queue: &Queue, theme: &Theme) {
+        self.pipeline.bindings.update_theme(theme);
         self.update_buttons(queue);
         self.update_toolbar(queue);
         self.update_overflow(queue);
@@ -184,10 +178,9 @@ impl ChromeRenderer {
 
 impl EventListener for ChromeRenderer {
     fn on_config(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         self.pipeline.bindings.update_quick_style(ctx);
         self.update_theme(queue, theme);
-        self.update_appearance(queue, ctx.is_dark, theme);
 
         let decorations = ctx.config.window.decorations_state();
         self.pipeline
@@ -218,10 +211,10 @@ impl EventListener for ChromeRenderer {
             .set_pane_border_style(ctx.config.pane.border);
     }
 
-    fn on_appearance(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
-        let theme = ctx.config.theme(ctx.is_dark);
+    fn on_theme(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {
+        let theme = ctx.active_theme();
         self.pipeline.bindings.update_quick_style(ctx);
-        self.update_appearance(queue, ctx.is_dark, theme);
+        self.update_theme(queue, theme);
     }
 
     fn on_screen(&mut self, ctx: &Context, _device: &Device, queue: &Queue) {

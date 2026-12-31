@@ -11,7 +11,7 @@ struct TestHost;
 impl Host for TestHost {
     fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
         Some(match type_name {
-            "Appearance" => &["dark", "light"],
+            "TestMode" => &["a", "b"],
             "Tint" => &["red", "green", "blue"],
             _ => return None,
         })
@@ -61,12 +61,9 @@ fn test_validate_pending_edit_accepts_enum_variants() {
     // Regression: enum edits must be saveable. `validate_scalar` rejects
     // `Enum` (widget-only), so the save path needs the registry check.
     let kind = FieldKind::Enum {
-        type_name: "Appearance",
+        type_name: "TestMode",
     };
-    assert_eq!(
-        validate_pending_edit::<TestHost>(&kind, "dark").unwrap(),
-        "dark"
-    );
+    assert_eq!(validate_pending_edit::<TestHost>(&kind, "a").unwrap(), "a");
     assert!(validate_pending_edit::<TestHost>(&kind, "neon").is_err());
     // Scalars keep working through the same entry point.
     let float = FieldKind::Float {

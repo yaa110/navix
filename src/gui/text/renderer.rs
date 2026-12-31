@@ -90,7 +90,7 @@ impl TextRenderer {
         uniform: &TabUniform,
         scale_factor: f32,
     ) {
-        let theme = ctx.config.theme(ctx.is_dark);
+        let theme = ctx.active_theme();
         self.pipeline.bindings.tab.render(
             queue,
             &mut self.atlas,

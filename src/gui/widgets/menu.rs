@@ -274,18 +274,8 @@ pub enum MenuItem {
 }
 
 impl Menu {
-    /// Creates a new menu widget for the default appearance theme.
-    pub fn new(is_dark: bool) -> Self {
-        let theme = if is_dark {
-            Theme::default_dark()
-        } else {
-            Theme::default_light()
-        };
-        Self::new_with_theme(is_dark, &theme)
-    }
-
-    /// Creates a new menu widget with colors derived from an explicit theme.
-    pub fn new_with_theme(is_dark: bool, theme: &Theme) -> Self {
+    /// Creates a new menu widget with colors derived from the active theme.
+    pub fn new(theme: &Theme) -> Self {
         let mut menu = Self {
             items: Vec::new(),
             cache_key: MenuCacheKey::None,
@@ -300,7 +290,7 @@ impl Menu {
             cursor_visible: true,
             toast_action_label: TOAST_ACTION_LABEL,
             hover_bounds: None,
-            uniform: MenuUniform::with_theme(is_dark, theme),
+            uniform: MenuUniform::new(theme),
             panel_background_rgba: [0.0; 4],
             context_background_rgba: [0.0; 4],
             panel_border_rgba: [0.0; 4],
@@ -308,19 +298,19 @@ impl Menu {
             error_rgba: [0.0; 4],
             mode_badge_background_opacity: 0.0,
         };
-        menu.set_theme(is_dark, theme);
+        menu.set_theme(theme);
         menu
     }
 
     /// Refreshes theme-derived menu colors.
-    pub fn set_theme(&mut self, is_dark: bool, theme: &Theme) {
+    pub fn set_theme(&mut self, theme: &Theme) {
         self.panel_background_rgba = context_menu_background_rgba(theme);
         self.context_background_rgba = self.panel_background_rgba;
         self.panel_border_rgba = context_menu_border_rgba(theme);
         self.context_border_rgba = self.panel_border_rgba;
         self.error_rgba = (&theme.palettes.normal.red).into();
         self.mode_badge_background_opacity = mode_badge_background_opacity(theme);
-        self.uniform.set_color(is_dark, theme);
+        self.uniform.set_color(theme);
         self.uniform
             .set_background_rgba(self.background_rgba_for(self.cache_key));
         self.uniform.border_rgba = self.border_rgba_for(self.cache_key);
@@ -1198,11 +1188,8 @@ mod tests {
             gui::uniforms::{context_menu_background_rgba, context_menu_border_rgba},
             manifest::Theme,
         };
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let menu = Menu::new_with_theme(is_dark, &theme);
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let menu = Menu::new(&theme);
             let expected_bg = context_menu_background_rgba(&theme);
             let expected_border = context_menu_border_rgba(&theme);
             let expected_error: [f32; 4] = (&theme.palettes.normal.red).into();
@@ -1237,8 +1224,8 @@ mod tests {
         let mut spec = (*Theme::default_dark()).clone();
         spec.surface.primary.background = Color::new(10, 20, 30, 1.0);
         let custom = Theme::Owned(Box::new(spec));
-        let mut menu = Menu::new_with_theme(true, &Theme::default_dark());
-        menu.set_theme(true, &custom);
+        let mut menu = Menu::new(&Theme::default_dark());
+        menu.set_theme(&custom);
         assert_eq!(
             menu.background_rgba_for(MenuCacheKey::ContextMenu),
             context_menu_background_rgba(&custom)
@@ -1381,7 +1368,7 @@ mod tests {
                 .any(|item| matches!(item, MenuItem::Checkbox { checked: true, .. }))
         );
 
-        let mut menu = Menu::new(true);
+        let mut menu = Menu::new(&Theme::default_dark());
         menu.set_items(
             MenuCacheKey::CloseConfirm,
             MenuItem::close_confirm_items("tab", false),
@@ -1468,7 +1455,7 @@ mod tests {
             ]
         );
 
-        let mut menu = Menu::new(true);
+        let mut menu = Menu::new(&Theme::default_dark());
         menu.set_items(MenuCacheKey::CaptureDialog, items);
         menu.set_width(CAPTURE_DIALOG_WIDTH);
         menu.x = 20.0;
@@ -1687,14 +1674,14 @@ mod tests {
             x: 0.0,
             y: 0.0,
             width: MENU_WIDTH,
-            ..Menu::new(true)
+            ..Menu::new(&Theme::default_dark())
         };
         let (dec, value, inc) = menu.stepper_button_rects(0.0);
         assert!(dec[0] + dec[2] < inc[0], "- must sit left of +");
         assert!(dec[0] + dec[2] < value[0]);
         assert!(value[0] + value[2] < inc[0]);
 
-        let mut menu = Menu::new(true);
+        let mut menu = Menu::new(&Theme::default_dark());
         menu.set_items(
             MenuCacheKey::OverflowMenu,
             MenuItem::overflow_items(1.1, 15.0),

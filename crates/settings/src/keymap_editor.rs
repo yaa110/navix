@@ -381,7 +381,7 @@ impl KeymapEditor {
 
     /// Renders the full-screen Keymap Editor UI using the default dark palette.
     pub fn render(&mut self, f: &mut Frame) {
-        self.render_with_palette(f, &Palette::dark());
+        self.render_with_palette(f, &Palette::from_preview(&crate::ThemePreview::default()));
     }
 
     /// Renders the full-screen Keymap Editor UI using the supplied palette.
@@ -1162,7 +1162,10 @@ pub fn crossterm_key_to_config(code: KeyCode, mods: KeyModifiers) -> Option<Stri
 /// Formats a config-syntax binding (e.g. `"Ctrl Shift KeyT"`) into styled keycap spans
 /// using the default dark palette.
 pub fn keycap_spans(binding: &str) -> Vec<Span<'static>> {
-    keycap_spans_with_palette(binding, &Palette::dark())
+    keycap_spans_with_palette(
+        binding,
+        &Palette::from_preview(&crate::ThemePreview::default()),
+    )
 }
 
 /// Formats a config-syntax binding (e.g. `"Ctrl Shift KeyT"`) into styled keycap spans.

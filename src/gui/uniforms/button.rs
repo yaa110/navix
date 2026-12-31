@@ -4,7 +4,7 @@ use navix_macros::Std140;
 use crate::{
     gui::{
         handlers::HitObject,
-        uniforms::{darkest_theme_rgba, foreground_rgba_with_opacity},
+        uniforms::{darkest_theme_rgba, foreground_rgba_with_opacity, has_dark_primary_text},
     },
     manifest::Theme,
 };
@@ -27,9 +27,9 @@ pub struct ButtonUniform {
 
 impl ButtonUniform {
     /// Creates a new button uniform.
-    pub fn new(is_dark: bool, theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> Self {
         Self {
-            rgba: Self::color(is_dark, theme),
+            rgba: Self::color(theme),
             icon_rgba: Self::icon_color(theme),
             radius: BUTTON_RADIUS,
             margin: BUTTON_MARGIN,
@@ -39,8 +39,8 @@ impl ButtonUniform {
     }
 
     /// Updates the button colors from the active theme.
-    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
-        self.rgba = Self::color(is_dark, theme);
+    pub fn set_color(&mut self, theme: &Theme) {
+        self.rgba = Self::color(theme);
         self.icon_rgba = Self::icon_color(theme);
     }
 
@@ -92,8 +92,15 @@ impl ButtonUniform {
     }
 
     /// Returns the theme-derived button background color.
-    pub fn color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        foreground_rgba_with_opacity(theme, if is_dark { 0.30 } else { 0.50 })
+    pub fn color(theme: &Theme) -> [f32; 4] {
+        foreground_rgba_with_opacity(
+            theme,
+            if has_dark_primary_text(theme) {
+                0.50
+            } else {
+                0.30
+            },
+        )
     }
 
     /// Returns the theme-derived glyph color for window controls.
@@ -109,13 +116,16 @@ mod tests {
 
     #[test]
     fn button_colors_follow_theme_foreground_and_surface_contrast() {
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let uniform = ButtonUniform::new(is_dark, &theme);
-            let expected_fill =
-                foreground_rgba_with_opacity(&theme, if is_dark { 0.30 } else { 0.50 });
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let uniform = ButtonUniform::new(&theme);
+            let expected_fill = foreground_rgba_with_opacity(
+                &theme,
+                if has_dark_primary_text(&theme) {
+                    0.50
+                } else {
+                    0.30
+                },
+            );
             assert_eq!(uniform.rgba, expected_fill);
             assert_eq!(uniform.icon_rgba, darkest_theme_rgba(&theme));
         }

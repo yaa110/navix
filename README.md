@@ -34,7 +34,7 @@ Navix began as a hands-on way to learn how a terminal works—from PTYs and VTE 
 - **Built-in screenshot capture**: Capture crisp GPU-rendered PNG screenshots of the terminal (including split panes, borders, and the floating pane) directly to your Desktop via shortcut (`Cmd+Shift+S` on macOS, `Ctrl+Alt+Shift+S` on Linux, or `Prefix + Alt+P`) or the right-click context menu, with an auto-hiding toast confirmation.
 - **Rich text & Unicode**: Full UTF-8, CJK wide characters, color emoji & ZWJ clusters (`Mode 2027`), box-drawing alignment, Unicode BiDi (RTL), and built-in `Noto Sans Arabic` shaping for Persian/Arabic alongside `JetBrains Mono`.
 - **Input & shell integration**: Kitty keyboard protocol, `modifyOtherKeys`, SGR mouse tracking, configurable scroll speed (`terminal.scroll_speed`), bracketed paste, and automatic shell integration (`OSC 7` / `OSC 133`) for Fish, Zsh, Bash, and Nushell.
-- **Themes & keymaps**: Built-in dark and light themes with automatic system appearance switching, configurable padding/fonts/cursor, and standardized Direct and Prefix (`Ctrl+B`) keymaps.
+- **Themes & keymaps**: Built-in themes with `Inherit` following the OS theme by default, configurable padding/fonts/cursor, and standardized Direct and Prefix (`Ctrl+B`) keymaps.
 
 ## Screenshots
 
@@ -123,7 +123,7 @@ navix config
 
 Navix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) for configuration, custom themes, and custom keymaps. See the [`example/`](example/) directory for ready-to-use manifests:
 
-- [`example/config.yaml`](example/config.yaml) — `kind: Config` (appearance, window, context menu, tabs, panes, scroll speed, fonts, cursor, shell)
+- [`example/config.yaml`](example/config.yaml): `kind: Config` (theme, window, context menu, tabs, panes, scroll speed, fonts, cursor, shell)
 - [`example/theme.yaml`](example/theme.yaml) — `kind: Theme` (16-color ANSI palette + primary, selection, and cursor surfaces)
 - [`example/keymap.yaml`](example/keymap.yaml) — `kind: Keymap` (direct or prefix-mode keybinding overrides)
 

@@ -1,14 +1,14 @@
 use crate::{color::Color, gui::uniforms::ToolbarUniform, manifest::Theme};
 
-/// Opacity used for secondary/dimmed UI elements in dark appearance.
+/// Opacity used for secondary/dimmed UI elements in dark themes.
 pub const DIM_FOREGROUND_OPACITY_DARK: f32 = 0.7;
-/// Opacity used for secondary/dimmed UI elements in light appearance.
+/// Opacity used for secondary/dimmed UI elements in light themes.
 pub const DIM_FOREGROUND_OPACITY_LIGHT: f32 = 0.8;
-/// Opacity used for unselected pane borders and stacked-pane dividers in dark
-/// appearance.
+/// Opacity used for unselected pane borders and stacked-pane dividers on dark
+/// themes.
 pub const UNSELECTED_PANE_BORDER_OPACITY_DARK: f32 = 0.5;
-/// Opacity used for unselected pane borders and stacked-pane dividers in light
-/// appearance.
+/// Opacity used for unselected pane borders and stacked-pane dividers on light
+/// themes.
 pub const UNSELECTED_PANE_BORDER_OPACITY_LIGHT: f32 = 0.55;
 /// Opacity used for the floating pane's bottom-right resize grip.
 pub const FLOATING_PANE_RESIZE_ICON_OPACITY: f32 = 0.55;
@@ -44,7 +44,7 @@ pub fn primary_foreground_rgba(theme: &Theme) -> [f32; 4] {
 /// Hover opacity for the theme: 10% when primary text is dark or near black,
 /// otherwise 5%.
 pub fn hover_foreground_opacity(theme: &Theme) -> f32 {
-    if is_dark_primary_text(theme) {
+    if has_dark_primary_text(theme) {
         HOVER_FOREGROUND_OPACITY_DARK_TEXT
     } else {
         HOVER_FOREGROUND_OPACITY
@@ -52,13 +52,13 @@ pub fn hover_foreground_opacity(theme: &Theme) -> f32 {
 }
 
 /// Whether the theme primary foreground is dark or near black.
-pub fn is_dark_primary_text(theme: &Theme) -> bool {
+pub fn has_dark_primary_text(theme: &Theme) -> bool {
     color_luma(&theme.surface.primary.foreground) < DARK_FOREGROUND_LUMA_THRESHOLD
 }
 
 /// Adaptive opacity for the shortcuts direct/prefix mode badge background.
 pub fn mode_badge_background_opacity(theme: &Theme) -> f32 {
-    if is_dark_primary_text(theme) {
+    if has_dark_primary_text(theme) {
         MODE_BADGE_BACKGROUND_OPACITY_DARK_TEXT
     } else {
         MODE_BADGE_BACKGROUND_OPACITY
@@ -127,34 +127,33 @@ pub fn foreground_rgba_with_opacity(theme: &Theme, opacity: f32) -> [f32; 4] {
     color.into()
 }
 
-/// Opacity used for secondary/dimmed UI elements in the active appearance.
-pub fn dim_foreground_opacity(is_dark: bool) -> f32 {
-    if is_dark {
-        DIM_FOREGROUND_OPACITY_DARK
-    } else {
+/// Opacity used for secondary/dimmed UI elements based on theme tone.
+pub fn dim_foreground_opacity(theme: &Theme) -> f32 {
+    if has_dark_primary_text(theme) {
         DIM_FOREGROUND_OPACITY_LIGHT
+    } else {
+        DIM_FOREGROUND_OPACITY_DARK
     }
 }
 
 /// Dimmed primary foreground color used for unselected/secondary UI chrome.
-pub fn dim_foreground_rgba(theme: &Theme, is_dark: bool) -> [f32; 4] {
-    foreground_rgba_with_opacity(theme, dim_foreground_opacity(is_dark))
+pub fn dim_foreground_rgba(theme: &Theme) -> [f32; 4] {
+    foreground_rgba_with_opacity(theme, dim_foreground_opacity(theme))
 }
 
-/// Opacity used for unselected pane borders and stacked-pane dividers in the
-/// active appearance.
-pub fn unselected_pane_border_opacity(is_dark: bool) -> f32 {
-    if is_dark {
-        UNSELECTED_PANE_BORDER_OPACITY_DARK
-    } else {
+/// Opacity used for unselected pane borders and stacked-pane dividers.
+pub fn unselected_pane_border_opacity(theme: &Theme) -> f32 {
+    if has_dark_primary_text(theme) {
         UNSELECTED_PANE_BORDER_OPACITY_LIGHT
+    } else {
+        UNSELECTED_PANE_BORDER_OPACITY_DARK
     }
 }
 
 /// Primary foreground color used for unselected pane borders and stacked-pane
 /// dividers.
-pub fn unselected_pane_border_rgba(theme: &Theme, is_dark: bool) -> [f32; 4] {
-    foreground_rgba_with_opacity(theme, unselected_pane_border_opacity(is_dark))
+pub fn unselected_pane_border_rgba(theme: &Theme) -> [f32; 4] {
+    foreground_rgba_with_opacity(theme, unselected_pane_border_opacity(theme))
 }
 
 /// Colors shared by shortcut and Helix badge keycaps: primary-foreground key
@@ -168,10 +167,10 @@ pub struct KeycapColors {
     pub text: [f32; 4],
 }
 
-/// Derives keycap colors from the active theme and appearance.
-pub fn keycap_colors(is_dark: bool, theme: &Theme) -> KeycapColors {
+/// Derives keycap colors from the active theme.
+pub fn keycap_colors(theme: &Theme) -> KeycapColors {
     let fg = primary_foreground_rgba(theme);
-    let bg = ToolbarUniform::color(is_dark, theme);
+    let bg = ToolbarUniform::color(theme);
     KeycapColors {
         lip: rgba_with_opacity(fg, KEYCAP_LIP_OPACITY),
         border: rgba_with_opacity(fg, KEYCAP_BORDER_OPACITY),
@@ -248,14 +247,11 @@ mod tests {
 
     #[test]
     fn keycap_colors_use_theme_foreground_and_background() {
-        for (is_dark, theme) in [
-            (true, Theme::default_dark()),
-            (false, Theme::default_light()),
-        ] {
-            let colors = keycap_colors(is_dark, &theme);
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let colors = keycap_colors(&theme);
             let mut fg = primary_foreground_rgba(&theme);
             fg[3] = 1.0;
-            let bg = ToolbarUniform::color(is_dark, &theme);
+            let bg = ToolbarUniform::color(&theme);
             assert_eq!(colors.face, rgba_with_opacity(fg, KEYCAP_FACE_OPACITY));
             assert_eq!(colors.border, rgba_with_opacity(fg, KEYCAP_BORDER_OPACITY));
             assert_eq!(colors.lip, rgba_with_opacity(fg, KEYCAP_LIP_OPACITY));

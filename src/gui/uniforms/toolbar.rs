@@ -3,7 +3,9 @@ use navix_macros::Std140;
 
 use crate::{
     color::Color,
-    gui::uniforms::{BUTTON_MARGIN, BUTTON_RADIUS, foreground_rgba_with_opacity},
+    gui::uniforms::{
+        BUTTON_MARGIN, BUTTON_RADIUS, foreground_rgba_with_opacity, has_dark_primary_text,
+    },
     manifest::{TabBarPosition, Theme},
 };
 
@@ -26,9 +28,9 @@ pub struct ToolbarUniform {
 
 impl ToolbarUniform {
     /// Creates a new toolbar uniform.
-    pub fn new(is_dark: bool, theme: &Theme, position: TabBarPosition) -> Self {
+    pub fn new(theme: &Theme, position: TabBarPosition) -> Self {
         Self {
-            rgba: Self::color(is_dark, theme),
+            rgba: Self::color(theme),
             border_rgba: Self::border_color(theme),
             orientation: position.as_shader_f32(),
             sidebar_width: SIDEBAR_WIDTH,
@@ -100,9 +102,9 @@ impl ToolbarUniform {
         }
     }
 
-    /// Updates colors based on appearance and theme.
-    pub fn set_color(&mut self, is_dark: bool, theme: &Theme) {
-        self.rgba = Self::color(is_dark, theme);
+    /// Updates colors from the active theme.
+    pub fn set_color(&mut self, theme: &Theme) {
+        self.rgba = Self::color(theme);
         self.border_rgba = Self::border_color(theme);
     }
 
@@ -112,28 +114,23 @@ impl ToolbarUniform {
     }
 
     /// Returns the tab-bar/toolbar background color derived from the active
-    /// theme's primary background. The background is darkened by 30% in dark
-    /// appearance and 20% in light appearance; if the theme background is too
-    /// dark to represent a darker color (for example pure black), it is
-    /// lightened toward white using the same appearance-specific shift.
-    pub fn color(is_dark: bool, theme: &Theme) -> [f32; 4] {
-        toolbar_color_for_background(&theme.surface.primary.background, is_dark).into()
+    /// theme's primary background. Dark themes darken by 30%; light themes
+    /// darken by 20%. If the background is too dark to darken visibly, it is
+    /// lightened by the same shift.
+    pub fn color(theme: &Theme) -> [f32; 4] {
+        let shift = if has_dark_primary_text(theme) {
+            TOOLBAR_LIGHT_SHIFT
+        } else {
+            TOOLBAR_DARK_SHIFT
+        };
+        toolbar_color_for_background(&theme.surface.primary.background, shift).into()
     }
 }
 
 const TOOLBAR_DARK_SHIFT: f32 = 0.30;
 const TOOLBAR_LIGHT_SHIFT: f32 = 0.20;
 
-fn toolbar_color_shift(is_dark: bool) -> f32 {
-    if is_dark {
-        TOOLBAR_DARK_SHIFT
-    } else {
-        TOOLBAR_LIGHT_SHIFT
-    }
-}
-
-fn toolbar_color_for_background(bg: &Color, is_dark: bool) -> Color {
-    let shift = toolbar_color_shift(is_dark);
+fn toolbar_color_for_background(bg: &Color, shift: f32) -> Color {
     let darker = Color {
         red: (bg.red * (1.0 - shift)).clamp(0.0, 1.0),
         green: (bg.green * (1.0 - shift)).clamp(0.0, 1.0),
@@ -174,30 +171,30 @@ mod tests {
     fn toolbar_color_darkens_dark_theme_by_30_percent_and_light_theme_by_20_percent() {
         let dark = Theme::default_dark();
         let dark_bg = &dark.surface.primary.background;
-        let derived_dark = toolbar_color_for_background(dark_bg, true);
+        let derived_dark = toolbar_color_for_background(dark_bg, 0.30);
         assert_close(derived_dark.red, dark_bg.red * 0.70);
         assert_close(derived_dark.green, dark_bg.green * 0.70);
         assert_close(derived_dark.blue, dark_bg.blue * 0.70);
         assert_close(derived_dark.alpha, dark_bg.alpha);
         let expected_dark: [f32; 4] = derived_dark.into();
-        assert_eq!(ToolbarUniform::color(true, &dark), expected_dark);
+        assert_eq!(ToolbarUniform::color(&dark), expected_dark);
 
         let light = Theme::default_light();
         let light_bg = &light.surface.primary.background;
-        let derived_light = toolbar_color_for_background(light_bg, false);
+        let derived_light = toolbar_color_for_background(light_bg, 0.20);
         assert_close(derived_light.red, light_bg.red * 0.80);
         assert_close(derived_light.green, light_bg.green * 0.80);
         assert_close(derived_light.blue, light_bg.blue * 0.80);
         assert_close(derived_light.alpha, light_bg.alpha);
         let expected_light: [f32; 4] = derived_light.into();
-        assert_eq!(ToolbarUniform::color(false, &light), expected_light);
+        assert_eq!(ToolbarUniform::color(&light), expected_light);
     }
 
     #[test]
-    fn toolbar_color_falls_back_to_lighter_using_appearance_shift_for_black() {
+    fn toolbar_color_falls_back_to_lighter_using_theme_shift_for_black() {
         let black = Color::new(0, 0, 0, 1.0);
-        for (is_dark, shift) in [(true, 0.30), (false, 0.20)] {
-            let derived = toolbar_color_for_background(&black, is_dark);
+        for shift in [0.30, 0.20] {
+            let derived = toolbar_color_for_background(&black, shift);
             assert_close(derived.red, shift);
             assert_close(derived.green, shift);
             assert_close(derived.blue, shift);
@@ -208,8 +205,8 @@ mod tests {
     #[test]
     fn toolbar_color_falls_back_when_darkening_rounds_back_to_same_color() {
         let near_black = Color::new(1, 1, 1, 0.75);
-        for (is_dark, shift) in [(true, 0.30), (false, 0.20)] {
-            let derived = toolbar_color_for_background(&near_black, is_dark);
+        for shift in [0.30, 0.20] {
+            let derived = toolbar_color_for_background(&near_black, shift);
             let expected = 1.0 / 255.0 + (1.0 - 1.0 / 255.0) * shift;
             assert_close(derived.red, expected);
             assert_close(derived.green, expected);
