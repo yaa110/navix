@@ -252,6 +252,10 @@ fn test_host_defaults_and_keymap_round_trip() {
         Some("beam")
     );
     assert_eq!(
+        NavixHost::default_value("terminal.cursor.thickness").as_deref(),
+        Some("1.0")
+    );
+    assert_eq!(
         NavixHost::default_value("quick_terminal.enabled").as_deref(),
         Some("false")
     );

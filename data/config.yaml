@@ -43,7 +43,7 @@ spec:
       shape: beam
       blink: true
       blink_interval: 530ms
-      thickness: 2.0
+      thickness: 1.0
       unfocused: hollow
     shell:
       command: /bin/sh

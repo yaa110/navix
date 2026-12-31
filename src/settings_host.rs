@@ -131,7 +131,7 @@ impl Host for NavixHost {
             "terminal.cursor.shape" => "beam",
             "terminal.cursor.blink" => "true",
             "terminal.cursor.blink_interval" => "530ms",
-            "terminal.cursor.thickness" => "2.0",
+            "terminal.cursor.thickness" => "1.0",
             "terminal.cursor.unfocused" => "hollow",
             "keymap" => "default",
             _ => return None,

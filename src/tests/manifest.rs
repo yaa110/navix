@@ -398,6 +398,7 @@ fn test_default_cursor_shape_is_beam() {
         crate::manifest::CursorShape::default(),
         crate::manifest::CursorShape::Beam
     );
+    assert_eq!(Config::default().terminal.cursor.thickness, 1.0);
 }
 
 #[test]

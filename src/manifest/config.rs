@@ -969,7 +969,7 @@ impl Default for Cursor {
             shape: CursorShape::default(),
             blink: true,
             blink_interval: Duration::from_millis(530),
-            thickness: 2.0,
+            thickness: 1.0,
             unfocused: UnfocusedCursorShape::default(),
         }
     }

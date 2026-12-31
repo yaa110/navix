@@ -81,7 +81,7 @@ spec:
       shape: beam
       blink: true
       blink_interval: 530ms
-      thickness: 2.0
+      thickness: 1.0
       # hidden | hollow | steady
       unfocused: hollow
     # Custom shell override (omit or set null to use $SHELL); example uses /bin/sh
