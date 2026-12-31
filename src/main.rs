@@ -35,8 +35,8 @@ fn main() -> ExitCode {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         },
-        Some(Commands::Debug) => {
-            if let Err(err) = navix::cmd::run(&args.config) {
+        Some(Commands::Debug { paths }) => {
+            if let Err(err) = navix::cmd::run(&args.config, paths) {
                 eprintln!("failed to collect debug information: {err}");
                 return ExitCode::FAILURE;
             }

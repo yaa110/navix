@@ -30,7 +30,11 @@ pub enum Commands {
     /// Print the Navix version.
     Version,
     /// Print diagnostic information for bug reports.
-    Debug,
+    Debug {
+        /// Include local config and log file paths.
+        #[arg(long)]
+        paths: bool,
+    },
     /// Internal detached helper for Quick Terminal.
     #[command(hide = true)]
     QuickTerminal {

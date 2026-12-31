@@ -11,13 +11,13 @@ use wgpu::{
 use crate::log::Log;
 
 /// Prints concise diagnostic information for issue reports.
-pub fn run(config_path: &str) -> Result<()> {
-    print!("{}", render(config_path));
+pub fn run(config_path: &str, paths: bool) -> Result<()> {
+    print!("{}", render(config_path, paths));
     Ok(())
 }
 
 /// Builds the diagnostic report, one `key: value` line per item.
-pub fn render(config_path: &str) -> String {
+pub fn render(config_path: &str, paths: bool) -> String {
     let mut lines = vec![
         format!("navix: {}", env!("CARGO_PKG_VERSION")),
         format!(
@@ -49,9 +49,11 @@ pub fn render(config_path: &str) -> String {
                 .or_else(|_| env::var("LANG"))
                 .unwrap_or_else(|_| "unknown".to_owned())
         ),
-        format!("config: {config_path}"),
-        format!("log: {}", Log::path()),
     ];
+    if paths {
+        lines.push(format!("config: {config_path}"));
+        lines.push(format!("log: {}", Log::path()));
+    }
     lines.extend(gpu_lines());
     lines.join("\n") + "\n"
 }
@@ -213,7 +215,7 @@ mod tests {
 
     #[test]
     fn diagnostic_report_is_one_line_per_item() {
-        let report = render("/tmp/navix.yaml");
+        let report = render("/tmp/navix.yaml", false);
         assert!(report.ends_with('\n'));
         for line in report.lines() {
             assert!(line.contains(": "), "line must be key: value: {line}");
@@ -221,6 +223,12 @@ mod tests {
         assert!(report.starts_with("navix: "));
         assert!(report.contains("\nos: "));
         assert!(report.contains("\ngpu: "));
+        assert!(!report.contains("\nconfig: "));
+        assert!(!report.contains("\nlog: "));
+
+        let with_paths = render("/tmp/navix.yaml", true);
+        assert!(with_paths.contains("\nconfig: /tmp/navix.yaml\n"));
+        assert!(with_paths.contains("\nlog: "));
     }
 
     #[cfg(target_os = "linux")]
