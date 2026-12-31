@@ -1791,7 +1791,7 @@ dependencies = [
 
 [[package]]
 name = "navix"
-version = "1.10.0"
+version = "1.10.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1849,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "navix-macros"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "navix-macros",
  "navix-schema",
@@ -1861,7 +1861,7 @@ dependencies = [
 
 [[package]]
 name = "navix-pty"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "io-uring",
  "libc",
@@ -1875,7 +1875,7 @@ version = "1.1.0"
 
 [[package]]
 name = "navix-settings"
-version = "1.2.3"
+version = "1.2.4"
 dependencies = [
  "anyhow",
  "crossterm",
