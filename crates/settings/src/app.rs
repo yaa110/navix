@@ -916,7 +916,7 @@ impl<H: Host> App<H> {
         false
     }
 
-    /// Increments or decrements a numeric or boolean field inline via ◄ / ►.
+    /// Steps the selected field inline via Left / Right.
     fn step_numeric(&mut self, dir: i32) {
         let Some(meta) = self.field_at_sel().cloned() else {
             return;
@@ -946,6 +946,35 @@ impl<H: Host> App<H> {
                 let next = ((cur + f64::from(dir) * step) * 100.0).round() / 100.0;
                 let clamped = next.clamp(lo, hi);
                 self.set_edit(meta.path, format!("{clamped:.1}"));
+            },
+            FieldKind::Enum { type_name } => {
+                let Some(options) = H::enum_variants(type_name) else {
+                    return;
+                };
+                if let Some(next) = step_option(options, &shown, dir) {
+                    self.set_edit(meta.path, next);
+                }
+            },
+            FieldKind::Color => {
+                let Some(options) = H::enum_variants("Tint") else {
+                    return;
+                };
+                if let Some(next) = step_option(options, &shown, dir) {
+                    self.set_edit(meta.path, next);
+                }
+            },
+            FieldKind::Duration => {
+                let Ok(current) = duration_str::parse(shown.trim()) else {
+                    return;
+                };
+                let step_ms = 10u128;
+                let current_ms = current.as_millis();
+                let next_ms = if dir < 0 {
+                    current_ms.saturating_sub(step_ms)
+                } else {
+                    current_ms.saturating_add(step_ms)
+                };
+                self.set_edit(meta.path, format!("{next_ms}ms"));
             },
             _ => {},
         }
@@ -1575,15 +1604,15 @@ impl<H: Host> App<H> {
                     FieldKind::Int {
                         min: Some(lo),
                         max: Some(hi),
-                    } => format!("int  {lo}..={hi}"),
+                    } => format!("int  {lo}..={hi}  (◄► to step)"),
                     FieldKind::Float {
                         min: Some(lo),
                         max: Some(hi),
-                    } => format!("float  {lo}..={hi}"),
+                    } => format!("float  {lo}..={hi}  (◄► to step)"),
                     FieldKind::Bool => "bool  (Space / ◄► to toggle)".to_owned(),
-                    FieldKind::Enum { .. } => "enum  (Enter to choose)".to_owned(),
-                    FieldKind::Color => "color  (named tint or #RRGGBB)".to_owned(),
-                    FieldKind::Duration => "duration  (e.g. 530ms, 1s)".to_owned(),
+                    FieldKind::Enum { .. } => "enum  (Enter to choose · ◄► to cycle)".to_owned(),
+                    FieldKind::Color => "color  (named tint or #RRGGBB · ◄► to cycle)".to_owned(),
+                    FieldKind::Duration => "duration  (e.g. 530ms, 1s · ◄► to step)".to_owned(),
                     FieldKind::StringList => "list  (Enter to edit items)".to_owned(),
                     FieldKind::StringMap => "map  (Enter to edit key=value pairs)".to_owned(),
                     FieldKind::KeyBinding => {
@@ -1969,6 +1998,22 @@ fn font_picker_options(fonts: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+fn step_option(options: &[&str], current: &str, dir: i32) -> Option<String> {
+    if options.is_empty() {
+        return None;
+    }
+    let current = current.trim();
+    let index = options
+        .iter()
+        .position(|option| option.eq_ignore_ascii_case(current));
+    let next = match index {
+        Some(index) => (index as i32 + dir).rem_euclid(options.len() as i32) as usize,
+        None if dir < 0 => options.len() - 1,
+        None => 0,
+    };
+    Some(options[next].to_owned())
 }
 
 fn font_edit_value(choice: &str) -> &str {
@@ -2422,5 +2467,196 @@ mod theme_palette_tests {
         app.system_is_dark = false;
         app.palette = app.compute_palette();
         assert_eq!(app.palette.text, Color::Rgb(20, 20, 20));
+    }
+}
+
+#[cfg(test)]
+mod stepping_tests {
+    use navix_schema::{FieldKind, FieldMeta};
+
+    use super::{App, Mode};
+    use crate::{Host, ThemePreview};
+
+    struct StepHost;
+
+    impl Host for StepHost {
+        fn enum_variants(name: &str) -> Option<&'static [&'static str]> {
+            match name {
+                "CursorShape" => Some(&["block", "beam", "underline"]),
+                "Tint" => Some(&["black", "red", "foreground"]),
+                _ => None,
+            }
+        }
+
+        fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
+            vec![(
+                "Test",
+                vec![
+                    "enum_field",
+                    "color_field",
+                    "bool_field",
+                    "float_field",
+                    "int_field",
+                    "duration_field",
+                ],
+            )]
+        }
+
+        fn theme_names() -> &'static [&'static str] {
+            &[]
+        }
+
+        fn theme_preview(_name: &str) -> ThemePreview {
+            ThemePreview::default()
+        }
+
+        fn default_value(path: &str) -> Option<String> {
+            Some(
+                match path {
+                    "enum_field" => "beam",
+                    "color_field" => "foreground",
+                    "bool_field" => "false",
+                    "float_field" => "1.0",
+                    "int_field" => "10",
+                    "duration_field" => "530ms",
+                    _ => return None,
+                }
+                .to_owned(),
+            )
+        }
+    }
+
+    fn app_for(dir: &tempfile::TempDir) -> App<StepHost> {
+        let path = dir.path().join("navix.yaml");
+        let fields = [
+            FieldMeta {
+                path: "enum_field",
+                display_name: "Enum",
+                description: "Enum field",
+                kind: FieldKind::Enum {
+                    type_name: "CursorShape",
+                },
+            },
+            FieldMeta {
+                path: "color_field",
+                display_name: "Color",
+                description: "Color field",
+                kind: FieldKind::Color,
+            },
+            FieldMeta {
+                path: "bool_field",
+                display_name: "Bool",
+                description: "Bool field",
+                kind: FieldKind::Bool,
+            },
+            FieldMeta {
+                path: "float_field",
+                display_name: "Float",
+                description: "Float field",
+                kind: FieldKind::Float {
+                    min: Some(0.5),
+                    max: Some(3.0),
+                },
+            },
+            FieldMeta {
+                path: "int_field",
+                display_name: "Int",
+                description: "Int field",
+                kind: FieldKind::Int {
+                    min: Some(0),
+                    max: Some(20),
+                },
+            },
+            FieldMeta {
+                path: "duration_field",
+                display_name: "Duration",
+                description: "Duration field",
+                kind: FieldKind::Duration,
+            },
+        ];
+        App::<StepHost>::new(
+            path.to_str().unwrap(),
+            &fields,
+            &[(
+                "Test",
+                vec![
+                    "enum_field",
+                    "color_field",
+                    "bool_field",
+                    "float_field",
+                    "int_field",
+                    "duration_field",
+                ],
+            )],
+        )
+    }
+
+    #[test]
+    fn arrows_step_enums_colors_booleans_numbers_and_durations() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_for(&dir);
+        assert_eq!(app.mode, Mode::Browse);
+
+        app.sel = 0;
+        app.step_numeric(1);
+        assert_eq!(
+            app.edited.get("enum_field").map(String::as_str),
+            Some("underline")
+        );
+        app.step_numeric(1);
+        assert_eq!(
+            app.edited.get("enum_field").map(String::as_str),
+            Some("block")
+        );
+        app.step_numeric(-1);
+        assert_eq!(
+            app.edited.get("enum_field").map(String::as_str),
+            Some("underline")
+        );
+
+        app.sel = 1;
+        app.step_numeric(1);
+        assert_eq!(
+            app.edited.get("color_field").map(String::as_str),
+            Some("black")
+        );
+        app.step_numeric(-1);
+        assert_eq!(
+            app.edited.get("color_field").map(String::as_str),
+            Some("foreground")
+        );
+
+        app.sel = 2;
+        app.step_numeric(1);
+        assert_eq!(
+            app.edited.get("bool_field").map(String::as_str),
+            Some("true")
+        );
+
+        app.sel = 3;
+        app.step_numeric(1);
+        assert_eq!(
+            app.edited.get("float_field").map(String::as_str),
+            Some("1.1")
+        );
+
+        app.sel = 4;
+        app.step_numeric(1);
+        assert_eq!(app.edited.get("int_field").map(String::as_str), Some("11"));
+
+        app.sel = 5;
+        app.step_numeric(1);
+        assert_eq!(
+            app.edited.get("duration_field").map(String::as_str),
+            Some("540ms")
+        );
+        app.step_numeric(-1);
+        assert_eq!(
+            app.edited.get("duration_field").map(String::as_str),
+            Some("530ms")
+        );
+
+        app.do_save();
+        assert!(app.errors.is_empty(), "{:?}", app.errors);
     }
 }
