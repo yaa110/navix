@@ -1,0 +1,22 @@
+src/term/helix.rs
+  s_95b9d6083b27d1::t_c7c6cc2796cd01 290-312,2198-2225
+src/gui/render/components/term/overlay.rs
+  s_95b9d6083b27d1::t_c7c6cc2796cd01 8,371-372
+  s_95b9d6083b27d1::t_266e0e6c6e00a5 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0c462d50aeece74c28dfac23df689a4ba2edc149",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
