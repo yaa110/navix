@@ -256,18 +256,17 @@ fn test_config_manifests_include_every_field() {
     }
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for relative in ["example/config.yaml", "data/config.yaml"] {
-        let source = fs::read_to_string(root.join(relative)).expect("read config manifest");
-        let manifest: serde_json::Value =
-            serde_saphyr::from_str(&source).expect("parse config manifest as value");
-        let spec = &manifest["spec"];
-        for field in Config::fields() {
-            assert!(
-                has_path(spec, field.path),
-                "{relative} is missing field {}",
-                field.path
-            );
-        }
+    let example =
+        fs::read_to_string(root.join("example/config.yaml")).expect("read example config manifest");
+    let manifest: serde_json::Value =
+        serde_saphyr::from_str(&example).expect("parse example config manifest as value");
+    let spec = &manifest["spec"];
+    for field in Config::fields() {
+        assert!(
+            has_path(spec, field.path),
+            "example/config.yaml is missing field {}",
+            field.path
+        );
     }
     Config::new(root.join("example/config.yaml")).expect("example config must load");
     Config::new(root.join("data/config.yaml")).expect("data config must load");

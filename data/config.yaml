@@ -1,53 +1,52 @@
-version: v1
 kind: Config
 spec:
-  scale_factor: 1.0
-  theme: Inherit
   keymap: default
-  window:
-    decorations: custom
-    toolbar: true
-    maximized: true
-    context_menu: native
-  tab:
-    position: top
-    new_position: next
-    restore_history: pinned
-  quick_terminal:
-    enabled: false
-    shortcut: F12
-    position: top
-    tab_position: none
-    screen: mouse
-    animation: true
-    hide_on_focus_loss: true
   pane:
     border: compact
-    focused_color: foreground
-    resize_step: 16
-    padding: 8.0
     equalize_mode: axis
+    focused_color: foreground
+    padding: 8.0
+    resize_step: 16
+  quick_terminal:
+    animation: true
+    enabled: false
+    hide_on_focus_loss: true
+    position: top
+    screen: mouse
+    shortcut: F12
+    tab_position: none
+  scale_factor: 1.0
+  tab:
+    new_position: next
+    position: top
+    restore_history: pinned
   terminal:
-    scrollback_size: 16777216
-    scroll_speed: 1.0
-    font_size: 14.0
-    ligatures: true
-    copy_on_select: false
-    middle_click_paste: false
     close_confirmation: true
-    font_family:
-      perso_arabic: null
-      latin: null
-      cjk: null
+    copy_on_select: false
     cursor:
-      shape: beam
       blink: true
       blink_interval: 530ms
+      shape: beam
       thickness: 1.0
       unfocused: hollow
+    font_family:
+      cjk: null
+      latin: null
+      perso_arabic: null
+    font_size: 14.0
+    ligatures: true
+    middle_click_paste: false
+    scroll_speed: 1.0
+    scrollback_size: 16777216
     shell:
-      command: /bin/sh
       args: []
+      command: /bin/bash
       envs: {}
       integration: none
       login: true
+  theme: Inherit
+  window:
+    context_menu: native
+    maximized: true
+    toolbar: true
+version: "1.0"

@@ -84,9 +84,9 @@ spec:
       thickness: 1.0
       # hidden | hollow | steady
       unfocused: hollow
-    # Custom shell override (omit or set null to use $SHELL); example uses /bin/sh
+    # Custom shell override (omit or set null to use $SHELL); example uses /bin/bash
     shell:
-      command: /bin/sh
+      command: /bin/bash
       args: []
       envs: {}
       # ash | bash | fish | nushell | posix | zsh | none
