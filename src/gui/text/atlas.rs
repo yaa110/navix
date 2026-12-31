@@ -206,6 +206,8 @@ impl Atlas {
         }
 
         let is_color = matches!(rasterized.content, SwashContent::Color);
+        let mut glyph_left = rasterized.placement.left;
+        let mut glyph_top = rasterized.placement.top;
         let (width, height, data) = match rasterized.content {
             SwashContent::Mask => {
                 let mut rgba = Vec::with_capacity(rasterized.data.len() * 4);
@@ -231,10 +233,18 @@ impl Atlas {
                 // outlines already rasterize at `req_size` and must not be
                 // shrunk by an oversized padding apron.
                 if from_hi_bitmap || width > target_px || height > target_px {
-                    let (tw, th, trimmed) = trim_and_pad_rgba(&rasterized.data, width, height);
+                    let (tw, th, trimmed, trim) =
+                        trim_and_pad_rgba(&rasterized.data, width, height);
                     let scale = (target_px as f32 / tw as f32).min(target_px as f32 / th as f32);
                     let dst_w = ((tw as f32 * scale).round() as u32).max(1);
                     let dst_h = ((th as f32 * scale).round() as u32).max(1);
+                    [glyph_left, glyph_top] = color_glyph_offset(
+                        rasterized.placement.left,
+                        rasterized.placement.top,
+                        trim,
+                        (tw, th),
+                        (dst_w, dst_h),
+                    );
                     if dst_w != tw || dst_h != th {
                         let resized = resize_rgba_lanczos3(&trimmed, tw, th, dst_w, dst_h);
                         (dst_w, dst_h, resized)
@@ -307,7 +317,7 @@ impl Atlas {
                 (x + width) as f32 / self.size as f32,
                 (y + height) as f32 / self.size as f32,
             ],
-            offset: [rasterized.placement.left, rasterized.placement.top],
+            offset: [glyph_left, glyph_top],
             size: [width, height],
             is_color,
             alloc_id: alloc.id,
@@ -367,7 +377,7 @@ fn linear_to_srgb_u8(l: f32) -> u8 {
 /// Crop excess transparent outer rows/columns from an RGBA bitmap, then add a
 /// small transparent apron (~4% of extent, min 2px) around the artwork so
 /// Lanczos-3 resampling never clips anti-aliased silhouettes flat at the edge.
-fn trim_and_pad_rgba(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
+fn trim_and_pad_rgba(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>, TrimInfo) {
     let uw = w as usize;
     let uh = h as usize;
     let mut min_x = uw;
@@ -386,7 +396,7 @@ fn trim_and_pad_rgba(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
         }
     }
     if min_x > max_x || min_y > max_y {
-        return (w, h, src.to_vec());
+        return (w, h, src.to_vec(), TrimInfo::default());
     }
     let nw = max_x - min_x + 1;
     let nh = max_y - min_y + 1;
@@ -399,7 +409,37 @@ fn trim_and_pad_rgba(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
         let dst_start = ((y + pad) * pw + pad) * 4;
         out[dst_start..dst_start + nw * 4].copy_from_slice(&src[src_start..src_start + nw * 4]);
     }
-    (pw as u32, ph as u32, out)
+    (
+        pw as u32,
+        ph as u32,
+        out,
+        TrimInfo {
+            min_x: min_x as u32,
+            min_y: min_y as u32,
+            pad: pad as u32,
+        },
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TrimInfo {
+    min_x: u32,
+    min_y: u32,
+    pad: u32,
+}
+
+fn color_glyph_offset(
+    placement_left: i32,
+    placement_top: i32,
+    trim: TrimInfo,
+    src_size: (u32, u32),
+    dst_size: (u32, u32),
+) -> [i32; 2] {
+    let sx = dst_size.0 as f32 / src_size.0.max(1) as f32;
+    let sy = dst_size.1 as f32 / src_size.1.max(1) as f32;
+    let left = ((placement_left + trim.min_x as i32 - trim.pad as i32) as f32 * sx).round() as i32;
+    let top = ((placement_top - trim.min_y as i32 + trim.pad as i32) as f32 * sy).round() as i32;
+    [left, top]
 }
 
 #[inline]
@@ -611,6 +651,22 @@ mod tests {
         assert!(
             medium_ink > regular_ink,
             "medium {medium_ink} should be heavier than regular {regular_ink}"
+        );
+    }
+
+    #[test]
+    fn color_bitmap_offsets_are_scaled_and_cropped() {
+        // Synthetic 160px Apple Color Emoji style placement.
+        let trim = TrimInfo {
+            min_x: 2,
+            min_y: 4,
+            pad: 13,
+        };
+        let offset = color_glyph_offset(0, 140, trim, (186, 186), (23, 23));
+        assert_eq!(offset, [-1, 18]);
+        assert!(
+            offset[1] < 140,
+            "top offset must be scaled to the target font size"
         );
     }
 }
