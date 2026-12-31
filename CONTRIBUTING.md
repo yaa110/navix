@@ -11,7 +11,7 @@
 
 ## Issues and design changes
 
-- Before implementing a new feature or changing a design, open an issue for discussion first.
+- Any new feature or design change must first be discussed in an issue. Do not begin implementation before receiving confirmation from the maintainers.
 - When reporting a rendering or UI issue, providing a screenshot of the issue is very helpful.
 
 ## Pull requests and AI assistance
