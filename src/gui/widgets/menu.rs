@@ -2,7 +2,10 @@ use crate::{
     gui::{
         Context,
         handlers::{Action, HitObject, ShortcutTarget},
-        uniforms::{MenuUniform, context_menu_background_rgba, context_menu_border_rgba},
+        uniforms::{
+            MenuUniform, context_menu_background_rgba, context_menu_border_rgba,
+            mode_badge_background_opacity,
+        },
         widgets::TabId,
     },
     manifest::{TabBarPosition, Theme},
@@ -201,6 +204,8 @@ pub struct Menu {
     pub context_border_rgba: [f32; 4],
     /// Theme error accent used by search no-match indicators.
     pub error_rgba: [f32; 4],
+    /// Adaptive opacity for the shortcuts mode badge background.
+    pub mode_badge_background_opacity: f32,
 }
 
 /// Button rendered inside a modal dialog menu.
@@ -301,6 +306,7 @@ impl Menu {
             panel_border_rgba: [0.0; 4],
             context_border_rgba: [0.0; 4],
             error_rgba: [0.0; 4],
+            mode_badge_background_opacity: 0.0,
         };
         menu.set_theme(is_dark, theme);
         menu
@@ -313,6 +319,7 @@ impl Menu {
         self.panel_border_rgba = context_menu_border_rgba(theme);
         self.context_border_rgba = self.panel_border_rgba;
         self.error_rgba = (&theme.palettes.normal.red).into();
+        self.mode_badge_background_opacity = mode_badge_background_opacity(theme);
         self.uniform.set_color(is_dark, theme);
         self.uniform
             .set_background_rgba(self.background_rgba_for(self.cache_key));

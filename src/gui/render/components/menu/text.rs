@@ -9,7 +9,7 @@ use crate::gui::{
     text::{Atlas, TextVertex, push_quad, push_rounded_rect, push_top_left_rounded_rect},
     uniforms::{
         KEYCAP_BORDER_OPACITY, KEYCAP_FACE_OPACITY, KEYCAP_LIP_OPACITY, KEYCAP_SHEEN_OPACITY,
-        MODE_BADGE_BACKGROUND_OPACITY, rgba_with_opacity,
+        rgba_with_opacity,
     },
     widgets::{
         CLOSE_DIALOG_BODY_LINE_HEIGHT, DialogButton, MENU_FONT_SIZE, MENU_GUTTER_WIDTH,
@@ -1056,7 +1056,7 @@ impl MenuText {
         let pill_w = footer.mode_width + pill_pad_x * 2.0;
         let pill_x = menu_x + 16.0 * sf;
         let pill_y = footer_y + (footer_h - pill_h) * 0.5;
-        let pill_bg = rgba_with_opacity(menu.uniform.text_rgba, MODE_BADGE_BACKGROUND_OPACITY);
+        let pill_bg = rgba_with_opacity(menu.uniform.text_rgba, menu.mode_badge_background_opacity);
         Self::push_rounded_rect(vertices, pill_x, pill_y, pill_w, pill_h, 5.0 * sf, pill_bg);
         vertices.extend(TextVertex::new(
             &footer.mode,

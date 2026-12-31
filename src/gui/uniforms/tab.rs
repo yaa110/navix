@@ -5,14 +5,16 @@ use crate::{
     gui::{
         uniforms::{
             TOOLBAR_BORDER_THICKNESS, ToolbarUniform, dim_foreground_rgba,
-            foreground_rgba_with_opacity, hover_foreground_rgba, primary_foreground_rgba,
+            foreground_rgba_with_opacity, hover_foreground_rgba, is_dark_primary_text,
+            primary_foreground_rgba,
         },
         widgets::{TAB_CLOSE_BG_SIZE, TAB_CLOSE_ICON_SIZE, TAB_CLOSE_PADDING_RIGHT},
     },
     manifest::Theme,
 };
 
-const TAB_SPLITTER_OPACITY: f32 = 0.30;
+const TAB_SPLITTER_OPACITY_LIGHT_TEXT: f32 = 0.15;
+const TAB_SPLITTER_OPACITY_DARK_TEXT: f32 = 0.35;
 
 /// GPU uniform for terminal tabs.
 #[repr(C)]
@@ -72,7 +74,7 @@ impl TabUniform {
             border_thickness: TOOLBAR_BORDER_THICKNESS,
             splitter_height: 16.0,
             splitter_thickness: 2.0,
-            splitter_opacity: TAB_SPLITTER_OPACITY,
+            splitter_opacity: Self::splitter_opacity(theme),
             hover_inset: 4.0,
             hover_radius: 6.0,
             orientation: 0.0,
@@ -94,7 +96,7 @@ impl TabUniform {
         self.index_rgba = Self::index_color(is_dark, theme);
         self.pinned_index_rgba = Self::pinned_index_color(theme);
         self.toolbar_bg_rgba = ToolbarUniform::color(is_dark, theme);
-        self.splitter_opacity = TAB_SPLITTER_OPACITY;
+        self.splitter_opacity = Self::splitter_opacity(theme);
     }
 
     fn index_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
@@ -127,6 +129,14 @@ impl TabUniform {
         primary_foreground_rgba(theme)
     }
 
+    fn splitter_opacity(theme: &Theme) -> f32 {
+        if is_dark_primary_text(theme) {
+            TAB_SPLITTER_OPACITY_DARK_TEXT
+        } else {
+            TAB_SPLITTER_OPACITY_LIGHT_TEXT
+        }
+    }
+
     fn close_icon_color(is_dark: bool, theme: &Theme) -> [f32; 4] {
         foreground_rgba_with_opacity(theme, if is_dark { 0.72 } else { 0.68 })
     }
@@ -138,11 +148,11 @@ impl TabUniform {
 
 #[cfg(test)]
 mod tests {
-    use super::TabUniform;
+    use super::{TAB_SPLITTER_OPACITY_DARK_TEXT, TAB_SPLITTER_OPACITY_LIGHT_TEXT, TabUniform};
     use crate::manifest::Theme;
 
     #[test]
-    fn tab_splitters_use_primary_foreground_at_30_percent() {
+    fn tab_splitters_use_adaptive_primary_foreground_opacity() {
         let shader = include_str!("../shaders/tab.wgsl");
         let splitter = shader
             .split("let splitter_half_w")
@@ -199,8 +209,8 @@ mod tests {
         }
         let dark = TabUniform::new(true, &Theme::default_dark());
         let light = TabUniform::new(false, &Theme::default_light());
-        assert_eq!(dark.splitter_opacity, 0.30);
-        assert_eq!(light.splitter_opacity, 0.30);
+        assert_eq!(dark.splitter_opacity, TAB_SPLITTER_OPACITY_LIGHT_TEXT);
+        assert_eq!(light.splitter_opacity, TAB_SPLITTER_OPACITY_DARK_TEXT);
     }
 
     #[test]

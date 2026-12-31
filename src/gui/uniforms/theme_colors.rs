@@ -25,6 +25,8 @@ pub const CONTEXT_MENU_BACKGROUND_LIGHTEN: f32 = 0.05;
 pub const CONTEXT_MENU_BORDER_OPACITY: f32 = 0.50;
 /// Opacity used for the active mode badge background in shortcuts overlays.
 pub const MODE_BADGE_BACKGROUND_OPACITY: f32 = 0.40;
+/// Stronger mode badge opacity when primary text is dark or near black.
+pub const MODE_BADGE_BACKGROUND_OPACITY_DARK_TEXT: f32 = 0.80;
 /// Keycap face opacity (primary foreground over the surface background).
 pub const KEYCAP_FACE_OPACITY: f32 = 0.60;
 /// Keycap border opacity.
@@ -42,10 +44,24 @@ pub fn primary_foreground_rgba(theme: &Theme) -> [f32; 4] {
 /// Hover opacity for the theme: 10% when primary text is dark or near black,
 /// otherwise 5%.
 pub fn hover_foreground_opacity(theme: &Theme) -> f32 {
-    if color_luma(&theme.surface.primary.foreground) < DARK_FOREGROUND_LUMA_THRESHOLD {
+    if is_dark_primary_text(theme) {
         HOVER_FOREGROUND_OPACITY_DARK_TEXT
     } else {
         HOVER_FOREGROUND_OPACITY
+    }
+}
+
+/// Whether the theme primary foreground is dark or near black.
+pub fn is_dark_primary_text(theme: &Theme) -> bool {
+    color_luma(&theme.surface.primary.foreground) < DARK_FOREGROUND_LUMA_THRESHOLD
+}
+
+/// Adaptive opacity for the shortcuts direct/prefix mode badge background.
+pub fn mode_badge_background_opacity(theme: &Theme) -> f32 {
+    if is_dark_primary_text(theme) {
+        MODE_BADGE_BACKGROUND_OPACITY_DARK_TEXT
+    } else {
+        MODE_BADGE_BACKGROUND_OPACITY
     }
 }
 
@@ -197,6 +213,18 @@ mod tests {
         assert_eq!(
             hover_foreground_opacity(&black),
             HOVER_FOREGROUND_OPACITY_DARK_TEXT
+        );
+    }
+
+    #[test]
+    fn mode_badge_opacity_is_higher_for_dark_primary_text() {
+        assert_eq!(
+            mode_badge_background_opacity(&Theme::default_dark()),
+            MODE_BADGE_BACKGROUND_OPACITY
+        );
+        assert_eq!(
+            mode_badge_background_opacity(&Theme::default_light()),
+            MODE_BADGE_BACKGROUND_OPACITY_DARK_TEXT
         );
     }
 
