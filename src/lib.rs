@@ -252,6 +252,7 @@ pub mod term {
     }
 
     pub mod bidi;
+    pub mod helix;
     pub mod notify;
     pub mod url;
 

@@ -17,6 +17,7 @@ use crate::{
     gui::widgets::TextInput,
     term::{
         KeyboardEncoder,
+        helix::HelixState,
         pty::ThreadPool,
         scrollback::{CellExtra, ScrollbackBuffer},
     },
@@ -192,6 +193,9 @@ pub struct PtyHandle {
     /// Per-pane isolated search state (query, matches, current index).
     /// GUI thread only.
     pub search: RefCell<PaneSearchState>,
+    /// Per-pane read-only Helix scrollback mode state.
+    /// GUI thread only.
+    pub helix: RefCell<Option<HelixState>>,
     /// Fractional scroll accumulator (in rows, `[0.0, 1.0)`) for sub-pixel smooth scrolling.
     /// GUI thread only.
     pub scroll_accum: Cell<f32>,
@@ -225,6 +229,50 @@ impl PtyHandle {
         }
         let foreground_pgid = unsafe { libc::tcgetpgrp(fd) };
         is_busy_state(false, foreground_pgid, shell_pid)
+    }
+
+    /// Returns true when this pane may enter read-only Helix scrollback mode:
+    /// main screen, scrollback history available, and the shell owning the
+    /// foreground process group. Interactive shell line editors (fish/zsh)
+    /// keep the prompt in non-canonical raw mode for key handling, so termios
+    /// state is not used here; foreground ownership plus the main screen still
+    /// keeps full-screen foreground applications from being eligible.
+    pub fn helix_eligible(&self) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        {
+            let sb = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
+            if sb.is_alt.load(Ordering::Acquire) {
+                return false;
+            }
+            let visible = sb.alt_rows.load(Ordering::Acquire);
+            if sb.len() <= visible {
+                return false;
+            }
+        }
+        let fd = self.process_info.primary_fd.load(Ordering::Acquire);
+        let shell_pid = self.process_info.shell_pid.load(Ordering::Acquire);
+        if fd < 0 || shell_pid == 0 {
+            return false;
+        }
+        let foreground_pgid = unsafe { libc::tcgetpgrp(fd) };
+        foreground_pgid > 0 && foreground_pgid as u32 == shell_pid
+    }
+
+    /// Returns true when the foreground process group is owned by a command
+    /// other than the shell (e.g. a running program or full-screen TUI).
+    pub fn helix_other_command_foreground(&self) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        let fd = self.process_info.primary_fd.load(Ordering::Acquire);
+        let shell_pid = self.process_info.shell_pid.load(Ordering::Acquire);
+        if fd < 0 || shell_pid == 0 {
+            return false;
+        }
+        let foreground_pgid = unsafe { libc::tcgetpgrp(fd) };
+        foreground_pgid > 0 && foreground_pgid as u32 != shell_pid
     }
 
     /// Writes user input (keyboard, mouse escape sequences, paste) to the PTY.
