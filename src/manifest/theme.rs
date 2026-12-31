@@ -1,11 +1,10 @@
-#![allow(unused_variables, dead_code)]
-
 use navix_macros::ConfigMeta;
 use serde::Deserialize;
 
 use crate::color::Color;
 
 /// Represents a UI color scheme.
+#[allow(dead_code)] // The build script compiles this module for ThemeSpec only.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Theme {
     /// Statically-linked builtin theme.
@@ -16,6 +15,7 @@ pub enum Theme {
 
 /// Theme selection: either inherit the smart default from the OS theme or
 /// pin an explicit built-in theme name or theme file path.
+#[allow(dead_code)] // The build script compiles this module for ThemeSpec only.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum ThemeSetting {
     /// Follow the OS theme using the built-in adaptive default.

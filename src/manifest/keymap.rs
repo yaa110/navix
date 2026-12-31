@@ -552,7 +552,7 @@ impl Action {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(any(test, not(target_os = "macos")))]
     #[rustfmt::skip]
     pub(crate) fn default_direct_binding_linux(self) -> KeyBinding {
         match self {
@@ -648,7 +648,7 @@ impl Action {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(any(test, target_os = "macos"))]
     #[rustfmt::skip]
     pub(crate) fn default_direct_binding_macos(self) -> KeyBinding {
         match self {

@@ -11,7 +11,6 @@ use crate::{
 fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     let config = Config::default();
     let main = WindowProfile::for_mode(AppMode::Main, &config);
-    assert!(main.show_decorations);
     assert!(main.show_controls);
     assert!(main.show_toolbar);
     assert!(main.allows_window_drag());
@@ -24,7 +23,6 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     assert!(!main.auto_hide_on_focus_loss);
 
     let quick = WindowProfile::for_mode(AppMode::Quick, &config);
-    assert!(!quick.show_decorations);
     assert!(!quick.show_controls);
     assert!(!quick.show_toolbar);
     assert!(!quick.allows_window_drag());

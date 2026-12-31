@@ -1,5 +1,3 @@
-#![allow(unused_variables, dead_code)]
-
 use std::{
     str::FromStr,
     sync::atomic::{AtomicBool, Ordering},

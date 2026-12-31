@@ -100,16 +100,13 @@ impl Default for ContextMenuStyle {
 }
 
 /// Window decoration style.
-///
-/// `native` is accepted as a legacy alias for `custom` so existing configs
-/// always use Navix's own themed window controls.
 #[derive(Deserialize, Debug, PartialEq, Default, ConfigMeta)]
 #[serde(rename_all = "lowercase")]
 pub enum Decorations {
     #[default]
-    #[serde(alias = "native")]
     Custom,
     Hidden,
+    Native,
 }
 
 /// Tab-specific configuration.
@@ -252,10 +249,8 @@ pub enum PaneEqualizeMode {
 /// Snapshot of window decoration state.
 pub struct DecorationsState {
     pub native: bool,
-    /// Whether the window-control area is present and must be reserved in layout.
+    /// Whether the custom window-control area is present and must be reserved in layout.
     pub custom_buttons: bool,
-    /// Whether the control buttons are drawn by our GPU chrome instead of AppKit.
-    pub draw_custom_buttons: bool,
     pub toolbar: bool,
 }
 
@@ -456,7 +451,11 @@ pub enum ShellIntegrationName {
 impl Default for Window {
     fn default() -> Self {
         Self {
-            decorations: Decorations::Custom,
+            decorations: if cfg!(target_os = "linux") {
+                Decorations::Native
+            } else {
+                Decorations::Custom
+            },
             toolbar: true,
             maximized: true,
             context_menu: ContextMenuStyle::default(),
@@ -508,16 +507,17 @@ impl Default for Terminal {
 impl Window {
     /// Returns the current decoration visibility state.
     pub fn decorations_state(&self) -> DecorationsState {
-        let (native, custom_buttons, draw_custom_buttons) = match self.decorations {
-            Decorations::Hidden => (false, false, false),
+        let (native, custom_buttons) = match self.decorations {
+            Decorations::Native => (true, false),
+            Decorations::Hidden => (false, false),
             Decorations::Custom => {
                 if cfg!(target_os = "macos") {
                     // macOS keeps the native transparent full-size titlebar for
                     // correct window corners and dragging, but hides AppKit's
                     // traffic lights and draws theme-aware GPU controls instead.
-                    (true, true, true)
+                    (true, true)
                 } else {
-                    (false, true, true)
+                    (false, true)
                 }
             },
         };
@@ -526,7 +526,6 @@ impl Window {
             // Custom window controls are part of the tab bar chrome; hiding
             // the bar hides them and releases their reserved layout area.
             custom_buttons: custom_buttons && self.toolbar,
-            draw_custom_buttons: draw_custom_buttons && self.toolbar,
             toolbar: self.toolbar,
         }
     }
@@ -569,7 +568,11 @@ impl Default for Config {
             keymap: Keymap::default(),
             scale_factor: 1.0,
             window: Window {
-                decorations: Decorations::Custom,
+                decorations: if cfg!(target_os = "linux") {
+                    Decorations::Native
+                } else {
+                    Decorations::Custom
+                },
                 toolbar: true,
                 maximized: true,
                 context_menu: ContextMenuStyle::default(),

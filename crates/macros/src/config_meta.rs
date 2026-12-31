@@ -197,11 +197,6 @@ fn nested_inner_ty(ty: &syn::Type, ty_name: &str) -> Option<syn::Type> {
     None
 }
 
-#[allow(dead_code)]
-fn is_nested_ty(_ty: &str) -> bool {
-    false
-}
-
 fn kind_tokens(
     ty: &str,
     min_lit: Option<String>,

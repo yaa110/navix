@@ -25,7 +25,6 @@ pub enum OverflowProfile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowProfile {
     pub mode: AppMode,
-    pub show_decorations: bool,
     pub show_controls: bool,
     pub show_toolbar: bool,
     pub square_corners: bool,
@@ -61,7 +60,6 @@ impl WindowProfile {
     pub fn main(config: &Config) -> Self {
         Self {
             mode: AppMode::Main,
-            show_decorations: true,
             show_controls: true,
             show_toolbar: config.window.toolbar,
             square_corners: false,
@@ -92,7 +90,6 @@ impl WindowProfile {
         };
         Self {
             mode: AppMode::Quick,
-            show_decorations: false,
             show_controls: false,
             show_toolbar: false,
             square_corners: true,

@@ -31,15 +31,13 @@ impl ChromeRenderer {
         queue: &Queue,
         screen: &Screen,
         native_decorations: bool,
-        draw_custom_buttons: bool,
-        control_area: bool,
+        show_controls: bool,
         show_toolbar: bool,
     ) {
         self.pipeline.bindings.update_visibility(
             screen,
             native_decorations,
-            draw_custom_buttons,
-            control_area,
+            show_controls,
             show_toolbar,
         );
         self.update_state(queue);
@@ -191,7 +189,6 @@ impl EventListener for ChromeRenderer {
             queue,
             &ctx.screen,
             decorations.native,
-            decorations.draw_custom_buttons,
             decorations.custom_buttons,
             decorations.toolbar,
         );

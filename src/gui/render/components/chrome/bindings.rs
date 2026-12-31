@@ -26,8 +26,7 @@ pub struct ChromeBindings {
     pub tabs_scrollbar: Scrollbar,
     pub toolbar_double_click: DoubleClick,
     pub toolbar_double_clicked: bool,
-    /// Whether the control-button area must be reserved in layout, even when
-    /// AppKit draws the native traffic lights instead of our GPU buttons.
+    /// Whether the custom control-button area must be reserved in layout.
     control_area: bool,
     prev_hover_class: u8,
     mouse_seen: bool,
@@ -43,7 +42,7 @@ impl ChromeBindings {
                 &theme.surface.primary.background,
                 &ctx.screen,
                 decorations.native,
-                decorations.draw_custom_buttons,
+                decorations.custom_buttons,
                 decorations.toolbar,
             ),
             button: ButtonUniform::new(theme),
@@ -93,15 +92,14 @@ impl ChromeBindings {
         &mut self,
         screen: &Screen,
         native_decorations: bool,
-        draw_custom_buttons: bool,
-        control_area: bool,
+        show_controls: bool,
         show_toolbar: bool,
     ) {
-        self.control_area = control_area;
+        self.control_area = show_controls;
         self.state
-            .set_visiblity(native_decorations, draw_custom_buttons, show_toolbar);
+            .set_visiblity(native_decorations, show_controls, show_toolbar);
         self.tab_bar
-            .update_panes(screen, show_toolbar, control_area);
+            .update_panes(screen, show_toolbar, show_controls);
         self.update_tabs_scrollbar();
     }
 
@@ -380,12 +378,7 @@ impl ChromeBindings {
 mod tests {
     use super::*;
 
-    fn bindings_for_inset_test(
-        position: TabBarPosition,
-        native_decorations: bool,
-        draw_custom_buttons: bool,
-        control_area: bool,
-    ) -> ChromeBindings {
+    fn bindings_for_inset_test(position: TabBarPosition, show_controls: bool) -> ChromeBindings {
         let theme = Theme::default_dark();
         let screen = Screen {
             scale_factor: 1.0,
@@ -396,8 +389,8 @@ mod tests {
             state: StateUniform::new(
                 &theme.surface.primary.background,
                 &screen,
-                native_decorations,
-                draw_custom_buttons,
+                false,
+                show_controls,
                 true,
             ),
             button: ButtonUniform::new(&theme),
@@ -412,17 +405,11 @@ mod tests {
             tabs_scrollbar: Scrollbar::new(&theme),
             toolbar_double_click: DoubleClick::new(),
             toolbar_double_clicked: false,
-            control_area,
+            control_area: show_controls,
             prev_hover_class: 0,
             mouse_seen: false,
         };
-        bindings.update_visibility(
-            &screen,
-            native_decorations,
-            draw_custom_buttons,
-            control_area,
-            true,
-        );
+        bindings.update_visibility(&screen, false, show_controls, true);
         bindings.update_tab_bar();
         bindings
     }
@@ -465,20 +452,14 @@ mod tests {
     }
 
     #[test]
-    fn bottom_tab_bar_reserves_space_for_native_controls() {
-        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, true, false, true);
-        assert_eq!(bindings.tab_bar.bounds.x, TABS_LEFT_INSET_SHOW_BUTTONS);
-    }
-
-    #[test]
     fn bottom_tab_bar_reserves_space_for_custom_controls() {
-        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, false, true, true);
+        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, true);
         assert_eq!(bindings.tab_bar.bounds.x, TABS_LEFT_INSET_SHOW_BUTTONS);
     }
 
     #[test]
     fn bottom_tab_bar_without_controls_keeps_compact_inset() {
-        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, false, false, false);
+        let bindings = bindings_for_inset_test(TabBarPosition::Bottom, false);
         assert_eq!(bindings.tab_bar.bounds.x, TABS_LEFT_INSET_HIDE_BUTTONS);
     }
 }

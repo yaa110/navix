@@ -46,6 +46,7 @@ spec:
       login: true
   theme: Inherit
   window:
+    decorations: custom
     context_menu: native
     maximized: true
     toolbar: true
