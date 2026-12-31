@@ -1,8 +1,4 @@
-use std::{
-    f32::consts::{FRAC_PI_2, PI},
-    mem,
-    num::NonZeroUsize,
-};
+use std::{mem, num::NonZeroUsize};
 
 use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use lru::LruCache;
@@ -13,7 +9,7 @@ use wgpu::{Buffer, BufferUsages, Device, Queue, wgt::BufferDescriptor};
 use crate::{
     gui::{
         Context, FONT_UI, FONT_UI_MEDIUM,
-        text::{Atlas, TextVertex},
+        text::{Atlas, TextVertex, push_rounded_rect},
         uniforms::{PaneUniform, dim_foreground_rgba, primary_foreground_rgba},
         widgets::{
             FLOATING_PANE_CLOSE_MARGIN, FLOATING_PANE_CLOSE_RADIUS, FLOATING_PANE_TITLE_GAP,
@@ -50,7 +46,7 @@ impl PaneText {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
                 label: Some("pane.text.buffer"),
-                size: 64 * 1024,
+                size: 256 * 1024,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -428,78 +424,7 @@ impl PaneText {
         radius: f32,
         color: [f32; 4],
     ) {
-        if w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-        if r < 0.5 {
-            Self::push_quad(out, x, y, w, h, color);
-            return;
-        }
-
-        const SEGS: usize = 4;
-        let solid = [-1.0, -1.0];
-        let cx = x + w * 0.5;
-        let cy = y + h * 0.5;
-        let center = TextVertex {
-            position: [cx, cy],
-            uv: solid,
-            color,
-        };
-        let corners = [
-            (x + w - r, y + r, -FRAC_PI_2, 0.0),
-            (x + w - r, y + h - r, 0.0, FRAC_PI_2),
-            (x + r, y + h - r, FRAC_PI_2, PI),
-            (x + r, y + r, PI, 1.5 * PI),
-        ];
-
-        let mut ring = Vec::with_capacity(4 * (SEGS + 1));
-        for &(kx, ky, a0, a1) in &corners {
-            for i in 0..=SEGS {
-                let t = i as f32 / SEGS as f32;
-                let angle = a0 + (a1 - a0) * t;
-                ring.push([kx + r * angle.cos(), ky + r * angle.sin()]);
-            }
-        }
-        let n = ring.len();
-        for i in 0..n {
-            out.push(center);
-            out.push(TextVertex {
-                position: ring[i],
-                uv: solid,
-                color,
-            });
-            out.push(TextVertex {
-                position: ring[(i + 1) % n],
-                uv: solid,
-                color,
-            });
-        }
-    }
-
-    fn push_quad(out: &mut Vec<TextVertex>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
-        let solid = [-1.0, -1.0];
-        let tl = TextVertex {
-            position: [x, y],
-            uv: solid,
-            color,
-        };
-        let bl = TextVertex {
-            position: [x, y + h],
-            uv: solid,
-            color,
-        };
-        let br = TextVertex {
-            position: [x + w, y + h],
-            uv: solid,
-            color,
-        };
-        let tr = TextVertex {
-            position: [x + w, y],
-            uv: solid,
-            color,
-        };
-        out.extend_from_slice(&[tl, bl, br, tl, br, tr]);
+        push_rounded_rect(out, x, y, w, h, radius, color);
     }
 
     /// Rasterizes and uploads floating pane title text to the GPU.

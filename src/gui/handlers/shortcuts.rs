@@ -22,6 +22,7 @@ use crate::{
 pub enum ShortcutTarget {
     Action(Action),
     QuickTerminal,
+    Info,
 }
 
 impl ShortcutTarget {
@@ -33,6 +34,7 @@ impl ShortcutTarget {
         match self {
             Self::Action(action) => on_action(action),
             Self::QuickTerminal => on_quick(),
+            Self::Info => false,
         }
     }
 }
@@ -270,7 +272,7 @@ impl ShortcutsHandler {
 fn target_rank(target: ShortcutTarget) -> u8 {
     match target {
         ShortcutTarget::Action(action) => action.category_rank(),
-        ShortcutTarget::QuickTerminal => u8::MAX,
+        ShortcutTarget::QuickTerminal | ShortcutTarget::Info => u8::MAX,
     }
 }
 

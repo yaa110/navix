@@ -5,8 +5,9 @@ use crate::{
     manifest::{CursorShape, TabBarPosition, UnfocusedCursorShape},
     term::{
         bidi,
-        pty::{CursorRenderState, PtyHandle},
-        scrollback::Cell,
+        helix::{HelixCursor, last_content_logical},
+        pty::{CursorRenderState, PtyHandle, Selection, SelectionMode},
+        scrollback::{Cell, ScrollbackBuffer, WIDE_CONT},
     },
 };
 
@@ -243,6 +244,213 @@ pub(super) fn push_cursor_vertices(
         },
     };
     push_clipped_bg(out, vertex, clip_bounds);
+}
+
+struct HelixOverlayGeometry<'a> {
+    sb: &'a ScrollbackBuffer,
+    viewport_start: usize,
+    visible_rows: usize,
+    inner_x: f32,
+    inner_y: f32,
+    glyph_wh: (f32, f32),
+    scale_factor: f32,
+    clip_bounds: [f32; 4],
+    occluder: Option<[f32; 4]>,
+}
+
+impl HelixOverlayGeometry<'_> {
+    fn viewport_end(&self) -> usize {
+        self.viewport_start.saturating_add(self.visible_rows)
+    }
+
+    fn push_run(
+        &self,
+        out: &mut Vec<BgVertex>,
+        start: usize,
+        end: usize,
+        row_y: f32,
+        row_h: f32,
+        color: [f32; 4],
+    ) {
+        if end <= start {
+            return;
+        }
+        let rect = [
+            self.inner_x + start as f32 * self.glyph_wh.0,
+            row_y,
+            self.inner_x + end as f32 * self.glyph_wh.0,
+            row_y + row_h,
+        ];
+        if self
+            .occluder
+            .is_some_and(|occluder| rects_overlap(rect, occluder))
+        {
+            return;
+        }
+        push_clipped_bg(
+            out,
+            BgVertex {
+                origin: [rect[0], rect[1]],
+                size: [rect[2] - rect[0], rect[3] - rect[1]],
+                color,
+            },
+            self.clip_bounds,
+        );
+    }
+}
+
+/// Draws Helix selection highlights and the one-character cursor underline
+/// for a pane into the lightweight cursor overlay pass.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_helix_overlay_vertices(
+    ctx: &Context,
+    pty: &PtyHandle,
+    sb: &ScrollbackBuffer,
+    viewport_start: usize,
+    visible_rows: usize,
+    inner_x: f32,
+    inner_y: f32,
+    glyph_wh: (f32, f32),
+    scale_factor: f32,
+    clip_bounds: [f32; 4],
+    occluder: Option<[f32; 4]>,
+    out: &mut Vec<BgVertex>,
+) {
+    let guard = pty.helix.borrow();
+    let Some(state) = guard.as_ref() else {
+        return;
+    };
+    if sb.cols() == 0 || visible_rows == 0 {
+        return;
+    }
+    let theme = ctx.config.theme(ctx.is_dark);
+    let geometry = HelixOverlayGeometry {
+        sb,
+        viewport_start,
+        visible_rows,
+        inner_x,
+        inner_y,
+        glyph_wh,
+        scale_factor,
+        clip_bounds,
+        occluder,
+    };
+
+    if let Some(selection) = state.active_selection() {
+        let mut color: [f32; 4] = (&theme.surface.selection.background).into();
+        color[3] = if ctx.is_dark { 0.62 } else { 0.32 };
+        push_helix_selection(&geometry, selection, color, out);
+    }
+
+    let cursor_color: [f32; 4] = (&theme.surface.cursor.background).into();
+    push_helix_cursor_underline(&geometry, state.cursor, cursor_color, out);
+}
+
+fn push_helix_selection(
+    geometry: &HelixOverlayGeometry<'_>,
+    selection: Selection,
+    color: [f32; 4],
+    out: &mut Vec<BgVertex>,
+) {
+    let (sr, _, er, _) = selection.normalized();
+    let row_start = sr.max(geometry.viewport_start);
+    let row_end = er.min(geometry.viewport_end().saturating_sub(1));
+    if row_start > row_end {
+        return;
+    }
+    let cols = geometry.sb.cols();
+    let row_h = geometry.glyph_wh.1.round().max(1.0);
+    for row in row_start..=row_end {
+        let screen_row = row - geometry.viewport_start;
+        let row_y = geometry.inner_y + screen_row as f32 * geometry.glyph_wh.1;
+        if row_y >= geometry.clip_bounds[3] || row_y + row_h <= geometry.clip_bounds[1] {
+            continue;
+        }
+        geometry.sb.with_row(row, |cells| {
+            let map = bidi::map_row(cells);
+            let line_mode = selection.mode == SelectionMode::Line;
+            let line_end = if line_mode {
+                last_content_logical(cells).unwrap_or(0)
+            } else {
+                cols.saturating_sub(1)
+            };
+            let in_line_bounds = |logical: usize| !line_mode || logical <= line_end;
+            let mut run_start = None;
+            for visual in 0..cols {
+                let logical = map.visual_to_logical_col(visual).min(cells.len() - 1);
+                let selected = (selection.contains(row, logical) && in_line_bounds(logical))
+                    || (cells[logical].ch == WIDE_CONT
+                        && logical > 0
+                        && selection.contains(row, logical - 1)
+                        && in_line_bounds(logical - 1));
+                match (selected, run_start) {
+                    (true, None) => run_start = Some(visual),
+                    (false, Some(start)) => {
+                        geometry.push_run(out, start, visual, row_y, row_h, color);
+                        run_start = None;
+                    },
+                    _ => {},
+                }
+            }
+            if let Some(start) = run_start {
+                geometry.push_run(out, start, cols, row_y, row_h, color);
+            }
+        });
+    }
+}
+
+fn push_helix_cursor_underline(
+    geometry: &HelixOverlayGeometry<'_>,
+    cursor: HelixCursor,
+    color: [f32; 4],
+    out: &mut Vec<BgVertex>,
+) {
+    let row = cursor.row;
+    if row < geometry.viewport_start || row >= geometry.viewport_end() {
+        return;
+    }
+    let cols = geometry.sb.cols();
+    let (visual_col, span) = geometry
+        .sb
+        .with_row(row, |cells| {
+            let map = bidi::map_row(cells);
+            let mut logical = map
+                .visual_to_logical_col(cursor.visual_col.min(cols - 1))
+                .min(cells.len() - 1);
+            while logical > 0 && cells[logical].ch == WIDE_CONT {
+                logical -= 1;
+            }
+            let span = if logical + 1 < cells.len() && cells[logical + 1].ch == WIDE_CONT {
+                2usize
+            } else {
+                1usize
+            };
+            (map.logical_to_visual_col(logical), span)
+        })
+        .unwrap_or((cursor.visual_col.min(cols - 1), 1));
+    let thickness = (2.0 * geometry.scale_factor).round().max(1.0);
+    let screen_row = row - geometry.viewport_start;
+    let x0 = (geometry.inner_x + visual_col as f32 * geometry.glyph_wh.0).round();
+    let x1 = (x0 + span as f32 * geometry.glyph_wh.0).min(geometry.clip_bounds[2]);
+    let y0 =
+        (geometry.inner_y + (screen_row as f32 + 1.0) * geometry.glyph_wh.1 - thickness).round();
+    let rect = [x0, y0, x1, y0 + thickness];
+    if x1 <= x0
+        || geometry
+            .occluder
+            .is_some_and(|occluder| rects_overlap(rect, occluder))
+    {
+        return;
+    }
+    push_clipped_bg(
+        out,
+        BgVertex {
+            origin: [x0, y0],
+            size: [x1 - x0, thickness],
+            color,
+        },
+        geometry.clip_bounds,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]

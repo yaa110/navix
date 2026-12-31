@@ -23,7 +23,8 @@ use crate::{
                 TermShaper,
                 overlay::{
                     blink_phase, cursor_screen_row, fp_occluder, push_cursor_vertices,
-                    push_hovered_url_underline, push_progress_bar_vertices,
+                    push_helix_overlay_vertices, push_hovered_url_underline,
+                    push_progress_bar_vertices,
                 },
             },
         },
@@ -743,31 +744,48 @@ impl TermRenderer {
                 self.has_progress_animation = true;
             }
             let is_focused = floating_pty.is_none() && *node_id == pane_state.focused;
-            let cursor = CursorRenderState::from_scrollback(sb);
-            if let Some(screen_row) =
-                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
-            {
-                let cells = snapshot.get(screen_row).and_then(|r| r.as_ref());
-                let mut blinking = false;
-                push_cursor_vertices(
+            if pty.helix.borrow().is_some() {
+                push_helix_overlay_vertices(
                     ctx,
-                    cursor,
-                    cells.map(|v| v.as_slice()),
-                    screen_row,
-                    cols,
+                    pty,
+                    sb,
+                    viewport_start,
+                    visible_rows,
                     inner_x,
                     inner_y + subpixel_y,
                     glyph_wh,
                     scale_factor,
-                    blink_phase(self.blink_epoch),
                     grid_bounds,
-                    is_focused,
-                    &mut blinking,
-                    &mut self.vertices.cursor,
                     fp_occluder(floating_pty, scale_factor),
+                    &mut self.vertices.cursor,
                 );
-                if blinking {
-                    self.has_blinking_cursor = true;
+            } else {
+                let cursor = CursorRenderState::from_scrollback(sb);
+                if let Some(screen_row) =
+                    cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
+                {
+                    let cells = snapshot.get(screen_row).and_then(|r| r.as_ref());
+                    let mut blinking = false;
+                    push_cursor_vertices(
+                        ctx,
+                        cursor,
+                        cells.map(|v| v.as_slice()),
+                        screen_row,
+                        cols,
+                        inner_x,
+                        inner_y + subpixel_y,
+                        glyph_wh,
+                        scale_factor,
+                        blink_phase(self.blink_epoch),
+                        grid_bounds,
+                        is_focused,
+                        &mut blinking,
+                        &mut self.vertices.cursor,
+                        fp_occluder(floating_pty, scale_factor),
+                    );
+                    if blinking {
+                        self.has_blinking_cursor = true;
+                    }
                 }
             }
 
@@ -918,31 +936,48 @@ impl TermRenderer {
             if progress_animating {
                 self.has_progress_animation = true;
             }
-            let cursor = CursorRenderState::from_scrollback(sb);
-            if let Some(screen_row) =
-                cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
-            {
-                let cells = fp_snapshot.get(screen_row).and_then(|r| r.as_ref());
-                let mut blinking = false;
-                push_cursor_vertices(
+            if fp_pty.helix.borrow().is_some() {
+                push_helix_overlay_vertices(
                     ctx,
-                    cursor,
-                    cells.map(|v| v.as_slice()),
-                    screen_row,
-                    cols,
+                    fp_pty,
+                    sb,
+                    viewport_start,
+                    visible_rows,
                     inner_x,
                     inner_y,
                     glyph_wh,
                     scale_factor,
-                    blink_phase(self.blink_epoch),
                     fp_grid_bounds,
-                    true,
-                    &mut blinking,
-                    &mut self.vertices.cursor,
                     None,
+                    &mut self.vertices.cursor,
                 );
-                if blinking {
-                    self.has_blinking_cursor = true;
+            } else {
+                let cursor = CursorRenderState::from_scrollback(sb);
+                if let Some(screen_row) =
+                    cursor_screen_row(cursor, is_alt, viewport_start, visible_rows)
+                {
+                    let cells = fp_snapshot.get(screen_row).and_then(|r| r.as_ref());
+                    let mut blinking = false;
+                    push_cursor_vertices(
+                        ctx,
+                        cursor,
+                        cells.map(|v| v.as_slice()),
+                        screen_row,
+                        cols,
+                        inner_x,
+                        inner_y,
+                        glyph_wh,
+                        scale_factor,
+                        blink_phase(self.blink_epoch),
+                        fp_grid_bounds,
+                        true,
+                        &mut blinking,
+                        &mut self.vertices.cursor,
+                        None,
+                    );
+                    if blinking {
+                        self.has_blinking_cursor = true;
+                    }
                 }
             }
 
@@ -2016,6 +2051,28 @@ impl TermRenderer {
                     &mut self.vertices.cursor,
                 );
             }
+            let pty = stack
+                .panes
+                .get(stack.active)
+                .and_then(|pane| pane.pty.as_ref());
+            let helix_active = pty.is_some_and(|pty| pty.helix.borrow().is_some());
+            if helix_active && let Some(pty) = pty {
+                push_helix_overlay_vertices(
+                    ctx,
+                    pty,
+                    sb,
+                    snap.viewport_start,
+                    snap.visible_rows,
+                    inner_x,
+                    inner_y + snap.subpixel_y,
+                    glyph_wh,
+                    scale_factor,
+                    grid_bounds,
+                    fp_occluder(floating_pty, scale_factor),
+                    &mut self.vertices.cursor,
+                );
+                continue;
+            }
             let cursor = CursorRenderState::from_scrollback(sb);
             let Some(screen_row) =
                 cursor_screen_row(cursor, snap.is_alt, snap.viewport_start, snap.visible_rows)
@@ -2114,41 +2171,58 @@ impl TermRenderer {
                     &mut self.vertices.cursor,
                 );
             }
-            let cursor = CursorRenderState::from_scrollback(sb);
-            if let Some(screen_row) =
-                cursor_screen_row(cursor, snap.is_alt, snap.viewport_start, snap.visible_rows)
-            {
-                let mut row_buf = self
-                    .row_pool
-                    .pop()
-                    .unwrap_or_else(|| vec![Cell::BLANK; cols]);
-                row_buf.resize(cols, Cell::BLANK);
-                let loaded = sb
-                    .read_row(snap.viewport_start + screen_row, &mut row_buf)
-                    .is_some();
-                let mut blinking = false;
-                push_cursor_vertices(
+            if fp_pty.helix.borrow().is_some() {
+                push_helix_overlay_vertices(
                     ctx,
-                    cursor,
-                    loaded.then_some(row_buf.as_slice()),
-                    screen_row,
-                    cols,
+                    fp_pty,
+                    sb,
+                    snap.viewport_start,
+                    snap.visible_rows,
                     inner_x,
                     inner_y,
                     glyph_wh,
                     scale_factor,
-                    phase,
                     fp_grid_bounds,
-                    true,
-                    &mut blinking,
-                    &mut self.vertices.cursor,
                     None,
+                    &mut self.vertices.cursor,
                 );
-                if blinking {
-                    self.has_blinking_cursor = true;
+            } else {
+                let cursor = CursorRenderState::from_scrollback(sb);
+                if let Some(screen_row) =
+                    cursor_screen_row(cursor, snap.is_alt, snap.viewport_start, snap.visible_rows)
+                {
+                    let mut row_buf = self
+                        .row_pool
+                        .pop()
+                        .unwrap_or_else(|| vec![Cell::BLANK; cols]);
+                    row_buf.resize(cols, Cell::BLANK);
+                    let loaded = sb
+                        .read_row(snap.viewport_start + screen_row, &mut row_buf)
+                        .is_some();
+                    let mut blinking = false;
+                    push_cursor_vertices(
+                        ctx,
+                        cursor,
+                        loaded.then_some(row_buf.as_slice()),
+                        screen_row,
+                        cols,
+                        inner_x,
+                        inner_y,
+                        glyph_wh,
+                        scale_factor,
+                        phase,
+                        fp_grid_bounds,
+                        true,
+                        &mut blinking,
+                        &mut self.vertices.cursor,
+                        None,
+                    );
+                    if blinking {
+                        self.has_blinking_cursor = true;
+                    }
+                    self.row_pool.push(row_buf);
+                    self.row_pool.truncate(64);
                 }
-                self.row_pool.push(row_buf);
-                self.row_pool.truncate(64);
             }
         }
 

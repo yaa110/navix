@@ -19,8 +19,8 @@ use crate::{
     gui::{
         AppMode, Context,
         handlers::{
-            CloseHandler, RedrawRequestedHandler, ScreenshotHandler, SearchHandler,
-            ShortcutsHandler,
+            CloseHandler, HelixController, RedrawRequestedHandler, ScreenshotHandler,
+            SearchHandler, ShortcutsHandler,
         },
         render::{
             Engine, EventListener,
@@ -107,6 +107,7 @@ pub enum Action {
     ScrollDown,
     ScrollPromptPrevious,
     ScrollPromptNext,
+    ToggleHelixMode,
 
     About,
     CaptureScreenshot,
@@ -202,7 +203,8 @@ impl Action {
             | Self::ScrollUp
             | Self::ScrollDown
             | Self::ScrollPromptPrevious
-            | Self::ScrollPromptNext => "Scrolling",
+            | Self::ScrollPromptNext
+            | Self::ToggleHelixMode => "Scrolling",
             Self::FontSizeDecrease
             | Self::FontSizeIncrease
             | Self::FontSizeReset
@@ -414,6 +416,9 @@ impl ActionHandler {
     ) -> bool {
         if !ctx.profile.allows_action(action) {
             return false;
+        }
+        if let Some(handled) = HelixController::guard_action(ctx, engine, action) {
+            return handled;
         }
         if !matches!(
             action,
@@ -808,6 +813,7 @@ impl ActionHandler {
                 ctx.window.request_redraw();
                 true
             },
+            Action::ToggleHelixMode => HelixController::toggle(ctx, engine),
             Action::ScrollPromptPrevious | Action::ScrollPromptNext => {
                 let go_prev = matches!(action, Action::ScrollPromptPrevious);
                 let tab_bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;

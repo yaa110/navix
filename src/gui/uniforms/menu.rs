@@ -67,7 +67,7 @@ impl MenuUniform {
     pub fn sync_corner_radii(&mut self, cache_key: MenuCacheKey) {
         self.corner_radii = corner_radii_for(cache_key, self.radius);
         self.shadow_softness = match cache_key {
-            MenuCacheKey::Shortcuts => 28.0,
+            MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts => 28.0,
             MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => 20.0,
             _ => 16.0,
         };
@@ -91,7 +91,7 @@ impl MenuUniform {
             _ => Self::border_color(is_dark),
         };
         self.backdrop_rgba = match cache_key {
-            MenuCacheKey::Shortcuts => {
+            MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts => {
                 if is_dark {
                     [0.0, 0.0, 0.0, 0.38]
                 } else {
@@ -118,7 +118,7 @@ impl MenuUniform {
         self.text_rgba = Self::text_color(is_dark);
     }
 
-    fn color(is_dark: bool) -> [f32; 4] {
+    pub(crate) fn color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(34, 34, 38, 1.0)
         } else {
@@ -127,7 +127,7 @@ impl MenuUniform {
         .into()
     }
 
-    fn border_color(is_dark: bool) -> [f32; 4] {
+    pub(crate) fn border_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(255, 255, 255, 0.14)
         } else {
@@ -154,7 +154,7 @@ impl MenuUniform {
         .into()
     }
 
-    fn text_color(is_dark: bool) -> [f32; 4] {
+    pub(crate) fn text_color(is_dark: bool) -> [f32; 4] {
         if is_dark {
             Color::new(255, 255, 255, 0.92)
         } else {
@@ -172,7 +172,7 @@ impl MenuUniform {
 pub fn corner_radii_for(cache_key: MenuCacheKey, radius: f32) -> [f32; 4] {
     match cache_key {
         MenuCacheKey::Toast => [radius, 0.0, 0.0, 0.0],
-        MenuCacheKey::Shortcuts => [12.0; 4],
+        MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts => [12.0; 4],
         MenuCacheKey::CloseConfirm | MenuCacheKey::CaptureDialog => [20.0; 4],
         _ => [radius; 4],
     }

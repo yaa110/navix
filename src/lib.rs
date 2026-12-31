@@ -42,6 +42,7 @@ pub mod gui {
         mod appearance;
         mod close;
         mod focused;
+        mod helix;
         mod hit;
         mod keyboard;
         mod mouse;
@@ -55,8 +56,8 @@ pub mod gui {
         mod wheel;
 
         pub use self::{
-            action::*, appearance::*, close::*, focused::*, hit::*, keyboard::*, mouse::*,
-            occluded::*, redraw::*, resize::*, scale_factor::*, screenshot::*, search::*,
+            action::*, appearance::*, close::*, focused::*, helix::*, hit::*, keyboard::*,
+            mouse::*, occluded::*, redraw::*, resize::*, scale_factor::*, screenshot::*, search::*,
             shortcuts::*, wheel::*,
         };
     }
@@ -68,10 +69,14 @@ pub mod gui {
         mod fallback;
         mod pipeline;
         mod renderer;
+        mod shapes;
         mod vertex;
 
-        pub(crate) use self::fallback::SystemFallback;
         pub use self::{atlas::*, bindings::*, drawer::*, pipeline::*, renderer::*, vertex::*};
+        pub(crate) use self::{
+            fallback::SystemFallback,
+            shapes::{push_quad, push_rounded_rect, push_top_left_rounded_rect},
+        };
     }
 
     pub mod uniforms {
@@ -162,6 +167,12 @@ pub mod gui {
                 pub use self::{
                     bindings::*, drawer::*, pipeline::*, renderer::*, text::*, vertex::*,
                 };
+            }
+
+            pub mod helix_text {
+                mod text;
+
+                pub use self::text::*;
             }
 
             pub mod term {

@@ -1,7 +1,4 @@
-use std::{
-    f32::consts::{FRAC_PI_2, PI},
-    mem,
-};
+use std::mem;
 
 use cosmic_text::{Attrs, Buffer as TextBuffer, FontSystem, Metrics, Shaping};
 use rustc_hash::FxHashMap;
@@ -11,7 +8,7 @@ use crate::{
     color::Color,
     gui::{
         FONT_ICON, FONT_UI,
-        text::{Atlas, TextVertex},
+        text::{Atlas, TextVertex, push_quad, push_rounded_rect, push_top_left_rounded_rect},
         widgets::{
             CLOSE_DIALOG_BODY_LINE_HEIGHT, DialogButton, MENU_FONT_SIZE, MENU_GUTTER_WIDTH,
             MENU_HEADER_HEIGHT, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_CAP_HEIGHT,
@@ -111,7 +108,7 @@ impl MenuText {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
                 label: Some("text.vertex.buffer"),
-                size: 1024 * 1024,
+                size: 4 * 1024 * 1024,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -156,7 +153,10 @@ impl MenuText {
         let menu_w = menu.width * scale_factor;
         let menu_vis_h = menu.visible_height * scale_factor;
         let is_dark = menu.uniform.text_rgba[0] > 0.5;
-        let is_shortcuts = menu.cache_key == MenuCacheKey::Shortcuts;
+        let is_shortcuts = matches!(
+            menu.cache_key,
+            MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts
+        );
         let has_scrollbar = is_shortcuts && menu.max_scroll() > 0.5;
 
         let icon_x = menu_x + MENU_TEXT_PADDING_X * scale_factor;
@@ -426,6 +426,20 @@ impl MenuText {
                             false,
                             *selected,
                         );
+                    },
+                    (MenuItem::SectionHeader { .. }, CachedShape::SectionHeader(header)) => {
+                        let pad_x = 18.0 * scale_factor;
+                        let baseline = item_top + item_h - 7.0 * scale_factor;
+                        let mut color = menu.uniform.text_rgba;
+                        color[3] *= 0.46;
+                        vertices.extend(TextVertex::new(
+                            header,
+                            atlas,
+                            queue,
+                            font_system,
+                            (menu_x + pad_x, baseline),
+                            color,
+                        ));
                     },
                     (MenuItem::Header { .. }, CachedShape::Header(header)) => {
                         let baseline = item_top
@@ -1389,7 +1403,7 @@ impl MenuText {
     /// Renders a tactile 3D rounded keycap button with bottom lip bevel,
     /// crisp border, elevated face, top specular highlight, and centered glyph.
     #[allow(clippy::too_many_arguments)]
-    fn push_keycap(
+    pub(crate) fn push_keycap(
         out: &mut Vec<TextVertex>,
         atlas: &mut Atlas,
         queue: &Queue,
@@ -1461,7 +1475,10 @@ impl MenuText {
         menu: &Menu,
         scale_factor: f32,
     ) -> Vec<CachedShape> {
-        let is_shortcuts = menu.cache_key == MenuCacheKey::Shortcuts;
+        let is_shortcuts = matches!(
+            menu.cache_key,
+            MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts
+        );
         menu.items
             .iter()
             .map(|item| match item {
@@ -1755,7 +1772,7 @@ impl MenuText {
             .unwrap_or(0.0)
     }
 
-    fn shape(
+    pub(crate) fn shape(
         font_system: &mut FontSystem,
         text: &str,
         attrs: &Attrs<'_>,
@@ -1768,32 +1785,11 @@ impl MenuText {
     }
 
     fn push_quad(out: &mut Vec<TextVertex>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
-        let solid = [-1.0, -1.0];
-        let tl = TextVertex {
-            position: [x, y],
-            uv: solid,
-            color,
-        };
-        let bl = TextVertex {
-            position: [x, y + h],
-            uv: solid,
-            color,
-        };
-        let br = TextVertex {
-            position: [x + w, y + h],
-            uv: solid,
-            color,
-        };
-        let tr = TextVertex {
-            position: [x + w, y],
-            uv: solid,
-            color,
-        };
-        out.extend_from_slice(&[tl, bl, br, tl, br, tr]);
+        push_quad(out, x, y, w, h, color);
     }
 
-    /// Emits a smooth rounded rectangle as a triangle fan (`uv = [-1, -1]`).
-    fn push_rounded_rect(
+    /// Emits a high-quality antialiased rounded rectangle.
+    pub(crate) fn push_rounded_rect(
         out: &mut Vec<TextVertex>,
         x: f32,
         y: f32,
@@ -1802,58 +1798,21 @@ impl MenuText {
         radius: f32,
         color: [f32; 4],
     ) {
-        if w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-        if r < 0.5 {
-            Self::push_quad(out, x, y, w, h, color);
-            return;
-        }
+        push_rounded_rect(out, x, y, w, h, radius, color);
+    }
 
-        const SEGS: usize = 4;
-        let solid = [-1.0, -1.0];
-        let cx = x + w * 0.5;
-        let cy = y + h * 0.5;
-        let center = TextVertex {
-            position: [cx, cy],
-            uv: solid,
-            color,
-        };
-
-        // Corner centers in clockwise order: top-right, bottom-right, bottom-left, top-left.
-        let corners = [
-            (x + w - r, y + r, -FRAC_PI_2, 0.0),
-            (x + w - r, y + h - r, 0.0, FRAC_PI_2),
-            (x + r, y + h - r, FRAC_PI_2, PI),
-            (x + r, y + r, PI, 1.5 * PI),
-        ];
-
-        let mut ring = Vec::with_capacity(4 * (SEGS + 1));
-        for &(kx, ky, a0, a1) in &corners {
-            for i in 0..=SEGS {
-                let t = i as f32 / SEGS as f32;
-                let angle = a0 + (a1 - a0) * t;
-                ring.push([kx + r * angle.cos(), ky + r * angle.sin()]);
-            }
-        }
-
-        let n = ring.len();
-        for i in 0..n {
-            let p0 = ring[i];
-            let p1 = ring[(i + 1) % n];
-            out.push(center);
-            out.push(TextVertex {
-                position: p0,
-                uv: solid,
-                color,
-            });
-            out.push(TextVertex {
-                position: p1,
-                uv: solid,
-                color,
-            });
-        }
+    /// Emits a rectangle with only its top-left corner rounded.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_top_left_rounded_rect(
+        out: &mut Vec<TextVertex>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: [f32; 4],
+    ) {
+        push_top_left_rounded_rect(out, x, y, w, h, radius, color);
     }
 }
 

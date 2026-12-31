@@ -138,6 +138,8 @@ pub enum MenuCacheKey {
     TabMenu,
     TabBarMenu,
     Shortcuts,
+    /// Read-only Helix mode shortcut reference dialog.
+    HelixShortcuts,
     /// Busy-close confirmation dialog.
     CloseConfirm,
     /// Capture pane/tab choice dialog.
@@ -270,7 +272,7 @@ impl Menu {
         self.height = match cache_key {
             MenuCacheKey::CloseConfirm => CLOSE_DIALOG_HEIGHT,
             MenuCacheKey::CaptureDialog => CAPTURE_DIALOG_HEIGHT,
-            MenuCacheKey::Shortcuts => items
+            MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts => items
                 .iter()
                 .fold(MENU_SHORTCUTS_BODY_PADDING * 2.0, |acc, item| {
                     acc + item.height_for(cache_key)
@@ -343,7 +345,10 @@ impl Menu {
         let w = ctx.screen.logical_width();
         let h = ctx.screen.logical_height();
 
-        let max_height = if self.cache_key == MenuCacheKey::Shortcuts {
+        let max_height = if matches!(
+            self.cache_key,
+            MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts
+        ) {
             (h * 0.74)
                 .clamp(240.0, 620.0)
                 .min((h - 32.0).max(MENU_ITEM_HEIGHT))
@@ -658,7 +663,10 @@ impl Menu {
             return None;
         }
 
-        if self.cache_key == MenuCacheKey::Shortcuts {
+        if matches!(
+            self.cache_key,
+            MenuCacheKey::Shortcuts | MenuCacheKey::HelixShortcuts
+        ) {
             let top_h = self.pinned_top_height();
             let bottom_h = self.pinned_bottom_height();
             if top_h > 0.0

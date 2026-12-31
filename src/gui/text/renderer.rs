@@ -117,6 +117,24 @@ impl TextRenderer {
         );
     }
 
+    /// Renders Helix badges and jump labels for active panes.
+    pub fn render_helix(
+        &mut self,
+        ctx: &Context,
+        queue: &Queue,
+        pane_state: &crate::gui::widgets::PaneState,
+        floating_pty: Option<(&crate::term::pty::PtyHandle, f32, f32, f32, f32)>,
+    ) {
+        self.pipeline.bindings.helix.render(
+            ctx,
+            queue,
+            &mut self.atlas,
+            &mut self.font_system,
+            pane_state,
+            floating_pty,
+        );
+    }
+
     /// Renders title text for the floating pane.
     pub fn render_floating_pane(
         &mut self,
@@ -197,6 +215,10 @@ impl EventListener for TextRenderer {
         self.pipeline
             .bindings
             .menu
+            .invalidate_cache(ctx.screen.scale_factor);
+        self.pipeline
+            .bindings
+            .helix
             .invalidate_cache(ctx.screen.scale_factor);
         self.configure(queue, &ctx.screen);
     }

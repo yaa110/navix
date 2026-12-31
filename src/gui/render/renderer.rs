@@ -111,6 +111,8 @@ impl Renderer {
         let Some(pane_state) = tab_bar.panes.get(&selected) else {
             self.pane.instance_count = 0;
             self.text.pipeline.bindings.pane.count = 0;
+            self.text.pipeline.bindings.helix.count = 0;
+            self.text.pipeline.bindings.helix.fp_count = 0;
             self.last_pane_chrome = None;
             self.term.invalidate();
             return;
@@ -159,6 +161,8 @@ impl Renderer {
         let Some(pane_state) = tab_bar.panes.get(&selected) else {
             self.pane.instance_count = 0;
             self.text.pipeline.bindings.pane.count = 0;
+            self.text.pipeline.bindings.helix.count = 0;
+            self.text.pipeline.bindings.helix.fp_count = 0;
             self.last_pane_chrome = None;
             return;
         };
@@ -193,6 +197,7 @@ impl Renderer {
 
         self.term
             .render(ctx, device, queue, pane_state, floating_pty, selected);
+        self.text.render_helix(ctx, queue, pane_state, floating_pty);
 
         if chrome_changed {
             self.render_floating_pane_text(ctx, queue);
