@@ -1,0 +1,23 @@
+Cargo.lock
+  s_95b9d6083b27d1::t_ee6eced4ceb4d5 1834,1860
+crates/macros/Cargo.toml
+  s_95b9d6083b27d1::t_a1da64ef09e00e 9
+crates/settings/Cargo.toml
+  s_95b9d6083b27d1::t_5fa91fc3615e43 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "988eaa99d90ea0b789085717d2ffb8259a067d92",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

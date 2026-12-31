@@ -1,0 +1,21 @@
+crates/settings/src/app.rs
+  s_95b9d6083b27d1::t_370b1a858f7185 919,950-978,1607,1611,1615,2003-2016
+  s_95b9d6083b27d1::t_29035162924619 1613-1614,2472-2661
+  s_95b9d6083b27d1::t_572828d6bb3772 2017-2018,2662
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "91afef901e4cbac3a2ff9d1d72e67e19ec575098",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

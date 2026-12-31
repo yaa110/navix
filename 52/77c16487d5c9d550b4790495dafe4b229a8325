@@ -1,0 +1,26 @@
+src/gui/handlers/redraw.rs
+  s_95b9d6083b27d1::t_e01cda2a7c03f2 44-46
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_e01cda2a7c03f2 78,86-87
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_e01cda2a7c03f2 517-520
+src/gui/context.rs
+  s_95b9d6083b27d1::t_e01cda2a7c03f2 9,11,60,187-188,221,352-354,356-357,367,382,454-455,457,473-475,479-488
+  s_95b9d6083b27d1::t_6b753214330288 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5277c16487d5c9d550b4790495dafe4b229a8325",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

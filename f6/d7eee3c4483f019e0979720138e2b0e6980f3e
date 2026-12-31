@@ -1,0 +1,39 @@
+src/gui/render/components/chrome/bindings.rs
+  s_95b9d6083b27d1::t_011fbdaba7b9ce 29,45,95,98,100,102,381,392-393,408,412,456,462
+src/settings_host.rs
+  s_95b9d6083b27d1::t_23c9a59cc78c22 90-96
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_23c9a59cc78c22 28,67-74,93-96
+  s_95b9d6083b27d1::t_57c5919da51fd2 97
+src/manifest/keymap.rs
+  s_95b9d6083b27d1::t_ae042822bcde11 555,651
+example/config.yaml
+  s_95b9d6083b27d1::t_23c9a59cc78c22 17
+src/gui/render/components/chrome/renderer.rs
+  s_95b9d6083b27d1::t_011fbdaba7b9ce 34,40
+data/config.yaml
+  s_95b9d6083b27d1::t_23c9a59cc78c22 49
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_23c9a59cc78c22 109,454-458,511,571-575
+  s_95b9d6083b27d1::t_011fbdaba7b9ce 252,510,512,518,520
+src/gui/context.rs
+  s_95b9d6083b27d1::t_23c9a59cc78c22 115-116
+src/manifest/theme.rs
+  s_95b9d6083b27d1::t_b4d681ba2aebd4 7,18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f6d7eee3c4483f019e0979720138e2b0e6980f3e",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}

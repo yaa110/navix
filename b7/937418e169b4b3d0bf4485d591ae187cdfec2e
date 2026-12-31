@@ -1,0 +1,198 @@
+src/tests/settings_tui.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 173-176
+  s_95b9d6083b27d1::t_bc10e3d7fd5956 24,29,34,44,51,57,88,90-91,125,139,169,172,236-241,244-245
+src/gui/render/components/pane/renderer.rs
+  s_95b9d6083b27d1::t_0e1401279a265f 35
+  s_95b9d6083b27d1::t_31d2eaef6c226a 37,448,452,459
+  s_95b9d6083b27d1::t_6d100ef33a55e0 441,453
+  s_95b9d6083b27d1::t_0e7f029cb277e2 36
+src/gui/render/components/floating_pane/renderer.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 48,53
+  s_95b9d6083b27d1::t_31d2eaef6c226a 30-32,49,52,54
+src/gui/text/renderer.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 93
+src/gui/handlers/action.rs
+  s_95b9d6083b27d1::t_a8e680a9873f54 984-985
+src/gui/render/components/helix_text/text.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 122-126
+  s_95b9d6083b27d1::t_6d100ef33a55e0 417
+  s_95b9d6083b27d1::t_e095441d056185 12-13,107,110,113,116-118,120-121,127-128,133,765,770-771,774-778,780,791-801
+  s_95b9d6083b27d1::t_7151e9b87bd95f 766-769
+src/gui/render/components/menu/renderer.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 35-37,108,112,114
+  s_95b9d6083b27d1::t_6d100ef33a55e0 107,113
+src/tests/data/wrong_kind.yaml
+  s_95b9d6083b27d1::t_d9099a5633569c 3
+src/gui/render/components/chrome/bindings.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 49-52,58,85,201,203-207,403-406,412,431,446-449,451,461
+  s_95b9d6083b27d1::t_6d100ef33a55e0 40,72
+src/gui/uniforms/menu.rs
+  s_95b9d6083b27d1::t_7151e9b87bd95f 162,175-176,209-213,242,247
+  s_95b9d6083b27d1::t_b43fb94dee5141 7-8,51,100,108,110-111,115,117-118,126
+  s_95b9d6083b27d1::t_0e7f029cb277e2 55-62,129-136
+crates/settings/src/format.rs
+  s_95b9d6083b27d1::t_fe440079da7f57 25,31,119,165,186,206
+src/gui/uniforms/toolbar.rs
+  s_95b9d6083b27d1::t_37494f9d2b77ae 6-8,31,33,105-107,117-126,133,174,180,184,190,194,196-197,208-209
+src/gui/render/components/term/shaper.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 573
+example/config.yaml
+  s_95b9d6083b27d1::t_0e1401279a265f 10-11
+src/gui/render/components/pane/text.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 154
+  s_95b9d6083b27d1::t_e095441d056185 156,287,515,523,624-630,634
+src/tests/settings_schema.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 17-20
+  s_95b9d6083b27d1::t_bc10e3d7fd5956 16,70-71,73,75-76
+src/gui/render/components/tab/renderer.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 261,266
+  s_95b9d6083b27d1::t_31d2eaef6c226a 49-51,262,265,267
+src/gui/context.rs
+  s_95b9d6083b27d1::t_dafd7f800d8742 40,48,50,83-86,534,540,547-548,582,603-604,651,681,684-688,733,749-754
+  s_95b9d6083b27d1::t_0e1401279a265f 82
+  s_95b9d6083b27d1::t_6ab3149fb0ee92 23,25,533,581,583-585,711-720
+  s_95b9d6083b27d1::t_5411030acc6248 17,24,535,606-609,689-705,707,721
+  s_95b9d6083b27d1::t_8e618118c22669 18-20
+  s_95b9d6083b27d1::t_911a6c6cd9e78a 722
+src/lib.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 56,60-62
+src/gui/uniforms/scrollbar.rs
+  s_95b9d6083b27d1::t_155de46a4435ba 6,31,33-34,47-49,52,63
+  s_95b9d6083b27d1::t_0e7f029cb277e2 53-60,64-71
+src/manifest/theme.rs
+  s_95b9d6083b27d1::t_4598797088cbde 18,20,23-25
+  s_95b9d6083b27d1::t_0e7f029cb277e2 19,21-22
+  s_95b9d6083b27d1::t_5f4be74724d89a 17
+  s_95b9d6083b27d1::t_c9206f275e2c14 26-27
+src/gui/render/components/menu/bindings.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 17,26-28
+src/gui/widgets/scrollbar.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 30,32
+src/gui/render/components/pane/bindings.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 23,34-36
+src/gui/render/components/term/renderer.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 530
+  s_95b9d6083b27d1::t_31d2eaef6c226a 2511
+crates/settings/src/keymap_editor.rs
+  s_95b9d6083b27d1::t_fe440079da7f57 384
+  s_95b9d6083b27d1::t_0e7f029cb277e2 1165-1168
+src/gui/handlers/theme.rs
+  s_95b9d6083b27d1::t_dafd7f800d8742 1-24,26-30
+  s_95b9d6083b27d1::t_5411030acc6248 25
+src/gui/handlers/helix.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 1587
+src/gui/uniforms/state.rs
+  s_95b9d6083b27d1::t_a8d1784d2f5a37 6-9,81
+  s_95b9d6083b27d1::t_0e7f029cb277e2 82-89
+src/gui/render/components/floating_pane/bindings.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 15
+  s_95b9d6083b27d1::t_31d2eaef6c226a 18,27-29
+src/gui/uniforms/theme_colors.rs
+  s_95b9d6083b27d1::t_0e1401279a265f 7-8,10-11
+  s_95b9d6083b27d1::t_662bd7484af1f3 3,5,47,55,61,130-132,134-135,140-141,144-146,148-149,155-156,170-171,173,250-251,254
+src/gui/uniforms/floating_pane.rs
+  s_95b9d6083b27d1::t_ec4ce3c95d818f 8,46,49-51,53,71-72,74-76,78,89,100,146,155-156,159,169-170,172
+  s_95b9d6083b27d1::t_0e7f029cb277e2 90-97,107-114
+src/gui/handlers/redraw.rs
+  s_95b9d6083b27d1::t_6d100ef33a55e0 526
+src/gui/render/components/term/overlay.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 341-345
+  s_95b9d6083b27d1::t_6d100ef33a55e0 83,156,326,478
+src/term/vte/state/color.rs
+  s_95b9d6083b27d1::t_0e1401279a265f 107
+  s_95b9d6083b27d1::t_5f4be74724d89a 13,29,36,45,54,62,79,85,99,106,112-113
+crates/settings/src/validate_tests.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 66
+  s_95b9d6083b27d1::t_bc10e3d7fd5956 14,64
+src/gui/uniforms/overflow.rs
+  s_95b9d6083b27d1::t_fb4db7bed76bbf 25-26,51,77,81,83-84,89-93,100,102,104-105,108-109,115
+src/gui/uniforms/tab.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 141-148
+  s_95b9d6083b27d1::t_ff0076b25ce357 8,54,60,63,65,67,85-86,91,94,96,98,102-103,120-121,133,140,184,186,192-193,195,207,214-215,223-224,226
+src/manifest/config.rs
+  s_95b9d6083b27d1::t_4598797088cbde 19,26-27,29-30,569,640,701,877-878
+  s_95b9d6083b27d1::t_0e1401279a265f 28,876
+src/gui/widgets/floating_pane.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 50,68,199-201,285
+  s_95b9d6083b27d1::t_7151e9b87bd95f 278,293
+src/gui/native_menu.rs
+  s_95b9d6083b27d1::t_a8e680a9873f54 32
+  s_95b9d6083b27d1::t_0e1401279a265f 621-622,638
+crates/settings/src/host.rs
+  s_95b9d6083b27d1::t_fe440079da7f57 73-82
+crates/settings/src/palette.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 72-74,138
+  s_95b9d6083b27d1::t_fe440079da7f57 3-5,30,32-40,43-61,64,66-71,75-137
+src/term/vte/osc.rs
+  s_95b9d6083b27d1::t_5f4be74724d89a 170
+src/gui/uniforms/new_tab.rs
+  s_95b9d6083b27d1::t_fb4db7bed76bbf 33-34,50
+crates/macros/src/config_meta.rs
+  s_95b9d6083b27d1::t_4598797088cbde 228
+src/gui/handlers/search.rs
+  s_95b9d6083b27d1::t_0e7f029cb277e2 198
+src/gui/render/components/tab/bindings.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 22,32-34
+src/tests/manifest.rs
+  s_95b9d6083b27d1::t_7151e9b87bd95f 9-11,26,62,288-297
+  s_95b9d6083b27d1::t_d9099a5633569c 298,300-345
+  s_95b9d6083b27d1::t_ca443bd70ecb01 299
+src/gui/widgets/menu.rs
+  s_95b9d6083b27d1::t_7151e9b87bd95f 1191-1192,1227-1228,1371,1458,1677,1684
+  s_95b9d6083b27d1::t_b43fb94dee5141 277-278,293,301,306,313
+data/config.yaml
+  s_95b9d6083b27d1::t_0e1401279a265f 3
+crates/settings/src/app.rs
+  s_95b9d6083b27d1::t_ac8e6e766101ad 2003,2336-2390,2393-2424
+  s_95b9d6083b27d1::t_bc10e3d7fd5956 2219,2231,2241,2245-2246,2256-2257,2259-2260,2264-2265,2316
+  s_95b9d6083b27d1::t_0e7f029cb277e2 2247,2253-2254
+  s_95b9d6083b27d1::t_fe440079da7f57 35,149,207,410-412,488,635-636,641-643,992,1109-1123,1125-1132,1501,1571,1699,1706,1918,1996-1998,2001-2002
+  s_95b9d6083b27d1::t_e43b492436e656 2335
+src/gui/uniforms/button.rs
+  s_95b9d6083b27d1::t_415882af2bdea0 7,30,32,42-43,95,119-122,128
+  s_95b9d6083b27d1::t_0e7f029cb277e2 96-103,123-127
+src/settings_host.rs
+  s_95b9d6083b27d1::t_fe440079da7f57 48-51,88
+src/gui/render/engine.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 562-564
+example/theme.yaml
+  s_95b9d6083b27d1::t_0e1401279a265f 2
+src/gui/render/listener.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 9-10
+README.md
+  s_95b9d6083b27d1::t_0e1401279a265f 37,126
+src/term/vte/response.rs
+  s_95b9d6083b27d1::t_5f4be74724d89a 235
+src/manifest/theme_impl.rs
+  s_95b9d6083b27d1::t_0e1401279a265f 23,28,146,155
+  s_95b9d6083b27d1::t_98219f860d0dcf 11
+  s_95b9d6083b27d1::t_0e7f029cb277e2 74
+  s_95b9d6083b27d1::t_4598797088cbde 96,147-154,156-163
+  s_95b9d6083b27d1::t_7ddf8f8defa690 3-6,22,24-27,29-73,75-95,97
+  s_95b9d6083b27d1::t_8f59c68f6a277d 98
+src/gui/render/renderer.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 305-312
+src/gui/uniforms/pane.rs
+  s_95b9d6083b27d1::t_746b0b17629b03 30,32,46-47,57-58,86-87,91,100,102-107
+src/gui/render/components/chrome/renderer.rs
+  s_95b9d6083b27d1::t_31d2eaef6c226a 49-51,214,217
+  s_95b9d6083b27d1::t_6d100ef33a55e0 181,215
+crates/settings/src/save.rs
+  s_95b9d6083b27d1::t_bc10e3d7fd5956 66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b7937418e169b4b3d0bf4485d591ae187cdfec2e",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
