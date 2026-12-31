@@ -34,6 +34,34 @@ pub(crate) fn category_icon(title: &str) -> &'static str {
     }
 }
 
+/// Formats a field value for the settings row display.
+///
+/// Scrollback size is stored as bytes, so present it with grouping separators
+/// and an explicit unit while keeping the raw numeric string for editing.
+pub(crate) fn format_display_value(path: &str, val: &str) -> String {
+    if path == "terminal.scrollback_size" {
+        format_scrollback_bytes(val)
+    } else {
+        val.to_owned()
+    }
+}
+
+fn format_scrollback_bytes(val: &str) -> String {
+    let trimmed = val.trim();
+    let Ok(bytes) = trimmed.parse::<u64>() else {
+        return val.to_owned();
+    };
+    let digits = bytes.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    format!("{grouped} Bytes")
+}
+
 pub(crate) fn format_modern_control(
     kind: &FieldKind,
     val: &str,
@@ -258,5 +286,35 @@ pub(crate) fn parse_map(s: &str) -> Vec<(String, String)> {
             })
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod display_value_tests {
+    use super::format_display_value;
+
+    #[test]
+    fn formats_scrollback_size_with_separators_and_bytes_unit() {
+        assert_eq!(
+            format_display_value("terminal.scrollback_size", "16777216"),
+            "16,777,216 Bytes"
+        );
+        assert_eq!(
+            format_display_value("terminal.scrollback_size", "2000000"),
+            "2,000,000 Bytes"
+        );
+        assert_eq!(
+            format_display_value("terminal.scrollback_size", "65536"),
+            "65,536 Bytes"
+        );
+        assert_eq!(
+            format_display_value("terminal.scrollback_size", "(unset)"),
+            "(unset)"
+        );
+    }
+
+    #[test]
+    fn leaves_other_fields_unchanged() {
+        assert_eq!(format_display_value("terminal.font_size", "14.0"), "14.0");
     }
 }

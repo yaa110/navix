@@ -35,8 +35,8 @@ use crate::{
     Host,
     filter::rank_fields,
     format::{
-        category_icon, centered, format_modern_control, is_legacy_default_path, keycap,
-        load_values, parse_map, parse_seq, parse_swatch_color,
+        category_icon, centered, format_display_value, format_modern_control,
+        is_legacy_default_path, keycap, load_values, parse_map, parse_seq, parse_swatch_color,
     },
     keymap_editor::{KeymapEditor, KeymapOutcome, crossterm_key_to_config},
     palette::Palette,
@@ -1511,7 +1511,8 @@ impl<H: Host> App<H> {
                     ));
                     spans.push(Span::styled(" ]", Style::default().fg(p.text_muted)));
                 } else {
-                    spans.extend(format_modern_control(&field.kind, &val, is_edit, p));
+                    let display_val = format_display_value(field.path, &val);
+                    spans.extend(format_modern_control(&field.kind, &display_val, is_edit, p));
                     if self.is_using_default(field.path) {
                         spans.push(Span::styled("  default", Style::default().fg(p.text_muted)));
                     }
@@ -2015,7 +2016,7 @@ pub fn render_value(path: &str, stored: &str, editing: Option<(&str, &str)>) -> 
     {
         return buf.to_owned();
     }
-    stored.to_owned()
+    format_display_value(path, stored)
 }
 
 /// Banner shown at startup when the config file exists but cannot be parsed.
