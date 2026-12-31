@@ -200,6 +200,7 @@ struct MenuTargetIvars {
     selected: Cell<Option<usize>>,
     stepper_rows: RefCell<Vec<NativeStepperRow>>,
     stepper_clicked: Cell<bool>,
+    proxy: EventLoopProxy,
 }
 
 define_class!(
@@ -242,16 +243,20 @@ define_class!(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push_back(NativeMenuEvent::Step(kind, delta));
+            // Apply the step while the native menu is still open instead of
+            // waiting for menu tracking to return to the winit event loop.
+            self.ivars().proxy.wake_up();
         }
     }
 );
 
 impl NavixMenuTarget {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, proxy: EventLoopProxy) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MenuTargetIvars {
             selected: Cell::new(None),
             stepper_rows: RefCell::new(Vec::new()),
             stepper_clicked: Cell::new(false),
+            proxy,
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -372,8 +377,9 @@ fn build_stepper_view(
 fn build_menu(
     mtm: MainThreadMarker,
     items: &[MenuItem],
+    proxy: EventLoopProxy,
 ) -> Option<(Retained<NSMenu>, Retained<NavixMenuTarget>, Vec<Action>)> {
-    let target = NavixMenuTarget::new(mtm);
+    let target = NavixMenuTarget::new(mtm, proxy);
     let target_obj: &AnyObject = &target;
     let ns_menu = NSMenu::new(mtm);
     ns_menu.setMinimumWidth(MENU_WIDTH as f64);
@@ -521,6 +527,7 @@ fn cached_overflow_menu(
     mtm: MainThreadMarker,
     profile: OverflowProfile,
     items: &[MenuItem],
+    proxy: EventLoopProxy,
 ) -> Option<(Retained<NSMenu>, Retained<NavixMenuTarget>, Vec<Action>)> {
     OVERFLOW_MENU_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -535,7 +542,7 @@ fn cached_overflow_menu(
                 cached.actions.clone(),
             ));
         }
-        let built = build_menu(mtm, items);
+        let built = build_menu(mtm, items, proxy);
         let result = built
             .as_ref()
             .map(|(menu, target, actions)| (menu.clone(), target.clone(), actions.clone()));
@@ -731,7 +738,8 @@ pub fn defer_context_menu(
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
-    let Some((menu, item_target, actions)) = build_menu(mtm, items) else {
+    let Some((menu, item_target, actions)) = build_menu(mtm, items, ctx.event_loop_proxy.clone())
+    else {
         return false;
     };
     defer_menu_popup(
@@ -751,7 +759,9 @@ pub fn defer_overflow_menu(ctx: &Context, profile: OverflowProfile, items: &[Men
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
-    let Some((menu, item_target, actions)) = cached_overflow_menu(mtm, profile, items) else {
+    let Some((menu, item_target, actions)) =
+        cached_overflow_menu(mtm, profile, items, ctx.event_loop_proxy.clone())
+    else {
         return false;
     };
     defer_menu_popup(
@@ -779,7 +789,12 @@ pub fn prewarm_overflow_menu(ctx: &Context) {
         },
         OverflowProfile::Quick => MenuItem::quick_overflow_items(),
     };
-    let _ = cached_overflow_menu(mtm, ctx.profile.overflow_profile, &items);
+    let _ = cached_overflow_menu(
+        mtm,
+        ctx.profile.overflow_profile,
+        &items,
+        ctx.event_loop_proxy.clone(),
+    );
 }
 
 /// Maps a context menu action to its macOS SF Symbol name.
