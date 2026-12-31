@@ -287,6 +287,29 @@ fn line_selection_end_col(cells: &[Cell]) -> usize {
     last_content_logical(cells).unwrap_or(0)
 }
 
+/// Upper logical column that should be highlighted for `row` in a Helix
+/// selection. Line selections and non-final rows of multi-line selections stop
+/// at the last content cell instead of painting trailing terminal padding;
+/// `None` means the selection's own end column already bounds the row.
+pub(crate) fn selection_row_clip_end(
+    selection: &Selection,
+    row: usize,
+    cells: &[Cell],
+) -> Option<usize> {
+    if !selection.active {
+        return None;
+    }
+    let (sr, _, er, _) = selection.normalized();
+    if row < sr || row > er {
+        return None;
+    }
+    if selection.mode == SelectionMode::Line || (sr < er && row < er) {
+        Some(last_content_logical(cells).unwrap_or(0))
+    } else {
+        None
+    }
+}
+
 fn row_max_valid_visual(cells: &[Cell]) -> usize {
     let Some(logical) = last_content_logical(cells) else {
         // Empty rows have a single selectable cell: their first empty cell.
@@ -2171,5 +2194,33 @@ mod tests {
         assert_eq!(state.cursor.visual_col, 2);
         assert!(select_lines(&sb, &mut state, 1));
         assert_eq!(state.selection.normalized(), (0, 0, 1, 2));
+    }
+
+    #[test]
+    fn trim_multiline_selection_clips_start_and_middle_rows_to_content() {
+        let sb = ScrollbackBuffer::new(12, 2, 100);
+        for _ in 0..3 {
+            sb.push_blank(Cell::BLANK);
+        }
+        for (row, text) in ["  ab", "cd", "ef  "].into_iter().enumerate() {
+            sb.with_row_mut(row, |cells| {
+                for (i, ch) in text.chars().enumerate() {
+                    cells[i].ch = ch;
+                }
+            })
+            .unwrap();
+        }
+        let mut state = HelixState::new(&sb, 0, 0);
+        assert!(state.set_range(&sb, 0, 0, 2, 11, SelectionMode::Char));
+        assert!(trim_selection(&sb, &mut state));
+        assert_eq!(state.selection.normalized(), (0, 2, 2, 1));
+
+        let mut row = vec![Cell::BLANK; 12];
+        sb.read_row(0, &mut row).unwrap();
+        assert_eq!(selection_row_clip_end(&state.selection, 0, &row), Some(3));
+        sb.read_row(1, &mut row).unwrap();
+        assert_eq!(selection_row_clip_end(&state.selection, 1, &row), Some(1));
+        sb.read_row(2, &mut row).unwrap();
+        assert_eq!(selection_row_clip_end(&state.selection, 2, &row), None);
     }
 }

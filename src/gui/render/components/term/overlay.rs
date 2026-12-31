@@ -5,8 +5,8 @@ use crate::{
     manifest::{CursorShape, TabBarPosition, UnfocusedCursorShape},
     term::{
         bidi,
-        helix::{HelixCursor, last_content_logical},
-        pty::{CursorRenderState, PtyHandle, Selection, SelectionMode},
+        helix::{HelixCursor, selection_row_clip_end},
+        pty::{CursorRenderState, PtyHandle, Selection},
         scrollback::{Cell, ScrollbackBuffer, WIDE_CONT},
     },
 };
@@ -368,13 +368,8 @@ fn push_helix_selection(
         }
         geometry.sb.with_row(row, |cells| {
             let map = bidi::map_row(cells);
-            let line_mode = selection.mode == SelectionMode::Line;
-            let line_end = if line_mode {
-                last_content_logical(cells).unwrap_or(0)
-            } else {
-                cols.saturating_sub(1)
-            };
-            let in_line_bounds = |logical: usize| !line_mode || logical <= line_end;
+            let clip_end = selection_row_clip_end(&selection, row, cells);
+            let in_line_bounds = |logical: usize| clip_end.is_none_or(|end| logical <= end);
             let mut run_start = None;
             for visual in 0..cols {
                 let logical = map.visual_to_logical_col(visual).min(cells.len() - 1);
