@@ -344,7 +344,7 @@ fn test_theme_inherit_and_explicit_selection() {
     assert_eq!(dark_name.resolve(true), Theme::default_dark());
     assert_eq!(dark_name.resolve(false), Theme::default_dark());
 
-    let light_name = ThemeSetting::Theme(Theme::load("GitHub Light Default"));
+    let light_name = ThemeSetting::Theme(Theme::load("Ayu Light"));
     assert_eq!(light_name.resolve(true), Theme::default_light());
     assert_eq!(light_name.resolve(false), Theme::default_light());
 }
@@ -355,14 +355,11 @@ fn test_config_parses_single_theme_and_legacy_mapping_as_inherit() {
     let single = dir.path().join("single.yaml");
     fs::write(
         &single,
-        "version: \"1.0\"\nkind: Config\nspec:\n  theme: GitHub Light Default\n",
+        "version: \"1.0\"\nkind: Config\nspec:\n  theme: Ayu Light\n",
     )
     .unwrap();
     let config = Config::new(&single).unwrap();
-    assert_eq!(
-        config.theme,
-        ThemeSetting::Theme(Theme::load("GitHub Light Default"))
-    );
+    assert_eq!(config.theme, ThemeSetting::Theme(Theme::load("Ayu Light")));
 
     let adaptive = dir.path().join("adaptive.yaml");
     fs::write(
@@ -393,6 +390,21 @@ fn test_default_dark_theme_is_one_dark_two() {
     assert_eq!(
         default.surface.primary.foreground,
         one_dark_two.surface.primary.foreground
+    );
+}
+
+#[test]
+fn test_default_light_theme_is_ayu_light() {
+    assert_eq!(Theme::default_light_name(), "Ayu Light");
+    let default = Theme::default_light();
+    let ayu_light = Theme::load("Ayu Light");
+    assert_eq!(
+        default.surface.primary.background,
+        ayu_light.surface.primary.background
+    );
+    assert_eq!(
+        default.surface.primary.foreground,
+        ayu_light.surface.primary.foreground
     );
 }
 

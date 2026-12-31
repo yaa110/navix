@@ -15,10 +15,8 @@ pub const FLOATING_PANE_RESIZE_ICON_OPACITY: f32 = 0.55;
 
 /// Opacity used for hover surfaces across UI chrome, menus, and modals.
 pub const HOVER_FOREGROUND_OPACITY: f32 = 0.05;
-/// Stronger hover opacity used when primary text is dark or near black.
-pub const HOVER_FOREGROUND_OPACITY_DARK_TEXT: f32 = 0.10;
-/// Foreground luma below which the stronger dark-text hover opacity applies.
-pub const DARK_FOREGROUND_LUMA_THRESHOLD: f32 = 0.25;
+/// Stronger hover opacity used on light themes where the primary text is dark.
+pub const HOVER_FOREGROUND_OPACITY_DARK_TEXT: f32 = 0.20;
 /// How much lighter a custom context menu is than the theme background.
 pub const CONTEXT_MENU_BACKGROUND_LIGHTEN: f32 = 0.05;
 /// Opacity of the custom context menu border in the primary foreground color.
@@ -41,8 +39,8 @@ pub fn primary_foreground_rgba(theme: &Theme) -> [f32; 4] {
     (&theme.surface.primary.foreground).into()
 }
 
-/// Hover opacity for the theme: 10% when primary text is dark or near black,
-/// otherwise 5%.
+/// Hover opacity for the theme: 20% when primary text is darker than the
+/// primary background, otherwise 5%.
 pub fn hover_foreground_opacity(theme: &Theme) -> f32 {
     if has_dark_primary_text(theme) {
         HOVER_FOREGROUND_OPACITY_DARK_TEXT
@@ -51,9 +49,9 @@ pub fn hover_foreground_opacity(theme: &Theme) -> f32 {
     }
 }
 
-/// Whether the theme primary foreground is dark or near black.
+/// Whether the theme primary foreground is darker than its background.
 pub fn has_dark_primary_text(theme: &Theme) -> bool {
-    color_luma(&theme.surface.primary.foreground) < DARK_FOREGROUND_LUMA_THRESHOLD
+    color_luma(&theme.surface.primary.foreground) < color_luma(&theme.surface.primary.background)
 }
 
 /// Adaptive opacity for the shortcuts direct/prefix mode badge background.
@@ -65,7 +63,7 @@ pub fn mode_badge_background_opacity(theme: &Theme) -> f32 {
     }
 }
 
-/// Hover surface color: primary foreground with adaptive 5% or 10% opacity.
+/// Hover surface color: primary foreground with adaptive 5% or 20% opacity.
 pub fn hover_foreground_rgba(theme: &Theme) -> [f32; 4] {
     foreground_rgba_with_opacity(theme, hover_foreground_opacity(theme))
 }
@@ -196,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn hover_opacity_doubles_for_dark_or_near_black_primary_text() {
+    fn hover_opacity_is_higher_for_light_themes_with_dark_text() {
         assert_eq!(
             hover_foreground_opacity(&Theme::default_dark()),
             HOVER_FOREGROUND_OPACITY

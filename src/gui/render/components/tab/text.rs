@@ -792,8 +792,9 @@ fn tab_title_font(is_selected: bool) -> &'static Attrs<'static> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use cosmic_text::fontdb;
+
+    use super::*;
 
     fn ui_font_system() -> FontSystem {
         let mut db = fontdb::Database::new();

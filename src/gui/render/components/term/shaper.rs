@@ -10,10 +10,11 @@ use std::{
     sync::Arc,
 };
 
-use cosmic_text::fontdb::{self, ID as FontId, Query};
 use cosmic_text::{
     Attrs, Buffer, CacheKey, CacheKeyFlags, Family, Font, FontSystem, Metrics, Shaping, Style,
-    Weight, harfrust,
+    Weight,
+    fontdb::{self, ID as FontId, Query},
+    harfrust,
 };
 use lru::LruCache;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};

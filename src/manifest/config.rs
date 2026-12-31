@@ -4,9 +4,9 @@ use std::{
     time::Duration,
 };
 
-use cosmic_text::fontdb::Database;
 use cosmic_text::{
-    Attrs, Buffer, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Weight, fontdb,
+    Attrs, Buffer, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Weight,
+    fontdb, fontdb::Database,
 };
 use duration_str::deserialize_duration;
 use navix_macros::ConfigMeta;
