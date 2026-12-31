@@ -4,7 +4,7 @@ use navix_macros::Std140;
 use crate::{
     gui::{
         handlers::HitObject,
-        uniforms::{darkest_theme_rgba, foreground_rgba_with_opacity, has_dark_primary_text},
+        uniforms::{foreground_rgba_with_opacity, has_dark_primary_text, primary_foreground_rgba},
     },
     manifest::Theme,
 };
@@ -12,6 +12,10 @@ use crate::{
 pub const BUTTON_RADIUS: f32 = 6.5;
 pub const BUTTON_MARGIN: f32 = 14.0;
 pub const BUTTON_SPACING: f32 = 22.0;
+/// Fill opacity for controls rendered over dark themes.
+pub const BUTTON_FILL_OPACITY_DARK: f32 = 0.30;
+/// Fill opacity for controls rendered over light themes.
+pub const BUTTON_FILL_OPACITY_LIGHT: f32 = 0.16;
 
 /// GPU uniform for chrome control buttons.
 #[repr(C)]
@@ -96,16 +100,16 @@ impl ButtonUniform {
         foreground_rgba_with_opacity(
             theme,
             if has_dark_primary_text(theme) {
-                0.50
+                BUTTON_FILL_OPACITY_LIGHT
             } else {
-                0.30
+                BUTTON_FILL_OPACITY_DARK
             },
         )
     }
 
     /// Returns the theme-derived glyph color for window controls.
     pub fn icon_color(theme: &Theme) -> [f32; 4] {
-        darkest_theme_rgba(theme)
+        primary_foreground_rgba(theme)
     }
 }
 
@@ -118,16 +122,22 @@ mod tests {
     fn button_colors_follow_theme_foreground_and_surface_contrast() {
         for theme in [Theme::default_dark(), Theme::default_light()] {
             let uniform = ButtonUniform::new(&theme);
-            let expected_fill = foreground_rgba_with_opacity(
-                &theme,
-                if has_dark_primary_text(&theme) {
-                    0.50
-                } else {
-                    0.30
-                },
-            );
+            let expected_opacity = if has_dark_primary_text(&theme) {
+                BUTTON_FILL_OPACITY_LIGHT
+            } else {
+                BUTTON_FILL_OPACITY_DARK
+            };
+            let expected_fill = foreground_rgba_with_opacity(&theme, expected_opacity);
             assert_eq!(uniform.rgba, expected_fill);
-            assert_eq!(uniform.icon_rgba, darkest_theme_rgba(&theme));
+            assert_eq!(uniform.icon_rgba, primary_foreground_rgba(&theme));
         }
+    }
+
+    #[test]
+    fn light_and_dark_controls_have_distinct_fill_and_glyph_colors() {
+        let dark = ButtonUniform::new(&Theme::default_dark());
+        let light = ButtonUniform::new(&Theme::default_light());
+        assert_ne!(dark.rgba, light.rgba);
+        assert_ne!(dark.icon_rgba, light.icon_rgba);
     }
 }
