@@ -1,0 +1,23 @@
+.github/ISSUE_TEMPLATE/bug_report.yml
+  s_95b9d6083b27d1::t_946b05e6aa867c 1-96
+.github/ISSUE_TEMPLATE/config.yml
+  s_95b9d6083b27d1::t_946b05e6aa867c 1
+.github/ISSUE_TEMPLATE/other_issue.yml
+  s_95b9d6083b27d1::t_946b05e6aa867c 1-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b33015b5938576f12287dbfb4aac08c44324b763",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
