@@ -32,7 +32,7 @@ use crate::{
         widgets::{
             MENU_FONT_SIZE, MENU_HEADER_HEIGHT, MENU_PADDING, MENU_TEXT_PADDING_X, MENU_WIDTH,
             MenuCacheKey, MenuItem, PaneState, TOAST_ACTION_LABEL, TOAST_RESTART_LABEL, TabId,
-            TextInput,
+            TabRenameRender, TextInput,
         },
     },
     manifest::TabRestoreHistory,
@@ -118,24 +118,11 @@ pub struct Engine {
 #[derive(Debug, Clone)]
 pub struct TabRenameState {
     pub tab_id: TabId,
-    pub buffer: String,
+    /// Real single-line text input with cursor movement and selection support.
+    pub input: TextInput,
     pub original_title: String,
-    /// Whole buffer is selected (set on begin via double-click): typing
-    /// replaces it, Backspace clears it, any navigation key deselects.
-    pub selected: bool,
-    /// Reference point for the thin-block cursor blink phase.
+    /// Reference point for the caret blink phase.
     pub blink_epoch: Instant,
-}
-
-/// Display text for the rename editor: the buffer plus a thin `│` cursor
-/// that blinks. While everything is selected no cursor is shown — typing
-/// replaces the whole buffer.
-pub(crate) fn rename_display(buffer: &str, _selected: bool, blink_on: bool) -> String {
-    if blink_on {
-        format!("{buffer}│")
-    } else {
-        buffer.to_owned()
-    }
 }
 
 /// Whether the rename cursor is visible at `now` (600ms half-period, same as
@@ -144,34 +131,14 @@ pub(crate) fn rename_blink_on(epoch: Instant, now: Instant) -> bool {
     now.duration_since(epoch).as_millis() % 1200 < 600
 }
 
-/// Types text into an in-progress rename, replacing a pending selection.
-pub(crate) fn rename_type(state: &mut TabRenameState, text: &str) {
-    if state.selected {
-        state.buffer.clear();
-        state.selected = false;
+/// Builds the per-frame render state for an active rename editor.
+pub(crate) fn rename_render(state: &TabRenameState, now: Instant) -> TabRenameRender {
+    TabRenameRender {
+        tab_id: state.tab_id,
+        cursor: state.input.cursor(),
+        selection: state.input.selection(),
+        cursor_visible: rename_blink_on(state.blink_epoch, now),
     }
-    state.buffer.push_str(text);
-}
-
-/// Deletes from an in-progress rename; a pending selection is cleared whole.
-pub(crate) fn rename_backspace(state: &mut TabRenameState, word: bool) {
-    if state.selected {
-        state.buffer.clear();
-        state.selected = false;
-        return;
-    }
-    if word {
-        state.buffer.clear();
-    } else {
-        state.buffer.pop();
-    }
-}
-
-/// Drops the pending select-all of an in-progress rename without touching the
-/// buffer: a click inside the editor behaves like a click in a text field —
-/// the caret stays, the selection goes.
-pub(crate) fn rename_click(state: &mut TabRenameState) {
-    state.selected = false;
 }
 
 /// Optional trailing action button on a toast notification.
@@ -444,18 +411,22 @@ impl Engine {
             .as_ref()
             .map(|(orig, _)| orig.clone())
             .unwrap_or_else(|| tab.title.clone());
-        let buffer = original.clone();
-        let selected = !buffer.is_empty();
-        tab.title = rename_display(&buffer, selected, true);
-        tab_bar.rename_selected = selected.then_some(tab_id);
+        let mut input = TextInput::new();
+        input.insert_str(&original);
+        if !original.is_empty() {
+            input.select_all();
+        }
+        let now = Instant::now();
+        tab.title = input.text().to_owned();
         tab_bar.dirty = true;
-        self.tab_rename = Some(TabRenameState {
+        let state = TabRenameState {
             tab_id,
-            buffer,
+            input,
             original_title: original,
-            selected,
-            blink_epoch: Instant::now(),
-        });
+            blink_epoch: now,
+        };
+        tab_bar.rename = Some(rename_render(&state, now));
+        self.tab_rename = Some(state);
         self.renderer.render_tabs(ctx, &self.queue);
         true
     }
@@ -467,27 +438,22 @@ impl Engine {
         let Some(rename) = self.tab_rename.as_mut() else {
             return false;
         };
-        if !rename.selected {
+        if !rename.input.clear_selection() {
             return false;
         }
-        rename_click(rename);
         self.tab_rename_sync_display(ctx);
         true
     }
 
-    /// Updates the displayed in-place rename buffer in the tab bar.
+    /// Updates the displayed in-place rename buffer and caret in the tab bar.
     pub fn tab_rename_sync_display(&mut self, ctx: &Context) {
+        let now = Instant::now();
         if let Some(ref rename) = self.tab_rename {
-            let display = rename_display(
-                &rename.buffer,
-                rename.selected,
-                rename_blink_on(rename.blink_epoch, Instant::now()),
-            );
+            let render = rename_render(rename, now);
             let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
-            tab_bar.rename_selected =
-                (rename.selected && !rename.buffer.is_empty()).then_some(rename.tab_id);
+            tab_bar.rename = Some(render);
             if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
-                tab.title = display;
+                tab.title = rename.input.text().to_owned();
                 tab_bar.dirty = true;
             }
             self.renderer.render_tabs(ctx, &self.queue);
@@ -498,23 +464,16 @@ impl Engine {
     /// phase flips. Call once per frame while a rename is active.
     pub fn tab_rename_tick(&mut self, ctx: &Context) {
         let now = Instant::now();
-        let changed = if let Some(ref rename) = self.tab_rename {
-            let display = rename_display(
-                &rename.buffer,
-                rename.selected,
-                rename_blink_on(rename.blink_epoch, now),
-            );
+        let new_state = self
+            .tab_rename
+            .as_ref()
+            .map(|rename| rename_render(rename, now));
+        let changed = if let Some(render) = new_state {
             let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
-            tab_bar.rename_selected =
-                (rename.selected && !rename.buffer.is_empty()).then_some(rename.tab_id);
-            if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
-                if tab.title != display {
-                    tab.title = display;
-                    tab_bar.dirty = true;
-                    true
-                } else {
-                    false
-                }
+            if tab_bar.rename != Some(render) {
+                tab_bar.rename = Some(render);
+                tab_bar.dirty = true;
+                true
             } else {
                 false
             }
@@ -534,9 +493,9 @@ impl Engine {
         let Some(rename) = self.tab_rename.take() else {
             return false;
         };
-        let trimmed = rename.buffer.trim();
+        let trimmed = rename.input.text().trim();
         let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
-        tab_bar.rename_selected = None;
+        tab_bar.rename = None;
         let fallback_shell = if trimmed.is_empty() {
             tab_bar.current_shell_title(rename.tab_id)
         } else {
@@ -564,7 +523,7 @@ impl Engine {
             return false;
         };
         let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
-        tab_bar.rename_selected = None;
+        tab_bar.rename = None;
         if let Some(tab) = tab_bar.tabs.iter_mut().find(|t| t.id == rename.tab_id) {
             tab.title = rename.original_title;
             tab_bar.dirty = true;
@@ -751,17 +710,19 @@ impl Engine {
 mod tab_rename_tests {
     use std::time::{Duration, Instant};
 
-    use super::{
-        TabRenameState, rename_backspace, rename_blink_on, rename_click, rename_display,
-        rename_type,
-    };
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    use super::{TabRenameState, rename_blink_on, rename_render};
+    use crate::gui::widgets::TextInput;
 
     fn state() -> TabRenameState {
+        let mut input = TextInput::new();
+        input.insert_str("shell");
+        input.select_all();
         TabRenameState {
             tab_id: 1,
-            buffer: "shell".to_owned(),
+            input,
             original_title: "shell".to_owned(),
-            selected: true,
             blink_epoch: Instant::now(),
         }
     }
@@ -769,54 +730,41 @@ mod tab_rename_tests {
     #[test]
     fn test_typing_replaces_selection_once() {
         let mut s = state();
-        rename_type(&mut s, "x");
-        assert_eq!(s.buffer, "x");
-        assert!(!s.selected);
-        rename_type(&mut s, "y");
-        assert_eq!(s.buffer, "xy");
+        assert!(s.input.insert_str("x"));
+        assert_eq!(s.input.text(), "x");
+        assert!(s.input.insert_str("y"));
+        assert_eq!(s.input.text(), "xy");
     }
 
     #[test]
-    fn test_backspace_clears_selection() {
+    fn test_arrow_moves_cursor_within_title() {
         let mut s = state();
-        rename_backspace(&mut s, false);
-        assert!(s.buffer.is_empty());
-        assert!(!s.selected);
-    }
-
-    #[test]
-    fn test_backspace_word_clears() {
-        let mut s = state();
-        s.selected = false;
-        rename_backspace(&mut s, true);
-        assert!(s.buffer.is_empty());
+        s.input.clear_selection();
+        assert_eq!(s.input.cursor(), 5);
+        s.input
+            .handle_key(KeyCode::ArrowLeft, None, ModifiersState::empty());
+        assert_eq!(s.input.cursor(), 4);
+        assert!(s.input.insert_str("x"));
+        assert_eq!(s.input.text(), "shelxl");
     }
 
     #[test]
     fn test_click_clears_selection_and_keeps_buffer() {
-        // A click inside the editor behaves like a text field: caret only.
         let mut s = state();
-        rename_click(&mut s);
-        assert!(!s.selected, "a click must drop the select-all");
-        assert_eq!(s.buffer, "shell", "the buffer must survive the click");
+        assert!(s.input.clear_selection());
+        assert_eq!(s.input.text(), "shell");
+        assert!(s.input.selection().is_none());
+        assert!(!s.input.clear_selection());
     }
 
     #[test]
-    fn test_click_on_unselected_rename_is_a_noop() {
-        let mut s = state();
-        s.selected = false;
-        s.buffer = "sh".to_owned();
-        rename_click(&mut s);
-        assert!(!s.selected);
-        assert_eq!(s.buffer, "sh");
-    }
-
-    #[test]
-    fn test_display_cursor_blink() {
-        assert_eq!(rename_display("ab", false, true), "ab│");
-        assert_eq!(rename_display("ab", false, false), "ab");
-        assert_eq!(rename_display("ab", true, false), "ab");
-        assert_eq!(rename_display("ab", true, true), "ab│");
+    fn test_render_state_tracks_cursor_selection_and_blink() {
+        let now = Instant::now();
+        let s = state();
+        let render = rename_render(&s, now);
+        assert_eq!(render.cursor, 5);
+        assert_eq!(render.selection, Some((0, 5)));
+        assert!(render.cursor_visible);
     }
 
     #[test]

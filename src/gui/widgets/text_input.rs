@@ -76,6 +76,13 @@ impl TextInput {
         changed
     }
 
+    /// Drops the current selection without moving the cursor.
+    pub fn clear_selection(&mut self) -> bool {
+        let changed = self.selection_anchor.is_some();
+        self.selection_anchor = None;
+        changed
+    }
+
     pub fn selected_text(&self) -> Option<&str> {
         let (start, end) = self.selection()?;
         let s = self.char_to_byte(start);

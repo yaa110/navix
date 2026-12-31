@@ -237,6 +237,46 @@ impl TabText {
             let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
             let max_title_px = max_title_w.floor() as u32;
             let title_font = tab_title_font(is_selected);
+            let rename_state = tab_bar.rename.filter(|r| r.tab_id == tab.id);
+            let title_font_size = TAB_FONT_SIZE * scale_factor;
+            let rename_metrics = max_title_w
+                .gt(&0.0)
+                .then(|| {
+                    rename_state.map(|rename| {
+                        let cursor_x = Self::prefix_width(
+                            &mut self.cache,
+                            font_system,
+                            &tab.title,
+                            rename.cursor,
+                            title_font_size,
+                            is_selected,
+                            title_font,
+                        );
+                        let selection = rename.selection.map(|(start, end)| {
+                            let start_x = Self::prefix_width(
+                                &mut self.cache,
+                                font_system,
+                                &tab.title,
+                                start,
+                                title_font_size,
+                                is_selected,
+                                title_font,
+                            );
+                            let end_x = Self::prefix_width(
+                                &mut self.cache,
+                                font_system,
+                                &tab.title,
+                                end,
+                                title_font_size,
+                                is_selected,
+                                title_font,
+                            );
+                            (start_x.min(end_x), start_x.max(end_x))
+                        });
+                        (cursor_x, selection, rename.cursor_visible)
+                    })
+                })
+                .flatten();
             let cache_key = format!(
                 "t:{}:{max_title_px}:{}",
                 if is_selected { "m" } else { "r" },
@@ -246,7 +286,7 @@ impl TabText {
                 Self::build_fitted_title(
                     font_system,
                     &tab.title,
-                    TAB_FONT_SIZE * scale_factor,
+                    title_font_size,
                     max_title_w,
                     title_font,
                 )
@@ -255,27 +295,40 @@ impl TabText {
             if max_title_w > 0.0 {
                 let title_x = tab_x + left_pad;
                 let max_x = title_x + max_title_w;
-                if tab_bar.rename_selected == Some(tab.id) {
-                    let text_w = buf
-                        .layout_runs()
-                        .next()
-                        .map(|r| r.line_w)
-                        .unwrap_or(0.0)
-                        .min(max_title_w);
-                    if text_w > 0.0 {
-                        let pad_x = 2.0 * scale_factor;
-                        let sel_h = (TAB_FONT_SIZE + 5.0) * scale_factor;
-                        let sel_y = y + (tab_h_logical * scale_factor - sel_h) * 0.5;
-                        let sel_x = (title_x - pad_x).max(tab_x);
-                        let sel_w = (text_w + pad_x * 2.0).min((max_x - sel_x).max(0.0));
-                        // Crisp translucent blue selection highlight behind selected text.
+                if let Some((cursor_x, selection, cursor_visible)) = rename_metrics {
+                    let pad_x = 2.0 * scale_factor;
+                    let sel_h = (TAB_FONT_SIZE + 5.0) * scale_factor;
+                    let sel_y = y + (tab_h_logical * scale_factor - sel_h) * 0.5;
+                    if let Some((start_x, end_x)) = selection {
+                        let sel_x = (title_x + start_x - pad_x).max(tab_x);
+                        let sel_right = (title_x + end_x + pad_x).min(max_x);
+                        let sel_w = (sel_right - sel_x).max(0.0);
+                        if sel_w > 0.0 {
+                            // Crisp translucent blue selection highlight behind selected text.
+                            Self::push_quad(
+                                &mut vertices,
+                                sel_x,
+                                sel_y,
+                                sel_w,
+                                sel_h,
+                                [0.24, 0.48, 0.90, 0.45],
+                            );
+                        }
+                    }
+                    if cursor_visible {
+                        let caret_w = (1.5 * scale_factor).round().max(1.0);
+                        let caret_x = (title_x + cursor_x)
+                            .min((max_x - caret_w).max(title_x))
+                            .round();
+                        let caret_h = (TAB_FONT_SIZE + 4.0) * scale_factor;
+                        let caret_y = y + (tab_h_logical * scale_factor - caret_h) * 0.5;
                         Self::push_quad(
                             &mut vertices,
-                            sel_x,
-                            sel_y,
-                            sel_w,
-                            sel_h,
-                            [0.24, 0.48, 0.90, 0.45],
+                            caret_x,
+                            caret_y.round(),
+                            caret_w,
+                            caret_h,
+                            color,
                         );
                     }
                 }
@@ -573,6 +626,35 @@ impl TabText {
             ),
             color,
         ));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prefix_width(
+        cache: &mut LruCache<String, TextBuffer>,
+        font_system: &mut FontSystem,
+        text: &str,
+        char_index: usize,
+        font_size: f32,
+        is_selected: bool,
+        font: &Attrs<'_>,
+    ) -> f32 {
+        let byte_index = text
+            .char_indices()
+            .nth(char_index)
+            .map(|(i, _)| i)
+            .unwrap_or(text.len());
+        let prefix = &text[..byte_index];
+        if prefix.is_empty() {
+            return 0.0;
+        }
+        let key = format!(
+            "w:{}:{font_size}:{prefix}",
+            if is_selected { "m" } else { "r" }
+        );
+        let buf = cache.get_or_insert_ref(&key, || {
+            Self::build_cache(font_system, prefix, font_size, font)
+        });
+        buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0)
     }
 
     fn build_cache(

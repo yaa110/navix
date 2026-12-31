@@ -50,6 +50,17 @@ pub const TABS_LEFT_INSET_SHOW_BUTTONS: f32 =
 
 pub type TabId = u64;
 
+/// Render-time state for an active in-place tab title editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabRenameRender {
+    pub tab_id: TabId,
+    /// Cursor position in Unicode scalar (`char`) indices.
+    pub cursor: usize,
+    /// Selected character range `(start, end)`, if any.
+    pub selection: Option<(usize, usize)>,
+    pub cursor_visible: bool,
+}
+
 /// Logical state and layout manager for the tab bar.
 #[derive(Debug)]
 pub struct TabBar {
@@ -60,9 +71,8 @@ pub struct TabBar {
     pub panes: FxHashMap<TabId, PaneState>,
     pub tab_width: f32,
     pub dirty: bool,
-    /// Tab ID whose in-place rename text is currently selected-all (draws a
-    /// visible selection highlight rectangle behind the title text).
-    pub rename_selected: Option<TabId>,
+    /// Active in-place tab title editor state used to draw selection and caret.
+    pub rename: Option<TabRenameRender>,
     /// Last frame timestamp used for exponential tab-reorder glide animations.
     last_anim_tick: Option<Instant>,
 }
@@ -154,7 +164,7 @@ impl TabBar {
                 next_id: 1,
             },
             dirty: true,
-            rename_selected: None,
+            rename: None,
             last_anim_tick: None,
         }
     }
