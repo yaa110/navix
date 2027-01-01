@@ -1,0 +1,22 @@
+crates/settings/src/app.rs
+  h_20fc4d483d1064 35,38-40,97,103-117,121,136-138,140,148,150,153,156-159,192-193,199,223,225-226,244-256,258-260,262-268,271,275,278-296,300-308,312-317,331-341,405,407,503,538-546,560-564,585-591,723-731,876-878,916-920,942,944-1030,1197-1201,1526-1527,1581,1661,1665,1670-1681,1683,1707-1710,1776-1779,1799-1832,1882-1884,1915-1940,2162-2244
+crates/settings/src/format.rs
+  h_20fc4d483d1064 33,140-146,277-339
+crates/settings/src/host.rs
+  h_20fc4d483d1064 8-9,12-19,136-159
+crates/settings/src/lib.rs
+  h_20fc4d483d1064 14
+crates/settings/src/validate.rs
+  h_20fc4d483d1064 67-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3485c41da9eebdc8a75fb030548df4e2a27b5e28",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
