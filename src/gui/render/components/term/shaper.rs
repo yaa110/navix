@@ -1706,24 +1706,33 @@ impl TermShaper {
         (!glyphs.is_empty()).then_some(glyphs)
     }
 
+    /// Returns true for single-cell mask, geometric, and symbol glyphs that
+    /// should remain inside their grid cell even before trailing whitespace.
+    #[inline]
+    fn is_mask_or_geometric_symbol(ch: char) -> bool {
+        matches!(
+            ch as u32,
+            0x2022..=0x2023 | 0x2219 | 0x2500..=0x25FF
+        )
+    }
+
     /// Returns true for symbol blocks and private-use codepoints that often
     /// contain over-wide Nerd Font / Powerline icons.
     #[inline]
     fn is_symbol_or_pua(ch: char) -> bool {
-        matches!(
-            ch as u32,
-            0x2190..=0x21FF
-                | 0x2460..=0x24FF
-                | 0x2600..=0x26FF
-                | 0x2700..=0x27BF
-                | 0xE000..=0xF8FF
-                | 0xF0000..=0xFFFFD
-                | 0x100000..=0x10FFFD
-                | 0x1F100..=0x1F1FF
-                | 0x1F300..=0x1F5FF
-                | 0x1F600..=0x1F64F
-                | 0x1F680..=0x1F6FF
-        )
+        Self::is_mask_or_geometric_symbol(ch)
+            || matches!(
+                ch as u32,
+                0x2190..=0x21FF
+                    | 0x2200..=0x23FF
+                    | 0x2460..=0x24FF
+                    | 0x2600..=0x27BF
+                    | 0x27C0..=0x2BFF
+                    | 0xE000..=0xF8FF
+                    | 0xF0000..=0xFFFFD
+                    | 0x100000..=0x10FFFD
+                    | 0x1F000..=0x1FAFF
+            )
     }
 
     #[inline]
@@ -1738,6 +1747,13 @@ impl TermShaper {
         let cell = cells.get(col)?;
         if !Self::is_symbol_or_pua(cell.ch) {
             return None;
+        }
+        // Mask and geometric glyphs (notably U+25CF BLACK CIRCLE) are cell
+        // content, not Nerd Font icons. Never let them borrow a trailing
+        // whitespace cell: keep them clamped to their own grid cell even at
+        // the end of a row.
+        if Self::is_mask_or_geometric_symbol(cell.ch) {
+            return Some(cell_w);
         }
         let can_overflow = cells
             .get(col + 1)
@@ -1869,19 +1885,35 @@ impl TermShaper {
         // the row instead of leaving clipped slivers in the row below (e.g.
         // under the separator between OpenCode's diff box and input box).
         let width_limit = narrow_width_limit.map(|w| w.max(1.0));
+        // A glyph whose rasterized width reaches or exceeds its cell cap gets
+        // a small horizontal inset so adjacent symbols (e.g. password mask
+        // dots) keep a visible gap instead of merely touching at cell edges.
+        // The same scale applies on both axes to preserve aspect ratio.
+        const WIDTH_CLAMP_INSET: f32 = 0.9;
+        let width_clamped = width_limit.is_some_and(|limit| src_w >= limit - 0.01);
+        let fit_limit = width_limit.map(|limit| {
+            if width_clamped {
+                (limit * WIDTH_CLAMP_INSET).max(1.0)
+            } else {
+                limit
+            }
+        });
         let mut scale = (max_h / src_h).min(1.0);
-        if let Some(limit) = width_limit {
+        if let Some(limit) = fit_limit {
             scale = scale.min(limit / src_w);
         }
         let mut draw_w = (src_w * scale).round().max(1.0);
-        if let Some(limit) = width_limit {
+        if let Some(limit) = fit_limit {
             draw_w = draw_w.min(limit);
         }
         let draw_h = (src_h * scale).min(max_h).max(1.0);
         let raw_gx = (cell_x + meta.offset[0] as f32 * scale).round();
-        let gx = if width_limit.is_some() {
-            // Width-limited glyphs must stay strictly inside their grid cell
-            // box even when the raster has a negative horizontal bearing.
+        let gx = if width_clamped {
+            // Center fitted mask/symbol glyphs within their grid cell so the
+            // inset is symmetric and cursor/selection alignment stays intact,
+            // even when the raster has a negative horizontal bearing.
+            (cell_x + (box_w - draw_w) * 0.5).round()
+        } else if width_limit.is_some() {
             raw_gx.clamp(cell_x, (cell_x + box_w - draw_w).max(cell_x))
         } else {
             raw_gx
@@ -2423,12 +2455,25 @@ impl TermShaper {
         true
     }
 
+    /// True when a shaped-row glyph represents a single-cell mask or symbol.
+    /// These glyphs stay on the per-cell path instead of joining a shaped run.
+    fn is_standalone_cell_symbol(glyph: &CachedRowGlyph, cells: &[Cell]) -> bool {
+        let col = glyph.logical_col;
+        glyph.logical_end_col <= col.saturating_add(1)
+            && Self::cluster_grid_width(cells, col) == 1
+            && cells
+                .get(col)
+                .is_some_and(|cell| Self::is_symbol_or_pua(cell.ch))
+    }
+
     /// Computes per-glyph horizontal placement for shaped rows.
     ///
     /// Consecutive glyphs with the same BiDi embedding level form one shaped
     /// run. RTL / Perso-Arabic runs are fitted into the grid cells allocated to
     /// that run by the row BiDi map by scaling the shaper's relative positions
-    /// and glyph widths together (preserving cursive connections). Otherwise a
+    /// and glyph widths together (preserving cursive connections). Single-cell
+    /// mask/symbol glyphs break out of shaped runs so repeated `●` cells can
+    /// never be merged or stretched with overlapping advances. Otherwise a
     /// glyph stays on the existing monospace cell-grid path. Glyphs in trailing
     /// blank cells are filtered out so they do not inflate run extents.
     fn complex_run_placements(
@@ -2453,12 +2498,24 @@ impl TermShaper {
                 i += 1;
                 continue;
             }
+            if Self::is_standalone_cell_symbol(&glyphs[i], cells) {
+                let visual = bidi_map.logical_to_visual_col(glyphs[i].logical_col);
+                placements[i] = Some(RunPlacement {
+                    alloc_x: pane_x + visual as f32 * glyph_wh.0,
+                    scale_x: 1.0,
+                    natural_min: glyphs[i].layout_x,
+                    shaped: false,
+                });
+                i += 1;
+                continue;
+            }
             let level = glyphs[i].level;
             let start = i;
             i += 1;
             while i < glyphs.len()
                 && glyphs[i].logical_col < content_cols
                 && glyphs[i].level == level
+                && !Self::is_standalone_cell_symbol(&glyphs[i], cells)
             {
                 i += 1;
             }
@@ -2640,13 +2697,14 @@ impl TermShaper {
             let Some(meta) = atlas.get(queue, font_system, glyph.cache_key) else {
                 continue;
             };
-            if placement.shaped {
+            let grid_w = Self::cluster_grid_width(cells, abs_col);
+            let single_cell_symbol = grid_w == 1 && Self::is_symbol_or_pua(cell.ch);
+            if placement.shaped && !single_cell_symbol {
                 Self::emit_positioned_glyph_quad(
                     meta, placement, glyph, baseline_y, row_y, fg, out,
                 );
                 continue;
             }
-            let grid_w = Self::cluster_grid_width(cells, abs_col);
             let is_wide = grid_w > 1;
             let narrow_width_limit =
                 Self::narrow_width_limit(cells, abs_col, glyph_wh.0, grid_w, glyph.constrain_width);
@@ -4030,6 +4088,122 @@ mod tests {
             None,
             "ordinary narrow glyphs keep the existing height-only fit"
         );
+    }
+
+    #[test]
+    fn mask_dots_are_clamped_to_single_cells_with_padding() {
+        let fg = [1.0; 4];
+        let cells: Vec<Cell> = "●●●●●●●●"
+            .chars()
+            .map(|ch| Cell { ch, ..Cell::BLANK })
+            .collect();
+
+        for scale in [1.0f32, 1.5, 2.0, 3.0] {
+            let cell_w = (9.0 * scale).round();
+            let cell_h = (18.0 * scale).round();
+            let glyph_wh = (cell_w, cell_h);
+            let row_y = 40.0;
+            let baseline_y = row_y + cell_h * 0.8;
+            // JetBrains Mono U+25CF has a 600-unit advance but a 620-unit
+            // raster extent with a negative left bearing, so at cell size its
+            // bitmap is wider than one grid cell.
+            let src_w = (cell_w * 620.0 / 600.0).ceil() as u32;
+            let meta = Glyph::for_test(
+                [0.0, 0.0, 0.1, 1.0],
+                [-1, src_w as i32],
+                [src_w, src_w],
+                false,
+            );
+            let mut out = Vec::new();
+            for (col, _) in cells.iter().enumerate() {
+                let limit = TermShaper::narrow_width_limit(&cells, col, glyph_wh.0, 1, false);
+                assert!(
+                    limit.is_some(),
+                    "primary-font mask glyphs must still be width-clamped as symbols"
+                );
+                TermShaper::emit_glyph_quad(
+                    meta,
+                    baseline_y,
+                    col as f32 * cell_w,
+                    row_y,
+                    glyph_wh,
+                    false,
+                    limit,
+                    fg,
+                    &mut out,
+                );
+            }
+            assert_eq!(out.len(), cells.len());
+            for (col, quad) in out.iter().enumerate() {
+                let left = col as f32 * cell_w;
+                let right = left + cell_w;
+                assert!(
+                    quad.origin[0] >= left - 0.01,
+                    "dot {col} leaked left of its cell: {} < {left}",
+                    quad.origin[0]
+                );
+                assert!(
+                    quad.origin[0] + quad.size[0] <= right + 0.01,
+                    "dot {col} leaked right of its cell: {} > {right}",
+                    quad.origin[0] + quad.size[0]
+                );
+                let center = quad.origin[0] + quad.size[0] * 0.5;
+                let cell_center = left + cell_w * 0.5;
+                assert!(
+                    (center - cell_center).abs() <= 0.6,
+                    "dot {col} is not centered in its cell: {center} vs {cell_center}"
+                );
+                if col > 0 {
+                    let prev = out[col - 1];
+                    let gap = quad.origin[0] - (prev.origin[0] + prev.size[0]);
+                    assert!(
+                        gap >= 0.9,
+                        "dots {} and {col} touch/overlap at scale {scale}: gap={gap}",
+                        col - 1
+                    );
+                }
+            }
+        }
+
+        // Even before trailing whitespace, mask dots must stay inside one cell
+        // instead of borrowing part of the empty cell.
+        let trailing_space = [
+            Cell {
+                ch: '●',
+                ..Cell::BLANK
+            },
+            Cell::BLANK,
+        ];
+        assert_eq!(
+            TermShaper::narrow_width_limit(&trailing_space, 0, 18.0, 1, false),
+            Some(18.0)
+        );
+    }
+
+    #[test]
+    fn standalone_symbol_glyphs_break_out_of_rtl_shaped_runs() {
+        let cells = row_cells("ا●", 4);
+        let bidi = bidi::map_row(&cells);
+        let cell_w = 16.0_f32;
+        let pane_x = 10.0_f32;
+        let mut arabic = test_cached_glyph(0, 0.0, 9.0, 0, 0, unicode_bidi::Level::rtl());
+        arabic.logical_end_col = 1;
+        let dot = test_cached_glyph(1, 9.0, 9.0, 9, 0, unicode_bidi::Level::rtl());
+        let placements = TermShaper::complex_run_placements(
+            &[arabic, dot],
+            &cells,
+            &bidi,
+            pane_x,
+            (cell_w, 33.6),
+        );
+        let dot_placement = placements[1].expect("dot placement");
+        assert!(
+            !dot_placement.shaped,
+            "mask glyphs must not be stretched as part of a shaped RTL run"
+        );
+        let visual = bidi.logical_to_visual_col(1);
+        assert!((dot_placement.alloc_x - (pane_x + visual as f32 * cell_w)).abs() < 0.01);
+        assert_eq!(dot_placement.scale_x, 1.0);
     }
 
     #[test]
