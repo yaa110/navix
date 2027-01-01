@@ -1892,11 +1892,12 @@ impl TermShaper {
         const WIDTH_CLAMP_INSET: f32 = 0.9;
         let width_clamped = width_limit.is_some_and(|limit| src_w >= limit - 0.01);
         let fit_limit = width_limit.map(|limit| {
-            if width_clamped {
-                (limit * WIDTH_CLAMP_INSET).max(1.0)
+            let limit = if width_clamped {
+                limit * WIDTH_CLAMP_INSET
             } else {
                 limit
-            }
+            };
+            limit.max(1.0).floor().max(1.0)
         });
         let mut scale = (max_h / src_h).min(1.0);
         if let Some(limit) = fit_limit {
@@ -1906,7 +1907,10 @@ impl TermShaper {
         if let Some(limit) = fit_limit {
             draw_w = draw_w.min(limit);
         }
-        let draw_h = (src_h * scale).min(max_h).max(1.0);
+        // Snap height to whole physical pixels as well. A fractional bottom
+        // edge drops the final raster row at pixel centers and visibly clips
+        // the bottom of rounded glyphs such as `●`.
+        let draw_h = (src_h * scale).round().min(max_h).max(1.0);
         let raw_gx = (cell_x + meta.offset[0] as f32 * scale).round();
         let gx = if width_clamped {
             // Center fitted mask/symbol glyphs within their grid cell so the
@@ -4103,15 +4107,16 @@ mod tests {
             let cell_h = (18.0 * scale).round();
             let glyph_wh = (cell_w, cell_h);
             let row_y = 40.0;
-            let baseline_y = row_y + cell_h * 0.8;
+            let baseline_y = cell_h * 0.8;
             // JetBrains Mono U+25CF has a 600-unit advance but a 620-unit
             // raster extent with a negative left bearing, so at cell size its
             // bitmap is wider than one grid cell.
             let src_w = (cell_w * 620.0 / 600.0).ceil() as u32;
+            let src_h = src_w.saturating_sub(1);
             let meta = Glyph::for_test(
                 [0.0, 0.0, 0.1, 1.0],
                 [-1, src_w as i32],
-                [src_w, src_w],
+                [src_w, src_h],
                 false,
             );
             let mut out = Vec::new();
@@ -4152,6 +4157,20 @@ mod tests {
                 assert!(
                     (center - cell_center).abs() <= 0.6,
                     "dot {col} is not centered in its cell: {center} vs {cell_center}"
+                );
+                assert_eq!(
+                    quad.origin[1].fract(),
+                    0.0,
+                    "fitted glyph origin must land on a physical pixel row"
+                );
+                assert_eq!(
+                    quad.size[1].fract(),
+                    0.0,
+                    "fitted glyph height must be pixel-snapped so the bottom is not cut"
+                );
+                assert!(
+                    quad.origin[1] >= row_y && quad.origin[1] + quad.size[1] <= row_y + cell_h,
+                    "dot {col} must stay vertically inside its row"
                 );
                 if col > 0 {
                     let prev = out[col - 1];
