@@ -270,6 +270,7 @@ impl NavixMenuTarget {
 
 struct MainMenuTargetIvars {
     proxy: EventLoopProxy,
+    actions: Vec<Action>,
 }
 
 define_class!(
@@ -281,11 +282,12 @@ define_class!(
     impl NavixMainMenuTarget {
         #[unsafe(method(mainMenuItemClicked:))]
         fn main_menu_item_clicked(&self, sender: &NSMenuItem) {
-            let action = match sender.tag() {
-                0 => Action::SettingsOpen,
-                1 => Action::ConfigReload,
-                2 => Action::SetDefaultTerminal,
-                _ => return,
+            let tag = sender.tag();
+            if tag < 0 {
+                return;
+            }
+            let Some(&action) = self.ivars().actions.get(tag as usize) else {
+                return;
             };
             pending_events()
                 .lock()
@@ -297,8 +299,8 @@ define_class!(
 );
 
 impl NavixMainMenuTarget {
-    fn new(mtm: MainThreadMarker, proxy: EventLoopProxy) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(MainMenuTargetIvars { proxy });
+    fn new(mtm: MainThreadMarker, proxy: EventLoopProxy, actions: Vec<Action>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(MainMenuTargetIvars { proxy, actions });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -308,7 +310,177 @@ std::thread_local! {
         const { RefCell::new(None) };
 }
 
-/// Adds Navix actions to the macOS application menu next to the app name.
+enum MainMenuEntry {
+    Item(&'static str, Action),
+    Submenu(&'static str, Vec<MainMenuEntry>),
+    Separator,
+}
+
+fn standard_macos_menu_bar_spec() -> Vec<(&'static str, Vec<MainMenuEntry>)> {
+    use MainMenuEntry::{Item, Separator, Submenu};
+    vec![
+        (
+            "File",
+            vec![
+                Item("New Tab", Action::TabNew(None)),
+                Item("New Linux Machine", Action::TabNewLinux),
+                Separator,
+                Item("Split Vertically", Action::PaneSplitVertical(None)),
+                Item("Split Horizontally", Action::PaneSplitHorizontal(None)),
+                Item("New Stack Pane", Action::PaneStackAdd(None)),
+                Separator,
+                Item("Save Scrollback", Action::Save),
+                Item("Capture Screen", Action::CaptureScreenshot),
+                Separator,
+                Item("Close Pane", Action::PaneClose(None)),
+                Item("Close Tab", Action::TabClose(None)),
+                Item("Close Other Tabs", Action::TabCloseOthers(None)),
+            ],
+        ),
+        (
+            "Edit",
+            vec![
+                Item("Copy", Action::Copy),
+                Item("Paste", Action::Paste),
+                Item("Select All", Action::SelectAll),
+                Separator,
+                Item("Find…", Action::Search),
+                Item("Find Next", Action::SearchNext),
+                Item("Find Previous", Action::SearchPrevious),
+                Item("Clear Find", Action::SearchClear),
+                Separator,
+                Item("Clear Terminal", Action::Clear),
+                Item("Reset Terminal", Action::Reset),
+            ],
+        ),
+        (
+            "View",
+            vec![
+                Item("Toggle Fullscreen", Action::WindowFullscreen),
+                Item("Toggle Tab Bar", Action::ToggleTabBar),
+                Submenu(
+                    "Tab Bar Position",
+                    vec![
+                        Item("Top", Action::MoveTabBarTop),
+                        Item("Bottom", Action::MoveTabBarBottom),
+                        Item("Left", Action::MoveTabBarLeft),
+                        Item("Right", Action::MoveTabBarRight),
+                    ],
+                ),
+                Separator,
+                Item("Increase Font Size", Action::FontSizeIncrease),
+                Item("Decrease Font Size", Action::FontSizeDecrease),
+                Item("Reset Font Size", Action::FontSizeReset),
+                Separator,
+                Item("Helix Scrollback Mode", Action::ToggleHelixMode),
+                Item("Toggle Floating Pane", Action::PaneOpenFloating),
+            ],
+        ),
+        (
+            "Tab",
+            vec![
+                Item("Pin / Unpin Tab", Action::TabPin(None)),
+                Separator,
+                Item("Next Tab", Action::TabGotoNext),
+                Item("Previous Tab", Action::TabGotoPrevious),
+                Item("First Tab", Action::TabGotoFirst),
+                Item("Last Tab", Action::TabGotoLast),
+            ],
+        ),
+        (
+            "Pane",
+            vec![
+                Item("Focus Up", Action::PaneGotoUp),
+                Item("Focus Down", Action::PaneGotoDown),
+                Item("Focus Left", Action::PaneGotoLeft),
+                Item("Focus Right", Action::PaneGotoRight),
+                Separator,
+                Item("Swap Up", Action::PaneSwapUp),
+                Item("Swap Down", Action::PaneSwapDown),
+                Item("Swap Left", Action::PaneSwapLeft),
+                Item("Swap Right", Action::PaneSwapRight),
+                Separator,
+                Item("Zoom Pane", Action::PaneZoom(None)),
+                Item("Equalize Panes", Action::PaneResizeEqualize),
+                Item("Broadcast Input", Action::PaneBroadcast),
+            ],
+        ),
+        (
+            "Window",
+            vec![
+                Item("Minimize", Action::WindowMinimize),
+                Item("Maximize", Action::WindowMaximize),
+            ],
+        ),
+        (
+            "Help",
+            vec![
+                Item("Keyboard Shortcuts", Action::KeyboardShortcuts),
+                Item("GitHub Repository", Action::About),
+            ],
+        ),
+    ]
+}
+
+fn collect_menu_actions(entries: &[MainMenuEntry], out: &mut Vec<Action>) {
+    for entry in entries {
+        match entry {
+            MainMenuEntry::Item(_, action) => out.push(*action),
+            MainMenuEntry::Submenu(_, children) => collect_menu_actions(children, out),
+            MainMenuEntry::Separator => {},
+        }
+    }
+}
+
+fn populate_main_submenu(
+    mtm: MainThreadMarker,
+    menu: &NSMenu,
+    entries: &[MainMenuEntry],
+    target_obj: &AnyObject,
+    next_tag: &mut isize,
+) {
+    let empty_key = NSString::new();
+    for entry in entries {
+        match entry {
+            MainMenuEntry::Item(title, _) => {
+                let ns_title = NSString::from_str(title);
+                let item = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &ns_title,
+                        Some(sel!(mainMenuItemClicked:)),
+                        &empty_key,
+                    )
+                };
+                unsafe { item.setTarget(Some(target_obj)) };
+                item.setTag(*next_tag);
+                *next_tag += 1;
+                menu.addItem(&item);
+            },
+            MainMenuEntry::Submenu(title, children) => {
+                let ns_title = NSString::from_str(title);
+                let item = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &ns_title,
+                        None,
+                        &empty_key,
+                    )
+                };
+                let submenu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns_title);
+                populate_main_submenu(mtm, &submenu, children, target_obj, next_tag);
+                item.setSubmenu(Some(&submenu));
+                menu.addItem(&item);
+            },
+            MainMenuEntry::Separator => {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            },
+        }
+    }
+}
+
+/// Installs Navix's standard macOS application menu bar (Navix, File, Edit,
+/// View, Tab, Pane, Window, Help).
 pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
@@ -324,21 +496,34 @@ pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
         return false;
     };
     if app_menu
-        .itemWithTitle(&NSString::from_str("Settings"))
+        .itemWithTitle(&NSString::from_str("Settings…"))
         .is_some()
     {
         return true;
     }
 
-    let target = NavixMainMenuTarget::new(mtm, proxy);
+    let app_entries = [
+        ("Settings…", Action::SettingsOpen),
+        ("Reload Config", Action::ConfigReload),
+        ("Set as Default Terminal", Action::SetDefaultTerminal),
+    ];
+    let top_menus = standard_macos_menu_bar_spec();
+
+    let mut actions = Vec::new();
+    for (_, action) in app_entries {
+        actions.push(action);
+    }
+    for (_, entries) in &top_menus {
+        collect_menu_actions(entries, &mut actions);
+    }
+
+    let target = NavixMainMenuTarget::new(mtm, proxy, actions);
     let target_obj: &AnyObject = &target;
     let empty_key = NSString::new();
+    let mut next_tag = 0isize;
+
     let mut index = app_menu.numberOfItems().min(2);
-    for (tag, title) in [
-        (0isize, "Settings"),
-        (1, "Reload Config"),
-        (2, "Set as Default Terminal"),
-    ] {
+    for (title, _) in app_entries {
         let title = NSString::from_str(title);
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -349,11 +534,39 @@ pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
             )
         };
         unsafe { item.setTarget(Some(target_obj)) };
-        item.setTag(tag);
+        item.setTag(next_tag);
+        next_tag += 1;
         app_menu.insertItem_atIndex(&item, index);
         index += 1;
     }
     app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), index);
+
+    // Replace any extra default top-level menus (keep index 0 = App menu).
+    while main_menu.numberOfItems() > 1 {
+        main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
+    }
+
+    for (title, entries) in &top_menus {
+        let ns_title = NSString::from_str(title);
+        let top_item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &ns_title,
+                None,
+                &empty_key,
+            )
+        };
+        let submenu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns_title);
+        populate_main_submenu(mtm, &submenu, entries, target_obj, &mut next_tag);
+        top_item.setSubmenu(Some(&submenu));
+        main_menu.addItem(&top_item);
+        if *title == "Window" {
+            app.setWindowsMenu(Some(&submenu));
+        } else if *title == "Help" {
+            app.setHelpMenu(Some(&submenu));
+        }
+    }
+
     MAIN_MENU_TARGET.with(|slot| *slot.borrow_mut() = Some(target));
     true
 }
@@ -911,6 +1124,7 @@ fn sf_symbol_for(action: Action, label: &str) -> Option<&'static str> {
         Action::ConfigReload => "arrow.clockwise",
         Action::SetDefaultTerminal => "terminal",
         Action::TabNew(_) => "plus.square",
+        Action::TabNewLinux => "desktopcomputer",
         Action::TabPin(_) => {
             if label == "Unpin" {
                 "pin.slash"

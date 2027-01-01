@@ -923,7 +923,19 @@ impl MenuItem {
 
     /// Generates items for the toolbar overflow menu.
     pub fn overflow_items(scale_factor: f64, font_size: f32) -> Vec<Self> {
-        vec![
+        let mut items = vec![MenuItem::Action {
+            action: Action::TabNew(None),
+            label: "New Tab",
+            icon: "\u{e334}",
+        }];
+        #[cfg(target_os = "macos")]
+        items.push(MenuItem::Action {
+            action: Action::TabNewLinux,
+            label: "New Linux Machine",
+            icon: "\u{e181}",
+        });
+        items.extend([
+            MenuItem::Splitter,
             MenuItem::Action {
                 action: Action::WindowFullscreen,
                 label: "Toggle Fullscreen",
@@ -982,7 +994,8 @@ impl MenuItem {
                 label: "Quit",
                 icon: "\u{e140}",
             },
-        ]
+        ]);
+        items
     }
 
     /// Generates the busy-close confirmation dialog items.
