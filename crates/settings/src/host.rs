@@ -17,6 +17,28 @@ pub struct CategoryAction {
     pub description: &'static str,
 }
 
+/// Result returned by [`Host::run_action`], including a user-facing status
+/// message and optional config field overrides applied by the action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionOutcome {
+    pub message: String,
+    pub updated_fields: Vec<(String, String)>,
+}
+
+impl ActionOutcome {
+    pub fn message(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            updated_fields: Vec::new(),
+        }
+    }
+
+    pub fn with_field(mut self, path: impl Into<String>, value: impl Into<String>) -> Self {
+        self.updated_fields.push((path.into(), value.into()));
+        self
+    }
+}
+
 /// Colors a theme exposes to the preview pane, as 0–255 RGB triples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ThemePreview {
@@ -139,6 +161,11 @@ pub trait Host {
         true
     }
 
+    /// Whether a category action button should currently be visible given the active values.
+    fn is_action_visible(_action_id: &str, _values: &BTreeMap<String, String>) -> bool {
+        true
+    }
+
     /// Optional suffix displayed next to a field's value (e.g. `(Downloaded 26.04)`).
     fn value_annotation(
         _path: &str,
@@ -148,13 +175,37 @@ pub trait Host {
         None
     }
 
+    /// Optional contextual guidance displayed in the Details panel for a field.
+    fn field_guide(
+        _path: &str,
+        _value: &str,
+        _values: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        None
+    }
+
+    /// Optional dynamic integer bounds `(min, max)` overriding static schema
+    /// bounds (for host-dependent limits such as available CPU cores or RAM).
+    fn int_bounds(_path: &str) -> Option<(i128, i128)> {
+        None
+    }
+
+    /// Optional step increment used when stepping an integer field with `◄►`.
+    fn int_step(_path: &str) -> Option<i128> {
+        None
+    }
+
     /// Non-persisted action buttons shown inside `category`.
     fn category_actions(_category: &str) -> Vec<CategoryAction> {
         Vec::new()
     }
 
-    /// Executes a non-persisted category action and returns a status message.
-    fn run_action(_action_id: &str, _values: &BTreeMap<String, String>) -> Result<String> {
+    /// Executes a non-persisted category action and returns an [`ActionOutcome`].
+    fn run_action(
+        _action_id: &str,
+        _conf_path: &str,
+        _values: &BTreeMap<String, String>,
+    ) -> Result<ActionOutcome> {
         anyhow::bail!("action is not supported by this host")
     }
 }

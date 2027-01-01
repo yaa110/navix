@@ -4,6 +4,7 @@ pub mod filter;
 pub(crate) mod format;
 pub mod host;
 pub mod keymap_editor;
+pub(crate) mod mount_editor;
 pub mod palette;
 pub mod save;
 pub(crate) mod theme_picker;
@@ -11,7 +12,7 @@ pub mod validate;
 #[cfg(test)]
 mod validate_tests;
 
-pub use host::{CategoryAction, Host, KeymapData, KeymapEntry, ThemePreview};
+pub use host::{ActionOutcome, CategoryAction, Host, KeymapData, KeymapEntry, ThemePreview};
 use navix_schema::ConfigMeta;
 pub use save::save_config;
 

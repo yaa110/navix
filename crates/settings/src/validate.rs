@@ -96,3 +96,22 @@ pub fn validate_pending_edit<H: Host>(kind: &FieldKind, input: &str) -> Result<S
         _ => validate_scalar::<H>(kind, input),
     }
 }
+
+/// Validates a field value taking dynamic host bounds ([`Host::int_bounds`])
+/// into account when present.
+pub fn validate_field_edit<H: Host>(
+    path: &str,
+    kind: &FieldKind,
+    input: &str,
+) -> Result<String, String> {
+    if matches!(kind, FieldKind::Int { .. })
+        && let Some((lo, hi)) = H::int_bounds(path)
+    {
+        let bounded = FieldKind::Int {
+            min: Some(lo),
+            max: Some(hi),
+        };
+        return validate_scalar::<H>(&bounded, input);
+    }
+    validate_pending_edit::<H>(kind, input)
+}

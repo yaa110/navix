@@ -35,15 +35,16 @@ use crate::{
     CategoryAction, Host, ThemePreview,
     filter::rank_fields,
     format::{
-        MountItem, category_icon, centered, format_display_value, format_modern_control,
+        category_icon, centered, format_display_value, format_modern_control,
         is_legacy_default_path, keycap, load_values, parse_map, parse_mounts, parse_seq,
         parse_swatch_color, serialize_mounts,
     },
     keymap_editor::{KeymapEditor, KeymapOutcome, crossterm_key_to_config},
+    mount_editor::{MountEditor, MountOutcome},
     palette::Palette,
     save::{save_config, save_config_with_removals},
     theme_picker::{fuzzy_rank_themes, render_theme_picker},
-    validate::{validate_pending_edit, validate_scalar},
+    validate::{validate_field_edit, validate_scalar},
 };
 
 /// Runs the fullscreen settings editor for `conf_path`.
@@ -94,7 +95,7 @@ enum Mode {
     ColorPopup,
     ListEdit,
     MapEdit,
-    MountEdit,
+    MountEditor,
     ThemePicker,
     KeyBindingCapture,
     KeymapEditor,
@@ -107,12 +108,6 @@ enum SelectableItem {
         category: usize,
         action: CategoryAction,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MountEditStep {
-    Host,
-    Guest,
 }
 
 struct Category {
@@ -145,16 +140,15 @@ struct App<H: Host> {
     filter: String,
     /// Text buffer for Filter/Edit modes.
     buffer: String,
-    /// Popup list state (enum options, color names, list/map/mount items).
+    /// Popup list state (enum options, color names, list/map items).
     popup_sel: usize,
-    /// For list/map/mount editors: working copy + which item is edited.
+    /// For list/map editors: working copy + which item is edited.
     scratch: Vec<String>,
     scratch_map: Vec<(String, String)>,
-    scratch_mounts: Vec<MountItem>,
     /// Whether the scratch item editor is active inside list/map popups.
     scratch_edit: bool,
-    /// Active text field inside the mount editor (`Host` or `Guest`).
-    mount_edit_step: Option<MountEditStep>,
+    /// Active full-screen Mounts Editor sub-page state.
+    mount_editor: Option<MountEditor>,
     /// Feedback message from the last executed category action `(message, is_error)`.
     action_status: Option<(String, bool)>,
     /// System monospace font choices (first entry is `default`).
@@ -220,9 +214,8 @@ impl<H: Host> App<H> {
             popup_sel: 0,
             scratch: Vec::new(),
             scratch_map: Vec::new(),
-            scratch_mounts: Vec::new(),
             scratch_edit: false,
-            mount_edit_step: None,
+            mount_editor: None,
             action_status: None,
             font_options: Vec::new(),
             font_error: None,
@@ -286,10 +279,11 @@ impl<H: Host> App<H> {
                 .actions
                 .iter()
                 .filter(|a| {
-                    filter_lower.is_empty()
-                        || a.label.to_ascii_lowercase().contains(&filter_lower)
-                        || a.description.to_ascii_lowercase().contains(&filter_lower)
-                        || cat.title.to_ascii_lowercase().contains(&filter_lower)
+                    H::is_action_visible(a.id, &values)
+                        && (filter_lower.is_empty()
+                            || a.label.to_ascii_lowercase().contains(&filter_lower)
+                            || a.description.to_ascii_lowercase().contains(&filter_lower)
+                            || cat.title.to_ascii_lowercase().contains(&filter_lower))
                 })
                 .cloned()
                 .collect();
@@ -451,7 +445,7 @@ impl<H: Host> App<H> {
             let Some(meta) = self.fields.iter().find(|f| f.path == path.as_str()) else {
                 continue;
             };
-            if let Err(e) = validate_pending_edit::<H>(&meta.kind, val) {
+            if let Err(e) = validate_field_edit::<H>(path, &meta.kind, val) {
                 problems.push((path.clone(), e));
             }
         }
@@ -537,8 +531,14 @@ impl<H: Host> App<H> {
     fn start_edit(&mut self) {
         if let Some(action) = self.action_at_sel().cloned() {
             let values = self.current_values_map();
-            self.action_status = match H::run_action(action.id, &values) {
-                Ok(msg) => Some((msg, false)),
+            self.action_status = match H::run_action(action.id, &self.conf_path, &values) {
+                Ok(outcome) => {
+                    for (path, val) in outcome.updated_fields {
+                        self.file_values.insert(path.clone(), val);
+                        self.edited.remove(&path);
+                    }
+                    Some((outcome.message, false))
+                },
                 Err(err) => Some((format!("{err:#}"), true)),
             };
             self.rebuild();
@@ -583,11 +583,9 @@ impl<H: Host> App<H> {
                 self.mode = Mode::MapEdit;
             },
             FieldKind::MountList => {
-                self.scratch_mounts = parse_mounts(&cur);
-                self.popup_sel = 0;
-                self.mount_edit_step = None;
-                self.buffer.clear();
-                self.mode = Mode::MountEdit;
+                let items = parse_mounts(&cur);
+                self.mount_editor = Some(MountEditor::new(items));
+                self.mode = Mode::MountEditor;
             },
             FieldKind::KeyBinding => {
                 self.errors.remove(meta.path);
@@ -625,7 +623,7 @@ impl<H: Host> App<H> {
             return;
         };
         let val = self.buffer.trim().to_owned();
-        match validate_scalar::<H>(&meta.kind, &val) {
+        match validate_field_edit::<H>(meta.path, &meta.kind, &val) {
             Ok(canonical) => {
                 self.set_edit(meta.path, canonical);
                 self.mode = Mode::Browse;
@@ -721,12 +719,14 @@ impl<H: Host> App<H> {
     }
 
     fn close_mount_editor(&mut self) {
-        if let Some(meta) = self.field_at_sel().cloned() {
-            let text = serialize_mounts(&self.scratch_mounts);
+        if let Some(editor) = self.mount_editor.take()
+            && editor.is_dirty()
+            && let Some(meta) = self.field_at_sel().cloned()
+        {
+            let text = serialize_mounts(&editor.items);
             self.set_edit(meta.path, text);
         }
         self.mode = Mode::Browse;
-        self.mount_edit_step = None;
     }
 
     #[allow(clippy::too_many_lines)]
@@ -873,8 +873,8 @@ impl<H: Host> App<H> {
                         return Ok(());
                     }
                 },
-                Mode::MountEdit => {
-                    self.mount_popup_key(k.code);
+                Mode::MountEditor => {
+                    self.mount_editor_key(k.code, k.modifiers);
                 },
                 Mode::ThemePicker => {
                     self.theme_picker_key(k.code, k.modifiers);
@@ -947,86 +947,13 @@ impl<H: Host> App<H> {
         }
     }
 
-    fn mount_popup_key(&mut self, code: KeyCode) {
-        if let Some(step) = self.mount_edit_step {
-            match code {
-                KeyCode::Esc => {
-                    if let Some(item) = self.scratch_mounts.get(self.popup_sel)
-                        && item.host.trim().is_empty()
-                        && item.guest.trim().is_empty()
-                    {
-                        self.scratch_mounts.remove(self.popup_sel);
-                        self.popup_sel = self
-                            .popup_sel
-                            .min(self.scratch_mounts.len().saturating_sub(1));
-                    }
-                    self.mount_edit_step = None;
-                },
-                KeyCode::Enter => match step {
-                    MountEditStep::Host => {
-                        if let Some(item) = self.scratch_mounts.get_mut(self.popup_sel) {
-                            item.host = self.buffer.trim().to_owned();
-                            self.buffer = item.guest.clone();
-                        }
-                        self.mount_edit_step = Some(MountEditStep::Guest);
-                    },
-                    MountEditStep::Guest => {
-                        if let Some(item) = self.scratch_mounts.get_mut(self.popup_sel) {
-                            item.guest = self.buffer.trim().to_owned();
-                        }
-                        self.mount_edit_step = None;
-                    },
-                },
-                KeyCode::Backspace => {
-                    self.buffer.pop();
-                },
-                KeyCode::Char(c) => self.buffer.push(c),
-                _ => {},
-            }
-            return;
-        }
-
-        match code {
-            KeyCode::Esc | KeyCode::Char('q') => self.close_mount_editor(),
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.popup_sel = self.popup_sel.saturating_sub(1);
-            },
-            KeyCode::Down | KeyCode::Char('j') => {
-                let max = self.scratch_mounts.len().saturating_sub(1);
-                self.popup_sel = self.popup_sel.saturating_add(1).min(max);
-            },
-            KeyCode::Char('a') => {
-                self.scratch_mounts.push(MountItem {
-                    host: String::new(),
-                    guest: "/mnt/".to_owned(),
-                    mode: "ro".to_owned(),
-                });
-                self.popup_sel = self.scratch_mounts.len() - 1;
-                self.buffer.clear();
-                self.mount_edit_step = Some(MountEditStep::Host);
-            },
-            KeyCode::Char('d') => {
-                if self.popup_sel < self.scratch_mounts.len() {
-                    self.scratch_mounts.remove(self.popup_sel);
-                    self.popup_sel = self
-                        .popup_sel
-                        .min(self.scratch_mounts.len().saturating_sub(1));
-                }
-            },
-            KeyCode::Char('m') | KeyCode::Char(' ') => {
-                if let Some(item) = self.scratch_mounts.get_mut(self.popup_sel) {
-                    item.mode = if item.mode == "rw" {
-                        "ro".to_owned()
-                    } else {
-                        "rw".to_owned()
-                    };
-                }
-            },
-            KeyCode::Enter if self.popup_sel < self.scratch_mounts.len() => {
-                self.buffer = self.scratch_mounts[self.popup_sel].host.clone();
-                self.mount_edit_step = Some(MountEditStep::Host);
-            },
-            _ => {},
+    fn mount_editor_key(&mut self, code: KeyCode, mods: KeyModifiers) {
+        let outcome = match self.mount_editor.as_mut() {
+            Some(editor) => editor.handle_key(code, mods),
+            None => MountOutcome::Close,
+        };
+        if outcome == MountOutcome::Close {
+            self.close_mount_editor();
         }
     }
 
@@ -1135,14 +1062,16 @@ impl<H: Host> App<H> {
                 self.start_edit();
             },
             FieldKind::Int { min, max } => {
-                let lo = min.unwrap_or(0);
-                let hi = max.unwrap_or(i128::MAX);
+                let (lo, hi) = H::int_bounds(meta.path)
+                    .unwrap_or_else(|| (min.unwrap_or(0), max.unwrap_or(i128::MAX)));
                 let cur = shown.parse::<i128>().unwrap_or(lo);
-                let step = if hi.saturating_sub(lo) >= 1000 {
-                    100
-                } else {
-                    1
-                };
+                let step = H::int_step(meta.path).unwrap_or_else(|| {
+                    if hi.saturating_sub(lo) >= 1000 {
+                        100
+                    } else {
+                        1
+                    }
+                });
                 let next = cur.saturating_add(i128::from(dir) * step).clamp(lo, hi);
                 self.set_edit(meta.path, next.to_string());
             },
@@ -1385,6 +1314,12 @@ impl<H: Host> App<H> {
             }
             return;
         }
+        if self.mode == Mode::MountEditor {
+            if let Some(editor) = self.mount_editor.as_mut() {
+                editor.render_with_palette(f, &p);
+            }
+            return;
+        }
 
         let area = f.area();
         let chunks = Layout::default()
@@ -1509,7 +1444,7 @@ impl<H: Host> App<H> {
 
         let right_chunks = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Min(6), Constraint::Length(5)])
+            .constraints([Constraint::Min(6), Constraint::Length(6)])
             .split(right_area);
 
         self.render_fields_pane(f, right_chunks[0], &p);
@@ -1523,8 +1458,6 @@ impl<H: Host> App<H> {
             self.render_list_popup(f, area, &p);
         } else if self.mode == Mode::MapEdit {
             self.render_map_popup(f, area, &p);
-        } else if self.mode == Mode::MountEdit {
-            self.render_mount_popup(f, area, &p);
         } else if self.mode == Mode::FontPicker {
             self.render_font_popup(f, area, &p);
         }
@@ -1865,10 +1798,13 @@ impl<H: Host> App<H> {
                 "theme  (Enter to open theme picker with live preview)".to_owned()
             } else {
                 match &field.kind {
-                    FieldKind::Int {
-                        min: Some(lo),
-                        max: Some(hi),
-                    } => format!("int  {lo}..={hi}  (◄► to step)"),
+                    FieldKind::Int { min, max } => {
+                        let bounds = H::int_bounds(field.path).or_else(|| min.zip(*max));
+                        match bounds {
+                            Some((lo, hi)) => format!("int  {lo}..={hi}  (◄► to step)"),
+                            None => "int  (◄► to step)".to_owned(),
+                        }
+                    },
                     FieldKind::Float {
                         min: Some(lo),
                         max: Some(hi),
@@ -1880,7 +1816,8 @@ impl<H: Host> App<H> {
                     FieldKind::StringList => "list  (Enter to edit items)".to_owned(),
                     FieldKind::StringMap => "map  (Enter to edit key=value pairs)".to_owned(),
                     FieldKind::MountList => {
-                        "mounts  (Enter to manage host → VM mounts and ro/rw mode)".to_owned()
+                        "mounts  (Enter to open Mounts Editor — add/delete folder mounts)"
+                            .to_owned()
                     },
                     FieldKind::KeyBinding => {
                         "shortcut  (Enter to capture · Backspace clear · Esc cancel)".to_owned()
@@ -1910,6 +1847,15 @@ impl<H: Host> App<H> {
                     format!("✗ {err}"),
                     Style::default().fg(p.error).add_modifier(Modifier::BOLD),
                 )));
+            } else {
+                let values = self.current_values_map();
+                let (val, _) = self.shown(field.path);
+                if let Some(guide) = H::field_guide(field.path, &val, &values) {
+                    out.push(Line::from(Span::styled(
+                        guide,
+                        Style::default().fg(p.info).add_modifier(Modifier::BOLD),
+                    )));
+                }
             }
             out
         } else if let Some(action) = self.action_at_sel() {
@@ -2151,89 +2097,6 @@ impl<H: Host> App<H> {
                         .border_type(BorderType::Rounded)
                         .title(Span::styled(
                             " Map — a add · d delete · Enter edit · Esc done ",
-                            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
-                        ))
-                        .border_style(Style::default().fg(p.accent)),
-                )
-                .highlight_style(Style::default().bg(p.sel_bg)),
-            popup,
-            &mut state,
-        );
-    }
-
-    fn render_mount_popup(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
-        let mut items: Vec<ListItem> = self
-            .scratch_mounts
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let selected = i == self.popup_sel;
-                if let Some(step) = self.mount_edit_step
-                    && selected
-                {
-                    let (host_span, guest_span) = match step {
-                        MountEditStep::Host => (
-                            Span::styled(
-                                format!("{}▌", self.buffer),
-                                Style::default().fg(p.info).add_modifier(Modifier::BOLD),
-                            ),
-                            Span::styled(m.guest.clone(), Style::default().fg(p.text_muted)),
-                        ),
-                        MountEditStep::Guest => (
-                            Span::styled(m.host.clone(), Style::default().fg(p.text)),
-                            Span::styled(
-                                format!("{}▌", self.buffer),
-                                Style::default().fg(p.info).add_modifier(Modifier::BOLD),
-                            ),
-                        ),
-                    };
-                    ListItem::new(Line::from(vec![
-                        Span::styled(" ", Style::default()),
-                        host_span,
-                        Span::styled("  →  ", Style::default().fg(p.accent)),
-                        guest_span,
-                        Span::styled(format!("  [{}]", m.mode), Style::default().fg(p.text_muted)),
-                    ]))
-                } else {
-                    let mode_color = if m.mode == "rw" { p.warn } else { p.accent };
-                    ListItem::new(Line::from(vec![
-                        Span::styled(
-                            format!(" {}", m.host),
-                            Style::default().fg(if selected { p.text } else { p.text_secondary }),
-                        ),
-                        Span::styled("  →  ", Style::default().fg(p.text_muted)),
-                        Span::styled(m.guest.clone(), Style::default().fg(p.info)),
-                        Span::styled(
-                            format!("  [{}]", m.mode),
-                            Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
-                        ),
-                    ]))
-                }
-            })
-            .collect();
-        if items.is_empty() {
-            items.push(ListItem::new(Line::from(Span::styled(
-                " No mounts configured — press 'a' to add one.",
-                Style::default().fg(p.text_muted),
-            ))));
-        }
-        let mut state = ListState::default();
-        state.select(Some(self.popup_sel.min(items.len().saturating_sub(1))));
-        let title = match self.mount_edit_step {
-            Some(MountEditStep::Host) => " Host path — Enter next · Esc cancel ",
-            Some(MountEditStep::Guest) => " VM mount path — Enter save · Esc cancel ",
-            None => " Mounts — a add · d del · m ro/rw · Enter edit · Esc done ",
-        };
-        let popup = centered(area, 76, (items.len() as u16 + 4).min(20));
-        f.render_widget(Clear, popup);
-        f.render_stateful_widget(
-            List::new(items)
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded)
-                        .title(Span::styled(
-                            title,
                             Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                         ))
                         .border_style(Style::default().fg(p.accent)),
