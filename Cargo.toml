@@ -17,7 +17,7 @@ license.workspace = true
 name = "navix"
 readme = "README.md"
 repository.workspace = true
-version = "1.10.1"
+version = "1.10.2"
 
 [workspace]
 members = [
