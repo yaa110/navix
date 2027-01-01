@@ -123,8 +123,15 @@ cat > "${HELPER_APP}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Bind Info.plist and resources to the app bundle so LaunchServices and System
-# Settings recognize the helper as an app instead of a bare Unix executable.
+# Bind Info.plist, resources, and virtualization entitlements to the app bundle
+# so LaunchServices, System Settings, and Apple Virtualization.framework work
+# with ad-hoc signing.
+ENTITLEMENTS="${SRC_DIR}/assets/navix.entitlements"
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "${APP_BUNDLE}"
+  if [ -f "${ENTITLEMENTS}" ]; then
+    codesign --force --sign - "${HELPER_APP}"
+    codesign --force --sign - --entitlements "${ENTITLEMENTS}" "${APP_BUNDLE}"
+  else
+    codesign --force --deep --sign - "${APP_BUNDLE}"
+  fi
 fi

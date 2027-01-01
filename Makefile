@@ -1,10 +1,13 @@
 .PHONY: build
 build:
 	@cargo build --release
+	@if [ "$$(uname -s)" = "Darwin" ] && [ -f assets/navix.entitlements ]; then \
+		codesign --force --sign - --entitlements assets/navix.entitlements target/release/navix; \
+	fi
 
 .PHONY: run
-run:
-	@cargo run --release -- -c data/config.yaml
+run: build
+	@./target/release/navix -c data/config.yaml
 
 .PHONY: install
 install:

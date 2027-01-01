@@ -168,7 +168,6 @@ jobs:
           for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
             STAGE="$(mktemp -d)"
             bash scripts/build-macos-app.sh "${PWD}" "${STAGE}/Navix.app" "binaries/navix-${TARGET}"
-            codesign --force --deep --sign - "${STAGE}/Navix.app"
             cp LICENSE README.md "${STAGE}/"
 
             ARCHIVE="navix-${TARGET}.tar.gz"
