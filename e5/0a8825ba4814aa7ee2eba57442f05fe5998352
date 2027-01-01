@@ -1,0 +1,38 @@
+README.md
+  h_20fc4d483d1064 137-138
+data/config.yaml
+  h_20fc4d483d1064 22
+example/config.yaml
+  h_20fc4d483d1064 62-63
+src/gui/app.rs
+  h_20fc4d483d1064 149-161,163,246-293,614
+src/gui/context.rs
+  h_20fc4d483d1064 259-269,305,307-339,341-347
+src/gui/render/operators/pane.rs
+  h_20fc4d483d1064 574-579,583-585,627-628,635
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 64,411-495,509,880,903
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 352-398
+src/linux_vm/client.rs
+  h_20fc4d483d1064 2,6-9,15,21,27-62,136-147,171-344
+src/manifest/config.rs
+  h_20fc4d483d1064 741
+src/manifest/linux_machine.rs
+  h_20fc4d483d1064 54-58,140,146-154
+src/settings_host.rs
+  h_20fc4d483d1064 153
+src/tests/linux_vm.rs
+  h_20fc4d483d1064 13-17,403-464
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e50a8825ba4814aa7ee2eba57442f05fe5998352",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
