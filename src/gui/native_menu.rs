@@ -268,6 +268,96 @@ impl NavixMenuTarget {
     }
 }
 
+struct MainMenuTargetIvars {
+    proxy: EventLoopProxy,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = MainMenuTargetIvars]
+    struct NavixMainMenuTarget;
+
+    impl NavixMainMenuTarget {
+        #[unsafe(method(mainMenuItemClicked:))]
+        fn main_menu_item_clicked(&self, sender: &NSMenuItem) {
+            let action = match sender.tag() {
+                0 => Action::SettingsOpen,
+                1 => Action::ConfigReload,
+                2 => Action::SetDefaultTerminal,
+                _ => return,
+            };
+            pending_events()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(NativeMenuEvent::Action(action));
+            self.ivars().proxy.wake_up();
+        }
+    }
+);
+
+impl NavixMainMenuTarget {
+    fn new(mtm: MainThreadMarker, proxy: EventLoopProxy) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(MainMenuTargetIvars { proxy });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+std::thread_local! {
+    static MAIN_MENU_TARGET: RefCell<Option<Retained<NavixMainMenuTarget>>> =
+        const { RefCell::new(None) };
+}
+
+/// Adds Navix actions to the macOS application menu next to the app name.
+pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(main_menu) = app.mainMenu() else {
+        return false;
+    };
+    let Some(app_item) = main_menu.itemAtIndex(0) else {
+        return false;
+    };
+    let Some(app_menu) = app_item.submenu() else {
+        return false;
+    };
+    if app_menu
+        .itemWithTitle(&NSString::from_str("Settings"))
+        .is_some()
+    {
+        return true;
+    }
+
+    let target = NavixMainMenuTarget::new(mtm, proxy);
+    let target_obj: &AnyObject = &target;
+    let empty_key = NSString::new();
+    let mut index = app_menu.numberOfItems().min(2);
+    for (tag, title) in [
+        (0isize, "Settings"),
+        (1, "Reload Config"),
+        (2, "Set as Default Terminal"),
+    ] {
+        let title = NSString::from_str(title);
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &title,
+                Some(sel!(mainMenuItemClicked:)),
+                &empty_key,
+            )
+        };
+        unsafe { item.setTarget(Some(target_obj)) };
+        item.setTag(tag);
+        app_menu.insertItem_atIndex(&item, index);
+        index += 1;
+    }
+    app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), index);
+    MAIN_MENU_TARGET.with(|slot| *slot.borrow_mut() = Some(target));
+    true
+}
+
 /// `NSMenuItemImageVisibilityVisible` from the macOS 27 AppKit SDK.
 const NS_MENU_ITEM_IMAGE_VISIBILITY_VISIBLE: isize = 1;
 

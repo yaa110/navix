@@ -850,12 +850,6 @@ impl MenuItem {
     pub fn tab_items(id: TabId, pinned: bool) -> Vec<Self> {
         vec![
             MenuItem::Action {
-                action: Action::TabNew(Some(id)),
-                label: "New Tab",
-                icon: "\u{e334}",
-            },
-            MenuItem::Splitter,
-            MenuItem::Action {
                 action: Action::TabPin(Some(id)),
                 label: if pinned { "Unpin" } else { "Pin" },
                 icon: if pinned { "\u{e2b6}" } else { "\u{e259}" },
@@ -876,7 +870,14 @@ impl MenuItem {
 
     /// Generates context menu items for empty tab bar space.
     pub fn tab_bar_context_items(current_position: TabBarPosition) -> Vec<Self> {
-        let mut items = Vec::new();
+        let mut items = vec![
+            MenuItem::Action {
+                action: Action::TabNew(None),
+                label: "New Tab",
+                icon: "\u{e334}",
+            },
+            MenuItem::Splitter,
+        ];
         for (position, action, label, icon) in [
             (
                 TabBarPosition::Top,
@@ -1570,7 +1571,11 @@ mod tests {
                     other => panic!("unexpected tab bar menu item: {other:?}"),
                 }
             }
-            let mut expected = expected_moves.to_vec();
+            let mut expected = vec![
+                (Action::TabNew(None), "New Tab"),
+                (Action::Escape, "DIVIDER"),
+            ];
+            expected.extend(expected_moves);
             expected.push((Action::Escape, "DIVIDER"));
             expected.push((Action::ToggleTabBar, "Hide Tab Bar"));
             assert_eq!(actual, expected);
