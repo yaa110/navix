@@ -5,7 +5,17 @@
 //! option registry, the sidebar categories, and the theme list/preview — is
 //! supplied through [`Host`].
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
+
+/// A non-persisted action button displayed inside a settings category.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoryAction {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+}
 
 /// Colors a theme exposes to the preview pane, as 0–255 RGB triples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,5 +132,29 @@ pub trait Host {
         _data: &KeymapData,
     ) -> Result<String> {
         anyhow::bail!("keymap editing is not supported by this host")
+    }
+
+    /// Whether a field should currently be visible given the active values.
+    fn is_field_visible(_path: &str, _values: &BTreeMap<String, String>) -> bool {
+        true
+    }
+
+    /// Optional suffix displayed next to a field's value (e.g. `(Downloaded 26.04)`).
+    fn value_annotation(
+        _path: &str,
+        _value: &str,
+        _values: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        None
+    }
+
+    /// Non-persisted action buttons shown inside `category`.
+    fn category_actions(_category: &str) -> Vec<CategoryAction> {
+        Vec::new()
+    }
+
+    /// Executes a non-persisted category action and returns a status message.
+    fn run_action(_action_id: &str, _values: &BTreeMap<String, String>) -> Result<String> {
+        anyhow::bail!("action is not supported by this host")
     }
 }

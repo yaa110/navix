@@ -11,7 +11,7 @@ pub mod validate;
 #[cfg(test)]
 mod validate_tests;
 
-pub use host::{Host, KeymapData, KeymapEntry, ThemePreview};
+pub use host::{CategoryAction, Host, KeymapData, KeymapEntry, ThemePreview};
 use navix_schema::ConfigMeta;
 pub use save::save_config;
 

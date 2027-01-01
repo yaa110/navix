@@ -64,9 +64,10 @@ pub fn validate_scalar<H: Host>(kind: &FieldKind, input: &str) -> Result<String,
             }
             Err("expected a tint name or #rrggbb[aa]".to_owned())
         },
-        FieldKind::Str { .. } | FieldKind::StringList | FieldKind::StringMap => {
-            Ok(input.to_owned())
-        },
+        FieldKind::Str { .. }
+        | FieldKind::StringList
+        | FieldKind::StringMap
+        | FieldKind::MountList => Ok(input.to_owned()),
         FieldKind::KeyBinding => H::validate_key_binding(input),
         FieldKind::Enum { .. } | FieldKind::Nested(_) => {
             Err("edited through its own widget".to_owned())

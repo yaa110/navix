@@ -30,6 +30,7 @@ pub(crate) fn category_icon(title: &str) -> &'static str {
         "Fonts" => "A",
         "Cursor" => "▎",
         "Shell" => "▸",
+        "Linux Machine" => "⬡",
         _ => "•",
     }
 }
@@ -133,6 +134,13 @@ pub(crate) fn format_modern_control(
             let n = parse_map(val).len();
             vec![Span::styled(
                 format!(" [ {n} entry(s) ▸ ] "),
+                Style::default().fg(val_color),
+            )]
+        },
+        FieldKind::MountList => {
+            let n = parse_mounts(val).len();
+            vec![Span::styled(
+                format!(" [ {n} mount(s) ▸ ] "),
                 Style::default().fg(val_color),
             )]
         },
@@ -264,6 +272,69 @@ pub(crate) fn parse_seq(s: &str) -> Vec<String> {
         Ok(other) => vec![scalar_to_string(&other)],
         Err(_) => vec![s.to_owned()],
     }
+}
+
+/// Editable host-to-guest mount entry for `FieldKind::MountList`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MountItem {
+    pub host: String,
+    pub guest: String,
+    pub mode: String,
+}
+
+/// Parses a YAML/JSON mount list snippet into structured mount items.
+pub(crate) fn parse_mounts(s: &str) -> Vec<MountItem> {
+    if s.trim().is_empty() || s.trim() == "(unset)" {
+        return Vec::new();
+    }
+    let Ok(Value::Array(items)) = serde_saphyr::from_str::<Value>(s) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|v| {
+            let obj = v.as_object()?;
+            let host = obj
+                .get("host")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let guest = obj
+                .get("guest")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let mode = match obj.get("mode").and_then(Value::as_str) {
+                Some(m) if m.eq_ignore_ascii_case("rw") => "rw".to_owned(),
+                _ => "ro".to_owned(),
+            };
+            Some(MountItem { host, guest, mode })
+        })
+        .collect()
+}
+
+/// Serializes structured mount items into a YAML/JSON sequence string.
+pub(crate) fn serialize_mounts(items: &[MountItem]) -> String {
+    let arr: Vec<Value> = items
+        .iter()
+        .filter(|m| !m.host.trim().is_empty() && !m.guest.trim().is_empty())
+        .map(|m| {
+            let mode = if m.mode.eq_ignore_ascii_case("rw") {
+                "rw"
+            } else {
+                "ro"
+            };
+            serde_json::json!({
+                "host": m.host.trim(),
+                "guest": m.guest.trim(),
+                "mode": mode,
+            })
+        })
+        .collect();
+    serde_saphyr::to_string(&arr)
+        .unwrap_or_else(|_| "[]".to_owned())
+        .trim()
+        .to_owned()
 }
 
 /// Parses a possibly-YAML mapping snippet into pairs (for the map editor).

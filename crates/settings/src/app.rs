@@ -32,11 +32,12 @@ use ratatui::{
 use serde_json::Value;
 
 use crate::{
-    Host, ThemePreview,
+    CategoryAction, Host, ThemePreview,
     filter::rank_fields,
     format::{
-        category_icon, centered, format_display_value, format_modern_control,
-        is_legacy_default_path, keycap, load_values, parse_map, parse_seq, parse_swatch_color,
+        MountItem, category_icon, centered, format_display_value, format_modern_control,
+        is_legacy_default_path, keycap, load_values, parse_map, parse_mounts, parse_seq,
+        parse_swatch_color, serialize_mounts,
     },
     keymap_editor::{KeymapEditor, KeymapOutcome, crossterm_key_to_config},
     palette::Palette,
@@ -93,14 +94,31 @@ enum Mode {
     ColorPopup,
     ListEdit,
     MapEdit,
+    MountEdit,
     ThemePicker,
     KeyBindingCapture,
     KeymapEditor,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SelectableItem {
+    Field(usize),
+    Action {
+        category: usize,
+        action: CategoryAction,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MountEditStep {
+    Host,
+    Guest,
+}
+
 struct Category {
     title: String,
     fields: Vec<usize>,
+    actions: Vec<CategoryAction>,
 }
 
 struct App<H: Host> {
@@ -115,11 +133,11 @@ struct App<H: Host> {
     unset: BTreeSet<String>,
     /// Validation errors (dotted path → message).
     errors: BTreeMap<String, String>,
-    /// Visible field indices after fuzzy filtering.
-    visible: Vec<usize>,
-    /// Flat rows for the current filter (headers + fields).
+    /// Visible selectable rows (fields and non-persisted category actions).
+    visible: Vec<SelectableItem>,
+    /// Flat rows for the current filter (headers + fields/actions).
     rows: Vec<Row>,
-    /// Index into selectable field rows.
+    /// Index into selectable rows.
     sel: usize,
     /// First visible row (manual page scroll).
     scroll: u16,
@@ -127,13 +145,18 @@ struct App<H: Host> {
     filter: String,
     /// Text buffer for Filter/Edit modes.
     buffer: String,
-    /// Popup list state (enum options, color names, list/map items).
+    /// Popup list state (enum options, color names, list/map/mount items).
     popup_sel: usize,
-    /// For list/map editors: working copy + which item is edited.
+    /// For list/map/mount editors: working copy + which item is edited.
     scratch: Vec<String>,
     scratch_map: Vec<(String, String)>,
+    scratch_mounts: Vec<MountItem>,
     /// Whether the scratch item editor is active inside list/map popups.
     scratch_edit: bool,
+    /// Active text field inside the mount editor (`Host` or `Guest`).
+    mount_edit_step: Option<MountEditStep>,
+    /// Feedback message from the last executed category action `(message, is_error)`.
+    action_status: Option<(String, bool)>,
     /// System monospace font choices (first entry is `default`).
     font_options: Vec<String>,
     /// Verbatim system-font loading error, shown in the picker when present.
@@ -166,12 +189,14 @@ impl<H: Host> App<H> {
             .iter()
             .filter_map(|(t, fs)| {
                 let idx: Vec<usize> = fs.iter().filter_map(|p| index_of(p)).collect();
-                if idx.is_empty() {
+                let actions = H::category_actions(t);
+                if idx.is_empty() && actions.is_empty() {
                     None
                 } else {
                     Some(Category {
                         title: (*t).to_owned(),
                         fields: idx,
+                        actions,
                     })
                 }
             })
@@ -195,7 +220,10 @@ impl<H: Host> App<H> {
             popup_sel: 0,
             scratch: Vec::new(),
             scratch_map: Vec::new(),
+            scratch_mounts: Vec::new(),
             scratch_edit: false,
+            mount_edit_step: None,
+            action_status: None,
             font_options: Vec::new(),
             font_error: None,
             theme_query: String::new(),
@@ -213,30 +241,80 @@ impl<H: Host> App<H> {
         app
     }
 
-    /// Rebuilds `visible` + `rows` from the fuzzy filter.
+    /// Effective values across all known fields (pending edit, file value, or default).
+    fn current_values_map(&self) -> BTreeMap<String, String> {
+        let mut values = BTreeMap::new();
+        for f in &self.fields {
+            let (val, _) = self.shown(f.path);
+            if val != "(unset)" {
+                values.insert(f.path.to_owned(), val);
+            }
+        }
+        values
+    }
+
+    /// Rebuilds `visible` + `rows` from the fuzzy filter and conditional visibility.
     fn rebuild(&mut self) {
+        let prev_item = self.visible.get(self.sel).cloned();
+        let values = self.current_values_map();
+        let filter_trimmed = self.filter.trim();
         let hits = rank_fields(&self.fields, &self.filter);
-        let keep: BTreeSet<usize> = if self.filter.trim().is_empty() {
-            self.fields.iter().enumerate().map(|(i, _)| i).collect()
+        let keep: BTreeSet<usize> = if filter_trimmed.is_empty() {
+            self.fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| H::is_field_visible(f.path, &values))
+                .map(|(i, _)| i)
+                .collect()
         } else {
             hits.into_iter()
+                .filter(|(_, f)| H::is_field_visible(f.path, &values))
                 .map(|(_, f)| self.fields.iter().position(|x| x.path == f.path).unwrap())
                 .collect()
         };
+        let filter_lower = filter_trimmed.to_ascii_lowercase();
         self.visible.clear();
         self.rows.clear();
-        for cat in self.cats.iter() {
-            let mut in_cat = cat.fields.iter().filter(|i| keep.contains(i)).peekable();
-            if in_cat.peek().is_none() {
+        for (ci, cat) in self.cats.iter().enumerate() {
+            let cat_fields: Vec<usize> = cat
+                .fields
+                .iter()
+                .copied()
+                .filter(|i| keep.contains(i))
+                .collect();
+            let cat_actions: Vec<CategoryAction> = cat
+                .actions
+                .iter()
+                .filter(|a| {
+                    filter_lower.is_empty()
+                        || a.label.to_ascii_lowercase().contains(&filter_lower)
+                        || a.description.to_ascii_lowercase().contains(&filter_lower)
+                        || cat.title.to_ascii_lowercase().contains(&filter_lower)
+                })
+                .cloned()
+                .collect();
+            if cat_fields.is_empty() && cat_actions.is_empty() {
                 continue;
             }
             self.rows.push(Row::Header);
-            for i in in_cat {
-                self.visible.push(*i);
+            for i in cat_fields {
+                self.visible.push(SelectableItem::Field(i));
+                self.rows.push(Row::Field);
+            }
+            for action in cat_actions {
+                self.visible.push(SelectableItem::Action {
+                    category: ci,
+                    action,
+                });
                 self.rows.push(Row::Field);
             }
         }
-        // Clamp selection to a selectable row.
+        if let Some(prev) = prev_item
+            && let Some(pos) = self.visible.iter().position(|item| *item == prev)
+        {
+            self.sel = pos;
+            return;
+        }
         let n = self.selectable().count();
         if n == 0 {
             self.sel = 0;
@@ -250,7 +328,17 @@ impl<H: Host> App<H> {
     }
 
     fn field_at_sel(&self) -> Option<&FieldMeta> {
-        self.visible.get(self.sel).and_then(|i| self.fields.get(*i))
+        match self.visible.get(self.sel) {
+            Some(SelectableItem::Field(i)) => self.fields.get(*i),
+            _ => None,
+        }
+    }
+
+    fn action_at_sel(&self) -> Option<&CategoryAction> {
+        match self.visible.get(self.sel) {
+            Some(SelectableItem::Action { action, .. }) => Some(action),
+            _ => None,
+        }
     }
 
     /// Returns the currently saved (active) value for `path`, ignoring unsaved edits.
@@ -314,7 +402,9 @@ impl<H: Host> App<H> {
     fn set_edit(&mut self, path: &str, value: String) {
         self.unset.remove(path);
         self.errors.remove(path);
+        self.action_status = None;
         self.edited.insert(path.to_owned(), value);
+        self.rebuild();
     }
 
     /// Returns the explicit custom keymap path (if any), excluding built-in defaults.
@@ -410,6 +500,7 @@ impl<H: Host> App<H> {
         if path == "theme" {
             self.palette = self.compute_palette();
         }
+        self.rebuild();
     }
 
     fn reset_category(&mut self, ci: usize) {
@@ -444,6 +535,15 @@ impl<H: Host> App<H> {
     }
 
     fn start_edit(&mut self) {
+        if let Some(action) = self.action_at_sel().cloned() {
+            let values = self.current_values_map();
+            self.action_status = match H::run_action(action.id, &values) {
+                Ok(msg) => Some((msg, false)),
+                Err(err) => Some((format!("{err:#}"), true)),
+            };
+            self.rebuild();
+            return;
+        }
         let Some(meta) = self.field_at_sel().cloned() else {
             return;
         };
@@ -457,7 +557,11 @@ impl<H: Host> App<H> {
             },
             FieldKind::Enum { .. } => {
                 self.mode = Mode::EnumPopup;
-                self.popup_sel = 0;
+                self.popup_sel = self
+                    .enum_options()
+                    .iter()
+                    .position(|o| o.eq_ignore_ascii_case(&cur))
+                    .unwrap_or(0);
             },
             FieldKind::Color => {
                 self.mode = Mode::ColorPopup;
@@ -477,6 +581,13 @@ impl<H: Host> App<H> {
                 self.scratch_edit = false;
                 self.buffer.clear();
                 self.mode = Mode::MapEdit;
+            },
+            FieldKind::MountList => {
+                self.scratch_mounts = parse_mounts(&cur);
+                self.popup_sel = 0;
+                self.mount_edit_step = None;
+                self.buffer.clear();
+                self.mode = Mode::MountEdit;
             },
             FieldKind::KeyBinding => {
                 self.errors.remove(meta.path);
@@ -607,6 +718,15 @@ impl<H: Host> App<H> {
         }
         self.mode = Mode::Browse;
         self.scratch_edit = false;
+    }
+
+    fn close_mount_editor(&mut self) {
+        if let Some(meta) = self.field_at_sel().cloned() {
+            let text = serialize_mounts(&self.scratch_mounts);
+            self.set_edit(meta.path, text);
+        }
+        self.mode = Mode::Browse;
+        self.mount_edit_step = None;
     }
 
     #[allow(clippy::too_many_lines)]
@@ -753,6 +873,9 @@ impl<H: Host> App<H> {
                         return Ok(());
                     }
                 },
+                Mode::MountEdit => {
+                    self.mount_popup_key(k.code);
+                },
                 Mode::ThemePicker => {
                     self.theme_picker_key(k.code, k.modifiers);
                 },
@@ -790,10 +913,11 @@ impl<H: Host> App<H> {
                     },
                     (KeyCode::Enter, _) | (KeyCode::Char('i'), _) => self.start_edit(),
                     (KeyCode::Char(' '), _) => {
-                        // Quick toggle for booleans without opening the editor.
-                        if self
-                            .field_at_sel()
-                            .is_some_and(|m| matches!(m.kind, FieldKind::Bool))
+                        // Quick toggle for booleans or trigger category action buttons.
+                        if self.action_at_sel().is_some()
+                            || self
+                                .field_at_sel()
+                                .is_some_and(|m| matches!(m.kind, FieldKind::Bool))
                         {
                             self.start_edit();
                         }
@@ -815,11 +939,95 @@ impl<H: Host> App<H> {
         }
     }
 
-    /// Category index of the currently selected field (for Shift+R).
+    /// Category index of the currently selected row (for Shift+R / sidebar).
     fn current_row(&self) -> Option<usize> {
-        self.visible
-            .get(self.sel)
-            .and_then(|fi| self.cats.iter().position(|c| c.fields.contains(fi)))
+        match self.visible.get(self.sel)? {
+            SelectableItem::Field(fi) => self.cats.iter().position(|c| c.fields.contains(fi)),
+            SelectableItem::Action { category, .. } => Some(*category),
+        }
+    }
+
+    fn mount_popup_key(&mut self, code: KeyCode) {
+        if let Some(step) = self.mount_edit_step {
+            match code {
+                KeyCode::Esc => {
+                    if let Some(item) = self.scratch_mounts.get(self.popup_sel)
+                        && item.host.trim().is_empty()
+                        && item.guest.trim().is_empty()
+                    {
+                        self.scratch_mounts.remove(self.popup_sel);
+                        self.popup_sel = self
+                            .popup_sel
+                            .min(self.scratch_mounts.len().saturating_sub(1));
+                    }
+                    self.mount_edit_step = None;
+                },
+                KeyCode::Enter => match step {
+                    MountEditStep::Host => {
+                        if let Some(item) = self.scratch_mounts.get_mut(self.popup_sel) {
+                            item.host = self.buffer.trim().to_owned();
+                            self.buffer = item.guest.clone();
+                        }
+                        self.mount_edit_step = Some(MountEditStep::Guest);
+                    },
+                    MountEditStep::Guest => {
+                        if let Some(item) = self.scratch_mounts.get_mut(self.popup_sel) {
+                            item.guest = self.buffer.trim().to_owned();
+                        }
+                        self.mount_edit_step = None;
+                    },
+                },
+                KeyCode::Backspace => {
+                    self.buffer.pop();
+                },
+                KeyCode::Char(c) => self.buffer.push(c),
+                _ => {},
+            }
+            return;
+        }
+
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => self.close_mount_editor(),
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.popup_sel = self.popup_sel.saturating_sub(1);
+            },
+            KeyCode::Down | KeyCode::Char('j') => {
+                let max = self.scratch_mounts.len().saturating_sub(1);
+                self.popup_sel = self.popup_sel.saturating_add(1).min(max);
+            },
+            KeyCode::Char('a') => {
+                self.scratch_mounts.push(MountItem {
+                    host: String::new(),
+                    guest: "/mnt/".to_owned(),
+                    mode: "ro".to_owned(),
+                });
+                self.popup_sel = self.scratch_mounts.len() - 1;
+                self.buffer.clear();
+                self.mount_edit_step = Some(MountEditStep::Host);
+            },
+            KeyCode::Char('d') => {
+                if self.popup_sel < self.scratch_mounts.len() {
+                    self.scratch_mounts.remove(self.popup_sel);
+                    self.popup_sel = self
+                        .popup_sel
+                        .min(self.scratch_mounts.len().saturating_sub(1));
+                }
+            },
+            KeyCode::Char('m') | KeyCode::Char(' ') => {
+                if let Some(item) = self.scratch_mounts.get_mut(self.popup_sel) {
+                    item.mode = if item.mode == "rw" {
+                        "ro".to_owned()
+                    } else {
+                        "rw".to_owned()
+                    };
+                }
+            },
+            KeyCode::Enter if self.popup_sel < self.scratch_mounts.len() => {
+                self.buffer = self.scratch_mounts[self.popup_sel].host.clone();
+                self.mount_edit_step = Some(MountEditStep::Host);
+            },
+            _ => {},
+        }
     }
 
     /// Keys for the string-list popup. Returns true when the app should quit (never).
@@ -986,8 +1194,11 @@ impl<H: Host> App<H> {
             return;
         }
         let mut cat_starts: Vec<usize> = Vec::new();
-        for cat in &self.cats {
-            if let Some(pos) = self.visible.iter().position(|fi| cat.fields.contains(fi)) {
+        for (ci, cat) in self.cats.iter().enumerate() {
+            if let Some(pos) = self.visible.iter().position(|item| match item {
+                SelectableItem::Field(fi) => cat.fields.contains(fi),
+                SelectableItem::Action { category, .. } => *category == ci,
+            }) {
                 cat_starts.push(pos);
             }
         }
@@ -1312,6 +1523,8 @@ impl<H: Host> App<H> {
             self.render_list_popup(f, area, &p);
         } else if self.mode == Mode::MapEdit {
             self.render_map_popup(f, area, &p);
+        } else if self.mode == Mode::MountEdit {
+            self.render_mount_popup(f, area, &p);
         } else if self.mode == Mode::FontPicker {
             self.render_font_popup(f, area, &p);
         }
@@ -1365,7 +1578,7 @@ impl<H: Host> App<H> {
             let count = cat
                 .fields
                 .iter()
-                .filter(|fi| self.filter.trim().is_empty() || self.visible.contains(fi))
+                .filter(|fi| self.visible.contains(&SelectableItem::Field(**fi)))
                 .count();
             let dirty = cat
                 .fields
@@ -1445,18 +1658,29 @@ impl<H: Host> App<H> {
             return;
         }
 
-        // Build flat visual lines: category section headers + rich inline widget rows.
+        let values = self.current_values_map();
         let mut items: Vec<ListItem<'static>> = Vec::new();
         let mut selected_visual_idx: usize = 0;
 
-        for cat in &self.cats {
+        for (ci, cat) in self.cats.iter().enumerate() {
             let cat_fields: Vec<usize> = cat
                 .fields
                 .iter()
                 .copied()
-                .filter(|fi| self.filter.trim().is_empty() || self.visible.contains(fi))
+                .filter(|fi| self.visible.contains(&SelectableItem::Field(*fi)))
                 .collect();
-            if cat_fields.is_empty() {
+            let cat_actions: Vec<CategoryAction> = cat
+                .actions
+                .iter()
+                .filter(|action| {
+                    self.visible.contains(&SelectableItem::Action {
+                        category: ci,
+                        action: (*action).clone(),
+                    })
+                })
+                .cloned()
+                .collect();
+            if cat_fields.is_empty() && cat_actions.is_empty() {
                 continue;
             }
             let header = Line::from(vec![
@@ -1480,7 +1704,10 @@ impl<H: Host> App<H> {
                 let (val, is_edit) = self.shown(field.path);
                 let dirty = self.is_dirty(field.path);
                 let err = self.errors.get(field.path);
-                let sel_no = self.visible.iter().position(|v| *v == fi);
+                let sel_no = self
+                    .visible
+                    .iter()
+                    .position(|v| *v == SelectableItem::Field(fi));
                 let selected = sel_no.is_some_and(|s| s == self.sel);
                 if selected {
                     selected_visual_idx = items.len();
@@ -1546,7 +1773,10 @@ impl<H: Host> App<H> {
                     ));
                     spans.push(Span::styled(" ]", Style::default().fg(p.text_muted)));
                 } else {
-                    let display_val = format_display_value(field.path, &val);
+                    let mut display_val = format_display_value(field.path, &val);
+                    if let Some(note) = H::value_annotation(field.path, &val, &values) {
+                        display_val = format!("{display_val} {note}");
+                    }
                     spans.extend(format_modern_control(&field.kind, &display_val, is_edit, p));
                     if self.is_using_default(field.path) {
                         spans.push(Span::styled("  default", Style::default().fg(p.text_muted)));
@@ -1560,6 +1790,40 @@ impl<H: Host> App<H> {
                     ));
                 }
 
+                let mut item = ListItem::new(Line::from(spans));
+                if selected {
+                    item = item.style(Style::default().bg(p.sel_bg));
+                }
+                items.push(item);
+            }
+
+            for action in cat_actions {
+                let target = SelectableItem::Action {
+                    category: ci,
+                    action: action.clone(),
+                };
+                let selected = self
+                    .visible
+                    .iter()
+                    .position(|v| *v == target)
+                    .is_some_and(|s| s == self.sel);
+                if selected {
+                    selected_visual_idx = items.len();
+                }
+                let spans = vec![
+                    Span::styled(
+                        if selected { "▸ " } else { "  " },
+                        Style::default().fg(p.accent),
+                    ),
+                    Span::styled("  ", Style::default()),
+                    Span::styled(
+                        format!("[ {} ]", action.label),
+                        Style::default()
+                            .fg(if selected { p.accent_fg } else { p.warn })
+                            .bg(if selected { p.warn } else { p.pill_bg })
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ];
                 let mut item = ListItem::new(Line::from(spans));
                 if selected {
                     item = item.style(Style::default().bg(p.sel_bg));
@@ -1615,6 +1879,9 @@ impl<H: Host> App<H> {
                     FieldKind::Duration => "duration  (e.g. 530ms, 1s · ◄► to step)".to_owned(),
                     FieldKind::StringList => "list  (Enter to edit items)".to_owned(),
                     FieldKind::StringMap => "map  (Enter to edit key=value pairs)".to_owned(),
+                    FieldKind::MountList => {
+                        "mounts  (Enter to manage host → VM mounts and ro/rw mode)".to_owned()
+                    },
                     FieldKind::KeyBinding => {
                         "shortcut  (Enter to capture · Backspace clear · Esc cancel)".to_owned()
                     },
@@ -1642,6 +1909,32 @@ impl<H: Host> App<H> {
                 out.push(Line::from(Span::styled(
                     format!("✗ {err}"),
                     Style::default().fg(p.error).add_modifier(Modifier::BOLD),
+                )));
+            }
+            out
+        } else if let Some(action) = self.action_at_sel() {
+            let mut out = vec![
+                Line::from(vec![
+                    Span::styled(
+                        action.label,
+                        Style::default().fg(p.text).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        "  ·  action  (Enter / Space to run)",
+                        Style::default().fg(p.text_muted),
+                    ),
+                ]),
+                Line::from(Span::styled(
+                    action.description,
+                    Style::default().fg(p.text_secondary),
+                )),
+            ];
+            if let Some((msg, is_err)) = &self.action_status {
+                out.push(Line::from(Span::styled(
+                    msg.clone(),
+                    Style::default()
+                        .fg(if *is_err { p.error } else { p.accent })
+                        .add_modifier(Modifier::BOLD),
                 )));
             }
             out
@@ -1858,6 +2151,89 @@ impl<H: Host> App<H> {
                         .border_type(BorderType::Rounded)
                         .title(Span::styled(
                             " Map — a add · d delete · Enter edit · Esc done ",
+                            Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
+                        ))
+                        .border_style(Style::default().fg(p.accent)),
+                )
+                .highlight_style(Style::default().bg(p.sel_bg)),
+            popup,
+            &mut state,
+        );
+    }
+
+    fn render_mount_popup(&self, f: &mut ratatui::Frame, area: Rect, p: &Palette) {
+        let mut items: Vec<ListItem> = self
+            .scratch_mounts
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let selected = i == self.popup_sel;
+                if let Some(step) = self.mount_edit_step
+                    && selected
+                {
+                    let (host_span, guest_span) = match step {
+                        MountEditStep::Host => (
+                            Span::styled(
+                                format!("{}▌", self.buffer),
+                                Style::default().fg(p.info).add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(m.guest.clone(), Style::default().fg(p.text_muted)),
+                        ),
+                        MountEditStep::Guest => (
+                            Span::styled(m.host.clone(), Style::default().fg(p.text)),
+                            Span::styled(
+                                format!("{}▌", self.buffer),
+                                Style::default().fg(p.info).add_modifier(Modifier::BOLD),
+                            ),
+                        ),
+                    };
+                    ListItem::new(Line::from(vec![
+                        Span::styled(" ", Style::default()),
+                        host_span,
+                        Span::styled("  →  ", Style::default().fg(p.accent)),
+                        guest_span,
+                        Span::styled(format!("  [{}]", m.mode), Style::default().fg(p.text_muted)),
+                    ]))
+                } else {
+                    let mode_color = if m.mode == "rw" { p.warn } else { p.accent };
+                    ListItem::new(Line::from(vec![
+                        Span::styled(
+                            format!(" {}", m.host),
+                            Style::default().fg(if selected { p.text } else { p.text_secondary }),
+                        ),
+                        Span::styled("  →  ", Style::default().fg(p.text_muted)),
+                        Span::styled(m.guest.clone(), Style::default().fg(p.info)),
+                        Span::styled(
+                            format!("  [{}]", m.mode),
+                            Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
+                        ),
+                    ]))
+                }
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(ListItem::new(Line::from(Span::styled(
+                " No mounts configured — press 'a' to add one.",
+                Style::default().fg(p.text_muted),
+            ))));
+        }
+        let mut state = ListState::default();
+        state.select(Some(self.popup_sel.min(items.len().saturating_sub(1))));
+        let title = match self.mount_edit_step {
+            Some(MountEditStep::Host) => " Host path — Enter next · Esc cancel ",
+            Some(MountEditStep::Guest) => " VM mount path — Enter save · Esc cancel ",
+            None => " Mounts — a add · d del · m ro/rw · Enter edit · Esc done ",
+        };
+        let popup = centered(area, 76, (items.len() as u16 + 4).min(20));
+        f.render_widget(Clear, popup);
+        f.render_stateful_widget(
+            List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .title(Span::styled(
+                            title,
                             Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
                         ))
                         .border_style(Style::default().fg(p.accent)),
