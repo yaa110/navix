@@ -1,0 +1,22 @@
+Cargo.lock
+  h_20fc4d483d1064 286-291,581-590,774-783,850-851,1008-1017,1113-1127,1338-1353,1861-1877,1880,1885,1889,1892,1911,1913,1919,1923,1931,1946,1968,1972,2285-2296,2318-2360,2475-2483,3089-3097,3110-3115,3141-3163,3546-3556,3965-4000,4024-4029,4269-4277,5035-5044,5152-5157
+Cargo.toml
+  h_20fc4d483d1064 20,50,52-53,99-101,106-112
+crates/macros/Cargo.toml
+  h_20fc4d483d1064 9
+crates/schema/Cargo.toml
+  h_20fc4d483d1064 9
+crates/settings/Cargo.toml
+  h_20fc4d483d1064 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3a801cc01d0cc932e27ca715428ef51e60d3c6ae",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
