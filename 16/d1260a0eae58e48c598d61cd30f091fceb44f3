@@ -1,0 +1,20 @@
+src/gui/render/components/tab/text.rs
+  h_20fc4d483d1064 14-16,200-213,215,220-221,246,251-252,263-283,477-502,550,552,558-559,566,568
+src/gui/widgets/menu.rs
+  h_20fc4d483d1064 935
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 40-41,128-131,720,737-745,1469
+src/tests/settings_tab.rs
+  h_20fc4d483d1064 17,32,66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "16d1260a0eae58e48c598d61cd30f091fceb44f3",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
