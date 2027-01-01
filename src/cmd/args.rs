@@ -51,6 +51,39 @@ pub enum Commands {
         #[arg(short, long, value_name = "PATH")]
         config: Option<String>,
     },
+    /// Copy files or folders between macOS host and the running Linux VM (use `vm:<path>`).
+    #[cfg(target_os = "macos")]
+    Cp {
+        /// Source path (`host/path` or `vm:/guest/path`).
+        src: String,
+        /// Destination path (`vm:/guest/path` or `host/path`).
+        dst: String,
+        /// Path to the configuration file.
+        #[arg(short, long, value_name = "PATH")]
+        config: Option<String>,
+    },
+    /// Internal supervisor daemon for the macOS Linux VM.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    LinuxVmDaemon {
+        /// Path to the configuration file.
+        #[arg(short, long, value_name = "PATH")]
+        config: Option<String>,
+        /// Owning Navix GUI process ID to watch for abnormal exit.
+        #[arg(long)]
+        parent_pid: Option<u32>,
+    },
+    /// Internal pane attach bridge for Linux Machine tabs.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    LinuxAttach {
+        /// Path to the configuration file.
+        #[arg(short, long, value_name = "PATH")]
+        config: Option<String>,
+        /// Initial working directory inside the Linux VM.
+        #[arg(long)]
+        cwd: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

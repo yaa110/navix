@@ -1,0 +1,20 @@
+pub mod catalog;
+pub mod cloud_init;
+pub mod paths;
+pub mod protocol;
+pub mod qcow2;
+
+#[cfg(target_os = "macos")]
+pub mod attach;
+#[cfg(target_os = "macos")]
+pub mod client;
+#[cfg(target_os = "macos")]
+pub mod cp;
+#[cfg(target_os = "macos")]
+pub mod daemon;
+#[cfg(target_os = "macos")]
+pub mod download;
+#[cfg(target_os = "macos")]
+pub mod volumes;
+#[cfg(target_os = "macos")]
+pub mod vz;

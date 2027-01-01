@@ -13,6 +13,7 @@ fn test_find_settings_returns_singleton_id() {
         last_bell_gen_sum: 0,
         has_bell: false,
         is_settings: true,
+        is_linux: false,
         history_loading: None,
         visual_offset_x: 0.0,
     });
@@ -26,6 +27,7 @@ fn test_find_settings_returns_singleton_id() {
         last_bell_gen_sum: 0,
         has_bell: false,
         is_settings: false,
+        is_linux: false,
         history_loading: None,
         visual_offset_x: 0.0,
     });
@@ -58,6 +60,7 @@ fn test_left_tab_bar_categories_and_vertical_layout() {
         last_bell_gen_sum: 0,
         has_bell: false,
         is_settings: false,
+        is_linux: false,
         history_loading: None,
         visual_offset_x: 0.0,
     };

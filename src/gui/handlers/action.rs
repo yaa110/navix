@@ -59,6 +59,7 @@ pub enum Action {
     TabGotoNext,
     TabGotoPrevious,
     TabNew(Option<TabId>),
+    TabNewLinux,
     TabPin(Option<TabId>),
 
     PaneBroadcast,
@@ -162,6 +163,7 @@ impl Action {
             | Self::TabGotoNext
             | Self::TabGotoPrevious
             | Self::TabNew(_)
+            | Self::TabNewLinux
             | Self::TabPin(_) => "Tabs",
             Self::PaneBroadcast
             | Self::PaneClose(_)
@@ -1072,6 +1074,17 @@ impl ActionHandler {
             Action::TabNew(id) => {
                 engine.tab_create(ctx, id, env!("CARGO_PKG_NAME"), ctx.config.tab.new_position);
                 true
+            },
+            Action::TabNewLinux => {
+                #[cfg(target_os = "macos")]
+                {
+                    engine.tab_create_linux(ctx, conf_path, None, ctx.config.tab.new_position);
+                    true
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    false
+                }
             },
             Action::WindowFullscreen => {
                 if engine.escape(ctx) {

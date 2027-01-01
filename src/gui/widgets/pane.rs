@@ -62,6 +62,7 @@ pub struct PaneState {
     pub(crate) bsp: BspTree,
     pool: Arc<ThreadPool>,
     shell: Arc<Shell>,
+    is_linux: bool,
     scrollback_size: u64,
     glyph_w: f32,
     glyph_h: f32,
@@ -113,6 +114,7 @@ impl PaneState {
         Self::new_inner(
             Arc::clone(&ctx.pty_pool),
             Arc::clone(&ctx.shell),
+            false,
             ctx.config.terminal.scrollback_size,
             ctx.glyph_size.0,
             ctx.glyph_size.1,
@@ -132,6 +134,7 @@ impl PaneState {
         Self::new_inner(
             Arc::clone(&ctx.pty_pool),
             shell,
+            false,
             ctx.config.terminal.scrollback_size,
             ctx.glyph_size.0,
             ctx.glyph_size.1,
@@ -146,10 +149,31 @@ impl PaneState {
         )
     }
 
+    /// Creates a pane state whose panes all attach to the built-in Linux VM.
+    pub fn new_linux(ctx: &Context, shell: Arc<Shell>, guest_cwd: Option<&str>) -> Self {
+        Self::new_inner(
+            Arc::clone(&ctx.pty_pool),
+            shell,
+            true,
+            ctx.config.terminal.scrollback_size,
+            ctx.glyph_size.0,
+            ctx.glyph_size.1,
+            ctx.config.pane.padding,
+            ctx.config.pane.border,
+            ctx.config.window.decorations_state(),
+            ctx.config.tab.position,
+            ctx.screen.logical_width(),
+            ctx.screen.logical_height(),
+            ctx.screen.scale_factor,
+            guest_cwd,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn new_inner(
         pool: Arc<ThreadPool>,
         shell: Arc<Shell>,
+        is_linux: bool,
         scrollback_size: u64,
         glyph_w: f32,
         glyph_h: f32,
@@ -186,6 +210,7 @@ impl PaneState {
             let Ok(pty) = Self::create_pty_in_dir(
                 &pool,
                 shell.as_ref(),
+                is_linux,
                 scrollback_size,
                 (glyph_w * scale_factor).round().max(1.0),
                 (glyph_h * scale_factor).round().max(1.0),
@@ -209,6 +234,7 @@ impl PaneState {
             bsp,
             pool,
             shell,
+            is_linux,
             scrollback_size,
             glyph_w,
             glyph_h,
@@ -277,7 +303,7 @@ impl PaneState {
                 let cwd = cwds
                     .get(stack_idx)
                     .and_then(|c| c.as_deref())
-                    .filter(|p| Path::new(p).is_dir());
+                    .filter(|p| self.is_linux || Path::new(p).is_dir());
                 let pty = if let Some(existing) = reused_pty.take() {
                     let _ = self.pool.resize(&existing, cols, rows);
                     Some(existing)
@@ -285,6 +311,7 @@ impl PaneState {
                     Self::create_pty_in_dir(
                         &self.pool,
                         self.shell.as_ref(),
+                        self.is_linux,
                         self.scrollback_size,
                         (self.glyph_w * self.scale_factor).round().max(1.0),
                         (self.glyph_h * self.scale_factor).round().max(1.0),
@@ -355,7 +382,11 @@ impl PaneState {
         let pty = stack.panes.get(stack.active)?.pty.as_ref()?;
         let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
         let dir = sb.working_dir()?;
-        Path::new(&dir).is_dir().then_some(dir)
+        if self.is_linux {
+            Some(dir)
+        } else {
+            Path::new(&dir).is_dir().then_some(dir)
+        }
     }
 
     /// Returns the shell-reported working directory (OSC 7) of the focused pane.
@@ -363,15 +394,32 @@ impl PaneState {
         self.working_dir_of(None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_pty_in_dir(
         pool: &Arc<ThreadPool>,
         shell: &Shell,
+        is_linux: bool,
         scrollback_size: u64,
         glyph_w: f32,
         glyph_h: f32,
         (cols, rows): (u16, u16),
         cwd: Option<&str>,
     ) -> Result<PtyHandle> {
+        if is_linux {
+            let mut args = shell.args.clone();
+            if let Some(guest_dir) = cwd.filter(|d| !d.trim().is_empty()) {
+                args.push("--cwd".to_owned());
+                args.push(guest_dir.to_owned());
+            }
+            return pool.create_pty_in_dir(
+                (&shell.command, &args, &shell.envs),
+                shell.login,
+                (cols, rows),
+                scrollback_size,
+                (glyph_w, glyph_h),
+                None,
+            );
+        }
         pool.create_pty_in_dir(
             (&shell.command, &shell.args, &shell.envs),
             shell.login,
@@ -736,6 +784,7 @@ impl PaneState {
         let Ok(pty) = Self::create_pty_in_dir(
             &self.pool,
             self.shell.as_ref(),
+            self.is_linux,
             self.scrollback_size,
             (self.glyph_w * self.scale_factor).round().max(1.0),
             (self.glyph_h * self.scale_factor).round().max(1.0),
@@ -968,6 +1017,7 @@ impl PaneState {
             Self::create_pty_in_dir(
                 &self.pool,
                 self.shell.as_ref(),
+                self.is_linux,
                 self.scrollback_size,
                 (self.glyph_w * self.scale_factor).round().max(1.0),
                 (self.glyph_h * self.scale_factor).round().max(1.0),

@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::Result;
 use cosmic_text::fontdb::Database;
-use navix_settings::{Host, KeymapData, KeymapEntry, ThemePreview};
+use navix_settings::{CategoryAction, Host, KeymapData, KeymapEntry, ThemePreview};
 use serde_json::json;
 use strum::IntoEnumIterator as _;
 use winit::keyboard::KeyCode;
@@ -25,7 +25,11 @@ use winit::keyboard::KeyCode;
 use crate::{
     color::Color,
     gui::handlers::Action,
-    manifest::{Config, KeyBinding, KeyMapping, KeymapSpec, Spec as _, Theme, enum_variants},
+    linux_vm::paths::{delete_downloaded_images, downloaded_version_for},
+    manifest::{
+        Config, KeyBinding, KeyMapping, KeymapSpec, LinuxDistro, LinuxMachine, Spec as _, Theme,
+        default_vm_cpus, enum_variants, expand_tilde,
+    },
     quick_terminal::controller,
 };
 
@@ -134,6 +138,18 @@ impl Host for NavixHost {
             "terminal.cursor.thickness" => "1.0",
             "terminal.cursor.unfocused" => "hollow",
             "keymap" => "default",
+            "linux_machine.linux" => "ubuntu",
+            "linux_machine.storage_path" => {
+                return Some(
+                    LinuxMachine::default_storage_path()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            },
+            "linux_machine.cpus" => return Some(default_vm_cpus().to_string()),
+            "linux_machine.memory_gb" => "4",
+            "linux_machine.disk_gb" => "20",
+            "linux_machine.mounts" => "[]",
             _ => return None,
         };
         Some(val.to_owned())
@@ -193,6 +209,10 @@ impl Host for NavixHost {
                 action,
                 Action::PrefixMode | Action::PrefixInvalidCombination
             ) {
+                continue;
+            }
+            #[cfg(not(target_os = "macos"))]
+            if matches!(action, Action::TabNewLinux) {
                 continue;
             }
             let default_binding = action
@@ -296,6 +316,74 @@ impl Host for NavixHost {
         fs::rename(&tmp, &target)?;
 
         Ok(target.to_string_lossy().into_owned())
+    }
+
+    fn is_field_visible(path: &str, values: &BTreeMap<String, String>) -> bool {
+        if path == "linux_machine.custom_image_path" {
+            return values
+                .get("linux_machine.linux")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("custom"));
+        }
+        true
+    }
+
+    fn value_annotation(
+        path: &str,
+        value: &str,
+        values: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if path != "linux_machine.linux" {
+            return None;
+        }
+        let distro = match value.trim().to_ascii_lowercase().as_str() {
+            "ubuntu" => LinuxDistro::Ubuntu,
+            "alpine" => LinuxDistro::Alpine,
+            _ => return None,
+        };
+        let storage = resolve_storage_dir_from_values(values);
+        let version = downloaded_version_for(&storage, distro)?;
+        Some(format!("(Downloaded {version})"))
+    }
+
+    fn category_actions(category: &str) -> Vec<CategoryAction> {
+        if cfg!(target_os = "macos") && category == "Linux Machine" {
+            vec![CategoryAction {
+                id: "linux_machine.delete_downloaded_images",
+                label: "Delete downloaded images",
+                description: "Remove downloaded Ubuntu and Alpine images from storage (custom images are never deleted)",
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn run_action(action_id: &str, values: &BTreeMap<String, String>) -> Result<String> {
+        match action_id {
+            "linux_machine.delete_downloaded_images" => {
+                let storage = resolve_storage_dir_from_values(values);
+                let removed = delete_downloaded_images(&storage)?;
+                if removed == 0 {
+                    Ok("No downloaded Linux images were present.".to_owned())
+                } else {
+                    Ok(format!(
+                        "Deleted {removed} downloaded Linux image file(s) from {}.",
+                        storage.display()
+                    ))
+                }
+            },
+            other => anyhow::bail!("unknown settings action `{other}`"),
+        }
+    }
+}
+
+fn resolve_storage_dir_from_values(values: &BTreeMap<String, String>) -> PathBuf {
+    match values
+        .get("linux_machine.storage_path")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && *s != "(unset)")
+    {
+        Some(raw) => expand_tilde(raw),
+        None => LinuxMachine::default_storage_path(),
     }
 }
 

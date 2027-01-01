@@ -120,6 +120,9 @@ pub struct Tab {
     pub has_bell: bool,
     /// True for the singleton `Settings` tab running `navix config`.
     pub is_settings: bool,
+    /// True for tabs backed by the built-in macOS Linux VM. All panes inside
+    /// this tab attach to the single Linux VM.
+    pub is_linux: bool,
     /// Active background history-restore indicator: `(original_title, done_flag)`.
     pub history_loading: Option<(String, Arc<AtomicBool>)>,
     /// Temporary horizontal offset (logical px) for smooth Chrome-style tab
@@ -642,6 +645,35 @@ impl TabBar {
     where
         S: Into<String>,
     {
+        self.create_with_flags(source_id, title, position, pane, is_settings, false)
+    }
+
+    /// Spawns a new Linux Machine tab whose panes all attach to the single VM.
+    pub fn create_linux<S>(
+        &mut self,
+        source_id: Option<TabId>,
+        title: S,
+        position: TabPosition,
+        pane: PaneState,
+    ) -> TabId
+    where
+        S: Into<String>,
+    {
+        self.create_with_flags(source_id, title, position, pane, false, true)
+    }
+
+    fn create_with_flags<S>(
+        &mut self,
+        source_id: Option<TabId>,
+        title: S,
+        position: TabPosition,
+        pane: PaneState,
+        is_settings: bool,
+        is_linux: bool,
+    ) -> TabId
+    where
+        S: Into<String>,
+    {
         let id = self.state.next_id;
         self.state.next_id = self.state.next_id.wrapping_add(1);
 
@@ -678,6 +710,7 @@ impl TabBar {
                 last_bell_gen_sum: 0,
                 has_bell: false,
                 is_settings,
+                is_linux,
                 history_loading: None,
                 visual_offset_x: 0.0,
             },
@@ -687,6 +720,11 @@ impl TabBar {
 
         self.dirty = true;
         id
+    }
+
+    /// Returns whether any open tab is a Linux Machine tab.
+    pub fn has_linux_tabs(&self) -> bool {
+        self.tabs.iter().any(|t| t.is_linux)
     }
 
     /// Returns the singleton settings tab id, if open.
@@ -1411,6 +1449,7 @@ mod empty_area_tests {
             last_bell_gen_sum: 0,
             has_bell: false,
             is_settings: false,
+            is_linux: false,
             history_loading: None,
             visual_offset_x: 0.0,
         });

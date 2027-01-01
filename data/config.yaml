@@ -15,6 +15,14 @@ spec:
     screen: mouse
     shortcut: F12
     tab_position: none
+  linux_machine:
+    cpus: 4
+    custom_image_path: null
+    disk_gb: 20
+    linux: ubuntu
+    memory_gb: 4
+    mounts: []
+    storage_path: null
   scale_factor: 1.0
   tab:
     new_position: next

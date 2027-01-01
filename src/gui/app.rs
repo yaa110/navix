@@ -137,8 +137,26 @@ impl ApplicationHandler for App {
         let engine = self.engine.as_mut().expect("engine not initialized");
         let ctx = self.ctx.as_ref().expect("context not initialized");
 
-        if !session::restore_session(ctx, engine) {
+        if !session::restore_session(ctx, engine, &self.conf_path) {
             engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
+        }
+
+        #[cfg(target_os = "macos")]
+        if matches!(self.mode, AppMode::Main) {
+            let paths = crate::linux_vm::paths::VmPaths::new(
+                ctx.config.linux_machine.resolved_storage_path(),
+            );
+            if !engine.has_linux_tabs() {
+                std::thread::spawn(move || {
+                    crate::linux_vm::client::cleanup_leaked_vm(&paths);
+                });
+            } else {
+                let conf_path = self.conf_path.clone();
+                let lm = ctx.config.linux_machine.clone();
+                std::thread::spawn(move || {
+                    let _ = crate::linux_vm::client::ensure_daemon_running(&conf_path, &lm);
+                });
+            }
         }
 
         if matches!(self.mode, AppMode::Quick) {
@@ -532,6 +550,15 @@ impl Drop for App {
         // one final snapshot covering every tab and pane synchronously.
         if let Some(engine) = self.engine.as_ref() {
             session::save_session(engine);
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(self.mode, AppMode::Main)
+            && let Some(ctx) = self.ctx.as_ref()
+        {
+            let paths = crate::linux_vm::paths::VmPaths::new(
+                ctx.config.linux_machine.resolved_storage_path(),
+            );
+            crate::linux_vm::client::shutdown_vm(&paths);
         }
     }
 }

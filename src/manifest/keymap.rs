@@ -529,6 +529,12 @@ impl Action {
             Self::TabGotoNext => KeyBinding{key: KeyCode::KeyN, modifiers: ModifiersState::empty()},
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::empty()},
             Self::TabNew(_) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::empty()},
+            Self::TabNewLinux => {
+                #[cfg(target_os = "macos")]
+                { KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::SHIFT} }
+                #[cfg(not(target_os = "macos"))]
+                { KeyBinding::disabled() }
+            },
             Self::TabPin(_) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL},
             Self::ToggleTabBar => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::ALT},
             Self::MoveTabBarTop
@@ -636,6 +642,7 @@ impl Action {
             Self::TabGotoNext => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL},
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabNew(_) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
+            Self::TabNewLinux => KeyBinding::disabled(),
             Self::TabPin(_) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::ToggleTabBar => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::CONTROL | ModifiersState::ALT},
             Self::MoveTabBarTop
@@ -732,6 +739,7 @@ impl Action {
             Self::TabGotoNext => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL},
             Self::TabGotoPrevious => KeyBinding{key: KeyCode::Tab, modifiers: ModifiersState::CONTROL | ModifiersState::SHIFT},
             Self::TabNew(_) => KeyBinding{key: KeyCode::KeyT, modifiers: ModifiersState::META},
+            Self::TabNewLinux => KeyBinding{key: KeyCode::KeyL, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::TabPin(_) => KeyBinding{key: KeyCode::KeyP, modifiers: ModifiersState::META | ModifiersState::SHIFT},
             Self::ToggleTabBar => KeyBinding{key: KeyCode::KeyB, modifiers: ModifiersState::META | ModifiersState::ALT},
             Self::MoveTabBarTop

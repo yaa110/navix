@@ -217,6 +217,8 @@ pub struct SavedTab {
     pub pinned: bool,
     #[serde(default)]
     pub custom_title: bool,
+    #[serde(default)]
+    pub linux: bool,
     pub layout: SavedLayout,
     #[serde(default)]
     pub focused_leaf: usize,
@@ -348,6 +350,7 @@ fn capture_session_snapshot(engine: &Engine) -> (SessionState, Vec<HistorySnapsh
             title,
             pinned: tab.pinned,
             custom_title: tab.custom_title,
+            linux: tab.is_linux,
             layout,
             focused_leaf,
         });
@@ -829,7 +832,7 @@ struct HistoryLoadJob {
 /// startup. Tabs selected by `tab.restore_history` with saved scrollback
 /// history are restored on a background thread while displaying a loading
 /// indicator on the tab.
-pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
+pub fn restore_session(ctx: &Context, engine: &mut Engine, conf_path: &str) -> bool {
     let _guard = RestoreGuard::new();
     let Some(path) = session_path_for_mode(ctx.mode) else {
         return false;
@@ -845,7 +848,19 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine) -> bool {
 
     for saved_tab in &state.tabs {
         let initial_cwd = first_leaf_cwd(&saved_tab.layout);
-        engine.tab_create_in_dir(ctx, None, &saved_tab.title, TabPosition::Last, initial_cwd);
+        if saved_tab.linux {
+            if !engine.tab_create_linux_in_dir(
+                ctx,
+                conf_path,
+                Some(&saved_tab.title),
+                TabPosition::Last,
+                initial_cwd,
+            ) {
+                continue;
+            }
+        } else {
+            engine.tab_create_in_dir(ctx, None, &saved_tab.title, TabPosition::Last, initial_cwd);
+        }
         let tab_id = engine
             .renderer
             .chrome
@@ -1277,6 +1292,7 @@ mod tests {
                     title: "main".into(),
                     pinned: true,
                     custom_title: true,
+                    linux: false,
                     layout: SavedLayout::Split {
                         orientation: SavedSplit::Vertical,
                         ratio: 0.35,
@@ -1309,6 +1325,7 @@ mod tests {
                     title: "logs".into(),
                     pinned: false,
                     custom_title: false,
+                    linux: true,
                     layout: SavedLayout::Leaf {
                         stack_count: 1,
                         active_stack: 0,

@@ -13,7 +13,10 @@ use navix_macros::ConfigMeta;
 use serde::Deserialize;
 use unicode_script::Script;
 
-use super::{QuickTerminal, QuickTerminalPosition, QuickTerminalScreen, QuickTerminalTabPosition};
+use super::{
+    LinuxDistro, LinuxMachine, MountMode, QuickTerminal, QuickTerminalPosition,
+    QuickTerminalScreen, QuickTerminalTabPosition,
+};
 use crate::{
     color::Color,
     manifest::{Keymap, Kind, Spec, Theme, ThemeSetting},
@@ -52,6 +55,12 @@ pub struct Config {
         description = "Quake-style global overlay terminal"
     )]
     pub quick_terminal: QuickTerminal,
+    #[cfg_attr(not(target_os = "macos"), config(skip))]
+    #[config(
+        display_name = "Linux Machine",
+        description = "Built-in Linux virtual machine settings (macOS)"
+    )]
+    pub linux_machine: LinuxMachine,
     #[config(
         display_name = "Panes",
         description = "Pane borders, padding and layout"
@@ -583,6 +592,7 @@ impl Default for Config {
                 restore_history: TabRestoreHistory::default(),
             },
             quick_terminal: QuickTerminal::default(),
+            linux_machine: LinuxMachine::default(),
             pane: Pane {
                 border: PaneBorderStyle::default(),
                 focused_color: Tint::default(),
@@ -621,6 +631,8 @@ pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
         "QuickTerminalPosition" => QuickTerminalPosition::VARIANTS,
         "QuickTerminalTabPosition" => QuickTerminalTabPosition::VARIANTS,
         "QuickTerminalScreen" => QuickTerminalScreen::VARIANTS,
+        "LinuxDistro" => LinuxDistro::VARIANTS,
+        "MountMode" => MountMode::VARIANTS,
         "PaneBorderStyle" => PaneBorderStyle::VARIANTS,
         "PaneEqualizeMode" => PaneEqualizeMode::VARIANTS,
         "CursorShape" => CursorShape::VARIANTS,
@@ -634,7 +646,8 @@ pub fn enum_variants(type_name: &str) -> Option<&'static [&'static str]> {
 impl Config {
     /// Sidebar categories for the settings TUI: `(title, field paths)`.
     pub fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
-        vec![
+        #[allow(unused_mut)]
+        let mut categories = vec![
             (
                 "Terminal",
                 vec![
@@ -713,7 +726,21 @@ impl Config {
                     "terminal.shell.login",
                 ],
             ),
-        ]
+        ];
+        #[cfg(target_os = "macos")]
+        categories.push((
+            "Linux Machine",
+            vec![
+                "linux_machine.linux",
+                "linux_machine.custom_image_path",
+                "linux_machine.storage_path",
+                "linux_machine.cpus",
+                "linux_machine.memory_gb",
+                "linux_machine.disk_gb",
+                "linux_machine.mounts",
+            ],
+        ));
+        categories
     }
 }
 

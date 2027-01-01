@@ -255,6 +255,8 @@ impl Context {
             || (self.config.pane.padding - conf.pane.padding).abs() > f32::EPSILON;
         let scale_factor_changed =
             (self.config.scale_factor - conf.scale_factor).abs() > f64::EPSILON;
+        #[cfg(target_os = "macos")]
+        let linux_mounts_changed = self.config.linux_machine.mounts != conf.linux_machine.mounts;
         let is_font_changed = (self.config.terminal.font_size - conf.terminal.font_size).abs()
             > f32::EPSILON
             || scale_factor_changed
@@ -287,6 +289,25 @@ impl Context {
             && let Err(err) = controller::sync_from_config(conf_path)
         {
             warn!(error = %err, path = conf_path, "failed to sync quick terminal lifecycle on reload");
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(self.mode, AppMode::Main) && linux_mounts_changed {
+            use crate::gui::render::operators::TabOperator;
+            if engine.has_linux_tabs() {
+                match crate::linux_vm::client::sync_mounts(&self.config.linux_machine) {
+                    Ok(errs) if !errs.is_empty() => {
+                        engine.show_toast(
+                            self,
+                            format!("Linux mount error: {}", errs.join("; ")),
+                            None,
+                        );
+                    },
+                    Err(err) => {
+                        engine.show_toast(self, format!("Linux mount error: {err:#}"), None);
+                    },
+                    Ok(_) => {},
+                }
+            }
         }
 
         engine.update_config(self);

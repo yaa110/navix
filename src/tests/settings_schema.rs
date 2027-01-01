@@ -14,19 +14,30 @@ fn test_every_leaf_has_description_and_category() {
     }
     let cats = Config::categories();
     let titles: Vec<&str> = cats.iter().map(|(title, _)| *title).collect();
-    assert_eq!(
-        titles,
-        vec![
-            "Terminal",
-            "Window",
-            "Quick Terminal",
-            "Tabs",
-            "Panes",
-            "Fonts",
-            "Cursor",
-            "Shell",
-        ]
-    );
+    #[cfg(target_os = "macos")]
+    let expected_titles = vec![
+        "Terminal",
+        "Window",
+        "Quick Terminal",
+        "Tabs",
+        "Panes",
+        "Fonts",
+        "Cursor",
+        "Shell",
+        "Linux Machine",
+    ];
+    #[cfg(not(target_os = "macos"))]
+    let expected_titles = vec![
+        "Terminal",
+        "Window",
+        "Quick Terminal",
+        "Tabs",
+        "Panes",
+        "Fonts",
+        "Cursor",
+        "Shell",
+    ];
+    assert_eq!(titles, expected_titles);
     let terminal = &cats[0].1;
     for path in [
         "scale_factor",
@@ -99,6 +110,8 @@ fn test_enum_variants_cover_all_select_types() {
         "QuickTerminalPosition",
         "QuickTerminalTabPosition",
         "QuickTerminalScreen",
+        "LinuxDistro",
+        "MountMode",
         "PaneBorderStyle",
         "PaneEqualizeMode",
         "CursorShape",

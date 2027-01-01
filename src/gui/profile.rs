@@ -126,7 +126,7 @@ impl WindowProfile {
 
     pub fn allows_action(&self, action: Action) -> bool {
         match self.mode {
-            AppMode::Main => true,
+            AppMode::Main => !matches!(action, Action::TabNewLinux) || cfg!(target_os = "macos"),
             AppMode::Quick => {
                 // Without a tab bar there is no way to switch between tabs, so
                 // do not allow shortcut-created tabs in that configuration.
@@ -135,7 +135,8 @@ impl WindowProfile {
                 }
                 !matches!(
                     action,
-                    Action::PaneOpenFloating
+                    Action::TabNewLinux
+                        | Action::PaneOpenFloating
                         | Action::KeyboardShortcuts
                         | Action::SetDefaultTerminal
                         | Action::Quit

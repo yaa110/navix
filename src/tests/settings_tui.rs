@@ -169,6 +169,9 @@ fn test_host_bridges_manifest_registry_and_categories() {
     assert!(NavixHost::enum_variants("Appearance").is_none());
     assert!(NavixHost::enum_variants("NoSuchEnum").is_none());
     let cats = NavixHost::categories();
+    #[cfg(target_os = "macos")]
+    assert_eq!(cats.len(), 9);
+    #[cfg(not(target_os = "macos"))]
     assert_eq!(cats.len(), 8);
     assert_eq!(cats[0].0, "Terminal");
     assert!(cats[0].1.contains(&"theme"));

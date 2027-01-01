@@ -46,6 +46,22 @@ pub trait TabOperator {
         args: &[String],
         envs: &HashMap<String, String>,
     ) -> bool;
+    fn tab_create_linux(
+        &mut self,
+        ctx: &Context,
+        conf_path: &str,
+        title: Option<&str>,
+        position: TabPosition,
+    ) -> bool;
+    fn tab_create_linux_in_dir(
+        &mut self,
+        ctx: &Context,
+        conf_path: &str,
+        title: Option<&str>,
+        position: TabPosition,
+        guest_cwd: Option<&str>,
+    ) -> bool;
+    fn has_linux_tabs(&self) -> bool;
     fn tab_drag_begin(
         &mut self,
         ctx: &Context,
@@ -274,7 +290,127 @@ impl TabOperator for Engine {
         self.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::Last);
     }
 
+    fn has_linux_tabs(&self) -> bool {
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .has_linux_tabs()
+    }
+
+    fn tab_create_linux(
+        &mut self,
+        ctx: &Context,
+        conf_path: &str,
+        title: Option<&str>,
+        position: TabPosition,
+    ) -> bool {
+        let guest_cwd = {
+            let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+            let selected = tab_bar.state.selected;
+            let is_selected_linux = tab_bar.tabs.iter().any(|t| t.id == selected && t.is_linux);
+            if is_selected_linux {
+                tab_bar
+                    .panes
+                    .get(&selected)
+                    .and_then(|pane_state| pane_state.focused_working_dir())
+            } else {
+                None
+            }
+        };
+        self.tab_create_linux_in_dir(ctx, conf_path, title, position, guest_cwd.as_deref())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tab_create_linux_in_dir(
+        &mut self,
+        ctx: &Context,
+        conf_path: &str,
+        title: Option<&str>,
+        position: TabPosition,
+        guest_cwd: Option<&str>,
+    ) -> bool {
+        use std::{env, sync::Arc};
+
+        use crate::gui::AppMode;
+
+        if !matches!(ctx.mode, AppMode::Main) {
+            return false;
+        }
+        if !ctx.profile.tabs_enabled && !self.renderer.chrome.pipeline.bindings.tab_bar.is_empty() {
+            return false;
+        }
+
+        let Ok(exe) = env::current_exe().map_err(|err| {
+            error!(error = %err, "failed to resolve current exe for linux machine tab");
+            err
+        }) else {
+            return false;
+        };
+
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+
+        let args = vec![
+            "linux-attach".to_owned(),
+            "--config".to_owned(),
+            conf_path.to_owned(),
+        ];
+        let envs = HashMap::new();
+        let Ok(shell) = Shell::new(
+            &exe.to_string_lossy(),
+            &args,
+            &envs,
+            false,
+            ShellIntegrationName::None,
+        )
+        .map(Arc::new)
+        .map_err(|err| {
+            error!(error = %err, "failed to build linux machine attach shell");
+            err
+        }) else {
+            return false;
+        };
+
+        let tab_title = title.unwrap_or_else(|| ctx.config.linux_machine.linux.display_name());
+        let pane = PaneState::new_linux(ctx, shell, guest_cwd);
+
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        let id = bindings
+            .tab_bar
+            .create_linux(None, tab_title, position, pane);
+
+        bindings.update_tab_bar();
+        if let Some(index) = bindings.tab_bar.position(id) {
+            bindings.tab_bar.ensure_visible(index);
+        }
+        bindings.update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        self.renderer
+            .render_pane_chrome(ctx, &self.device, &self.queue);
+        session::save_session_async(self);
+        true
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn tab_create_linux_in_dir(
+        &mut self,
+        _ctx: &Context,
+        _conf_path: &str,
+        _title: Option<&str>,
+        _position: TabPosition,
+        _guest_cwd: Option<&str>,
+    ) -> bool {
+        false
+    }
+
     fn tab_close_others(&mut self, ctx: &Context, id: Option<TabId>) -> bool {
+        #[cfg(target_os = "macos")]
+        let had_linux = self.has_linux_tabs();
+
         let mut dirty = self
             .renderer
             .chrome
@@ -282,6 +418,11 @@ impl TabOperator for Engine {
             .bindings
             .tab_bar
             .close_others(id);
+
+        #[cfg(target_os = "macos")]
+        if had_linux && !self.has_linux_tabs() {
+            shutdown_linux_vm_async(ctx);
+        }
 
         let menu_dirty = self.renderer.on_escape(ctx, &self.device, &self.queue);
         if let Some(id) = id {
@@ -640,11 +781,19 @@ impl TabOperator for Engine {
             return;
         }
 
+        #[cfg(target_os = "macos")]
+        let had_linux = self.has_linux_tabs();
+
         let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         if bar.position(id).is_none() {
             return;
         }
         bar.close(id);
+
+        #[cfg(target_os = "macos")]
+        if had_linux && !self.has_linux_tabs() {
+            shutdown_linux_vm_async(ctx);
+        }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
         self.tab_refresh_hover(ctx);
         self.renderer.render_tabs(ctx, &self.queue);
@@ -659,4 +808,13 @@ impl TabOperator for Engine {
         self.renderer.chrome.update_new_tab(&self.queue);
         session::save_session_async(self);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn shutdown_linux_vm_async(ctx: &Context) {
+    let paths =
+        crate::linux_vm::paths::VmPaths::new(ctx.config.linux_machine.resolved_storage_path());
+    std::thread::spawn(move || {
+        crate::linux_vm::client::shutdown_vm(&paths);
+    });
 }

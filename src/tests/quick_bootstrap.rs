@@ -84,6 +84,7 @@ fn quick_session_save_and_restore_use_isolated_layout_path() {
             title: "quick".to_owned(),
             pinned: false,
             custom_title: false,
+            linux: false,
             layout: SavedLayout::Leaf {
                 stack_count: 1,
                 active_stack: 0,

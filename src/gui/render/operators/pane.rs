@@ -558,6 +558,15 @@ impl PaneOperator for Engine {
             closed_any = true;
         }
 
+        #[cfg(target_os = "macos")]
+        let had_linux = self
+            .renderer
+            .chrome
+            .pipeline
+            .bindings
+            .tab_bar
+            .has_linux_tabs();
+
         let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
 
         // Collect exited pane indices per (TabId, NodeId) so surviving panes in a
@@ -605,6 +614,18 @@ impl PaneOperator for Engine {
         }
 
         let is_empty = bar.is_empty();
+        #[cfg(target_os = "macos")]
+        let shutdown_linux_vm = had_linux && !bar.has_linux_tabs();
+
+        #[cfg(target_os = "macos")]
+        if shutdown_linux_vm {
+            let paths = crate::linux_vm::paths::VmPaths::new(
+                ctx.config.linux_machine.resolved_storage_path(),
+            );
+            std::thread::spawn(move || {
+                crate::linux_vm::client::shutdown_vm(&paths);
+            });
+        }
 
         if closed_any {
             self.renderer.chrome.pipeline.bindings.update_tab_bar();

@@ -52,6 +52,7 @@ fn session_saver_flush_barrier_prevents_recreating_cleared_quick_state() {
             title: "quick".to_owned(),
             pinned: false,
             custom_title: false,
+            linux: false,
             layout: SavedLayout::Leaf {
                 stack_count: 1,
                 active_stack: 0,

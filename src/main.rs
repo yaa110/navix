@@ -65,6 +65,33 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         },
+        #[cfg(target_os = "macos")]
+        Some(Commands::Cp { src, dst, config }) => {
+            let conf_path = config.unwrap_or(args.config);
+            if let Err(err) = navix::linux_vm::cp::run_cp(&conf_path, &src, &dst) {
+                eprintln!("cp failed: {err:#}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        },
+        #[cfg(target_os = "macos")]
+        Some(Commands::LinuxVmDaemon { config, parent_pid }) => {
+            let conf_path = config.unwrap_or(args.config);
+            if let Err(err) = navix::linux_vm::daemon::run_daemon(&conf_path, parent_pid) {
+                eprintln!("linux vm daemon failed: {err:#}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        },
+        #[cfg(target_os = "macos")]
+        Some(Commands::LinuxAttach { config, cwd }) => {
+            let conf_path = config.unwrap_or(args.config);
+            if let Err(err) = navix::linux_vm::attach::run_attach(&conf_path, cwd) {
+                eprintln!("linux machine attach failed: {err:#}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        },
         None => {
             if let Err(err) = Terminal::run(args.config) {
                 eprintln!("failed to run the terminal: {err}");

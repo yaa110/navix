@@ -10,12 +10,15 @@ pub mod manifest {
     mod config;
     mod keymap;
     mod kind;
+    mod linux_machine;
     mod quick_terminal;
     mod spec;
     mod theme;
     mod theme_impl;
 
-    pub use self::{config::*, keymap::*, kind::*, quick_terminal::*, spec::*, theme::*};
+    pub use self::{
+        config::*, keymap::*, kind::*, linux_machine::*, quick_terminal::*, spec::*, theme::*,
+    };
 }
 
 pub mod gui {
@@ -202,6 +205,8 @@ pub mod gui {
 
 pub use navix_settings as settings;
 
+pub mod linux_vm;
+
 pub mod quick_terminal {
     pub mod animation;
     pub mod autostart;
@@ -334,6 +339,8 @@ pub use self::utils::*;
 mod tests {
     mod click;
     mod color;
+    #[cfg(target_os = "macos")]
+    mod linux_vm;
     mod manifest;
     mod pty;
     mod queue;

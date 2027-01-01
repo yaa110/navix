@@ -558,6 +558,16 @@ fn test_keymap_defaults_have_no_collisions_and_cover_all_actions() {
                 );
                 continue;
             }
+            if matches!(action, Action::TabNewLinux)
+                && (name == "direct-linux" || (name == "prefix" && !cfg!(target_os = "macos")))
+            {
+                assert_eq!(
+                    binding.key,
+                    KeyCode::Unidentified,
+                    "{name}: macOS-only action {action:?} should be unbound on Linux"
+                );
+                continue;
+            }
             assert_ne!(
                 binding.key,
                 KeyCode::Unidentified,

@@ -46,6 +46,20 @@ spec:
     # Hide when Quick Terminal loses focus (disable to stay open during sudo/Touch ID prompts)
     hide_on_focus_loss: true
 
+  # Built-in Linux virtual machine (macOS 13+ only)
+  linux_machine:
+    # ubuntu (latest LTS) | alpine | custom
+    linux: ubuntu
+    # Native-architecture UEFI .raw/.img/.qcow2 path (used only when linux: custom)
+    custom_image_path: null
+    # Directory for downloaded Ubuntu/Alpine images (null uses the application data folder)
+    storage_path: null
+    cpus: 4
+    memory_gb: 4
+    disk_gb: 20
+    # Host-to-VM mounts: list of { host: /host/path, guest: /vm/path, mode: ro | rw }
+    mounts: []
+
   pane:
     # frame | outline | compact | borderless
     border: compact
