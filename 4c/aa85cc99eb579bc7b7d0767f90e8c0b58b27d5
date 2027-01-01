@@ -1,0 +1,28 @@
+README.md
+  h_20fc4d483d1064 148-153,156-160,162
+src/cmd/args.rs
+  h_20fc4d483d1064 54-55,59-60,62-73
+src/linux_vm/cloud_init.rs
+  h_20fc4d483d1064 578-609,611-614,617-661,680,683,685-691,693-696,705-706,708,710-715,722-742
+src/linux_vm/cp.rs
+  h_20fc4d483d1064 20-26,33-61,69,92-287,289,306-311,334-339,341-348,354-355,367-368,383-388,393-394,406,414
+src/linux_vm/daemon.rs
+  h_20fc4d483d1064 1208-1212,1225-1230,1282-1286,1299-1304
+src/linux_vm/protocol.rs
+  h_20fc4d483d1064 91-94,98-101
+src/main.rs
+  h_20fc4d483d1064 69-76,78-88
+src/tests/linux_vm.rs
+  h_20fc4d483d1064 8,14,23-27,448-608
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4caa85cc99eb579bc7b7d0767f90e8c0b58b27d5",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
