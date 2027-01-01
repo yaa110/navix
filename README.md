@@ -133,6 +133,7 @@ Navix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) f
 On macOS 13+ (Apple Silicon and Intel), Navix can launch **Ubuntu Server (LTS)** terminal tabs backed by a single lightweight virtual machine powered by Apple's built-in `Virtualization.framework` — no external hypervisor tools are required.
 
 - Open a Linux tab from **File → New Linux Machine**, the toolbar overflow menu (**New Linux Machine**), or `Cmd+Shift+L`.
+- Shells open as the non-root `navix` user with passwordless `sudo` enabled (no default password is set; use `sudo -i` / `sudo su -` anytime to switch to `root`).
 - Every split or stacked pane created inside a Linux tab opens a new PTY inside the same running VM. Linux tabs and panes stay open on VM restart or disconnect and only close when explicitly closed.
 - Downloads are single-flight, resumable across tab or window closes, and SHA-256 verified before every boot (corrupted images are automatically purged and re-downloaded). By default Navix fetches the latest official Ubuntu Server LTS cloud image for your Mac's native architecture; you can optionally set `linux_machine.download_url` to a direct image URL (raw or QCOW2) used for future download attempts.
 - **Persistence (`linux_machine.persist_vm`, default `true`)**: keeps the VM's disk and EFI state across stops so packages and files persist. Set to `false` to wipe VM instance state on stop and boot a clean clone on every start.

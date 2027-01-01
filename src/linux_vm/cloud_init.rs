@@ -165,7 +165,7 @@ fn put_le32(buf: &mut [u8], off: usize, val: u32) {
     buf[off..off + 4].copy_from_slice(&val.to_le_bytes());
 }
 
-fn render_user_data() -> String {
+pub fn render_user_data() -> String {
     let agent = GUEST_AGENT_PY.replace("__VSOCK_PORT__", &GUEST_VSOCK_PORT.to_string());
     let agent_indented = indent_yaml_block(&agent, 6);
     let systemd_unit = indent_yaml_block(SYSTEMD_UNIT, 6);
@@ -178,13 +178,16 @@ users:
     sudo: ALL=(ALL) NOPASSWD:ALL
     groups: [sudo]
     shell: /bin/bash
-    lock_passwd: false
-    plain_text_passwd: navix
+    lock_passwd: true
 growpart:
   mode: auto
   devices: ['/']
 resize_rootfs: true
 write_files:
+  - path: /etc/sudoers.d/90-navix
+    permissions: '0440'
+    content: |
+      navix ALL=(ALL) NOPASSWD:ALL
   - path: /usr/local/bin/navix-guest-agent
     permissions: '0755'
     content: |
@@ -582,6 +585,26 @@ def expand_guest_path(path):
     return path
 
 
+def chown_if_in_user_home(dest):
+    try:
+        pw = resolve_user()
+        if pw.pw_uid == 0:
+            return
+        home = os.path.realpath(pw.pw_dir)
+        target = os.path.realpath(dest)
+        if target != home and not target.startswith(home + os.sep):
+            return
+        os.lchown(dest, pw.pw_uid, pw.pw_gid)
+        if os.path.isdir(dest) and not os.path.islink(dest):
+            for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
+                for d in dirnames:
+                    os.lchown(os.path.join(dirpath, d), pw.pw_uid, pw.pw_gid)
+                for f in filenames:
+                    os.lchown(os.path.join(dirpath, f), pw.pw_uid, pw.pw_gid)
+    except OSError:
+        pass
+
+
 def normalize_exclude_patterns(exclude_dirs, include_git):
     patterns = []
     if not include_git:
@@ -692,6 +715,7 @@ def handle_copy_to_vm(conn, req):
             else:
                 os.unlink(dest)
         shutil.move(payload, dest)
+        chown_if_in_user_home(dest)
         shutil.rmtree(staging, ignore_errors=True)
         staging = None
         write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))

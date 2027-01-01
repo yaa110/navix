@@ -19,7 +19,7 @@ use crate::{
     },
     linux_vm::{
         catalog::{descriptor_for_direct_url, parse_ubuntu_latest_lts},
-        cloud_init::build_fat16_cidata,
+        cloud_init::{build_fat16_cidata, render_user_data},
         cp::{
             CopyDirection, CpOptions, build_filtered_tar, effective_exclude_dirs,
             extract_payload_to_host, parse_cp_endpoints, resolve_cp_cli_args,
@@ -366,6 +366,17 @@ fn fat16_cidata_contains_boot_signature_label_and_files() {
     assert_eq!(&img[43..54], b"CIDATA     ");
     assert!(img.windows(18).any(|w| w == b"instance-id: test\n"));
     assert!(img.windows(14).any(|w| w == b"#cloud-config\n"));
+}
+
+#[test]
+fn cloud_init_configures_passwordless_sudo_without_default_password() {
+    let ud = render_user_data();
+    assert!(ud.contains("name: navix"));
+    assert!(ud.contains("NOPASSWD:ALL"));
+    assert!(ud.contains("/etc/sudoers.d/90-navix"));
+    assert!(ud.contains("lock_passwd: true"));
+    assert!(!ud.contains("plain_text_passwd"));
+    assert!(!ud.contains("chpasswd"));
 }
 
 #[test]
