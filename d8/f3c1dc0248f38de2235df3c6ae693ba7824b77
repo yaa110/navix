@@ -1,0 +1,16 @@
+src/gui/native_menu.rs
+  h_20fc4d483d1064 273,285-290,302-303,313-483,499,505-520,523-524,526,537-538,543-569,1127
+src/gui/widgets/menu.rs
+  h_20fc4d483d1064 926-938,997-998
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d8f3c1dc0248f38de2235df3c6ae693ba7824b77",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
