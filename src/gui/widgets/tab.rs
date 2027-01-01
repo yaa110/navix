@@ -37,6 +37,8 @@ pub const TAB_PADDING_RIGHT: f32 = 8.0;
 pub const TAB_PINNED_ICON_FONT_SIZE: f32 = 16.0;
 pub const TAB_PINNED_NUMBER_FONT_SIZE: f32 = 11.0;
 pub const TAB_PINNED_OVERFLOW_GLYPH: &str = "\u{e345}";
+/// Fixed Lucide `package` icon rendered before every Linux Machine tab title.
+pub const TAB_LINUX_ICON_GLYPH: &str = "\u{e129}";
 pub const TAB_PINNED_SCROLL_THRESHOLD_RATIO: f32 = 1.0 / 3.0;
 pub const TAB_PINNED_WIDTH: f32 = 60.0;
 pub const TAB_TITLE_CAP_HEIGHT: f32 = TAB_FONT_SIZE * 0.73;
@@ -123,6 +125,10 @@ pub struct Tab {
     /// True for tabs backed by the built-in macOS Linux VM. All panes inside
     /// this tab attach to the single Linux VM.
     pub is_linux: bool,
+    /// True while a Linux image change is restarting the VM in the background;
+    /// prevents `close_exited_panes` from closing these tabs while their old
+    /// PTYs disconnect.
+    pub restarting_linux: bool,
     /// Active background history-restore indicator: `(original_title, done_flag)`.
     pub history_loading: Option<(String, Arc<AtomicBool>)>,
     /// Temporary horizontal offset (logical px) for smooth Chrome-style tab
@@ -711,6 +717,7 @@ impl TabBar {
                 has_bell: false,
                 is_settings,
                 is_linux,
+                restarting_linux: false,
                 history_loading: None,
                 visual_offset_x: 0.0,
             },
@@ -725,6 +732,15 @@ impl TabBar {
     /// Returns whether any open tab is a Linux Machine tab.
     pub fn has_linux_tabs(&self) -> bool {
         self.tabs.iter().any(|t| t.is_linux)
+    }
+
+    /// Marks all active Linux Machine tabs as restarting (or clears the flag).
+    pub fn set_linux_tabs_restarting(&mut self, restarting: bool) {
+        for tab in &mut self.tabs {
+            if tab.is_linux {
+                tab.restarting_linux = restarting;
+            }
+        }
     }
 
     /// Returns the singleton settings tab id, if open.
@@ -1450,6 +1466,7 @@ mod empty_area_tests {
             has_bell: false,
             is_settings: false,
             is_linux: false,
+            restarting_linux: false,
             history_loading: None,
             visual_offset_x: 0.0,
         });

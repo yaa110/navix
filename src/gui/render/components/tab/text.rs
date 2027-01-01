@@ -11,9 +11,9 @@ use crate::{
         uniforms::TabUniform,
         widgets::{
             SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_PADDING_LEFT, TAB_CLOSE_BG_SIZE,
-            TAB_CLOSE_PADDING_RIGHT, TAB_FONT_SIZE, TAB_HEIGHT, TAB_PADDING_LEFT,
-            TAB_PINNED_ICON_FONT_SIZE, TAB_PINNED_NUMBER_FONT_SIZE, TAB_PINNED_OVERFLOW_GLYPH,
-            TAB_TITLE_CAP_HEIGHT, TabBar,
+            TAB_CLOSE_PADDING_RIGHT, TAB_FONT_SIZE, TAB_HEIGHT, TAB_LINUX_ICON_GLYPH,
+            TAB_PADDING_LEFT, TAB_PINNED_ICON_FONT_SIZE, TAB_PINNED_NUMBER_FONT_SIZE,
+            TAB_PINNED_OVERFLOW_GLYPH, TAB_TITLE_CAP_HEIGHT, TabBar,
         },
     },
     manifest::Theme,
@@ -197,12 +197,28 @@ impl TabText {
                         pinned_color,
                     ),
                 );
-                if tab.has_bell {
-                    self.render_bell_icon(
+                if tab.is_linux {
+                    self.render_lucide_icon(
                         &mut vertices,
                         atlas,
                         queue,
                         font_system,
+                        TAB_LINUX_ICON_GLYPH,
+                        "linux",
+                        tab_x + 7.0 * scale_factor,
+                        y + (TAB_HEIGHT * 0.5) * scale_factor,
+                        11.0 * scale_factor,
+                        pinned_color,
+                    );
+                }
+                if tab.has_bell {
+                    self.render_lucide_icon(
+                        &mut vertices,
+                        atlas,
+                        queue,
+                        font_system,
+                        "\u{e059}",
+                        "bell",
                         tab_x + tab_w - 14.0 * scale_factor,
                         y + 9.0 * scale_factor,
                         10.0 * scale_factor,
@@ -227,11 +243,13 @@ impl TabText {
             };
             let bell_advance = if tab.has_bell {
                 let bell_size = 12.0 * scale_factor;
-                self.render_bell_icon(
+                self.render_lucide_icon(
                     &mut vertices,
                     atlas,
                     queue,
                     font_system,
+                    "\u{e059}",
+                    "bell",
                     tab_x + (base_pad - 4.0).max(8.0) * scale_factor,
                     y + (tab_h_logical * 0.5) * scale_factor,
                     bell_size,
@@ -242,7 +260,27 @@ impl TabText {
                 0.0
             };
 
-            let left_pad = base_pad * scale_factor + bell_advance;
+            let linux_advance = if tab.is_linux {
+                let icon_size = 12.0 * scale_factor;
+                let icon_x = tab_x + base_pad * scale_factor + bell_advance;
+                self.render_lucide_icon(
+                    &mut vertices,
+                    atlas,
+                    queue,
+                    font_system,
+                    TAB_LINUX_ICON_GLYPH,
+                    "linux",
+                    icon_x,
+                    y + (tab_h_logical * 0.5) * scale_factor,
+                    icon_size,
+                    color,
+                );
+                17.0 * scale_factor
+            } else {
+                0.0
+            };
+
+            let left_pad = base_pad * scale_factor + bell_advance + linux_advance;
             let right_reserved = (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
             let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
             let max_title_px = max_title_w.floor() as u32;
@@ -436,12 +474,36 @@ impl TabText {
                 } else {
                     TAB_PADDING_LEFT
                 };
-                let left_pad = base_pad * scale_factor;
+                let is_selected = tab_bar.is_selected(tab.id);
+                let color = if is_selected {
+                    uniform.title_selected_rgba
+                } else if tab_bar.is_hovered(tab.id) {
+                    uniform.title_hover_rgba
+                } else {
+                    uniform.title_normal_rgba
+                };
+                let linux_advance = if tab.is_linux {
+                    self.render_lucide_icon(
+                        &mut vertices,
+                        atlas,
+                        queue,
+                        font_system,
+                        TAB_LINUX_ICON_GLYPH,
+                        "linux",
+                        drag_x + base_pad * scale_factor,
+                        drag_y + (tab_h_logical * 0.5) * scale_factor,
+                        12.0 * scale_factor,
+                        color,
+                    );
+                    17.0 * scale_factor
+                } else {
+                    0.0
+                };
+                let left_pad = base_pad * scale_factor + linux_advance;
                 let right_reserved =
                     (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
                 let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
                 let max_title_px = max_title_w.floor() as u32;
-                let is_selected = tab_bar.is_selected(tab.id);
                 let title_font = tab_title_font(is_selected);
                 let cache_key = format!(
                     "t:{}:{max_title_px}:{}",
@@ -457,14 +519,6 @@ impl TabText {
                         title_font,
                     )
                 });
-
-                let color = if is_selected {
-                    uniform.title_selected_rgba
-                } else if tab_bar.is_hovered(tab.id) {
-                    uniform.title_hover_rgba
-                } else {
-                    uniform.title_normal_rgba
-                };
 
                 if max_title_w > 0.0 {
                     let title_x = drag_x + left_pad;
@@ -493,25 +547,25 @@ impl TabText {
         }
     }
 
-    /// Renders a Lucide bell icon (`\u{e059}`) vertically centered at `center_y`
-    /// starting at `left_x`.
+    /// Renders a Lucide icon vertically centered at `center_y` starting at `left_x`.
     #[allow(clippy::too_many_arguments)]
-    fn render_bell_icon(
+    fn render_lucide_icon(
         &mut self,
         vertices: &mut Vec<TextVertex>,
         atlas: &mut Atlas,
         queue: &Queue,
         font_system: &mut FontSystem,
+        glyph: &str,
+        cache_tag: &str,
         left_x: f32,
         center_y: f32,
         font_size: f32,
         color: [f32; 4],
     ) {
-        const BELL_GLYPH: &str = "\u{e059}";
         let size_px = font_size.round() as u32;
-        let cache_key = format!("bell:{size_px}");
+        let cache_key = format!("{cache_tag}:{size_px}");
         let buf = self.cache.get_or_insert_ref(&cache_key, || {
-            Self::build_cache(font_system, BELL_GLYPH, font_size, &FONT_ICON)
+            Self::build_cache(font_system, glyph, font_size, &FONT_ICON)
         });
 
         let mut min_top = f32::INFINITY;

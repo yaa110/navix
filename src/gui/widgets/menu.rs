@@ -932,7 +932,7 @@ impl MenuItem {
         items.push(MenuItem::Action {
             action: Action::TabNewLinux,
             label: "New Linux Machine",
-            icon: "\u{e181}",
+            icon: "\u{e129}",
         });
         items.extend([
             MenuItem::Splitter,
