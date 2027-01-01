@@ -10,7 +10,11 @@ use navix_settings::Host as _;
 use tempfile::tempdir;
 
 use crate::{
-    gui::{WindowProfile, handlers::Action, widgets::MenuItem},
+    gui::{
+        WindowProfile,
+        handlers::Action,
+        widgets::{MenuItem, TAB_LINUX_ICON_GLYPH, Tab, TabBar},
+    },
     linux_vm::{
         catalog::{ChecksumAlgo, parse_alpine_latest_cloud, parse_ubuntu_latest_lts},
         cloud_init::build_fat16_cidata,
@@ -396,4 +400,66 @@ spec:
     assert_eq!(cfg.linux_machine.mounts.len(), 2);
     assert_eq!(cfg.linux_machine.mounts[0].mode, MountMode::Ro);
     assert_eq!(cfg.linux_machine.mounts[1].mode, MountMode::Rw);
+    assert!(!cfg.linux_machine.keep_running);
+}
+
+#[test]
+fn linux_tab_uses_lucide_package_icon_and_supports_restart_flag() {
+    assert_eq!(TAB_LINUX_ICON_GLYPH, "\u{e129}");
+    let items = MenuItem::overflow_items(1.0, 14.0);
+    assert!(matches!(
+        items[1],
+        MenuItem::Action {
+            action: Action::TabNewLinux,
+            icon: "\u{e129}",
+            ..
+        }
+    ));
+
+    let mut bar = TabBar::new();
+    bar.tabs.push(Tab {
+        id: 1,
+        title: "Ubuntu Server".to_owned(),
+        pinned: false,
+        custom_title: false,
+        last_shell_title_key: (0, 0),
+        last_panes_title_gen_sum: 0,
+        last_bell_gen_sum: 0,
+        has_bell: false,
+        is_settings: false,
+        is_linux: true,
+        restarting_linux: false,
+        history_loading: None,
+        visual_offset_x: 0.0,
+    });
+    bar.set_linux_tabs_restarting(true);
+    assert!(bar.tabs[0].restarting_linux);
+    bar.set_linux_tabs_restarting(false);
+    assert!(!bar.tabs[0].restarting_linux);
+}
+
+#[test]
+fn linux_machine_image_change_detection_tracks_distro_custom_path_and_storage() {
+    use crate::manifest::LinuxMachine;
+
+    let base = LinuxMachine::default();
+    let mut same = base.clone();
+    same.keep_running = true;
+    same.cpus = 8;
+    assert!(!base.image_changed(&same));
+
+    let mut alpine = base.clone();
+    alpine.linux = LinuxDistro::Alpine;
+    assert!(base.image_changed(&alpine));
+
+    let mut custom_a = base.clone();
+    custom_a.linux = LinuxDistro::Custom;
+    custom_a.custom_image_path = Some("/tmp/a.raw".to_owned());
+    let mut custom_b = custom_a.clone();
+    custom_b.custom_image_path = Some("/tmp/b.raw".to_owned());
+    assert!(custom_a.image_changed(&custom_b));
+
+    let mut other_storage = base.clone();
+    other_storage.storage_path = Some("/tmp/other-images".to_owned());
+    assert!(base.image_changed(&other_storage));
 }

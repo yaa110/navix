@@ -1,22 +1,64 @@
 use std::{
+    collections::VecDeque,
     env, fs,
     os::unix::net::UnixStream,
     process::{Command, Stdio},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
+use winit::event_loop::EventLoopProxy;
 
 use crate::{
     linux_vm::{
         paths::VmPaths,
         protocol::{
-            DaemonRequest, DaemonResponse, MountEntrySpec, VmStatus, read_json, write_json,
+            DaemonRequest, DaemonResponse, MountEntrySpec, VmPhase, VmStatus, read_json, write_json,
         },
     },
     manifest::{LinuxMachine, expand_tilde},
 };
+
+/// Deferred GUI events emitted by background Linux VM worker threads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinuxVmEvent {
+    ErrorToast(String),
+    KeepRunningFailed(String),
+    RestartLinuxTabs { conf_path: String },
+}
+
+static PENDING_EVENTS: OnceLock<Mutex<VecDeque<LinuxVmEvent>>> = OnceLock::new();
+static VM_OP_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn pending_events() -> &'static Mutex<VecDeque<LinuxVmEvent>> {
+    PENDING_EVENTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn push_event(event: LinuxVmEvent, proxy: &EventLoopProxy) {
+    pending_events()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push_back(event);
+    proxy.wake_up();
+}
+
+/// Pops the next deferred Linux VM event for the GUI thread.
+pub fn take_pending_event() -> Option<LinuxVmEvent> {
+    pending_events()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pop_front()
+}
+
+/// Advances the background operation generation, cancelling older VM monitor tasks.
+pub fn bump_generation() -> u64 {
+    VM_OP_GEN.fetch_add(1, Ordering::AcqRel) + 1
+}
 
 /// Returns true if a Linux VM daemon is currently listening and responding to `Status`.
 pub fn is_daemon_reachable(paths: &VmPaths) -> bool {
@@ -91,6 +133,18 @@ pub fn shutdown_vm(paths: &VmPaths) {
     cleanup_leaked_vm(paths);
 }
 
+/// Sends a fast, non-blocking shutdown request during process exit. The daemon's
+/// `kqueue` parent-exit watcher guarantees termination even if the parent exits
+/// immediately afterward.
+pub fn request_shutdown_fast(paths: &VmPaths) {
+    if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+        let _ = write_json(&mut stream, &DaemonRequest::Shutdown);
+        let _: Result<DaemonResponse> = read_json(&mut stream);
+    }
+}
+
 /// Kills any leftover/leaked VM daemon process and cleans up stale runtime files.
 pub fn cleanup_leaked_vm(paths: &VmPaths) {
     if let Some(pid) = read_daemon_pid(paths)
@@ -112,6 +166,180 @@ pub fn cleanup_leaked_vm(paths: &VmPaths) {
     }
     let _ = fs::remove_file(&paths.socket_path);
     let _ = fs::remove_file(&paths.pid_path);
+}
+
+/// Spawns a background thread to clean up any leaked VM without blocking the UI.
+pub fn spawn_cleanup_leaked_vm(paths: VmPaths) {
+    let _ = thread::Builder::new()
+        .name("linux-vm-cleanup".to_owned())
+        .spawn(move || cleanup_leaked_vm(&paths));
+}
+
+/// Spawns a background thread to shut down the running VM without blocking the UI.
+pub fn spawn_shutdown_vm(paths: VmPaths) {
+    bump_generation();
+    let _ = thread::Builder::new()
+        .name("linux-vm-shutdown".to_owned())
+        .spawn(move || shutdown_vm(&paths));
+}
+
+/// Spawns a background thread to ensure the VM daemon is running (for restored tabs).
+pub fn spawn_ensure_daemon(conf_path: String, lm: LinuxMachine) {
+    let _ = thread::Builder::new()
+        .name("linux-vm-ensure".to_owned())
+        .spawn(move || {
+            let _ = ensure_daemon_running(&conf_path, &lm);
+        });
+}
+
+/// Starts the VM in a background thread for `keep_running: true` and monitors
+/// startup until Ready or Error. On error, disables `keep_running` via GUI event.
+pub fn spawn_start_keep_running(
+    conf_path: String,
+    lm: LinuxMachine,
+    has_linux_tabs: bool,
+    proxy: EventLoopProxy,
+) {
+    let gen_id = bump_generation();
+    let _ = thread::Builder::new()
+        .name("linux-vm-keep-running".to_owned())
+        .spawn(move || {
+            let paths = match ensure_daemon_running(&conf_path, &lm) {
+                Ok(p) => p,
+                Err(err) => {
+                    if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
+                        push_event(LinuxVmEvent::KeepRunningFailed(format!("{err:#}")), &proxy);
+                    }
+                    return;
+                },
+            };
+            monitor_keep_running_boot(&paths, gen_id, has_linux_tabs, &proxy);
+        });
+}
+
+/// Kills the previous VM first, starts the new VM for the updated Linux image,
+/// and notifies the GUI to reconnect all active Linux tabs and panes — entirely
+/// off the UI thread.
+pub fn spawn_restart_for_image_change(
+    conf_path: String,
+    old_paths: VmPaths,
+    next_lm: LinuxMachine,
+    has_linux_tabs: bool,
+    proxy: EventLoopProxy,
+) {
+    let gen_id = bump_generation();
+    let _ = thread::Builder::new()
+        .name("linux-vm-restart".to_owned())
+        .spawn(move || {
+            shutdown_vm(&old_paths);
+            if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
+                return;
+            }
+            if !has_linux_tabs && !next_lm.keep_running {
+                return;
+            }
+
+            let start_res = ensure_daemon_running(&conf_path, &next_lm);
+            if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
+                return;
+            }
+
+            if has_linux_tabs {
+                push_event(
+                    LinuxVmEvent::RestartLinuxTabs {
+                        conf_path: conf_path.clone(),
+                    },
+                    &proxy,
+                );
+            }
+
+            match start_res {
+                Ok(paths) => {
+                    if next_lm.keep_running {
+                        monitor_keep_running_boot(&paths, gen_id, has_linux_tabs, &proxy);
+                    }
+                },
+                Err(err) => {
+                    if next_lm.keep_running {
+                        push_event(LinuxVmEvent::KeepRunningFailed(format!("{err:#}")), &proxy);
+                    } else if !has_linux_tabs {
+                        push_event(
+                            LinuxVmEvent::ErrorToast(format!("Linux VM failed: {err:#}")),
+                            &proxy,
+                        );
+                    }
+                },
+            }
+        });
+}
+
+/// Pushes updated mounts live to the running VM on a background thread and reports
+/// any mount errors back to the GUI as a non-fatal error toast.
+pub fn spawn_sync_mounts(lm: LinuxMachine, proxy: EventLoopProxy) {
+    let _ = thread::Builder::new()
+        .name("linux-vm-mount-sync".to_owned())
+        .spawn(move || match sync_mounts(&lm) {
+            Ok(errs) if !errs.is_empty() => {
+                push_event(
+                    LinuxVmEvent::ErrorToast(format!("Linux mount error: {}", errs.join("; "))),
+                    &proxy,
+                );
+            },
+            Err(err) => {
+                push_event(
+                    LinuxVmEvent::ErrorToast(format!("Linux mount error: {err:#}")),
+                    &proxy,
+                );
+            },
+            Ok(_) => {},
+        });
+}
+
+fn monitor_keep_running_boot(
+    paths: &VmPaths,
+    gen_id: u64,
+    has_linux_tabs: bool,
+    proxy: &EventLoopProxy,
+) {
+    loop {
+        if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
+            return;
+        }
+        match query_status(paths) {
+            Ok(status) => match status.state {
+                VmPhase::Ready => return,
+                VmPhase::Error => {
+                    let detail = status.error.unwrap_or(status.message);
+                    if !has_linux_tabs {
+                        shutdown_vm(paths);
+                    }
+                    if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
+                        push_event(LinuxVmEvent::KeepRunningFailed(detail), proxy);
+                    }
+                    return;
+                },
+                VmPhase::Stopping => return,
+                VmPhase::Preparing
+                | VmPhase::Downloading
+                | VmPhase::Verifying
+                | VmPhase::Converting
+                | VmPhase::Booting => {},
+            },
+            Err(err) => {
+                if !has_linux_tabs {
+                    cleanup_leaked_vm(paths);
+                }
+                if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
+                    push_event(
+                        LinuxVmEvent::KeepRunningFailed(format!("daemon unavailable: {err:#}")),
+                        proxy,
+                    );
+                }
+                return;
+            },
+        }
+        thread::sleep(Duration::from_millis(300));
+    }
 }
 
 /// Pushes updated host mounts live to the running VM; returns any per-mount errors.

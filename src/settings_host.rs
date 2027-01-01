@@ -150,6 +150,7 @@ impl Host for NavixHost {
             "linux_machine.memory_gb" => "4",
             "linux_machine.disk_gb" => "20",
             "linux_machine.mounts" => "[]",
+            "linux_machine.keep_running" => "false",
             _ => return None,
         };
         Some(val.to_owned())

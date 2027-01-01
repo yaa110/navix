@@ -59,6 +59,8 @@ spec:
     disk_gb: 20
     # Host-to-VM mounts: list of { host: /host/path, guest: /vm/path, mode: ro | rw }
     mounts: []
+    # Start the Linux VM automatically at launch and keep it alive with no Linux tabs open
+    keep_running: false
 
   pane:
     # frame | outline | compact | borderless

@@ -51,6 +51,11 @@ pub struct LinuxMachine {
         kind = "MountList"
     )]
     pub mounts: Vec<LinuxMount>,
+    #[config(
+        display_name = "Keep VM running",
+        description = "Start the Linux VM automatically on launch and keep it alive when no Linux tabs are open"
+    )]
+    pub keep_running: bool,
 }
 
 /// Built-in or custom Linux image selection.
@@ -132,11 +137,21 @@ impl Default for LinuxMachine {
             memory_gb: 4,
             disk_gb: 20,
             mounts: Vec::new(),
+            keep_running: false,
         }
     }
 }
 
 impl LinuxMachine {
+    /// Returns true if the selected Linux image or its backing storage changed,
+    /// requiring the running VM and active Linux tabs to restart.
+    pub fn image_changed(&self, other: &Self) -> bool {
+        self.linux != other.linux
+            || self.resolved_storage_path() != other.resolved_storage_path()
+            || (other.linux == LinuxDistro::Custom
+                && self.custom_image_path.as_deref().map(str::trim)
+                    != other.custom_image_path.as_deref().map(str::trim))
+    }
     /// Default storage directory inside the application data folder.
     pub fn default_storage_path() -> PathBuf {
         ProjectDirs::from("", "", "run.navix")

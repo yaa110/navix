@@ -134,8 +134,8 @@ On macOS 13+ (Apple Silicon and Intel), Navix can launch Linux terminal tabs bac
 
 - Open a Linux tab from **File → New Linux Machine**, the toolbar overflow menu (**New Linux Machine**), or `Cmd+Shift+L`.
 - Every split or stacked pane created inside a Linux tab opens a new PTY inside the same running VM.
-- Closing the last Linux tab or quitting Navix shuts the VM down cleanly.
-- Configure the VM under **Settings → Linux Machine** (`navix config`), including distribution (`ubuntu` LTS default, `alpine`, or `custom`), storage directory, CPU/RAM/disk size, live host-to-VM mounts (`ro` default or `rw`), and a button to delete downloaded images (custom images are never deleted).
+- Closing the last Linux tab or quitting Navix shuts the VM down cleanly (unless `linux_machine.keep_running` is enabled, which starts the VM in the background at launch and keeps it running while Navix is open).
+- Configure the VM under **Settings → Linux Machine** (`navix config`), including distribution (`ubuntu` LTS default, `alpine`, or `custom`), storage directory, CPU/RAM/disk size, live host-to-VM mounts (`ro` default or `rw`), `keep_running`, and a button to delete downloaded images (custom images are never deleted). Switching the Linux image restarts the VM and reconnects active Linux tabs in the background.
 - Removable external/USB drives mounted by macOS under `/Volumes` are automatically shared into `/mnt/volumes/<Name>` inside the VM (read-write, hot-plugged live).
 
 ### Copying Files (`navix cp`)

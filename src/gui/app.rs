@@ -146,16 +146,21 @@ impl ApplicationHandler for App {
             let paths = crate::linux_vm::paths::VmPaths::new(
                 ctx.config.linux_machine.resolved_storage_path(),
             );
-            if !engine.has_linux_tabs() {
-                std::thread::spawn(move || {
-                    crate::linux_vm::client::cleanup_leaked_vm(&paths);
-                });
+            let has_linux_tabs = engine.has_linux_tabs();
+            if ctx.config.linux_machine.keep_running {
+                crate::linux_vm::client::spawn_start_keep_running(
+                    self.conf_path.clone(),
+                    ctx.config.linux_machine.clone(),
+                    has_linux_tabs,
+                    ctx.event_loop_proxy.clone(),
+                );
+            } else if has_linux_tabs {
+                crate::linux_vm::client::spawn_ensure_daemon(
+                    self.conf_path.clone(),
+                    ctx.config.linux_machine.clone(),
+                );
             } else {
-                let conf_path = self.conf_path.clone();
-                let lm = ctx.config.linux_machine.clone();
-                std::thread::spawn(move || {
-                    let _ = crate::linux_vm::client::ensure_daemon_running(&conf_path, &lm);
-                });
+                crate::linux_vm::client::spawn_cleanup_leaked_vm(paths);
             }
         }
 
@@ -235,6 +240,54 @@ impl ApplicationHandler for App {
                 }));
                 if handled.is_err() {
                     error!(?event, "deferred native menu event panicked");
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(self.mode, AppMode::Main) {
+            while let Some(vm_event) = crate::linux_vm::client::take_pending_event() {
+                if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut()) {
+                    use crate::linux_vm::client::LinuxVmEvent;
+                    match vm_event {
+                        LinuxVmEvent::ErrorToast(msg) => {
+                            engine.show_toast(ctx, msg, None);
+                            ctx.window.request_redraw();
+                        },
+                        LinuxVmEvent::KeepRunningFailed(err) => {
+                            ctx.config.linux_machine.keep_running = false;
+                            let mut edits = std::collections::BTreeMap::new();
+                            edits.insert(
+                                "linux_machine.keep_running".to_owned(),
+                                "false".to_owned(),
+                            );
+                            if let Err(save_err) =
+                                navix_settings::save_config(&self.conf_path, &edits)
+                            {
+                                warn!(
+                                    error = %save_err,
+                                    "failed to disable linux_machine.keep_running after VM error"
+                                );
+                            } else {
+                                engine.settings_config_mtime = Some(
+                                    fs::metadata(&self.conf_path)
+                                        .and_then(|m| m.modified())
+                                        .ok(),
+                                );
+                            }
+                            let summary = err.lines().next().unwrap_or(&err);
+                            engine.show_toast(
+                                ctx,
+                                format!("Linux VM failed ({summary}) — Keep VM running turned off"),
+                                None,
+                            );
+                            ctx.window.request_redraw();
+                        },
+                        LinuxVmEvent::RestartLinuxTabs { conf_path } => {
+                            if engine.tab_restart_linux_tabs(ctx, &conf_path) {
+                                ctx.window.request_redraw();
+                            }
+                        },
+                    }
                 }
             }
         }
@@ -558,7 +611,7 @@ impl Drop for App {
             let paths = crate::linux_vm::paths::VmPaths::new(
                 ctx.config.linux_machine.resolved_storage_path(),
             );
-            crate::linux_vm::client::shutdown_vm(&paths);
+            crate::linux_vm::client::request_shutdown_fast(&paths);
         }
     }
 }

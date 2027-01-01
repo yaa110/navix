@@ -61,6 +61,7 @@ pub trait TabOperator {
         position: TabPosition,
         guest_cwd: Option<&str>,
     ) -> bool;
+    fn tab_restart_linux_tabs(&mut self, ctx: &Context, conf_path: &str) -> bool;
     fn has_linux_tabs(&self) -> bool;
     fn tab_drag_begin(
         &mut self,
@@ -407,6 +408,91 @@ impl TabOperator for Engine {
         false
     }
 
+    #[cfg(target_os = "macos")]
+    fn tab_restart_linux_tabs(&mut self, ctx: &Context, conf_path: &str) -> bool {
+        use std::{env, sync::Arc};
+
+        let Ok(exe) = env::current_exe().map_err(|err| {
+            error!(error = %err, "failed to resolve current exe for linux tab restart");
+            err
+        }) else {
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tab_bar
+                .set_linux_tabs_restarting(false);
+            return false;
+        };
+
+        let args = vec![
+            "linux-attach".to_owned(),
+            "--config".to_owned(),
+            conf_path.to_owned(),
+        ];
+        let envs = HashMap::new();
+        let Ok(shell) = Shell::new(
+            &exe.to_string_lossy(),
+            &args,
+            &envs,
+            false,
+            ShellIntegrationName::None,
+        )
+        .map(Arc::new)
+        .map_err(|err| {
+            error!(error = %err, "failed to build linux attach shell for restart");
+            err
+        }) else {
+            self.renderer
+                .chrome
+                .pipeline
+                .bindings
+                .tab_bar
+                .set_linux_tabs_restarting(false);
+            return false;
+        };
+
+        let distro_title = ctx.config.linux_machine.linux.display_name().to_owned();
+        let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        let mut restarted_any = false;
+        let linux_ids: Vec<TabId> = tab_bar
+            .tabs
+            .iter()
+            .filter(|t| t.is_linux)
+            .map(|t| t.id)
+            .collect();
+
+        for tab in &mut tab_bar.tabs {
+            if tab.is_linux {
+                tab.restarting_linux = false;
+                if !tab.custom_title {
+                    tab.title = distro_title.clone();
+                    tab.last_shell_title_key = (0, 0);
+                }
+                restarted_any = true;
+            }
+        }
+        for id in linux_ids {
+            if let Some(pane_state) = tab_bar.panes.get_mut(&id) {
+                pane_state.restart_all_panes(Arc::clone(&shell));
+            }
+        }
+
+        if restarted_any {
+            tab_bar.dirty = true;
+            self.renderer.render_tabs(ctx, &self.queue);
+            self.renderer
+                .render_pane_chrome(ctx, &self.device, &self.queue);
+            session::save_session_async(self);
+        }
+        restarted_any
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn tab_restart_linux_tabs(&mut self, _ctx: &Context, _conf_path: &str) -> bool {
+        false
+    }
+
     fn tab_close_others(&mut self, ctx: &Context, id: Option<TabId>) -> bool {
         #[cfg(target_os = "macos")]
         let had_linux = self.has_linux_tabs();
@@ -420,7 +506,7 @@ impl TabOperator for Engine {
             .close_others(id);
 
         #[cfg(target_os = "macos")]
-        if had_linux && !self.has_linux_tabs() {
+        if had_linux && !self.has_linux_tabs() && !ctx.config.linux_machine.keep_running {
             shutdown_linux_vm_async(ctx);
         }
 
@@ -791,7 +877,7 @@ impl TabOperator for Engine {
         bar.close(id);
 
         #[cfg(target_os = "macos")]
-        if had_linux && !self.has_linux_tabs() {
+        if had_linux && !self.has_linux_tabs() && !ctx.config.linux_machine.keep_running {
             shutdown_linux_vm_async(ctx);
         }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
@@ -814,7 +900,5 @@ impl TabOperator for Engine {
 fn shutdown_linux_vm_async(ctx: &Context) {
     let paths =
         crate::linux_vm::paths::VmPaths::new(ctx.config.linux_machine.resolved_storage_path());
-    std::thread::spawn(move || {
-        crate::linux_vm::client::shutdown_vm(&paths);
-    });
+    crate::linux_vm::client::spawn_shutdown_vm(paths);
 }

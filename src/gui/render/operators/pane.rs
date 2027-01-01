@@ -571,9 +571,18 @@ impl PaneOperator for Engine {
 
         // Collect exited pane indices per (TabId, NodeId) so surviving panes in a
         // stack are preserved instead of destroying the entire stack.
+        let restarting_tabs: rustc_hash::FxHashSet<crate::gui::widgets::TabId> = bar
+            .tabs
+            .iter()
+            .filter(|t| t.restarting_linux)
+            .map(|t| t.id)
+            .collect();
         let mut empty_stacks = Vec::new(); // Vec<(TabId, NodeId)>
 
         for (&tab_id, pane_state) in &mut bar.panes {
+            if restarting_tabs.contains(&tab_id) {
+                continue;
+            }
             for (&node_id, stack) in &mut pane_state.stacks {
                 let before = stack.panes.len();
                 stack.panes.retain(|pane| {
@@ -615,16 +624,15 @@ impl PaneOperator for Engine {
 
         let is_empty = bar.is_empty();
         #[cfg(target_os = "macos")]
-        let shutdown_linux_vm = had_linux && !bar.has_linux_tabs();
+        let shutdown_linux_vm =
+            had_linux && !bar.has_linux_tabs() && !ctx.config.linux_machine.keep_running;
 
         #[cfg(target_os = "macos")]
         if shutdown_linux_vm {
             let paths = crate::linux_vm::paths::VmPaths::new(
                 ctx.config.linux_machine.resolved_storage_path(),
             );
-            std::thread::spawn(move || {
-                crate::linux_vm::client::shutdown_vm(&paths);
-            });
+            crate::linux_vm::client::spawn_shutdown_vm(paths);
         }
 
         if closed_any {

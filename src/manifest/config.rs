@@ -738,6 +738,7 @@ impl Config {
                 "linux_machine.memory_gb",
                 "linux_machine.disk_gb",
                 "linux_machine.mounts",
+                "linux_machine.keep_running",
             ],
         ));
         categories

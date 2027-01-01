@@ -19,6 +19,7 @@ spec:
     cpus: 4
     custom_image_path: null
     disk_gb: 20
+    keep_running: false
     linux: ubuntu
     memory_gb: 4
     mounts: []

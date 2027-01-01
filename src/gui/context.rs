@@ -256,6 +256,17 @@ impl Context {
         let scale_factor_changed =
             (self.config.scale_factor - conf.scale_factor).abs() > f64::EPSILON;
         #[cfg(target_os = "macos")]
+        let linux_image_changed = self.config.linux_machine.image_changed(&conf.linux_machine);
+        #[cfg(target_os = "macos")]
+        let linux_keep_running_enabled =
+            !self.config.linux_machine.keep_running && conf.linux_machine.keep_running;
+        #[cfg(target_os = "macos")]
+        let linux_keep_running_disabled =
+            self.config.linux_machine.keep_running && !conf.linux_machine.keep_running;
+        #[cfg(target_os = "macos")]
+        let old_linux_paths =
+            crate::linux_vm::paths::VmPaths::new(self.config.linux_machine.resolved_storage_path());
+        #[cfg(target_os = "macos")]
         let linux_mounts_changed = self.config.linux_machine.mounts != conf.linux_machine.mounts;
         let is_font_changed = (self.config.terminal.font_size - conf.terminal.font_size).abs()
             > f32::EPSILON
@@ -291,22 +302,49 @@ impl Context {
             warn!(error = %err, path = conf_path, "failed to sync quick terminal lifecycle on reload");
         }
         #[cfg(target_os = "macos")]
-        if matches!(self.mode, AppMode::Main) && linux_mounts_changed {
+        if matches!(self.mode, AppMode::Main) {
             use crate::gui::render::operators::TabOperator;
-            if engine.has_linux_tabs() {
-                match crate::linux_vm::client::sync_mounts(&self.config.linux_machine) {
-                    Ok(errs) if !errs.is_empty() => {
-                        engine.show_toast(
-                            self,
-                            format!("Linux mount error: {}", errs.join("; ")),
-                            None,
-                        );
-                    },
-                    Err(err) => {
-                        engine.show_toast(self, format!("Linux mount error: {err:#}"), None);
-                    },
-                    Ok(_) => {},
+            let has_linux_tabs = engine.has_linux_tabs();
+            if linux_image_changed {
+                if has_linux_tabs {
+                    engine
+                        .renderer
+                        .chrome
+                        .pipeline
+                        .bindings
+                        .tab_bar
+                        .set_linux_tabs_restarting(true);
                 }
+                if has_linux_tabs || self.config.linux_machine.keep_running {
+                    crate::linux_vm::client::spawn_restart_for_image_change(
+                        conf_path.to_owned(),
+                        old_linux_paths,
+                        self.config.linux_machine.clone(),
+                        has_linux_tabs,
+                        self.event_loop_proxy.clone(),
+                    );
+                }
+            } else if linux_keep_running_enabled {
+                crate::linux_vm::client::spawn_start_keep_running(
+                    conf_path.to_owned(),
+                    self.config.linux_machine.clone(),
+                    has_linux_tabs,
+                    self.event_loop_proxy.clone(),
+                );
+            } else if linux_keep_running_disabled {
+                if !has_linux_tabs {
+                    let paths = crate::linux_vm::paths::VmPaths::new(
+                        self.config.linux_machine.resolved_storage_path(),
+                    );
+                    crate::linux_vm::client::spawn_shutdown_vm(paths);
+                }
+            } else if linux_mounts_changed
+                && (has_linux_tabs || self.config.linux_machine.keep_running)
+            {
+                crate::linux_vm::client::spawn_sync_mounts(
+                    self.config.linux_machine.clone(),
+                    self.event_loop_proxy.clone(),
+                );
             }
         }
 
