@@ -1,0 +1,18 @@
+README.md
+  h_20fc4d483d1064 136
+src/linux_vm/cloud_init.rs
+  h_20fc4d483d1064 168,181,187-190,588-607,718
+src/tests/linux_vm.rs
+  h_20fc4d483d1064 22,371-381
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "160c3ebd302459dac1cd86a5028b88f2e8cd941f",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
