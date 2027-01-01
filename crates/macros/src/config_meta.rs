@@ -158,6 +158,7 @@ fn nested_inner_ty(ty: &syn::Type, ty_name: &str) -> Option<syn::Type> {
         "Window",
         "Tab",
         "QuickTerminal",
+        "LinuxMachine",
         "Pane",
         "Cursor",
         "FontFamily",

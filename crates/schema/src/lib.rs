@@ -37,6 +37,8 @@ pub enum FieldKind {
     Color,
     StringList,
     StringMap,
+    /// Structured list of host-to-guest mount entries (`host`, `guest`, `mode`).
+    MountList,
     /// Config-syntax keyboard shortcut (`F12`, `Cmd Shift Space`, `None`).
     KeyBinding,
     Nested(&'static str),
