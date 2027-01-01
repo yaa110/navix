@@ -17,7 +17,7 @@ license.workspace = true
 name = "navix"
 readme = "README.md"
 repository.workspace = true
-version = "1.10.3"
+version = "1.11.0"
 
 [workspace]
 members = [
@@ -47,10 +47,10 @@ serde-saphyr = "3.2"
 serde_json = "1.0"
 tempfile = "3.27"
 navix-bsp-tree = {path = "crates/bsp-tree", version = "1.0"}
-navix-macros = {path = "crates/macros", version = "1.1"}
+navix-macros = {path = "crates/macros", version = "1.2"}
 navix-pty = {path = "crates/pty", version = "1.1"}
-navix-schema = {path = "crates/schema", version = "1.1"}
-navix-settings = {path = "crates/settings", version = "1.2"}
+navix-schema = {path = "crates/schema", version = "1.2"}
+navix-settings = {path = "crates/settings", version = "1.3"}
 navix-vte = {path = "crates/vte", version = "1.0"}
 
 [dependencies]
@@ -96,11 +96,20 @@ navix-vte.workspace = true
 x11rb = { version = "0.14", features = ["randr"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+crossterm = "0.29"
+dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-app-kit = {version = "0.3", default-features = false, features = ["block2", "NSAppearance", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "NSTextField", "NSView", "NSWindow", "NSWorkspace", "libc"]}
 objc2-core-foundation = {version = "0.3", default-features = false, features = ["CFString", "CFURL"]}
 objc2-core-text = {version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor"]}
-objc2-foundation = {version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSGeometry", "NSNotification", "NSString", "NSURL"]}
+objc2-foundation = {version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSFileHandle", "NSGeometry", "NSNotification", "NSString", "NSURL", "NSValue"]}
+objc2-virtualization = {version = "0.3", default-features = false, features = ["std", "block2", "VZBootLoader", "VZDirectoryShare", "VZDirectorySharingDevice", "VZDirectorySharingDeviceConfiguration", "VZDiskImageStorageDeviceAttachment", "VZDiskSynchronizationMode", "VZEFIBootLoader", "VZEFIVariableStore", "VZEntropyDeviceConfiguration", "VZError", "VZFileHandleSerialPortAttachment", "VZFileSerialPortAttachment", "VZGenericMachineIdentifier", "VZGenericPlatformConfiguration", "VZMemoryBalloonDeviceConfiguration", "VZMultipleDirectoryShare", "VZNATNetworkDeviceAttachment", "VZNetworkDeviceAttachment", "VZNetworkDeviceConfiguration", "VZPlatformConfiguration", "VZSerialPortAttachment", "VZSerialPortConfiguration", "VZSharedDirectory", "VZSocketDevice", "VZSocketDeviceConfiguration", "VZStorageDeviceAttachment", "VZStorageDeviceConfiguration", "VZVirtioBlockDeviceConfiguration", "VZVirtioConsoleDeviceSerialPortConfiguration", "VZVirtioEntropyDeviceConfiguration", "VZVirtioFileSystemDevice", "VZVirtioFileSystemDeviceConfiguration", "VZVirtioNetworkDeviceConfiguration", "VZVirtioSocketConnection", "VZVirtioSocketDevice", "VZVirtioSocketDeviceConfiguration", "VZVirtioTraditionalMemoryBalloonDeviceConfiguration", "VZVirtualMachine", "VZVirtualMachineConfiguration", "VZVirtualMachineDelegate"]}
+ratatui = "0.30"
+sha2 = "0.10"
+tar = "0.4"
+tempfile.workspace = true
+ureq = {version = "3", default-features = false, features = ["native-tls", "gzip"]}
 
 [build-dependencies]
 anyhow.workspace = true

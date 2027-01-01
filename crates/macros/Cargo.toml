@@ -6,7 +6,7 @@ license.workspace = true
 name = "navix-macros"
 readme = "README.md"
 repository.workspace = true
-version = "1.1.2"
+version = "1.2.0"
 
 [lib]
 proc-macro = true
