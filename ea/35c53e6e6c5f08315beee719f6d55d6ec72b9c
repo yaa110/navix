@@ -1,0 +1,20 @@
+src/gui/render/components/term/shaper.rs
+  s_95b9d6083b27d1::t_4cbe184960f1b4 1273-1279,1284-1296,1312-1318,1415-1427,1429,1433,1437-1447,3277-3363,3365
+  s_95b9d6083b27d1::t_98f47f3825c9a0 3364,3366
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ea35c53e6e6c5f08315beee719f6d55d6ec72b9c",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
