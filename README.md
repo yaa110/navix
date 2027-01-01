@@ -28,7 +28,7 @@ Navix began as a hands-on way to learn how a terminal works—from PTYs and VTE 
 - **Helix scrollback mode**: Per-pane read-only modal navigation for scrollback with a Helix-style `helix-normal` / `helix-select` model, `Alt+H` toggle, visual cursor/selection highlights, counted word/WORD and character motions (`w`, `e`, `b`, `W`, `E`, `B`), search (`/`, `n`, `N`), jump labels (`gw`), line/document selection (`x`, `%`), selection collapse and trimming (`;`, `_`), click-to-move cursor, clipboard yank (`y`), text objects (`miw`, `miW`, `maw`, `maW`, `mi<char>`, `ma<char>`, `mim`, `mam`), and an `F1` shortcut reference. Mouse-wheel scrolling keeps the cursor visible, and mouse/PTY input and pane layout mutations stay isolated so prompt mode is unchanged.
 - **Background session restore**: Tabs, pinned state, configurable scrollback history (`tab.restore_history: none | pinned | all`), and per-tab BSP pane layouts are persisted asynchronously on layout changes and restored on startup.
 - **Built-in Settings TUI**: Open settings right inside a singleton tab (`navix config`) with fuzzy search, live validation, inline sliders/toggles/color pickers, atomic YAML saves, and instant live reload.
-- **Built-in Linux Machine (macOS)**: Run a native hardware-accelerated Linux VM directly inside Navix tabs using Apple's `Virtualization.framework` (macOS 13+, zero external tools required). Supports official **Ubuntu Server (LTS)** and **Alpine Linux** images (native ARM64 on Apple Silicon, AMD64 on Intel — no emulation) as well as custom images, with a single shared VM across multiple Linux tabs/splits/stacks, inline download progress & retry UI, NAT internet access, live on-the-fly host directory mounts (`ro`/`rw`), automatic `/Volumes` USB drive mounting under `/mnt/volumes/`, session & scrollback restore, and `navix cp` file/folder transfers.
+- **Built-in Linux Machine (macOS)**: Run a native hardware-accelerated **Ubuntu Server (LTS)** VM directly inside Navix tabs using Apple's `Virtualization.framework` (macOS 13+, zero external tools required; native ARM64 on Apple Silicon, AMD64 on Intel — no emulation). Features a single shared VM across multiple Linux tabs/splits/stacks, single-flight resumable SHA-256-verified downloads (with optional custom mirror URL), inline download progress & retry UI, optional persistent VM disk (`persist_vm`), optional always-on Docker Engine with host Unix socket bridge (`~/.navix/docker.sock`), live on-the-fly host directory mounts (`ro`/`rw`), automatic `/Volumes` USB drive mounting under `/mnt/volumes/`, session & scrollback restore, and `navix cp` file/folder transfers.
 - **Native & custom menus**: Full native macOS application menu bar (`Navix`, `File`, `Edit`, `View`, `Tab`, `Pane`, `Window`, `Help`) and `NSMenu` context menus (configurable via `window.context_menu: native | custom`) alongside custom GPU-rendered menus on Linux and macOS.
 - **Modern terminal emulation**: SIMD-accelerated `navix-vte` parser, TrueColor (24-bit RGB), 256-color, curly/double/colored underlines, strikethrough, synchronized output (`DEC 2026`), alternate screen, logical-line reflow on resize, and desktop notifications (Kitty `OSC 99` & iTerm2 `OSC 9`).
 - **Kitty Graphics Protocol**: Native GPU-rendered inline images supporting PNG, RGBA, and RGB formats, zlib compression (`o=z`), multi-chunk streaming and file transfer (`kitten icat`, `yazi`, `chafa`, `fastfetch`, `image.nvim`), 1:1 Retina pixel sharpness, and smooth scrolling with history.
@@ -130,12 +130,17 @@ Navix uses a Kubernetes-style YAML manifest format (`version`, `kind`, `spec`) f
 
 ## Linux Machine (macOS)
 
-On macOS 13+ (Apple Silicon and Intel), Navix can launch Linux terminal tabs backed by a single lightweight virtual machine powered by Apple's built-in `Virtualization.framework` — no Docker, QEMU, Lima, or external hypervisor tools are required.
+On macOS 13+ (Apple Silicon and Intel), Navix can launch **Ubuntu Server (LTS)** terminal tabs backed by a single lightweight virtual machine powered by Apple's built-in `Virtualization.framework` — no external hypervisor tools are required.
 
 - Open a Linux tab from **File → New Linux Machine**, the toolbar overflow menu (**New Linux Machine**), or `Cmd+Shift+L`.
-- Every split or stacked pane created inside a Linux tab opens a new PTY inside the same running VM.
-- Closing the last Linux tab or quitting Navix shuts the VM down cleanly (unless `linux_machine.keep_running` is enabled, which starts the VM in the background at launch and keeps it running while Navix is open).
-- Configure the VM under **Settings → Linux Machine** (`navix config`), including distribution (`ubuntu` LTS default, `alpine`, or `custom`), storage directory, CPU/RAM/disk size, live host-to-VM mounts (`ro` default or `rw`), `keep_running`, and a button to delete downloaded images (custom images are never deleted). Switching the Linux image restarts the VM and reconnects active Linux tabs in the background.
+- Every split or stacked pane created inside a Linux tab opens a new PTY inside the same running VM. Linux tabs and panes stay open on VM restart or disconnect and only close when explicitly closed.
+- Downloads are single-flight, resumable across tab or window closes, and SHA-256 verified before every boot (corrupted images are automatically purged and re-downloaded). By default Navix fetches the latest official Ubuntu Server LTS cloud image for your Mac's native architecture; you can optionally set `linux_machine.download_url` to a direct image URL (raw or QCOW2) used for future download attempts.
+- **Persistence (`linux_machine.persist_vm`, default `true`)**: keeps the VM's disk and EFI state across stops so packages and files persist. Set to `false` to wipe VM instance state on stop and boot a clean clone on every start.
+- **Docker & Always-On (`linux_machine.docker`, default `false`)**: starts the VM in the background at launch, keeps it running while Navix is open (closing Navix always stops the VM), installs and runs Docker Engine inside the VM, and bridges `/var/run/docker.sock` to `~/.navix/docker.sock` on macOS. Point your host Docker CLI at it with:
+  ```bash
+  export DOCKER_HOST="unix://$HOME/.navix/docker.sock"
+  ```
+- Configure the VM under **Settings → Linux Machine** (`navix config`), including `download_url`, `storage_path`, `cpus` (default `1`, strictly bounded `1..=host cores`), `memory_mb` (default `1024` MiB, strictly bounded `512 MiB..=host RAM`), `disk_gb` (default `20` GB sparse, `4..=512` GB; CPU/RAM/disk changes take effect after restarting the VM), a dedicated full-screen **Mounts Editor** for host-to-VM folder mounts (`ro` default or `rw`, applied when config is saved; failed mounts are skipped, logged, and reported via toast), `persist_vm`, `docker`, and actions to **Restart VM**, **Recreate VM** (when `persist_vm` is enabled), or **Delete downloaded images** (stops the VM, cleans all images/state, and disables `docker`).
 - Removable external/USB drives mounted by macOS under `/Volumes` are automatically shared into `/mnt/volumes/<Name>` inside the VM (read-write, hot-plugged live).
 
 ### Copying Files (`navix cp`)
@@ -149,17 +154,6 @@ navix cp ./project vm:/home/navix/project
 # Copy a file or folder from the Linux VM to macOS
 navix cp vm:/var/log/syslog ./syslog
 ```
-
-### Custom Linux Images
-
-When `linux_machine.linux: custom` is selected and `linux_machine.custom_image_path` is set, the image must satisfy:
-
-- **Native architecture only (no translation)**: `aarch64` (`arm64`) on Apple Silicon Macs, `x86_64` (`amd64`) on Intel Macs.
-- **Disk image format**: Standard **Raw** (`.raw`, `.img`) or **QCOW2** (`.qcow2`, `.img`, v2/v3 uncompressed or zlib-compressed, without external backing files). Raw custom images are booted directly in-place without copying; QCOW2 custom images are converted once to a sparse raw disk in `storage_path`.
-- **Boot & guest requirements**:
-  - **UEFI-bootable** GPT disk with an EFI System Partition (standard cloud images from Ubuntu, Debian, Fedora, Alpine, Rocky, etc.).
-  - **`cloud-init` (`NoCloud` datasource)** and **Python 3** (preinstalled on standard `cloud-init` images) to bootstrap the lightweight `navix-guest-agent` on first boot.
-  - Linux kernel support for **`virtio-vsock`** (`vsock` / `vmw_vsock_virtio_transport`) and **`virtiofs`** (for host mounts and USB volumes).
 
 ## Documentation
 

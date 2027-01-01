@@ -38,7 +38,7 @@ pub struct VzVmSpec {
     pub machine_id: PathBuf,
     pub boot_log: PathBuf,
     pub cpus: u32,
-    pub memory_gb: u32,
+    pub memory_mb: u64,
     pub initial_shares: Vec<(String, PathBuf, bool)>,
 }
 
@@ -294,7 +294,7 @@ fn build_configuration(spec: &VzVmSpec) -> Result<Retained<VZVirtualMachineConfi
 
     let min_mem = unsafe { VZVirtualMachineConfiguration::minimumAllowedMemorySize() };
     let max_mem = unsafe { VZVirtualMachineConfiguration::maximumAllowedMemorySize() };
-    let requested_mem = u64::from(spec.memory_gb) * 1024 * 1024 * 1024;
+    let requested_mem = spec.memory_mb.saturating_mul(1024 * 1024);
     let memory = requested_mem.clamp(min_mem, max_mem);
     unsafe { config.setMemorySize(memory) };
 

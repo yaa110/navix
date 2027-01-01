@@ -732,13 +732,14 @@ impl Config {
             "Linux Machine",
             vec![
                 "linux_machine.linux",
-                "linux_machine.custom_image_path",
+                "linux_machine.download_url",
                 "linux_machine.storage_path",
                 "linux_machine.cpus",
-                "linux_machine.memory_gb",
+                "linux_machine.memory_mb",
                 "linux_machine.disk_gb",
                 "linux_machine.mounts",
-                "linux_machine.keep_running",
+                "linux_machine.persist_vm",
+                "linux_machine.docker",
             ],
         ));
         categories

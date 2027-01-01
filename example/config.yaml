@@ -46,21 +46,23 @@ spec:
     # Hide when Quick Terminal loses focus (disable to stay open during sudo/Touch ID prompts)
     hide_on_focus_loss: true
 
-  # Built-in Linux virtual machine (macOS 13+ only)
+  # Built-in Ubuntu Server LTS virtual machine (macOS 13+ only)
   linux_machine:
-    # ubuntu (latest LTS) | alpine | custom
+    # ubuntu (Ubuntu Server LTS)
     linux: ubuntu
-    # Native-architecture UEFI .raw/.img/.qcow2 path (used only when linux: custom)
-    custom_image_path: null
-    # Directory for downloaded Ubuntu/Alpine images (null uses the application data folder)
+    # Optional direct image file URL override (empty uses official Ubuntu LTS releases)
+    download_url: null
+    # Directory for downloaded Ubuntu images and VM state (null uses the application data folder)
     storage_path: null
-    cpus: 4
-    memory_gb: 4
+    cpus: 1
+    memory_mb: 1024
     disk_gb: 20
     # Host-to-VM mounts: list of { host: /host/path, guest: /vm/path, mode: ro | rw }
     mounts: []
-    # Start the Linux VM automatically at launch and keep it alive with no Linux tabs open
-    keep_running: false
+    # Preserve VM disk and state across stops (false wipes VM state on stop for a clean VM each time)
+    persist_vm: true
+    # Keep VM running while Navix is open and expose Docker Engine at unix://$HOME/.navix/docker.sock
+    docker: false
 
   pane:
     # frame | outline | compact | borderless

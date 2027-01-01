@@ -256,16 +256,7 @@ impl Context {
         let scale_factor_changed =
             (self.config.scale_factor - conf.scale_factor).abs() > f64::EPSILON;
         #[cfg(target_os = "macos")]
-        let linux_image_changed = self.config.linux_machine.image_changed(&conf.linux_machine);
-        #[cfg(target_os = "macos")]
-        let linux_keep_running_enabled =
-            !self.config.linux_machine.keep_running && conf.linux_machine.keep_running;
-        #[cfg(target_os = "macos")]
-        let linux_keep_running_disabled =
-            self.config.linux_machine.keep_running && !conf.linux_machine.keep_running;
-        #[cfg(target_os = "macos")]
-        let old_linux_paths =
-            crate::linux_vm::paths::VmPaths::new(self.config.linux_machine.resolved_storage_path());
+        let linux_docker_changed = self.config.linux_machine.docker != conf.linux_machine.docker;
         #[cfg(target_os = "macos")]
         let linux_mounts_changed = self.config.linux_machine.mounts != conf.linux_machine.mounts;
         let is_font_changed = (self.config.terminal.font_size - conf.terminal.font_size).abs()
@@ -305,42 +296,16 @@ impl Context {
         if matches!(self.mode, AppMode::Main) {
             use crate::gui::render::operators::TabOperator;
             let has_linux_tabs = engine.has_linux_tabs();
-            if linux_image_changed {
-                if has_linux_tabs {
-                    engine
-                        .renderer
-                        .chrome
-                        .pipeline
-                        .bindings
-                        .tab_bar
-                        .set_linux_tabs_restarting(true);
-                }
-                if has_linux_tabs || self.config.linux_machine.keep_running {
-                    crate::linux_vm::client::spawn_restart_for_image_change(
-                        conf_path.to_owned(),
-                        old_linux_paths,
-                        self.config.linux_machine.clone(),
-                        has_linux_tabs,
-                        self.event_loop_proxy.clone(),
-                    );
-                }
-            } else if linux_keep_running_enabled {
-                crate::linux_vm::client::spawn_start_keep_running(
+            if linux_docker_changed {
+                crate::linux_vm::client::spawn_toggle_docker(
                     conf_path.to_owned(),
                     self.config.linux_machine.clone(),
+                    self.config.linux_machine.docker,
                     has_linux_tabs,
                     self.event_loop_proxy.clone(),
                 );
-            } else if linux_keep_running_disabled {
-                if !has_linux_tabs {
-                    let paths = crate::linux_vm::paths::VmPaths::new(
-                        self.config.linux_machine.resolved_storage_path(),
-                    );
-                    crate::linux_vm::client::spawn_shutdown_vm(paths);
-                }
-            } else if linux_mounts_changed
-                && (has_linux_tabs || self.config.linux_machine.keep_running)
-            {
+            }
+            if linux_mounts_changed && (has_linux_tabs || self.config.linux_machine.docker) {
                 crate::linux_vm::client::spawn_sync_mounts(
                     self.config.linux_machine.clone(),
                     self.event_loop_proxy.clone(),

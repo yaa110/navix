@@ -19,6 +19,14 @@ pub struct VmStatus {
     pub error: Option<String>,
     pub distro: String,
     pub version: Option<String>,
+    #[serde(default)]
+    pub docker_ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_error: Option<String>,
+    #[serde(default)]
+    pub boot_seq: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mount_errors: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -34,6 +42,15 @@ pub enum VmPhase {
     Stopping,
 }
 
+impl VmPhase {
+    pub fn is_downloading(self) -> bool {
+        matches!(
+            self,
+            Self::Preparing | Self::Downloading | Self::Verifying | Self::Converting
+        )
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DownloadProgress {
     pub downloaded_bytes: u64,
@@ -41,7 +58,7 @@ pub struct DownloadProgress {
     pub bytes_per_sec: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct MountEntrySpec {
     pub host: String,
     pub guest: String,
@@ -53,6 +70,9 @@ pub struct MountEntrySpec {
 pub enum DaemonRequest {
     Status,
     Retry,
+    AdoptParent {
+        pid: u32,
+    },
     OpenPty {
         cols: u16,
         rows: u16,
@@ -63,13 +83,21 @@ pub enum DaemonRequest {
     SyncMounts {
         mounts: Vec<MountEntrySpec>,
     },
+    SetupDocker {
+        enable: bool,
+    },
     CopyToVm {
         guest_path: String,
     },
     CopyFromVm {
         guest_path: String,
     },
-    Shutdown,
+    Shutdown {
+        #[serde(default)]
+        cleanup_instance: bool,
+        #[serde(default)]
+        allow_download_finish: bool,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -83,6 +111,22 @@ pub struct DaemonResponse {
     pub mount_errors: Vec<String>,
     #[serde(default)]
     pub is_dir: bool,
+}
+
+/// Commands sent from Settings TUI to the running main Navix terminal GUI so
+/// all VM stop/kill/restart/recreate operations happen in the main terminal.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum GuiControlRequest {
+    RestartVm,
+    RecreateVm,
+    DeleteDownloadedImages { storage_path: Option<String> },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GuiControlResponse {
+    pub ok: bool,
+    pub message: String,
 }
 
 impl DaemonResponse {

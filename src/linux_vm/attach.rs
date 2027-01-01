@@ -2,6 +2,7 @@ use std::{
     env,
     io::{self, Stdout, Write, stdout},
     os::{fd::AsRawFd, unix::net::UnixStream},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -47,33 +48,68 @@ extern "C" fn handle_sigwinch(_: libc::c_int) {
 
 /// Pane entry point for Linux Machine tabs (`navix linux-attach`).
 ///
-/// If the image is downloading or the VM is booting/errored, renders an inline
-/// progress/error screen with a Retry button; once Ready, attaches seamlessly
-/// to a fresh PTY allocated inside the single Linux VM.
-pub fn run_attach(conf_path: &str, cwd: Option<String>) -> Result<()> {
+/// Renders an inline progress/error/Retry UI while the Ubuntu image is
+/// downloading or the VM is booting, then seamlessly attaches to a guest PTY.
+/// When a VM is stopped/restarted or a shell exits, keeps the pane alive
+/// (allowing reconnect or explicit close) since Linux tabs close explicitly.
+pub fn run_attach(
+    conf_path: &str,
+    cwd: Option<String>,
+    socket_override: Option<String>,
+) -> Result<()> {
     let conf = Config::new(conf_path).unwrap_or_else(|_| {
         let mut c = Config::default();
         c.mutate();
         c
     });
-    let paths = VmPaths::new(conf.linux_machine.resolved_storage_path());
-
-    // Fast path: VM already running and ready — skip progress TUI completely.
-    if matches!(
-        client::query_status(&paths),
-        Ok(VmStatus {
-            state: VmPhase::Ready,
-            ..
-        })
-    ) {
-        return run_pty_session(&paths, cwd);
+    let mut paths = VmPaths::new(conf.linux_machine.resolved_storage_path());
+    if let Some(sock) = socket_override {
+        paths.socket_path = PathBuf::from(sock);
     }
 
-    if !wait_until_ready_with_ui(conf_path, &conf, &paths)? {
-        return Ok(());
-    }
+    loop {
+        let ready_now = matches!(
+            client::query_status(&paths),
+            Ok(VmStatus {
+                state: VmPhase::Ready,
+                ..
+            })
+        );
+        if !ready_now && !wait_until_ready_with_ui(conf_path, &conf, &paths)? {
+            return Ok(());
+        }
 
-    run_pty_session(&paths, cwd)
+        let _ = run_pty_session(&paths, cwd.clone());
+
+        // Linux tabs never auto-close when a PTY ends; wait for user to
+        // reconnect (Enter/r) or explicitly close the pane/tab.
+        if !wait_for_reconnect_prompt()? {
+            return Ok(());
+        }
+    }
+}
+
+fn wait_for_reconnect_prompt() -> Result<bool> {
+    enable_raw_mode()?;
+    let mut out = stdout();
+    let _ = write!(
+        out,
+        "\r\n\x1b[2m[Linux VM session ended — press Enter or r to reconnect, or close this pane]\x1b[0m\r\n"
+    );
+    let _ = out.flush();
+
+    let result = loop {
+        if event::poll(Duration::from_millis(200))?
+            && let Event::Key(k) = event::read()?
+        {
+            match k.code {
+                KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('R') => break Ok(true),
+                _ => {},
+            }
+        }
+    };
+    let _ = disable_raw_mode();
+    result
 }
 
 fn wait_until_ready_with_ui(conf_path: &str, conf: &Config, paths: &VmPaths) -> Result<bool> {
@@ -102,7 +138,9 @@ fn run_status_ui_loop(
     paths: &VmPaths,
 ) -> Result<bool> {
     let mut last_error: Option<String> = None;
-    if let Err(err) = client::ensure_daemon_running(conf_path, &conf.linux_machine) {
+    if !client::is_daemon_reachable(paths)
+        && let Err(err) = client::ensure_daemon_running(conf_path, &conf.linux_machine)
+    {
         last_error = Some(format!("{err:#}"));
     }
 
@@ -114,8 +152,12 @@ fn run_status_ui_loop(
                 message: "Failed to launch Linux VM daemon".to_owned(),
                 progress: None,
                 error: Some(err.clone()),
-                distro: conf.linux_machine.linux.display_name().to_owned(),
+                distro: "Ubuntu Server".to_owned(),
                 version: None,
+                docker_ready: false,
+                docker_error: None,
+                boot_seq: 0,
+                mount_errors: Vec::new(),
             }
         } else {
             match client::query_status(paths) {
@@ -125,8 +167,12 @@ fn run_status_ui_loop(
                     message: "Lost connection to Linux VM daemon".to_owned(),
                     progress: None,
                     error: Some(format!("{err:#}")),
-                    distro: conf.linux_machine.linux.display_name().to_owned(),
+                    distro: "Ubuntu Server".to_owned(),
                     version: None,
+                    docker_ready: false,
+                    docker_error: None,
+                    boot_seq: 0,
+                    mount_errors: Vec::new(),
                 },
             }
         };
@@ -142,7 +188,6 @@ fn run_status_ui_loop(
         if event::poll(Duration::from_millis(120))? {
             match event::read()? {
                 Event::Key(k) => match k.code {
-                    KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
                     KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('R')
                         if status.state == VmPhase::Error =>
                     {
@@ -168,7 +213,9 @@ fn run_status_ui_loop(
 }
 
 fn trigger_retry(conf_path: &str, conf: &Config, paths: &VmPaths) -> Result<()> {
-    client::ensure_daemon_running(conf_path, &conf.linux_machine)?;
+    if !client::is_daemon_reachable(paths) {
+        client::ensure_daemon_running(conf_path, &conf.linux_machine)?;
+    }
     let mut stream = UnixStream::connect(&paths.socket_path)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -321,7 +368,7 @@ fn render_status_screen(f: &mut ratatui::Frame, status: &VmStatus) -> Rect {
 
     f.render_widget(
         Paragraph::new(Span::styled(
-            "Press q or Esc to cancel",
+            "Closing this tab keeps an active download running in the background",
             Style::default().fg(Color::DarkGray),
         ))
         .alignment(Alignment::Center),
@@ -337,7 +384,7 @@ fn stage_hint(phase: VmPhase) -> &'static str {
         VmPhase::Downloading => "Downloading…",
         VmPhase::Verifying => "Verifying checksum…",
         VmPhase::Converting => "Preparing disk…",
-        VmPhase::Booting => "Booting Linux…",
+        VmPhase::Booting => "Booting Ubuntu…",
         VmPhase::Ready => "Ready",
         VmPhase::Error => "Error",
         VmPhase::Stopping => "Stopping…",

@@ -16,20 +16,26 @@ use crate::{
         widgets::{MenuItem, TAB_LINUX_ICON_GLYPH, Tab, TabBar},
     },
     linux_vm::{
-        catalog::{ChecksumAlgo, parse_alpine_latest_cloud, parse_ubuntu_latest_lts},
+        catalog::{descriptor_for_direct_url, parse_ubuntu_latest_lts},
         cloud_init::build_fat16_cidata,
         cp::{CopyDirection, parse_cp_endpoints},
+        daemon::{diff_mount_states, mount_share_key, plan_validated_mounts},
         paths::{
-            DownloadedImage, ImageRegistry, delete_downloaded_images, downloaded_version_for,
-            host_arch_slug,
+            DownloadedImage, ImageRegistry, VmPaths, cleanup_instance_state,
+            clone_base_to_instance, compute_file_sha256, delete_all_images_and_state,
+            downloaded_ubuntu_version, host_arch_slug, verify_or_purge_base_image,
         },
         protocol::{
-            DaemonRequest, STREAM_RESIZE, encode_resize_frame, read_frame, read_json, write_frame,
-            write_json,
+            DaemonRequest, GuiControlRequest, MountEntrySpec, STREAM_RESIZE, encode_resize_frame,
+            read_frame, read_json, write_frame, write_json,
         },
         qcow2::{QCOW2_MAGIC, convert_qcow2_to_sparse_raw, is_qcow2},
     },
-    manifest::{Config, LinuxDistro, MountMode},
+    manifest::{
+        Config, DEFAULT_VM_CPUS, DEFAULT_VM_DISK_GB, DEFAULT_VM_MEMORY_MB, LinuxDistro,
+        LinuxMachine, MAX_VM_DISK_GB, MIN_VM_CPUS, MIN_VM_DISK_GB, MIN_VM_MEMORY_MB, MountMode,
+        host_max_cpus, host_max_memory_mb,
+    },
     settings_host::NavixHost,
 };
 
@@ -74,59 +80,69 @@ fn quick_terminal_disallows_linux_machine_while_main_allows_it() {
 }
 
 #[test]
-fn settings_host_hides_custom_image_path_unless_custom_selected() {
+fn settings_host_actions_visibility_and_docker_guide() {
+    let actions = NavixHost::category_actions("Linux Machine");
+    let ids: Vec<&str> = actions.iter().map(|a| a.id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "linux_machine.restart_vm",
+            "linux_machine.recreate_vm",
+            "linux_machine.delete_downloaded_images",
+        ]
+    );
+
     let mut values = BTreeMap::new();
-    values.insert("linux_machine.linux".to_owned(), "ubuntu".to_owned());
-    assert!(!NavixHost::is_field_visible(
-        "linux_machine.custom_image_path",
-        &values
-    ));
+    values.insert("linux_machine.persist_vm".to_owned(), "true".to_owned());
+    values.insert("linux_machine.docker".to_owned(), "false".to_owned());
 
-    values.insert("linux_machine.linux".to_owned(), "alpine".to_owned());
-    assert!(!NavixHost::is_field_visible(
-        "linux_machine.custom_image_path",
+    assert!(NavixHost::is_action_visible(
+        "linux_machine.recreate_vm",
         &values
     ));
+    assert!(NavixHost::is_action_visible(
+        "linux_machine.restart_vm",
+        &values
+    ));
+    assert!(NavixHost::field_guide("linux_machine.docker", "false", &values).is_none());
 
-    values.insert("linux_machine.linux".to_owned(), "custom".to_owned());
-    assert!(NavixHost::is_field_visible(
-        "linux_machine.custom_image_path",
+    values.insert("linux_machine.persist_vm".to_owned(), "false".to_owned());
+    values.insert("linux_machine.docker".to_owned(), "true".to_owned());
+    assert!(!NavixHost::is_action_visible(
+        "linux_machine.recreate_vm",
         &values
     ));
+    let guide = NavixHost::field_guide("linux_machine.docker", "true", &values).unwrap();
+    assert!(guide.contains("DOCKER_HOST"));
+    assert!(guide.contains(".navix/docker.sock"));
 }
 
 #[test]
-fn settings_host_version_annotation_and_delete_downloaded_images_preserve_custom() {
+fn settings_host_version_annotation_and_storage_cleanup() {
     let storage = tempdir().unwrap();
-    let custom_dir = tempdir().unwrap();
-    let custom_img = custom_dir.path().join("my-custom.raw");
-    fs::write(&custom_img, b"custom-data").unwrap();
-
     let arch = host_arch_slug();
-    let ubuntu_disk = storage.path().join(format!("ubuntu-{arch}-disk.raw"));
-    fs::write(&ubuntu_disk, b"ubuntu-disk").unwrap();
+    let paths = VmPaths::new(storage.path().to_path_buf());
+    let base = paths.base_image_path(arch);
+    fs::write(&base, b"ubuntu-base-image-contents").unwrap();
+    let sha = compute_file_sha256(&base).unwrap();
+    fs::write(paths.base_checksum_path(arch), format!("{sha}\n")).unwrap();
 
     let mut reg = ImageRegistry::default();
     reg.images.insert(
-        ImageRegistry::key(LinuxDistro::Ubuntu, arch),
+        ImageRegistry::key(arch),
         DownloadedImage {
-            distro: "ubuntu".to_owned(),
             version: "26.04".to_owned(),
             arch: arch.to_owned(),
-            disk_file: format!("ubuntu-{arch}-disk.raw"),
+            disk_file: format!("ubuntu-base-{arch}.raw"),
             source_url: "https://example.invalid/ubuntu.img".to_owned(),
-            checksum: "abc".to_owned(),
+            base_sha256: sha,
         },
     );
     reg.save(storage.path()).unwrap();
 
     assert_eq!(
-        downloaded_version_for(storage.path(), LinuxDistro::Ubuntu),
+        downloaded_ubuntu_version(storage.path()),
         Some("26.04".to_owned())
-    );
-    assert_eq!(
-        downloaded_version_for(storage.path(), LinuxDistro::Custom),
-        None
     );
 
     let mut values = BTreeMap::new();
@@ -139,19 +155,69 @@ fn settings_host_version_annotation_and_delete_downloaded_images_preserve_custom
         Some("(Downloaded 26.04)".to_owned())
     );
 
-    let actions = NavixHost::category_actions("Linux Machine");
-    assert_eq!(actions.len(), 1);
-    assert_eq!(actions[0].id, "linux_machine.delete_downloaded_images");
+    // Clone base to instance, then clean only instance state.
+    clone_base_to_instance(&base, &paths.instance_disk_path()).unwrap();
+    assert!(paths.instance_disk_path().is_file());
+    cleanup_instance_state(storage.path()).unwrap();
+    assert!(!paths.instance_dir().exists());
+    assert!(base.is_file());
 
-    let msg = NavixHost::run_action(actions[0].id, &values).unwrap();
-    assert!(msg.contains("Deleted"));
-    assert!(!ubuntu_disk.exists());
-    assert!(custom_img.exists(), "custom image must never be deleted");
+    // Delete all images & state removes base, checksum, partial, instance, and registry.
+    fs::write(paths.download_part_path(arch), b"partial").unwrap();
+    fs::write(paths.download_part_meta_path(arch), b"{}").unwrap();
+    let removed = delete_all_images_and_state(storage.path()).unwrap();
+    assert!(removed >= 3);
+    assert!(!base.exists());
+    assert!(!paths.base_checksum_path(arch).exists());
+    assert!(!paths.download_part_path(arch).exists());
     assert_eq!(
         NavixHost::value_annotation("linux_machine.linux", "ubuntu", &values),
         None
     );
-    assert_eq!(delete_downloaded_images(storage.path()).unwrap(), 0);
+    assert_eq!(delete_all_images_and_state(storage.path()).unwrap(), 0);
+}
+
+#[test]
+fn verify_or_purge_base_image_checks_sha256_and_purges_corrupt_files() {
+    let storage = tempdir().unwrap();
+    let arch = host_arch_slug();
+    let paths = VmPaths::new(storage.path().to_path_buf());
+    let base = paths.base_image_path(arch);
+    let checksum = paths.base_checksum_path(arch);
+
+    fs::write(&base, b"valid-image-bytes").unwrap();
+    let sha = compute_file_sha256(&base).unwrap();
+    fs::write(&checksum, format!("{sha}\n")).unwrap();
+    let mut reg = ImageRegistry::default();
+    reg.images.insert(
+        ImageRegistry::key(arch),
+        DownloadedImage {
+            version: "24.04".to_owned(),
+            arch: arch.to_owned(),
+            disk_file: format!("ubuntu-base-{arch}.raw"),
+            source_url: "https://example.invalid/ubuntu.img".to_owned(),
+            base_sha256: sha,
+        },
+    );
+    reg.save(storage.path()).unwrap();
+
+    // Intact image passes verification.
+    assert_eq!(
+        verify_or_purge_base_image(&paths, arch).unwrap(),
+        Some("24.04".to_owned())
+    );
+
+    // Tampered image is purged along with checksum and registry entry.
+    fs::write(&base, b"corrupted-image-bytes").unwrap();
+    assert_eq!(verify_or_purge_base_image(&paths, arch).unwrap(), None);
+    assert!(!base.exists());
+    assert!(!checksum.exists());
+    assert_eq!(downloaded_ubuntu_version(storage.path()), None);
+
+    // Image with no checksum sidecar and no registry entry is also purged.
+    fs::write(&base, b"unverified-image").unwrap();
+    assert_eq!(verify_or_purge_base_image(&paths, arch).unwrap(), None);
+    assert!(!base.exists());
 }
 
 #[test]
@@ -203,47 +269,23 @@ fn ubuntu_catalog_picks_latest_lts_for_matching_arch() {
     let desc = parse_ubuntu_latest_lts(json, "arm64").unwrap();
     assert_eq!(desc.version, "26.04");
     assert_eq!(desc.arch, "arm64");
-    assert_eq!(desc.checksum_algo, ChecksumAlgo::Sha256);
-    assert_eq!(desc.checksum_hex, "ccc");
+    assert_eq!(desc.expected_sha256.as_deref(), Some("ccc"));
     assert!(desc.url.ends_with("ubuntu-26.04-server-cloudimg-arm64.img"));
     assert!(parse_ubuntu_latest_lts(json, "amd64").is_err());
 }
 
 #[test]
-fn alpine_catalog_picks_nocloud_uefi_cloudinit_for_arch() {
-    let yaml = r#"
-- file: aws_alpine-3.22.0-aarch64-uefi-tiny-r0.qcow2
-  arch: aarch64
-  cloud: aws
-  firmware: uefi
-  bootstrap: tiny
-  version: "3.22.0"
-  sha512: "111"
-- file: nocloud_alpine-3.22.1-aarch64-uefi-cloudinit-r0.qcow2
-  arch: aarch64
-  cloud: nocloud
-  firmware: uefi
-  bootstrap: cloudinit
-  version: "3.22.1"
-  sha512: "ABCDEF"
-- file: nocloud_alpine-3.22.1-x86_64-uefi-cloudinit-r0.qcow2
-  arch: x86_64
-  cloud: nocloud
-  firmware: uefi
-  bootstrap: cloudinit
-  version: "3.22.1"
-  sha256: "999"
-"#;
+fn direct_download_url_descriptor_extracts_ubuntu_version() {
+    let desc = descriptor_for_direct_url(
+        "https://mirror.example.com/ubuntu-26.04-server-cloudimg-arm64.img",
+        "arm64",
+    );
+    assert_eq!(desc.version, "26.04");
+    assert_eq!(desc.arch, "arm64");
+    assert!(desc.expected_sha256.is_none());
 
-    let arm = parse_alpine_latest_cloud(yaml, "arm64").unwrap();
-    assert_eq!(arm.version, "3.22.1");
-    assert_eq!(arm.checksum_algo, ChecksumAlgo::Sha512);
-    assert_eq!(arm.checksum_hex, "abcdef");
-
-    let x64 = parse_alpine_latest_cloud(yaml, "amd64").unwrap();
-    assert_eq!(x64.version, "3.22.1");
-    assert_eq!(x64.checksum_algo, ChecksumAlgo::Sha256);
-    assert_eq!(x64.checksum_hex, "999");
+    let fallback = descriptor_for_direct_url("https://mirror.example.com/custom-lts.img", "amd64");
+    assert_eq!(fallback.version, "custom-url");
 }
 
 #[test]
@@ -252,7 +294,6 @@ fn qcow2_decoder_handles_raw_compressed_and_sparse_clusters() {
     let qcow_path = dir.path().join("test.qcow2");
     let raw_path = dir.path().join("out.raw");
 
-    // Build a minimal QCOW2 v3 image with cluster_bits = 12 (4096-byte clusters) and 3 clusters.
     let cluster_bits: u32 = 12;
     let cluster_size: usize = 1 << cluster_bits;
     let virtual_size: u64 = (cluster_size * 3) as u64;
@@ -276,18 +317,14 @@ fn qcow2_decoder_handles_raw_compressed_and_sparse_clusters() {
     img[4..8].copy_from_slice(&3u32.to_be_bytes());
     img[20..24].copy_from_slice(&cluster_bits.to_be_bytes());
     img[24..32].copy_from_slice(&virtual_size.to_be_bytes());
-    img[36..40].copy_from_slice(&1u32.to_be_bytes()); // l1_size = 1
+    img[36..40].copy_from_slice(&1u32.to_be_bytes());
     img[40..48].copy_from_slice(&l1_offset.to_be_bytes());
-    img[96..100].copy_from_slice(&104u32.to_be_bytes()); // header_length
+    img[96..100].copy_from_slice(&104u32.to_be_bytes());
 
-    // L1[0] -> l2_offset
     img[l1_offset as usize..l1_offset as usize + 8].copy_from_slice(&l2_offset.to_be_bytes());
 
-    // L2[0] -> uncompressed cluster at c0_offset
     let l2_0 = c0_offset | (1u64 << 63);
     img[l2_offset as usize..l2_offset as usize + 8].copy_from_slice(&l2_0.to_be_bytes());
-    // L2[1] -> zero/unallocated (0)
-    // L2[2] -> zlib-compressed cluster at c2_comp_offset
     let csize_shift = 62 - (cluster_bits - 8);
     let nb_sectors_minus_1 = (c2_compressed.len().div_ceil(512).saturating_sub(1)) as u64;
     let l2_2 = (1u64 << 62) | (nb_sectors_minus_1 << csize_shift) | c2_comp_offset;
@@ -326,7 +363,7 @@ fn fat16_cidata_contains_boot_signature_label_and_files() {
 }
 
 #[test]
-fn protocol_frames_and_resize_encoding_round_trip() {
+fn protocol_frames_and_control_messages_round_trip() {
     let mut buf = Vec::new();
     let req = DaemonRequest::OpenPty {
         cols: 120,
@@ -336,11 +373,22 @@ fn protocol_frames_and_resize_encoding_round_trip() {
         colorterm: "truecolor".to_owned(),
     };
     write_json(&mut buf, &req).unwrap();
+    write_json(&mut buf, &DaemonRequest::AdoptParent { pid: 4242 }).unwrap();
+    write_json(&mut buf, &DaemonRequest::SetupDocker { enable: true }).unwrap();
+    write_json(
+        &mut buf,
+        &DaemonRequest::Shutdown {
+            cleanup_instance: true,
+            allow_download_finish: true,
+        },
+    )
+    .unwrap();
+    write_json(&mut buf, &GuiControlRequest::RestartVm).unwrap();
     write_frame(&mut buf, &encode_resize_frame(132, 50)).unwrap();
 
     let mut cur = Cursor::new(buf);
-    let decoded: DaemonRequest = read_json(&mut cur).unwrap();
-    match decoded {
+    let first: DaemonRequest = read_json(&mut cur).unwrap();
+    match first {
         DaemonRequest::OpenPty {
             cols, rows, cwd, ..
         } => {
@@ -349,6 +397,21 @@ fn protocol_frames_and_resize_encoding_round_trip() {
         },
         _ => panic!("unexpected variant"),
     }
+    let second: DaemonRequest = read_json(&mut cur).unwrap();
+    assert!(matches!(second, DaemonRequest::AdoptParent { pid: 4242 }));
+    let third: DaemonRequest = read_json(&mut cur).unwrap();
+    assert!(matches!(third, DaemonRequest::SetupDocker { enable: true }));
+    let fourth: DaemonRequest = read_json(&mut cur).unwrap();
+    assert!(matches!(
+        fourth,
+        DaemonRequest::Shutdown {
+            cleanup_instance: true,
+            allow_download_finish: true
+        }
+    ));
+    let fifth: GuiControlRequest = read_json(&mut cur).unwrap();
+    assert!(matches!(fifth, GuiControlRequest::RestartVm));
+
     let frame = read_frame(&mut cur).unwrap().unwrap();
     assert_eq!(frame[0], STREAM_RESIZE);
     assert_eq!(u16::from_be_bytes([frame[1], frame[2]]), 132);
@@ -377,15 +440,17 @@ fn cp_endpoint_parsing_handles_directions_and_errors() {
 }
 
 #[test]
-fn linux_machine_config_deserializes_mounts_with_ro_default() {
+fn linux_machine_config_deserializes_defaults_and_mounts() {
     let yaml = r#"
 version: "1.0"
 kind: Config
 spec:
   linux_machine:
-    linux: alpine
+    linux: ubuntu
+    download_url: https://mirror.example.com/ubuntu-26.04-server-cloudimg-arm64.img
     cpus: 2
-    memory_gb: 2
+    memory_mb: 2048
+    disk_gb: 32
     mounts:
       - host: ~/code
         guest: /mnt/code
@@ -395,16 +460,105 @@ spec:
 "#;
     let doc: serde_json::Value = serde_saphyr::from_str(yaml).unwrap();
     let cfg: Config = serde_json::from_value(doc["spec"].clone()).unwrap();
-    assert_eq!(cfg.linux_machine.linux, LinuxDistro::Alpine);
+    assert_eq!(cfg.linux_machine.linux, LinuxDistro::Ubuntu);
+    assert_eq!(
+        cfg.linux_machine.custom_download_url(),
+        Some("https://mirror.example.com/ubuntu-26.04-server-cloudimg-arm64.img")
+    );
     assert_eq!(cfg.linux_machine.cpus, 2);
+    assert_eq!(cfg.linux_machine.memory_mb, 2048);
+    assert_eq!(cfg.linux_machine.disk_gb, 32);
     assert_eq!(cfg.linux_machine.mounts.len(), 2);
     assert_eq!(cfg.linux_machine.mounts[0].mode, MountMode::Ro);
     assert_eq!(cfg.linux_machine.mounts[1].mode, MountMode::Rw);
-    assert!(!cfg.linux_machine.keep_running);
+    assert!(cfg.linux_machine.persist_vm);
+    assert!(!cfg.linux_machine.docker);
+    assert!(LinuxMachine::docker_host_guide().contains("DOCKER_HOST"));
 }
 
 #[test]
-fn linux_tab_uses_lucide_package_icon_and_supports_restart_flag() {
+fn linux_machine_resource_defaults_and_strict_host_bounds() {
+    let def = LinuxMachine::default();
+    assert_eq!(def.cpus, DEFAULT_VM_CPUS);
+    assert_eq!(def.cpus, 1);
+    assert_eq!(def.memory_mb, DEFAULT_VM_MEMORY_MB);
+    assert_eq!(def.memory_mb, 1024);
+    assert_eq!(def.disk_gb, DEFAULT_VM_DISK_GB);
+    assert_eq!(def.disk_gb, 20);
+
+    let cpu_bounds = NavixHost::int_bounds("linux_machine.cpus").unwrap();
+    assert_eq!(
+        cpu_bounds,
+        (i128::from(MIN_VM_CPUS), i128::from(host_max_cpus()))
+    );
+    let mem_bounds = NavixHost::int_bounds("linux_machine.memory_mb").unwrap();
+    assert_eq!(
+        mem_bounds,
+        (
+            i128::from(MIN_VM_MEMORY_MB),
+            i128::from(host_max_memory_mb())
+        )
+    );
+    let disk_bounds = NavixHost::int_bounds("linux_machine.disk_gb").unwrap();
+    assert_eq!(
+        disk_bounds,
+        (i128::from(MIN_VM_DISK_GB), i128::from(MAX_VM_DISK_GB))
+    );
+    assert_eq!(NavixHost::int_step("linux_machine.memory_mb"), Some(256));
+
+    let low = LinuxMachine {
+        cpus: 0,
+        memory_mb: 64,
+        disk_gb: 1,
+        ..LinuxMachine::default()
+    };
+    assert_eq!(low.clamped_cpus(), MIN_VM_CPUS);
+    assert_eq!(low.clamped_memory_mb(), MIN_VM_MEMORY_MB);
+    assert_eq!(low.clamped_disk_gb(), MIN_VM_DISK_GB);
+
+    let high = LinuxMachine {
+        cpus: 9999,
+        memory_mb: 999_999_999,
+        disk_gb: 9999,
+        ..LinuxMachine::default()
+    };
+    assert_eq!(high.clamped_cpus(), host_max_cpus());
+    assert_eq!(high.clamped_memory_mb(), host_max_memory_mb());
+    assert_eq!(high.clamped_disk_gb(), MAX_VM_DISK_GB);
+
+    // Dynamic bounds are strictly enforced by navix-settings validation.
+    let int_kind = navix_schema::FieldKind::Int {
+        min: Some(1),
+        max: Some(999_999),
+    };
+    assert!(
+        navix_settings::validate::validate_field_edit::<NavixHost>(
+            "linux_machine.cpus",
+            &int_kind,
+            &(host_max_cpus() + 1).to_string()
+        )
+        .is_err()
+    );
+    assert!(
+        navix_settings::validate::validate_field_edit::<NavixHost>(
+            "linux_machine.memory_mb",
+            &int_kind,
+            "256"
+        )
+        .is_err()
+    );
+    assert!(
+        navix_settings::validate::validate_field_edit::<NavixHost>(
+            "linux_machine.memory_mb",
+            &int_kind,
+            &(host_max_memory_mb() + 1).to_string()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn linux_tab_uses_lucide_package_icon() {
     assert_eq!(TAB_LINUX_ICON_GLYPH, "\u{e129}");
     let items = MenuItem::overflow_items(1.0, 14.0);
     assert!(matches!(
@@ -428,38 +582,88 @@ fn linux_tab_uses_lucide_package_icon_and_supports_restart_flag() {
         has_bell: false,
         is_settings: false,
         is_linux: true,
-        restarting_linux: false,
         history_loading: None,
         visual_offset_x: 0.0,
     });
-    bar.set_linux_tabs_restarting(true);
-    assert!(bar.tabs[0].restarting_linux);
-    bar.set_linux_tabs_restarting(false);
-    assert!(!bar.tabs[0].restarting_linux);
+    assert!(bar.tabs[0].is_linux);
 }
 
 #[test]
-fn linux_machine_image_change_detection_tracks_distro_custom_path_and_storage() {
-    use crate::manifest::LinuxMachine;
+fn mount_validation_skips_files_missing_folders_and_duplicates_while_keeping_valid_mounts() {
+    let dir = tempdir().unwrap();
+    let valid_folder = dir.path().join("project");
+    let valid_folder_2 = dir.path().join("docs");
+    let regular_file = dir.path().join("notes.txt");
+    let missing_folder = dir.path().join("does-not-exist");
 
-    let base = LinuxMachine::default();
-    let mut same = base.clone();
-    same.keep_running = true;
-    same.cpus = 8;
-    assert!(!base.image_changed(&same));
+    fs::create_dir_all(&valid_folder).unwrap();
+    fs::create_dir_all(&valid_folder_2).unwrap();
+    fs::write(&regular_file, b"hello").unwrap();
 
-    let mut alpine = base.clone();
-    alpine.linux = LinuxDistro::Alpine;
-    assert!(base.image_changed(&alpine));
+    let configured = vec![
+        MountEntrySpec {
+            host: regular_file.to_string_lossy().into_owned(),
+            guest: "/mnt/file".to_owned(),
+            read_only: true,
+        },
+        MountEntrySpec {
+            host: missing_folder.to_string_lossy().into_owned(),
+            guest: "/mnt/missing".to_owned(),
+            read_only: true,
+        },
+        MountEntrySpec {
+            host: valid_folder.to_string_lossy().into_owned(),
+            guest: "/mnt/project".to_owned(),
+            read_only: true,
+        },
+        MountEntrySpec {
+            host: valid_folder_2.to_string_lossy().into_owned(),
+            guest: "/mnt/project".to_owned(),
+            read_only: false,
+        },
+        MountEntrySpec {
+            host: valid_folder_2.to_string_lossy().into_owned(),
+            guest: "/mnt/docs".to_owned(),
+            read_only: false,
+        },
+    ];
 
-    let mut custom_a = base.clone();
-    custom_a.linux = LinuxDistro::Custom;
-    custom_a.custom_image_path = Some("/tmp/a.raw".to_owned());
-    let mut custom_b = custom_a.clone();
-    custom_b.custom_image_path = Some("/tmp/b.raw".to_owned());
-    assert!(custom_a.image_changed(&custom_b));
+    let (desired, errors) = plan_validated_mounts(&configured, &[]);
+    assert_eq!(desired.len(), 2);
+    assert_eq!(errors.len(), 3);
+    assert!(errors[0].contains("only folders can be mounted"));
+    assert!(errors[1].contains("host folder does not exist"));
+    assert!(errors[2].contains("duplicate VM mount path"));
+}
 
-    let mut other_storage = base.clone();
-    other_storage.storage_path = Some("/tmp/other-images".to_owned());
-    assert!(base.image_changed(&other_storage));
+#[test]
+fn mount_state_diff_deletes_then_creates_on_change_and_keeps_unchanged() {
+    let a_ro = MountEntrySpec {
+        host: "/tmp/a".to_owned(),
+        guest: "/mnt/a".to_owned(),
+        read_only: true,
+    };
+    let a_rw = MountEntrySpec {
+        host: "/tmp/a".to_owned(),
+        guest: "/mnt/a".to_owned(),
+        read_only: false,
+    };
+    let b = MountEntrySpec {
+        host: "/tmp/b".to_owned(),
+        guest: "/mnt/b".to_owned(),
+        read_only: true,
+    };
+
+    let mut applied = BTreeMap::new();
+    applied.insert(mount_share_key(&a_ro), a_ro.clone());
+    applied.insert(mount_share_key(&b), b.clone());
+
+    let mut desired = BTreeMap::new();
+    desired.insert(mount_share_key(&a_rw), a_rw.clone());
+    desired.insert(mount_share_key(&b), b.clone());
+
+    let (removed, added) = diff_mount_states(&applied, &desired);
+    assert_eq!(removed, vec![mount_share_key(&a_ro)]);
+    assert_eq!(added, vec![mount_share_key(&a_rw)]);
+    assert_ne!(mount_share_key(&a_ro), mount_share_key(&a_rw));
 }

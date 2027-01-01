@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::Result;
 use cosmic_text::fontdb::Database;
-use navix_settings::{CategoryAction, Host, KeymapData, KeymapEntry, ThemePreview};
+use navix_settings::{ActionOutcome, CategoryAction, Host, KeymapData, KeymapEntry, ThemePreview};
 use serde_json::json;
 use strum::IntoEnumIterator as _;
 use winit::keyboard::KeyCode;
@@ -25,10 +25,11 @@ use winit::keyboard::KeyCode;
 use crate::{
     color::Color,
     gui::handlers::Action,
-    linux_vm::paths::{delete_downloaded_images, downloaded_version_for},
+    linux_vm::paths::{delete_all_images_and_state, downloaded_ubuntu_version},
     manifest::{
-        Config, KeyBinding, KeyMapping, KeymapSpec, LinuxDistro, LinuxMachine, Spec as _, Theme,
-        default_vm_cpus, enum_variants, expand_tilde,
+        Config, DEFAULT_VM_CPUS, DEFAULT_VM_DISK_GB, DEFAULT_VM_MEMORY_MB, KeyBinding, KeyMapping,
+        KeymapSpec, LinuxMachine, MAX_VM_DISK_GB, MIN_VM_CPUS, MIN_VM_DISK_GB, MIN_VM_MEMORY_MB,
+        Spec as _, Theme, enum_variants, expand_tilde, host_max_cpus, host_max_memory_mb,
     },
     quick_terminal::controller,
 };
@@ -139,6 +140,7 @@ impl Host for NavixHost {
             "terminal.cursor.unfocused" => "hollow",
             "keymap" => "default",
             "linux_machine.linux" => "ubuntu",
+            "linux_machine.download_url" => "",
             "linux_machine.storage_path" => {
                 return Some(
                     LinuxMachine::default_storage_path()
@@ -146,11 +148,12 @@ impl Host for NavixHost {
                         .into_owned(),
                 );
             },
-            "linux_machine.cpus" => return Some(default_vm_cpus().to_string()),
-            "linux_machine.memory_gb" => "4",
-            "linux_machine.disk_gb" => "20",
+            "linux_machine.cpus" => return Some(DEFAULT_VM_CPUS.to_string()),
+            "linux_machine.memory_mb" => return Some(DEFAULT_VM_MEMORY_MB.to_string()),
+            "linux_machine.disk_gb" => return Some(DEFAULT_VM_DISK_GB.to_string()),
             "linux_machine.mounts" => "[]",
-            "linux_machine.keep_running" => "false",
+            "linux_machine.persist_vm" => "true",
+            "linux_machine.docker" => "false",
             _ => return None,
         };
         Some(val.to_owned())
@@ -319,61 +322,148 @@ impl Host for NavixHost {
         Ok(target.to_string_lossy().into_owned())
     }
 
-    fn is_field_visible(path: &str, values: &BTreeMap<String, String>) -> bool {
-        if path == "linux_machine.custom_image_path" {
+    fn is_action_visible(action_id: &str, values: &BTreeMap<String, String>) -> bool {
+        if action_id == "linux_machine.recreate_vm" {
             return values
-                .get("linux_machine.linux")
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("custom"));
+                .get("linux_machine.persist_vm")
+                .map(|v| !v.trim().eq_ignore_ascii_case("false"))
+                .unwrap_or(true);
         }
         true
     }
 
     fn value_annotation(
         path: &str,
-        value: &str,
+        _value: &str,
         values: &BTreeMap<String, String>,
     ) -> Option<String> {
         if path != "linux_machine.linux" {
             return None;
         }
-        let distro = match value.trim().to_ascii_lowercase().as_str() {
-            "ubuntu" => LinuxDistro::Ubuntu,
-            "alpine" => LinuxDistro::Alpine,
-            _ => return None,
-        };
         let storage = resolve_storage_dir_from_values(values);
-        let version = downloaded_version_for(&storage, distro)?;
+        let version = downloaded_ubuntu_version(&storage)?;
         Some(format!("(Downloaded {version})"))
+    }
+
+    fn field_guide(path: &str, value: &str, _values: &BTreeMap<String, String>) -> Option<String> {
+        if path == "linux_machine.docker" && value.trim().eq_ignore_ascii_case("true") {
+            return Some(LinuxMachine::docker_host_guide().to_owned());
+        }
+        None
+    }
+
+    fn int_bounds(path: &str) -> Option<(i128, i128)> {
+        match path {
+            "linux_machine.cpus" => Some((i128::from(MIN_VM_CPUS), i128::from(host_max_cpus()))),
+            "linux_machine.memory_mb" => Some((
+                i128::from(MIN_VM_MEMORY_MB),
+                i128::from(host_max_memory_mb()),
+            )),
+            "linux_machine.disk_gb" => {
+                Some((i128::from(MIN_VM_DISK_GB), i128::from(MAX_VM_DISK_GB)))
+            },
+            _ => None,
+        }
+    }
+
+    fn int_step(path: &str) -> Option<i128> {
+        match path {
+            "linux_machine.memory_mb" => Some(256),
+            "linux_machine.cpus" | "linux_machine.disk_gb" => Some(1),
+            _ => None,
+        }
     }
 
     fn category_actions(category: &str) -> Vec<CategoryAction> {
         if cfg!(target_os = "macos") && category == "Linux Machine" {
-            vec![CategoryAction {
-                id: "linux_machine.delete_downloaded_images",
-                label: "Delete downloaded images",
-                description: "Remove downloaded Ubuntu and Alpine images from storage (custom images are never deleted)",
-            }]
+            vec![
+                CategoryAction {
+                    id: "linux_machine.restart_vm",
+                    label: "Restart VM",
+                    description: "Restart the Ubuntu VM if it is currently running and reconnect active Linux tabs",
+                },
+                CategoryAction {
+                    id: "linux_machine.recreate_vm",
+                    label: "Recreate VM",
+                    description: "Stop the VM, wipe all persisted VM state/files, start a clean VM, and reconnect active Linux tabs",
+                },
+                CategoryAction {
+                    id: "linux_machine.delete_downloaded_images",
+                    label: "Delete downloaded images",
+                    description: "Stop the VM, remove all downloaded Ubuntu images and VM state, and turn off Docker always-on mode",
+                },
+            ]
         } else {
             Vec::new()
         }
     }
 
-    fn run_action(action_id: &str, values: &BTreeMap<String, String>) -> Result<String> {
-        match action_id {
-            "linux_machine.delete_downloaded_images" => {
-                let storage = resolve_storage_dir_from_values(values);
-                let removed = delete_downloaded_images(&storage)?;
-                if removed == 0 {
-                    Ok("No downloaded Linux images were present.".to_owned())
-                } else {
-                    Ok(format!(
-                        "Deleted {removed} downloaded Linux image file(s) from {}.",
-                        storage.display()
-                    ))
-                }
-            },
-            other => anyhow::bail!("unknown settings action `{other}`"),
+    fn run_action(
+        action_id: &str,
+        conf_path: &str,
+        values: &BTreeMap<String, String>,
+    ) -> Result<ActionOutcome> {
+        #[cfg(target_os = "macos")]
+        {
+            use crate::linux_vm::{
+                client, paths::cleanup_instance_state, protocol::GuiControlRequest,
+            };
+            match action_id {
+                "linux_machine.restart_vm" => {
+                    return match client::send_gui_control_request(&GuiControlRequest::RestartVm)? {
+                        Some(resp) => Ok(ActionOutcome::message(resp.message)),
+                        None => Ok(ActionOutcome::message(
+                            "Navix terminal is not running; cannot restart VM.",
+                        )),
+                    };
+                },
+                "linux_machine.recreate_vm" => {
+                    return match client::send_gui_control_request(&GuiControlRequest::RecreateVm)? {
+                        Some(resp) => Ok(ActionOutcome::message(resp.message)),
+                        None => {
+                            let storage = resolve_storage_dir_from_values(values);
+                            cleanup_instance_state(&storage)?;
+                            Ok(ActionOutcome::message(
+                                "Cleared VM state; next launch will create a fresh VM.",
+                            ))
+                        },
+                    };
+                },
+                "linux_machine.delete_downloaded_images" => {
+                    let storage_raw = values
+                        .get("linux_machine.storage_path")
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty() && s != "(unset)");
+                    if let Some(resp) = client::send_gui_control_request(
+                        &GuiControlRequest::DeleteDownloadedImages {
+                            storage_path: storage_raw,
+                        },
+                    )? {
+                        return Ok(ActionOutcome::message(resp.message)
+                            .with_field("linux_machine.docker", "false"));
+                    }
+                    let storage = resolve_storage_dir_from_values(values);
+                    let removed = delete_all_images_and_state(&storage)?;
+                    let mut edits = BTreeMap::new();
+                    edits.insert("linux_machine.docker".to_owned(), "false".to_owned());
+                    let _ = navix_settings::save_config(conf_path, &edits);
+                    let msg = if removed == 0 {
+                        "No downloaded Ubuntu images or VM state were present.".to_owned()
+                    } else {
+                        format!(
+                            "Deleted {removed} downloaded image/state item(s) from {}.",
+                            storage.display()
+                        )
+                    };
+                    return Ok(
+                        ActionOutcome::message(msg).with_field("linux_machine.docker", "false")
+                    );
+                },
+                _ => {},
+            }
         }
+        let _ = (action_id, conf_path, values, delete_all_images_and_state);
+        anyhow::bail!("unknown settings action `{action_id}`")
     }
 }
 

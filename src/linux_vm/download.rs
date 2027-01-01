@@ -1,40 +1,40 @@
 use std::{
-    fs::{self, File},
+    fs::{self, OpenOptions},
     io::{Read, Write},
     path::Path,
     time::Instant,
 };
 
 use anyhow::{Context, Result, bail};
-use sha2::{Digest, Sha256, Sha512};
+use serde::{Deserialize, Serialize};
+use tracing::{error, warn};
 
-use crate::{
-    linux_vm::{
-        catalog::{
-            ALPINE_RELEASES_YAML_URL, ChecksumAlgo, ImageDescriptor, UBUNTU_STREAMS_URL,
-            parse_alpine_latest_cloud, parse_ubuntu_latest_lts,
-        },
-        paths::host_arch_slug,
-        protocol::DownloadProgress,
+use crate::linux_vm::{
+    catalog::{
+        ImageDescriptor, UBUNTU_STREAMS_URL, descriptor_for_direct_url, parse_ubuntu_latest_lts,
     },
-    manifest::LinuxDistro,
+    paths::{VmPaths, compute_file_sha256, host_arch_slug},
+    protocol::DownloadProgress,
 };
 
-pub fn resolve_official_image(distro: LinuxDistro) -> Result<ImageDescriptor> {
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct PartMeta {
+    url: String,
+    version: String,
+    expected_sha256: Option<String>,
+    total_bytes: Option<u64>,
+}
+
+/// Resolves the Ubuntu Server LTS image descriptor (custom direct URL if configured,
+/// otherwise official Ubuntu SimpleStreams latest LTS).
+pub fn resolve_ubuntu_image(custom_url: Option<&str>) -> Result<ImageDescriptor> {
     let arch = host_arch_slug();
-    match distro {
-        LinuxDistro::Ubuntu => {
-            let body = fetch_text(UBUNTU_STREAMS_URL)
-                .context("failed to query official Ubuntu cloud image catalog")?;
-            parse_ubuntu_latest_lts(&body, arch)
-        },
-        LinuxDistro::Alpine => {
-            let body = fetch_text(ALPINE_RELEASES_YAML_URL)
-                .context("failed to query official Alpine Linux cloud release catalog")?;
-            parse_alpine_latest_cloud(&body, arch)
-        },
-        LinuxDistro::Custom => bail!("custom images are not downloaded from a catalog"),
+    if let Some(url) = custom_url.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(descriptor_for_direct_url(url, arch));
     }
+    let body = fetch_text(UBUNTU_STREAMS_URL)
+        .context("failed to query official Ubuntu cloud image catalog")?;
+    parse_ubuntu_latest_lts(&body, arch)
 }
 
 fn fetch_text(url: &str) -> Result<String> {
@@ -48,47 +48,167 @@ fn fetch_text(url: &str) -> Result<String> {
         .with_context(|| format!("failed to read HTTP body from {url}"))
 }
 
-/// Downloads `desc.url` into `dst_path` atomically while verifying its official
-/// SHA-256 or SHA-512 checksum and emitting streaming progress updates.
-pub fn download_and_verify<F>(
+/// Resumable HTTPS download with SHA-256 verification.
+///
+/// Reuses an existing `.part` file via HTTP `Range` when it matches the same URL.
+/// If checksum verification fails after completion, removes the corrupted `.part`
+/// file and retries once from scratch.
+pub fn download_and_verify_resumable<F>(
     desc: &ImageDescriptor,
+    paths: &VmPaths,
     dst_path: &Path,
     mut on_progress: F,
+) -> Result<String>
+where
+    F: FnMut(DownloadProgress),
+{
+    let part_path = paths.download_part_path(&desc.arch);
+    let meta_path = paths.download_part_meta_path(&desc.arch);
+    fs::create_dir_all(&paths.storage_dir)?;
+
+    for attempt in 0..2 {
+        download_into_part(desc, &part_path, &meta_path, &mut on_progress)?;
+
+        let actual_sha = compute_file_sha256(&part_path)
+            .with_context(|| format!("failed to hash {}", part_path.display()))?;
+        if let Some(expected) = desc.expected_sha256.as_deref()
+            && !expected.is_empty()
+            && actual_sha != expected
+        {
+            let _ = fs::remove_file(&part_path);
+            let _ = fs::remove_file(&meta_path);
+            if attempt == 0 {
+                warn!(
+                    url = %desc.url,
+                    expected,
+                    actual = %actual_sha,
+                    "downloaded Ubuntu image SHA-256 mismatch; deleting and retrying download"
+                );
+                continue;
+            }
+            error!(
+                url = %desc.url,
+                expected,
+                actual = %actual_sha,
+                "downloaded Ubuntu image SHA-256 mismatch after retry"
+            );
+            bail!(
+                "SHA-256 checksum mismatch for {} (expected {}, got {})",
+                desc.url,
+                expected,
+                actual_sha
+            );
+        }
+
+        fs::rename(&part_path, dst_path)
+            .with_context(|| format!("failed to finalize {}", dst_path.display()))?;
+        let _ = fs::remove_file(&meta_path);
+        return Ok(actual_sha);
+    }
+
+    unreachable!()
+}
+
+fn download_into_part<F>(
+    desc: &ImageDescriptor,
+    part_path: &Path,
+    meta_path: &Path,
+    on_progress: &mut F,
 ) -> Result<()>
 where
     F: FnMut(DownloadProgress),
 {
-    if let Some(parent) = dst_path.parent() {
-        fs::create_dir_all(parent)?;
+    let existing_meta = fs::read_to_string(meta_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<PartMeta>(&s).ok());
+    let mut resume_from = match (&existing_meta, fs::metadata(part_path).ok()) {
+        (Some(meta), Some(file_meta)) if meta.url == desc.url && file_meta.len() > 0 => {
+            if let Some(total) = meta.total_bytes
+                && file_meta.len() == total
+            {
+                on_progress(DownloadProgress {
+                    downloaded_bytes: total,
+                    total_bytes: Some(total),
+                    bytes_per_sec: 0,
+                });
+                return Ok(());
+            }
+            file_meta.len()
+        },
+        _ => {
+            let _ = fs::remove_file(part_path);
+            let _ = fs::remove_file(meta_path);
+            0
+        },
+    };
+
+    let mut req =
+        ureq::get(&desc.url).header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")));
+    if resume_from > 0 {
+        req = req.header("Range", &format!("bytes={resume_from}-"));
     }
-    let part_path = dst_path.with_extension("part");
-    let _ = fs::remove_file(&part_path);
 
-    let mut response = ureq::get(&desc.url)
-        .header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")))
-        .call()
-        .with_context(|| format!("failed to download {}", desc.url))?;
+    let mut response = match req.call() {
+        Ok(resp) => resp,
+        Err(ureq::Error::StatusCode(416)) if resume_from > 0 => {
+            let _ = fs::remove_file(part_path);
+            let _ = fs::remove_file(meta_path);
+            resume_from = 0;
+            ureq::get(&desc.url)
+                .header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")))
+                .call()
+                .with_context(|| format!("failed to download {}", desc.url))?
+        },
+        Err(err) => return Err(err).with_context(|| format!("failed to download {}", desc.url)),
+    };
 
-    let total_bytes = response
+    let status = response.status().as_u16();
+    let resuming = status == 206 && resume_from > 0;
+    if !resuming {
+        resume_from = 0;
+    }
+
+    let content_len = response
         .headers()
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok());
+    let total_bytes = content_len.map(|cl| if resuming { resume_from + cl } else { cl });
+
+    let meta = PartMeta {
+        url: desc.url.clone(),
+        version: desc.version.clone(),
+        expected_sha256: desc.expected_sha256.clone(),
+        total_bytes,
+    };
+    if let Ok(bytes) = serde_json::to_vec(&meta) {
+        let _ = fs::write(meta_path, bytes);
+    }
+
+    let mut file = if resuming {
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(part_path)
+            .with_context(|| format!("failed to open {} for resume", part_path.display()))?
+    } else {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(part_path)
+            .with_context(|| format!("failed to create {}", part_path.display()))?
+    };
 
     let mut reader = response.body_mut().as_reader();
-    let mut file = File::create(&part_path)
-        .with_context(|| format!("failed to create {}", part_path.display()))?;
-
-    let mut sha256 = matches!(desc.checksum_algo, ChecksumAlgo::Sha256).then(Sha256::new);
-    let mut sha512 = matches!(desc.checksum_algo, ChecksumAlgo::Sha512).then(Sha512::new);
-
     let mut buf = vec![0u8; 64 * 1024];
-    let mut downloaded = 0u64;
+    let mut downloaded = resume_from;
+    let mut session_bytes = 0u64;
     let started = Instant::now();
     let mut last_emit = Instant::now();
 
     on_progress(DownloadProgress {
-        downloaded_bytes: 0,
+        downloaded_bytes: downloaded,
         total_bytes,
         bytes_per_sec: 0,
     });
@@ -101,63 +221,26 @@ where
             break;
         }
         file.write_all(&buf[..n])?;
-        if let Some(h) = sha256.as_mut() {
-            h.update(&buf[..n]);
-        }
-        if let Some(h) = sha512.as_mut() {
-            h.update(&buf[..n]);
-        }
         downloaded += n as u64;
+        session_bytes += n as u64;
 
         if last_emit.elapsed().as_millis() >= 120 {
             let elapsed = started.elapsed().as_secs_f64().max(0.001);
             on_progress(DownloadProgress {
                 downloaded_bytes: downloaded,
                 total_bytes,
-                bytes_per_sec: (downloaded as f64 / elapsed) as u64,
+                bytes_per_sec: (session_bytes as f64 / elapsed) as u64,
             });
             last_emit = Instant::now();
         }
     }
 
     file.flush()?;
-    drop(file);
-
     let elapsed = started.elapsed().as_secs_f64().max(0.001);
     on_progress(DownloadProgress {
         downloaded_bytes: downloaded,
         total_bytes: total_bytes.or(Some(downloaded)),
-        bytes_per_sec: (downloaded as f64 / elapsed) as u64,
+        bytes_per_sec: (session_bytes as f64 / elapsed) as u64,
     });
-
-    let actual_hex = if let Some(h) = sha256 {
-        hex_lower(&h.finalize())
-    } else if let Some(h) = sha512 {
-        hex_lower(&h.finalize())
-    } else {
-        String::new()
-    };
-
-    if !desc.checksum_hex.is_empty() && actual_hex != desc.checksum_hex {
-        let _ = fs::remove_file(&part_path);
-        bail!(
-            "checksum mismatch for {}: expected {}, got {}",
-            desc.url,
-            desc.checksum_hex,
-            actual_hex
-        );
-    }
-
-    fs::rename(&part_path, dst_path)
-        .with_context(|| format!("failed to finalize {}", dst_path.display()))?;
     Ok(())
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
-    }
-    s
 }

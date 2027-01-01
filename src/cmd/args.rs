@@ -72,6 +72,9 @@ pub enum Commands {
         /// Owning Navix GUI process ID to watch for abnormal exit.
         #[arg(long)]
         parent_pid: Option<u32>,
+        /// Optional fallback slot tag when a leaked daemon could not be terminated.
+        #[arg(long)]
+        slot: Option<u32>,
     },
     /// Internal pane attach bridge for Linux Machine tabs.
     #[cfg(target_os = "macos")]
@@ -83,6 +86,9 @@ pub enum Commands {
         /// Initial working directory inside the Linux VM.
         #[arg(long)]
         cwd: Option<String>,
+        /// Optional control socket path override.
+        #[arg(long)]
+        socket: Option<String>,
     },
 }
 

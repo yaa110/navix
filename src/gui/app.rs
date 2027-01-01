@@ -143,25 +143,13 @@ impl ApplicationHandler for App {
 
         #[cfg(target_os = "macos")]
         if matches!(self.mode, AppMode::Main) {
-            let paths = crate::linux_vm::paths::VmPaths::new(
-                ctx.config.linux_machine.resolved_storage_path(),
+            crate::linux_vm::client::start_gui_control_server(ctx.event_loop_proxy.clone());
+            crate::linux_vm::client::spawn_startup_lifecycle(
+                self.conf_path.clone(),
+                ctx.config.linux_machine.clone(),
+                engine.has_linux_tabs(),
+                ctx.event_loop_proxy.clone(),
             );
-            let has_linux_tabs = engine.has_linux_tabs();
-            if ctx.config.linux_machine.keep_running {
-                crate::linux_vm::client::spawn_start_keep_running(
-                    self.conf_path.clone(),
-                    ctx.config.linux_machine.clone(),
-                    has_linux_tabs,
-                    ctx.event_loop_proxy.clone(),
-                );
-            } else if has_linux_tabs {
-                crate::linux_vm::client::spawn_ensure_daemon(
-                    self.conf_path.clone(),
-                    ctx.config.linux_machine.clone(),
-                );
-            } else {
-                crate::linux_vm::client::spawn_cleanup_leaked_vm(paths);
-            }
         }
 
         if matches!(self.mode, AppMode::Quick) {
@@ -247,44 +235,62 @@ impl ApplicationHandler for App {
         if matches!(self.mode, AppMode::Main) {
             while let Some(vm_event) = crate::linux_vm::client::take_pending_event() {
                 if let (Some(ctx), Some(engine)) = (self.ctx.as_mut(), self.engine.as_mut()) {
-                    use crate::linux_vm::client::LinuxVmEvent;
+                    use crate::linux_vm::{client::LinuxVmEvent, protocol::GuiControlRequest};
                     match vm_event {
-                        LinuxVmEvent::ErrorToast(msg) => {
+                        LinuxVmEvent::Toast(msg) => {
                             engine.show_toast(ctx, msg, None);
                             ctx.window.request_redraw();
                         },
-                        LinuxVmEvent::KeepRunningFailed(err) => {
-                            ctx.config.linux_machine.keep_running = false;
-                            let mut edits = std::collections::BTreeMap::new();
-                            edits.insert(
-                                "linux_machine.keep_running".to_owned(),
-                                "false".to_owned(),
-                            );
-                            if let Err(save_err) =
-                                navix_settings::save_config(&self.conf_path, &edits)
-                            {
-                                warn!(
-                                    error = %save_err,
-                                    "failed to disable linux_machine.keep_running after VM error"
-                                );
-                            } else {
-                                engine.settings_config_mtime = Some(
-                                    fs::metadata(&self.conf_path)
-                                        .and_then(|m| m.modified())
-                                        .ok(),
-                                );
-                            }
+                        LinuxVmEvent::DockerFailed(err) => {
+                            error!(error = %err, "Docker VM setup failed; disabling linux_machine.docker");
+                            disable_docker_setting(ctx, engine, &self.conf_path);
                             let summary = err.lines().next().unwrap_or(&err);
                             engine.show_toast(
                                 ctx,
-                                format!("Linux VM failed ({summary}) — Keep VM running turned off"),
+                                format!("Docker VM setup failed ({summary}) — Docker turned off"),
                                 None,
                             );
                             ctx.window.request_redraw();
                         },
+                        LinuxVmEvent::DisableDockerConfig => {
+                            disable_docker_setting(ctx, engine, &self.conf_path);
+                        },
                         LinuxVmEvent::RestartLinuxTabs { conf_path } => {
                             if engine.tab_restart_linux_tabs(ctx, &conf_path) {
                                 ctx.window.request_redraw();
+                            }
+                        },
+                        LinuxVmEvent::GuiControl(req) => {
+                            let has_linux_tabs = engine.has_linux_tabs();
+                            match req {
+                                GuiControlRequest::RestartVm => {
+                                    crate::linux_vm::client::spawn_restart_running_vm(
+                                        self.conf_path.clone(),
+                                        ctx.config.linux_machine.clone(),
+                                        has_linux_tabs,
+                                        ctx.event_loop_proxy.clone(),
+                                    );
+                                },
+                                GuiControlRequest::RecreateVm => {
+                                    crate::linux_vm::client::spawn_recreate_vm(
+                                        self.conf_path.clone(),
+                                        ctx.config.linux_machine.clone(),
+                                        has_linux_tabs,
+                                        ctx.event_loop_proxy.clone(),
+                                    );
+                                },
+                                GuiControlRequest::DeleteDownloadedImages { storage_path } => {
+                                    let storage = storage_path
+                                        .as_deref()
+                                        .map(crate::manifest::expand_tilde)
+                                        .unwrap_or_else(|| {
+                                            ctx.config.linux_machine.resolved_storage_path()
+                                        });
+                                    crate::linux_vm::client::spawn_delete_all_images(
+                                        storage,
+                                        ctx.event_loop_proxy.clone(),
+                                    );
+                                },
                             }
                         },
                     }
@@ -608,11 +614,31 @@ impl Drop for App {
         if matches!(self.mode, AppMode::Main)
             && let Some(ctx) = self.ctx.as_ref()
         {
-            let paths = crate::linux_vm::paths::VmPaths::new(
+            crate::linux_vm::client::stop_gui_control_server();
+            let paths = crate::linux_vm::client::active_paths(
                 ctx.config.linux_machine.resolved_storage_path(),
             );
-            crate::linux_vm::client::request_shutdown_fast(&paths);
+            crate::linux_vm::client::request_shutdown_on_window_close(
+                &paths,
+                !ctx.config.linux_machine.persist_vm,
+            );
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn disable_docker_setting(ctx: &mut Context, engine: &mut Engine, conf_path: &str) {
+    ctx.config.linux_machine.docker = false;
+    let mut edits = std::collections::BTreeMap::new();
+    edits.insert("linux_machine.docker".to_owned(), "false".to_owned());
+    if let Err(save_err) = navix_settings::save_config(conf_path, &edits) {
+        warn!(
+            error = %save_err,
+            "failed to disable linux_machine.docker in config"
+        );
+    } else {
+        engine.settings_config_mtime =
+            Some(fs::metadata(conf_path).and_then(|m| m.modified()).ok());
     }
 }
 

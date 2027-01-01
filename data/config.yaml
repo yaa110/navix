@@ -16,13 +16,14 @@ spec:
     shortcut: F12
     tab_position: none
   linux_machine:
-    cpus: 4
-    custom_image_path: null
+    cpus: 1
     disk_gb: 20
-    keep_running: false
+    docker: false
+    download_url: null
     linux: ubuntu
-    memory_gb: 4
+    memory_mb: 1024
     mounts: []
+    persist_vm: true
     storage_path: null
   scale_factor: 1.0
   tab:

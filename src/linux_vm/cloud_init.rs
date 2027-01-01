@@ -12,10 +12,10 @@ const RESERVED_SECTORS: usize = 1;
 const NUM_FATS: usize = 2;
 const ROOT_ENTRIES: usize = 64;
 const ROOT_DIR_SECTORS: usize = (ROOT_ENTRIES * 32) / SECTOR_SIZE; // 4
-const SECTORS_PER_FAT: usize = 4; // covers up to 1024 clusters (~2 MiB)
+const SECTORS_PER_FAT: usize = 4;
 
 /// Generates a NoCloud `cidata` FAT16 seed disk image containing `meta-data`
-/// and `user-data` for cloud-init bootstrap (zero external tooling required).
+/// and `user-data` for Ubuntu Server cloud-init bootstrap.
 pub fn write_cidata_image(path: &Path, instance_id: &str, hostname: &str) -> Result<()> {
     let meta_data = format!("instance-id: {instance_id}\nlocal-hostname: {hostname}\n");
     let user_data = render_user_data();
@@ -30,12 +30,10 @@ pub fn write_cidata_image(path: &Path, instance_id: &str, hostname: &str) -> Res
 }
 
 /// Builds a minimal valid FAT16 image labeled `CIDATA` with `meta-data` and
-/// `user-data` (using VFAT LFN entries so Linux cloud-init finds the exact
-/// lowercase hyphenated filenames).
+/// `user-data` using VFAT LFN entries.
 pub fn build_fat16_cidata(meta_data: &[u8], user_data: &[u8]) -> Result<Vec<u8>> {
     let mut img = vec![0u8; TOTAL_SECTORS * SECTOR_SIZE];
 
-    // Boot sector / BPB (FAT16)
     img[0] = 0xeb;
     img[1] = 0x3c;
     img[2] = 0x90;
@@ -46,7 +44,7 @@ pub fn build_fat16_cidata(meta_data: &[u8], user_data: &[u8]) -> Result<Vec<u8>>
     img[16] = NUM_FATS as u8;
     put_le16(&mut img, 17, ROOT_ENTRIES as u16);
     put_le16(&mut img, 19, TOTAL_SECTORS as u16);
-    img[21] = 0xf8; // fixed disk media descriptor
+    img[21] = 0xf8;
     put_le16(&mut img, 22, SECTORS_PER_FAT as u16);
     put_le16(&mut img, 24, 32);
     put_le16(&mut img, 26, 64);
@@ -65,17 +63,15 @@ pub fn build_fat16_cidata(meta_data: &[u8], user_data: &[u8]) -> Result<Vec<u8>>
     let root_offset = (RESERVED_SECTORS + NUM_FATS * SECTORS_PER_FAT) * SECTOR_SIZE;
     let data_offset = root_offset + ROOT_DIR_SECTORS * SECTOR_SIZE;
 
-    // FAT media header entries 0 and 1.
     set_fat16(&mut img, fat1_offset, 0, 0xfff8);
     set_fat16(&mut img, fat1_offset, 1, 0xffff);
 
     let mut next_cluster: u16 = 2;
     let mut dir_slot: usize = 0;
 
-    // Volume label entry (`CIDATA     `).
     let vol_off = root_offset + dir_slot * 32;
     img[vol_off..vol_off + 11].copy_from_slice(b"CIDATA     ");
-    img[vol_off + 11] = 0x08; // ATTR_VOLUME_ID
+    img[vol_off + 11] = 0x08;
     dir_slot += 1;
 
     let files: [(&str, [u8; 11], &[u8]); 2] = [
@@ -107,22 +103,19 @@ pub fn build_fat16_cidata(meta_data: &[u8], user_data: &[u8]) -> Result<Vec<u8>>
             start
         };
 
-        // Write VFAT LFN entry (single entry suffices for <= 13 chars).
         let checksum = sfn_checksum(&short_name);
         let lfn_off = root_offset + dir_slot * 32;
         write_lfn_entry(&mut img[lfn_off..lfn_off + 32], long_name, checksum);
         dir_slot += 1;
 
-        // Write 8.3 short directory entry.
         let sfn_off = root_offset + dir_slot * 32;
         img[sfn_off..sfn_off + 11].copy_from_slice(&short_name);
-        img[sfn_off + 11] = 0x20; // ATTR_ARCHIVE
+        img[sfn_off + 11] = 0x20;
         put_le16(&mut img, sfn_off + 26, first_cluster);
         put_le32(&mut img, sfn_off + 28, contents.len() as u32);
         dir_slot += 1;
     }
 
-    // Mirror FAT1 into FAT2.
     let fat_len = SECTORS_PER_FAT * SECTOR_SIZE;
     let fat1_copy = img[fat1_offset..fat1_offset + fat_len].to_vec();
     img[fat2_offset..fat2_offset + fat_len].copy_from_slice(&fat1_copy);
@@ -140,8 +133,8 @@ fn sfn_checksum(short_name: &[u8; 11]) -> u8 {
 
 fn write_lfn_entry(entry: &mut [u8], name: &str, checksum: u8) {
     entry.fill(0xff);
-    entry[0] = 0x41; // last & first LFN entry (seq 1)
-    entry[11] = 0x0f; // ATTR_LONG_NAME
+    entry[0] = 0x41;
+    entry[11] = 0x0f;
     entry[12] = 0x00;
     entry[13] = checksum;
     entry[26] = 0x00;
@@ -176,7 +169,6 @@ fn render_user_data() -> String {
     let agent = GUEST_AGENT_PY.replace("__VSOCK_PORT__", &GUEST_VSOCK_PORT.to_string());
     let agent_indented = indent_yaml_block(&agent, 6);
     let systemd_unit = indent_yaml_block(SYSTEMD_UNIT, 6);
-    let openrc_service = indent_yaml_block(OPENRC_SERVICE, 6);
     let profile_hook = indent_yaml_block(OSC7_PROFILE_HOOK, 6);
 
     format!(
@@ -184,8 +176,8 @@ fn render_user_data() -> String {
 users:
   - name: navix
     sudo: ALL=(ALL) NOPASSWD:ALL
-    groups: [sudo, wheel]
-    shell: /bin/sh
+    groups: [sudo]
+    shell: /bin/bash
     lock_passwd: false
     plain_text_passwd: navix
 growpart:
@@ -201,33 +193,19 @@ write_files:
     permissions: '0644'
     content: |
 {systemd_unit}
-  - path: /etc/init.d/navix-guest-agent
-    permissions: '0755'
-    content: |
-{openrc_service}
   - path: /etc/profile.d/navix-osc7.sh
     permissions: '0644'
     content: |
 {profile_hook}
 runcmd:
   - |
-    if [ -x /bin/bash ]; then
-      sed -i 's|^navix:\(.*\):/bin/sh$|navix:\1:/bin/bash|' /etc/passwd || true
-    fi
     modprobe vsock || true
     modprobe vmw_vsock_virtio_transport || true
     modprobe virtiofs || true
     mkdir -p /run/navix/mounts /mnt/volumes
     mount -t virtiofs navix-mounts /run/navix/mounts || true
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl daemon-reload
-      systemctl enable --now navix-guest-agent.service
-    elif command -v rc-update >/dev/null 2>&1; then
-      rc-update add navix-guest-agent default
-      rc-service navix-guest-agent start
-    else
-      nohup /usr/local/bin/navix-guest-agent >/var/log/navix-guest-agent.log 2>&1 &
-    fi
+    systemctl daemon-reload
+    systemctl enable --now navix-guest-agent.service
 "#
     )
 }
@@ -260,20 +238,8 @@ RestartSec=1
 WantedBy=multi-user.target
 "#;
 
-const OPENRC_SERVICE: &str = r#"#!/sbin/openrc-run
-name="navix-guest-agent"
-command="/usr/bin/env"
-command_args="python3 /usr/local/bin/navix-guest-agent"
-command_background=true
-pidfile="/run/navix-guest-agent.pid"
-
-depend() {
-    need localmount
-}
-"#;
-
 const OSC7_PROFILE_HOOK: &str = r#"if [ -n "${BASH_VERSION:-}" ]; then
-  __navix_osc7() { printf '\033]7;file://%s%s\007' "${HOSTNAME:-linux}" "$PWD"; }
+  __navix_osc7() { printf '\033]7;file://%s%s\007' "${HOSTNAME:-ubuntu}" "$PWD"; }
   case "${PROMPT_COMMAND:-}" in
     *__navix_osc7*) ;;
     "") PROMPT_COMMAND="__navix_osc7" ;;
@@ -295,16 +261,18 @@ import signal
 import socket
 import struct
 import subprocess
-import sys
 import tarfile
 import tempfile
 import termios
 import threading
+import time
 
 PORT = __VSOCK_PORT__
 VIRTIOFS_ROOT = "/run/navix/mounts"
+DOCKER_SOCK = "/var/run/docker.sock"
 ACTIVE_MOUNTS = {}
 MOUNTS_LOCK = threading.Lock()
+DOCKER_LOCK = threading.Lock()
 
 
 def recv_exact(conn, n):
@@ -341,39 +309,141 @@ def ensure_virtiofs():
         )
 
 
-def sync_mounts(desired):
-    ensure_virtiofs()
-    errors = []
-    desired_map = {}
-    for m in desired:
-        key = m.get("key", "")
-        guest = m.get("guest", "")
-        read_only = bool(m.get("read_only", True))
-        if key and guest:
-            desired_map[guest] = (key, read_only)
-
+def unmount_mounts(guests):
     with MOUNTS_LOCK:
-        for guest in list(ACTIVE_MOUNTS.keys()):
-            if guest not in desired_map or ACTIVE_MOUNTS[guest] != desired_map[guest]:
-                subprocess.run(["umount", "-l", guest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                ACTIVE_MOUNTS.pop(guest, None)
-
-        for guest, (key, read_only) in desired_map.items():
-            if ACTIVE_MOUNTS.get(guest) == (key, read_only):
+        for guest in guests:
+            if not guest:
                 continue
+            subprocess.run(["umount", "-l", guest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ACTIVE_MOUNTS.pop(guest, None)
+
+
+def mount_mounts(entries):
+    ensure_virtiofs()
+    mounted_keys = []
+    errors = []
+    with MOUNTS_LOCK:
+        for m in entries:
+            key = m.get("key", "")
+            host = m.get("host", "")
+            guest = m.get("guest", "")
+            read_only = bool(m.get("read_only", True))
+            if not key or not guest:
+                continue
+            label = f"{host} -> {guest}" if host else guest
             src = os.path.join(VIRTIOFS_ROOT, key)
             try:
+                if not os.path.isdir(src):
+                    errors.append(f"Mount '{label}' skipped: shared folder not available in VirtioFS")
+                    continue
+                if os.path.exists(guest) and not os.path.isdir(guest):
+                    errors.append(f"Mount '{label}' skipped: VM path '{guest}' exists and is not a folder")
+                    continue
                 os.makedirs(guest, exist_ok=True)
                 res = subprocess.run(["mount", "--bind", src, guest], capture_output=True, text=True)
                 if res.returncode != 0:
-                    errors.append(f"{guest}: {res.stderr.strip() or 'bind mount failed'}")
+                    detail = res.stderr.strip() or res.stdout.strip() or "bind mount failed"
+                    errors.append(f"Mount '{label}' failed: {detail}")
                     continue
                 if read_only:
-                    subprocess.run(["mount", "-o", "remount,bind,ro", guest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    ro = subprocess.run(["mount", "-o", "remount,bind,ro", guest], capture_output=True, text=True)
+                    if ro.returncode != 0:
+                        detail = ro.stderr.strip() or ro.stdout.strip() or "read-only remount failed"
+                        subprocess.run(["umount", "-l", guest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        errors.append(f"Mount '{label}' failed: {detail}")
+                        continue
                 ACTIVE_MOUNTS[guest] = (key, read_only)
+                mounted_keys.append(key)
             except Exception as exc:
-                errors.append(f"{guest}: {exc}")
-    return errors
+                errors.append(f"Mount '{label}' failed: {exc}")
+    return mounted_keys, errors
+
+
+def docker_socket_ready():
+    if not os.path.exists(DOCKER_SOCK):
+        return False
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(2.0)
+        s.connect(DOCKER_SOCK)
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
+def setup_docker():
+    with DOCKER_LOCK:
+        if docker_socket_ready():
+            return None
+        env = os.environ.copy()
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        if shutil.which("dockerd") is None:
+            upd = subprocess.run(
+                ["apt-get", "-o", "DPkg::Lock::Timeout=60", "update", "-qq"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            if upd.returncode != 0:
+                return f"apt-get update failed: {upd.stderr.strip() or upd.stdout.strip()}"
+            inst = subprocess.run(
+                ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "-qq", "docker.io"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            if inst.returncode != 0:
+                return f"docker.io installation failed: {inst.stderr.strip() or inst.stdout.strip()}"
+        subprocess.run(["usermod", "-aG", "docker", "navix"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        start = subprocess.run(
+            ["systemctl", "enable", "--now", "docker.service"],
+            capture_output=True,
+            text=True,
+        )
+        if start.returncode != 0:
+            return f"failed to start docker.service: {start.stderr.strip() or start.stdout.strip()}"
+        deadline = time.time() + 25.0
+        while time.time() < deadline:
+            if docker_socket_ready():
+                return None
+            time.sleep(0.25)
+        return "docker.service started, but /var/run/docker.sock did not become ready"
+
+
+def handle_docker_proxy(conn):
+    try:
+        dsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        dsock.connect(DOCKER_SOCK)
+    except OSError as exc:
+        write_frame(conn, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"))
+        return
+
+    write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
+
+    def pump(src, dst):
+        try:
+            while True:
+                data = src.recv(32768)
+                if not data:
+                    break
+                dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    t = threading.Thread(target=pump, args=(dsock, conn), daemon=True)
+    t.start()
+    pump(conn, dsock)
+    t.join(timeout=2.0)
+    try:
+        dsock.close()
+    except OSError:
+        pass
 
 
 def set_winsize(fd, rows, cols):
@@ -398,7 +468,7 @@ def handle_pty(conn, req):
     term = req.get("term") or "xterm-256color"
     colorterm = req.get("colorterm") or "truecolor"
     pw = resolve_user()
-    shell = pw.pw_shell if (pw.pw_shell and os.path.exists(pw.pw_shell)) else "/bin/sh"
+    shell = pw.pw_shell if (pw.pw_shell and os.path.exists(pw.pw_shell)) else "/bin/bash"
     start_dir = cwd if (cwd and os.path.isdir(cwd)) else (pw.pw_dir if os.path.isdir(pw.pw_dir) else "/")
 
     master_fd, slave_fd = pty.openpty()
@@ -438,7 +508,6 @@ def handle_pty(conn, req):
     os.close(slave_fd)
     write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
 
-    # Multiplex framed messages: 0x01=data, 0x02=resize(u16 cols,u16 rows), 0x03=exit(i32)
     conn.setblocking(True)
     stop_event = threading.Event()
 
@@ -602,9 +671,23 @@ def handle_client(conn):
         if op == "ping":
             ensure_virtiofs()
             write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
-        elif op == "sync_mounts":
-            errs = sync_mounts(req.get("mounts", []))
-            write_frame(conn, json.dumps({"ok": True, "errors": errs}).encode("utf-8"))
+        elif op == "unmount_mounts":
+            unmount_mounts(req.get("guests", []))
+            write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
+        elif op == "mount_mounts":
+            mounted, errs = mount_mounts(req.get("mounts", []))
+            write_frame(
+                conn,
+                json.dumps({"ok": True, "mounted": mounted, "errors": errs}).encode("utf-8"),
+            )
+        elif op == "setup_docker":
+            err = setup_docker()
+            if err:
+                write_frame(conn, json.dumps({"ok": False, "error": err}).encode("utf-8"))
+            else:
+                write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
+        elif op == "docker_proxy":
+            handle_docker_proxy(conn)
         elif op == "open_pty":
             handle_pty(conn, req)
         elif op == "copy_to_vm":
@@ -625,12 +708,36 @@ def handle_client(conn):
             pass
 
 
+def grow_root_disk():
+    try:
+        res = subprocess.run(
+            ["findmnt", "-n", "-o", "SOURCE", "/"],
+            capture_output=True,
+            text=True,
+        )
+        root_dev = res.stdout.strip()
+        if not root_dev.startswith("/dev/"):
+            return
+        disk = root_dev.rstrip("0123456789")
+        part = root_dev[len(disk):]
+        if disk.endswith("p") and part:
+            disk = disk[:-1]
+        if disk and part:
+            if shutil.which("growpart"):
+                subprocess.run(["growpart", disk, part], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if shutil.which("resize2fs"):
+                subprocess.run(["resize2fs", root_dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
 def main():
+    grow_root_disk()
     ensure_virtiofs()
     srv = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((socket.VMADDR_CID_ANY, PORT))
-    srv.listen(32)
+    srv.listen(64)
     while True:
         conn, _ = srv.accept()
         threading.Thread(target=handle_client, args=(conn,), daemon=True).start()

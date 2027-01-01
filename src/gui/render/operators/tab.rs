@@ -352,11 +352,18 @@ impl TabOperator for Engine {
 
         self.renderer.on_escape(ctx, &self.device, &self.queue);
 
-        let args = vec![
+        let mut args = vec![
             "linux-attach".to_owned(),
             "--config".to_owned(),
             conf_path.to_owned(),
         ];
+        if crate::linux_vm::client::active_slot().is_some() {
+            let paths = crate::linux_vm::client::active_paths(
+                ctx.config.linux_machine.resolved_storage_path(),
+            );
+            args.push("--socket".to_owned());
+            args.push(paths.socket_path.to_string_lossy().into_owned());
+        }
         let envs = HashMap::new();
         let Ok(shell) = Shell::new(
             &exe.to_string_lossy(),
@@ -392,6 +399,10 @@ impl TabOperator for Engine {
         self.renderer.render_tabs(ctx, &self.queue);
         self.renderer
             .render_pane_chrome(ctx, &self.device, &self.queue);
+        crate::linux_vm::client::spawn_watch_boot_mounts(
+            ctx.config.linux_machine.resolved_storage_path(),
+            ctx.event_loop_proxy.clone(),
+        );
         session::save_session_async(self);
         true
     }
@@ -416,20 +427,21 @@ impl TabOperator for Engine {
             error!(error = %err, "failed to resolve current exe for linux tab restart");
             err
         }) else {
-            self.renderer
-                .chrome
-                .pipeline
-                .bindings
-                .tab_bar
-                .set_linux_tabs_restarting(false);
             return false;
         };
 
-        let args = vec![
+        let mut args = vec![
             "linux-attach".to_owned(),
             "--config".to_owned(),
             conf_path.to_owned(),
         ];
+        if crate::linux_vm::client::active_slot().is_some() {
+            let paths = crate::linux_vm::client::active_paths(
+                ctx.config.linux_machine.resolved_storage_path(),
+            );
+            args.push("--socket".to_owned());
+            args.push(paths.socket_path.to_string_lossy().into_owned());
+        }
         let envs = HashMap::new();
         let Ok(shell) = Shell::new(
             &exe.to_string_lossy(),
@@ -443,12 +455,6 @@ impl TabOperator for Engine {
             error!(error = %err, "failed to build linux attach shell for restart");
             err
         }) else {
-            self.renderer
-                .chrome
-                .pipeline
-                .bindings
-                .tab_bar
-                .set_linux_tabs_restarting(false);
             return false;
         };
 
@@ -464,7 +470,6 @@ impl TabOperator for Engine {
 
         for tab in &mut tab_bar.tabs {
             if tab.is_linux {
-                tab.restarting_linux = false;
                 if !tab.custom_title {
                     tab.title = distro_title.clone();
                     tab.last_shell_title_key = (0, 0);
@@ -506,7 +511,7 @@ impl TabOperator for Engine {
             .close_others(id);
 
         #[cfg(target_os = "macos")]
-        if had_linux && !self.has_linux_tabs() && !ctx.config.linux_machine.keep_running {
+        if had_linux && !self.has_linux_tabs() && !ctx.config.linux_machine.docker {
             shutdown_linux_vm_async(ctx);
         }
 
@@ -877,7 +882,7 @@ impl TabOperator for Engine {
         bar.close(id);
 
         #[cfg(target_os = "macos")]
-        if had_linux && !self.has_linux_tabs() && !ctx.config.linux_machine.keep_running {
+        if had_linux && !self.has_linux_tabs() && !ctx.config.linux_machine.docker {
             shutdown_linux_vm_async(ctx);
         }
         self.renderer.chrome.pipeline.bindings.update_tab_bar();
@@ -899,6 +904,6 @@ impl TabOperator for Engine {
 #[cfg(target_os = "macos")]
 fn shutdown_linux_vm_async(ctx: &Context) {
     let paths =
-        crate::linux_vm::paths::VmPaths::new(ctx.config.linux_machine.resolved_storage_path());
-    crate::linux_vm::client::spawn_shutdown_vm(paths);
+        crate::linux_vm::client::active_paths(ctx.config.linux_machine.resolved_storage_path());
+    crate::linux_vm::client::spawn_shutdown_vm(paths, !ctx.config.linux_machine.persist_vm, true);
 }

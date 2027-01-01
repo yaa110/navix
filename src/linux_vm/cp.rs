@@ -62,8 +62,7 @@ pub fn run_cp(conf_path: &str, src: &str, dst: &str) -> Result<()> {
         c
     });
     let paths = VmPaths::new(conf.linux_machine.resolved_storage_path());
-
-    let mut stream = UnixStream::connect(&paths.socket_path).map_err(|_| {
+    let mut stream = connect_active_daemon(&paths).map_err(|_| {
         anyhow::anyhow!(
             "no Linux VM is currently running. Open a Linux Machine tab in Navix first."
         )
@@ -75,6 +74,25 @@ pub fn run_cp(conf_path: &str, src: &str, dst: &str) -> Result<()> {
         CopyDirection::HostToVm { host, guest } => copy_host_to_vm(&mut stream, &host, &guest),
         CopyDirection::VmToHost { guest, host } => copy_vm_to_host(&mut stream, &guest, &host),
     }
+}
+
+fn connect_active_daemon(paths: &VmPaths) -> io::Result<UnixStream> {
+    if let Ok(s) = UnixStream::connect(&paths.socket_path) {
+        return Ok(s);
+    }
+    if let Ok(entries) = fs::read_dir(&paths.runtime_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if let Some(s) = name.to_str()
+                && s.starts_with("control-")
+                && s.ends_with(".sock")
+                && let Ok(conn) = UnixStream::connect(entry.path())
+            {
+                return Ok(conn);
+            }
+        }
+    }
+    UnixStream::connect(&paths.socket_path)
 }
 
 fn copy_host_to_vm(stream: &mut UnixStream, host: &Path, guest: &str) -> Result<()> {

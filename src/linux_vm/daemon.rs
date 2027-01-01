@@ -9,20 +9,25 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tracing::{error, warn};
 
 use crate::{
     linux_vm::{
         cloud_init, download,
-        paths::{DownloadedImage, ImageRegistry, VmPaths, host_arch_slug},
+        paths::{
+            DownloadedImage, ImageRegistry, VmPaths, cleanup_instance_state,
+            clone_base_to_instance, compute_file_sha256, hex_lower, host_arch_slug,
+            verify_or_purge_base_image,
+        },
         protocol::{
             DaemonRequest, DaemonResponse, DownloadProgress, GUEST_VSOCK_PORT, MountEntrySpec,
             VmPhase, VmStatus, read_frame, read_json, write_frame, write_json,
@@ -30,44 +35,76 @@ use crate::{
         qcow2, volumes,
         vz::{VsockStream, VzHandle, VzVmSpec},
     },
-    manifest::{Config, LinuxDistro, LinuxMachine, Spec, expand_tilde},
+    manifest::{Config, LinuxMachine, MIN_VM_DISK_GB, Spec, expand_tilde},
 };
+
+struct DockerBridgeHandle {
+    stop: Arc<AtomicBool>,
+    socket_path: PathBuf,
+}
+
+impl DockerBridgeHandle {
+    fn stop_and_remove(&self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = fs::remove_file(&self.socket_path);
+    }
+}
 
 struct DaemonState {
     status: VmStatus,
     vm: Option<Arc<VzHandle>>,
     configured_mounts: Vec<MountEntrySpec>,
     volume_mounts: Vec<MountEntrySpec>,
+    /// Simple per-mount state keyed by deterministic content-addressed share key.
+    /// Any mount whose `(host, guest, read_only)` changes gets a new key so the
+    /// old mount is deleted (unmounted) and the new one is created cleanly.
+    applied_mounts: BTreeMap<String, MountEntrySpec>,
+    docker_bridge: Option<DockerBridgeHandle>,
+    persist_vm: bool,
+    cleanup_instance_on_exit: bool,
+    exit_after_download: bool,
     shutting_down: bool,
 }
 
 impl DaemonState {
-    fn new(distro: LinuxDistro) -> Self {
+    fn new(persist_vm: bool) -> Self {
         Self {
             status: VmStatus {
                 state: VmPhase::Preparing,
-                message: format!("Preparing {}…", distro.display_name()),
+                message: "Preparing Ubuntu Server…".to_owned(),
                 progress: None,
                 error: None,
-                distro: distro.display_name().to_owned(),
+                distro: "Ubuntu Server".to_owned(),
                 version: None,
+                docker_ready: false,
+                docker_error: None,
+                boot_seq: 0,
+                mount_errors: Vec::new(),
             },
             vm: None,
             configured_mounts: Vec::new(),
             volume_mounts: Vec::new(),
+            applied_mounts: BTreeMap::new(),
+            docker_bridge: None,
+            persist_vm,
+            cleanup_instance_on_exit: !persist_vm,
+            exit_after_download: false,
             shutting_down: false,
         }
     }
 }
 
 /// Runs the single per-app Linux VM supervisor daemon.
-pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>) -> Result<()> {
-    let conf = Config::new(conf_path).unwrap_or_else(|_| {
-        let mut c = Config::default();
-        c.mutate();
-        c
-    });
-    let paths = VmPaths::new(conf.linux_machine.resolved_storage_path());
+pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>, slot: Option<u32>) -> Result<()> {
+    let _log_guard = crate::log::Log::init(crate::log::LogOutput::File(Box::new(
+        crate::log::Log::path(),
+    )))
+    .ok();
+    let conf = load_config(conf_path);
+    let mut paths = VmPaths::new(conf.linux_machine.resolved_storage_path());
+    if let Some(tag) = slot {
+        paths = paths.with_fallback_slot(tag);
+    }
     fs::create_dir_all(&paths.runtime_dir)?;
     fs::create_dir_all(&paths.storage_dir)?;
 
@@ -83,13 +120,17 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>) -> Result<()> {
     })?;
     listener.set_nonblocking(true)?;
 
-    let state = Arc::new(Mutex::new(DaemonState::new(conf.linux_machine.linux)));
+    let state = Arc::new(Mutex::new(DaemonState::new(conf.linux_machine.persist_vm)));
     let stop_flag = Arc::new(AtomicBool::new(false));
     let boot_in_progress = Arc::new(AtomicBool::new(false));
+    let watched_ppid = Arc::new(AtomicU32::new(parent_pid.unwrap_or(0)));
 
-    if let Some(ppid) = parent_pid {
-        spawn_parent_watcher(ppid, Arc::clone(&state), Arc::clone(&stop_flag));
-    }
+    spawn_parent_watcher(
+        conf_path.to_owned(),
+        Arc::clone(&watched_ppid),
+        Arc::clone(&state),
+        Arc::clone(&stop_flag),
+    );
 
     spawn_boot_worker(
         conf_path.to_owned(),
@@ -108,10 +149,11 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>) -> Result<()> {
                 let state_c = Arc::clone(&state);
                 let stop_c = Arc::clone(&stop_flag);
                 let boot_c = Arc::clone(&boot_in_progress);
+                let ppid_c = Arc::clone(&watched_ppid);
                 let conf_c = conf_path.to_owned();
                 let paths_c = paths.clone();
                 thread::spawn(move || {
-                    handle_client(stream, &conf_c, &paths_c, state_c, boot_c, stop_c);
+                    handle_client(stream, &conf_c, &paths_c, state_c, boot_c, ppid_c, stop_c);
                 });
             },
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -123,13 +165,34 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>) -> Result<()> {
         }
     }
 
-    let vm = state.lock().unwrap_or_else(|e| e.into_inner()).vm.take();
+    let (vm, bridge, cleanup_instance) = {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            guard.vm.take(),
+            guard.docker_bridge.take(),
+            guard.cleanup_instance_on_exit || !guard.persist_vm,
+        )
+    };
+    if let Some(bridge) = bridge {
+        bridge.stop_and_remove();
+    }
     if let Some(vm) = vm {
         vm.shutdown();
+    }
+    if cleanup_instance {
+        let _ = cleanup_instance_state(&paths.storage_dir);
     }
     let _ = fs::remove_file(&paths.socket_path);
     let _ = fs::remove_file(&paths.pid_path);
     Ok(())
+}
+
+fn load_config(conf_path: &str) -> Config {
+    Config::new(conf_path).unwrap_or_else(|_| {
+        let mut c = Config::default();
+        c.mutate();
+        c
+    })
 }
 
 fn acquire_exclusive_lock(path: &Path) -> Result<File> {
@@ -147,33 +210,39 @@ fn acquire_exclusive_lock(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn spawn_parent_watcher(ppid: u32, state: Arc<Mutex<DaemonState>>, stop_flag: Arc<AtomicBool>) {
+fn spawn_parent_watcher(
+    conf_path: String,
+    watched_ppid: Arc<AtomicU32>,
+    state: Arc<Mutex<DaemonState>>,
+    stop_flag: Arc<AtomicBool>,
+) {
     thread::Builder::new()
         .name("linux-vm-parent-watch".to_owned())
         .spawn(move || {
-            let kq = unsafe { libc::kqueue() };
-            if kq < 0 {
-                return;
-            }
-            let ev = libc::kevent {
-                ident: ppid as usize,
-                filter: libc::EVFILT_PROC,
-                flags: libc::EV_ADD | libc::EV_ONESHOT,
-                fflags: libc::NOTE_EXIT,
-                data: 0,
-                udata: std::ptr::null_mut(),
-            };
-            let mut out: libc::kevent = unsafe { std::mem::zeroed() };
-            let rc = unsafe { libc::kevent(kq, &ev, 1, &mut out, 1, std::ptr::null()) };
-            unsafe { libc::close(kq) };
-            // Either kevent observed parent exit or failed (ESRCH: parent already gone).
-            if rc >= 0 || unsafe { *libc::__error() } == libc::ESRCH {
-                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.shutting_down = true;
-                guard.status.state = VmPhase::Stopping;
-                guard.status.message = "Shutting down Linux VM…".to_owned();
-                drop(guard);
-                stop_flag.store(true, Ordering::Release);
+            while !stop_flag.load(Ordering::Acquire) {
+                let ppid = watched_ppid.load(Ordering::Acquire);
+                if ppid == 0 {
+                    thread::sleep(Duration::from_millis(500));
+                    continue;
+                }
+                let alive = unsafe { libc::kill(ppid as libc::pid_t, 0) } == 0
+                    || unsafe { *libc::__error() } == libc::EPERM;
+                if !alive {
+                    // Re-check in case a new GUI adopted us right as the previous exited.
+                    if watched_ppid.load(Ordering::Acquire) == ppid {
+                        let latest_persist = load_config(&conf_path).linux_machine.persist_vm;
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.persist_vm = latest_persist;
+                        guard.cleanup_instance_on_exit = !latest_persist;
+                        guard.shutting_down = true;
+                        guard.status.state = VmPhase::Stopping;
+                        guard.status.message = "Shutting down Linux VM…".to_owned();
+                        drop(guard);
+                        stop_flag.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+                thread::sleep(Duration::from_millis(500));
             }
         })
         .ok();
@@ -208,7 +277,10 @@ fn spawn_volume_watcher(state: Arc<Mutex<DaemonState>>, stop_flag: Arc<AtomicBoo
                         guard.volume_mounts = current;
                         guard.configured_mounts.clone()
                     };
-                    let _ = apply_all_mounts(&vm, &configured, &last);
+                    let errs = reconcile_mounts(&vm, &state, &configured, &last);
+                    for err in errs {
+                        error!(error = %err, "Linux VM removable volume mount error");
+                    }
                 }
             }
         })
@@ -230,10 +302,11 @@ fn spawn_boot_worker(
         .spawn(move || {
             let result = prepare_and_boot(&conf_path, &paths, &state, &stop_flag);
             if let Err(err) = result {
+                error!(error = %format!("{err:#}"), "Ubuntu Server VM failed to start");
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.status.state = VmPhase::Error;
                 guard.status.progress = None;
-                guard.status.message = "Linux VM failed to start".to_owned();
+                guard.status.message = "Ubuntu Server VM failed to start".to_owned();
                 guard.status.error = Some(format!("{err:#}"));
             }
             boot_in_progress.store(false, Ordering::Release);
@@ -260,37 +333,82 @@ fn set_status(
 
 fn prepare_and_boot(
     conf_path: &str,
-    _paths: &VmPaths,
+    paths: &VmPaths,
     state: &Arc<Mutex<DaemonState>>,
     stop_flag: &Arc<AtomicBool>,
 ) -> Result<()> {
-    let conf = Config::new(conf_path).unwrap_or_else(|_| {
-        let mut c = Config::default();
-        c.mutate();
-        c
-    });
+    let conf = load_config(conf_path);
     let lm = &conf.linux_machine;
-    let paths = VmPaths::new(lm.resolved_storage_path());
     fs::create_dir_all(&paths.storage_dir)?;
     fs::create_dir_all(&paths.runtime_dir)?;
 
     {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.status.distro = lm.linux.display_name().to_owned();
-        guard.status.version = None;
+        guard.persist_vm = lm.persist_vm;
+        guard.cleanup_instance_on_exit = !lm.persist_vm;
+        guard.status.distro = "Ubuntu Server".to_owned();
         guard.status.error = None;
+        guard.status.docker_ready = false;
+        guard.status.docker_error = None;
+        guard.status.mount_errors.clear();
+        guard.applied_mounts.clear();
     }
 
     let arch = host_arch_slug();
-    let (root_disk, instance_key, version_label) = match lm.linux {
-        LinuxDistro::Ubuntu | LinuxDistro::Alpine => {
-            ensure_managed_distro_disk(lm, &paths, arch, state)?
-        },
-        LinuxDistro::Custom => resolve_custom_disk(lm, &paths, state)?,
-    };
+    let (base_image, version_label) = ensure_verified_ubuntu_base(lm, paths, arch, state)?;
+
+    // If all Linux tabs closed while downloading (and docker isn't enabled),
+    // finish saving the verified base image and exit cleanly without booting.
+    if state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .exit_after_download
+    {
+        stop_flag.store(true, Ordering::Release);
+        return Ok(());
+    }
 
     if stop_flag.load(Ordering::Acquire) {
         return Ok(());
+    }
+
+    if !lm.persist_vm {
+        let _ = cleanup_instance_state(&paths.storage_dir);
+    }
+
+    let instance_disk = paths.instance_disk_path();
+    if !instance_disk.is_file() {
+        set_status(
+            state,
+            VmPhase::Booting,
+            "Creating fresh Ubuntu VM disk…",
+            None,
+            Some(version_label.clone()),
+        );
+        clone_base_to_instance(&base_image, &instance_disk)?;
+    }
+
+    // Grow the sparse instance disk to match `disk_gb` (shrinking an existing
+    // persistent disk is never done automatically to avoid data loss).
+    let target_disk_bytes = u64::from(lm.clamped_disk_gb()) * 1024 * 1024 * 1024;
+    if let Ok(file) = OpenOptions::new().write(true).open(&instance_disk)
+        && let Ok(meta) = file.metadata()
+    {
+        if meta.len() < target_disk_bytes {
+            file.set_len(target_disk_bytes).with_context(|| {
+                format!(
+                    "failed to expand VM disk {} to {} GB",
+                    instance_disk.display(),
+                    lm.clamped_disk_gb()
+                )
+            })?;
+        } else if meta.len() > target_disk_bytes {
+            warn!(
+                current_gb = meta.len() / (1024 * 1024 * 1024),
+                configured_gb = lm.clamped_disk_gb(),
+                "cannot shrink existing persisted Linux VM disk; recreate VM to apply smaller disk_gb"
+            );
+        }
     }
 
     set_status(
@@ -298,15 +416,14 @@ fn prepare_and_boot(
         VmPhase::Booting,
         "Preparing cloud-init configuration…",
         None,
-        version_label.clone(),
+        Some(version_label.clone()),
     );
-    let cidata_disk = paths.cidata_path(&instance_key);
-    let hostname = match lm.linux {
-        LinuxDistro::Ubuntu => "navix-ubuntu",
-        LinuxDistro::Alpine => "navix-alpine",
-        LinuxDistro::Custom => "navix-linux",
-    };
-    cloud_init::write_cidata_image(&cidata_disk, &format!("navix-{instance_key}"), hostname)?;
+    let cidata_disk = paths.instance_cidata_path();
+    cloud_init::write_cidata_image(
+        &cidata_disk,
+        &format!("navix-ubuntu-{arch}"),
+        "navix-ubuntu",
+    )?;
 
     let configured_mounts: Vec<MountEntrySpec> = lm
         .mounts
@@ -319,24 +436,25 @@ fn prepare_and_boot(
         })
         .collect();
     let volume_mounts = volumes::discover_removable_volumes();
-    let (initial_shares, _) = build_share_plan(&configured_mounts, &volume_mounts);
+    let (desired_mounts, _) = plan_validated_mounts(&configured_mounts, &volume_mounts);
+    let initial_shares = build_virtiofs_shares(&desired_mounts);
 
     set_status(
         state,
         VmPhase::Booting,
-        format!("Starting {} virtual machine…", lm.linux.display_name()),
+        "Starting Ubuntu Server virtual machine…",
         None,
-        version_label.clone(),
+        Some(version_label.clone()),
     );
 
     let spec = VzVmSpec {
-        root_disk,
+        root_disk: instance_disk,
         cidata_disk,
-        efi_vars: paths.distro_efi_vars_path(&instance_key),
-        machine_id: paths.distro_machine_id_path(&instance_key),
+        efi_vars: paths.instance_efi_vars_path(),
+        machine_id: paths.instance_machine_id_path(),
         boot_log: paths.boot_log_path.clone(),
-        cpus: lm.cpus,
-        memory_gb: lm.memory_gb,
+        cpus: lm.clamped_cpus(),
+        memory_mb: lm.clamped_memory_mb(),
         initial_shares,
     };
     let vm = Arc::new(VzHandle::start(&spec)?);
@@ -351,67 +469,89 @@ fn prepare_and_boot(
     set_status(
         state,
         VmPhase::Booting,
-        "Waiting for Linux guest agent (first boot may take ~20–40s)…",
+        "Waiting for Ubuntu guest agent (first boot may take ~20–40s)…",
         None,
-        version_label.clone(),
+        Some(version_label.clone()),
     );
     wait_for_guest_agent(&vm, &paths.boot_log_path, stop_flag)?;
 
-    let _ = apply_all_mounts(&vm, &configured_mounts, &volume_mounts);
+    let boot_mount_errors = reconcile_mounts(&vm, state, &configured_mounts, &volume_mounts);
+    {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.status.mount_errors = boot_mount_errors;
+        guard.status.boot_seq = guard.status.boot_seq.saturating_add(1);
+    }
+
+    if lm.docker {
+        set_status(
+            state,
+            VmPhase::Booting,
+            "Setting up Docker Engine inside Ubuntu VM…",
+            None,
+            Some(version_label.clone()),
+        );
+        match enable_docker_and_bridge(&vm, paths, state) {
+            Ok(()) => {
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.status.docker_ready = true;
+                guard.status.docker_error = None;
+            },
+            Err(err) => {
+                error!(error = %format!("{err:#}"), "Docker Engine setup failed inside Linux VM");
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.status.docker_ready = false;
+                guard.status.docker_error = Some(format!("{err:#}"));
+            },
+        }
+    }
 
     set_status(
         state,
         VmPhase::Ready,
-        "Linux VM is ready",
+        "Ubuntu Server VM is ready",
         None,
-        version_label,
+        Some(version_label),
     );
     Ok(())
 }
 
-fn ensure_managed_distro_disk(
+fn ensure_verified_ubuntu_base(
     lm: &LinuxMachine,
     paths: &VmPaths,
     arch: &str,
     state: &Arc<Mutex<DaemonState>>,
-) -> Result<(PathBuf, String, Option<String>)> {
-    let distro = lm.linux;
-    let instance_key = format!("{}-{arch}", distro.as_str());
-    let mut registry = ImageRegistry::load(&paths.storage_dir);
-    let reg_key = ImageRegistry::key(distro, arch);
-
-    if let Some(existing) = registry.images.get(&reg_key) {
-        let disk = paths.storage_dir.join(&existing.disk_file);
-        if disk.is_file() {
-            return Ok((disk, instance_key, Some(existing.version.clone())));
+) -> Result<(PathBuf, String)> {
+    let base_path = paths.base_image_path(arch);
+    if base_path.is_file() {
+        set_status(
+            state,
+            VmPhase::Verifying,
+            "Verifying Ubuntu Server image checksum…",
+            None,
+            None,
+        );
+        if let Some(version) = verify_or_purge_base_image(paths, arch)? {
+            return Ok((base_path, version));
         }
     }
 
     set_status(
         state,
         VmPhase::Preparing,
-        format!(
-            "Checking latest official {} ({arch}) release…",
-            distro.display_name()
-        ),
+        format!("Checking latest Ubuntu Server LTS ({arch}) release…"),
         None,
         None,
     );
-    let desc = download::resolve_official_image(distro)?;
-    let qcow_path =
-        paths
-            .storage_dir
-            .join(format!("{}-{}-{arch}.qcow2", distro.as_str(), desc.version));
-    let raw_path = paths.distro_disk_path(distro, arch);
+    let desc = download::resolve_ubuntu_image(lm.custom_download_url())?;
+    let downloaded_path = paths
+        .storage_dir
+        .join(format!("ubuntu-{}-{arch}.img", desc.version));
 
+    let label = format!("Downloading Ubuntu Server {} ({arch})…", desc.version);
     set_status(
         state,
         VmPhase::Downloading,
-        format!(
-            "Downloading {} {} ({arch})…",
-            distro.display_name(),
-            desc.version
-        ),
+        label.clone(),
         Some(DownloadProgress {
             downloaded_bytes: 0,
             total_bytes: None,
@@ -420,12 +560,7 @@ fn ensure_managed_distro_disk(
         Some(desc.version.clone()),
     );
 
-    let label = format!(
-        "Downloading {} {} ({arch})…",
-        distro.display_name(),
-        desc.version
-    );
-    download::download_and_verify(&desc, &qcow_path, |progress| {
+    download::download_and_verify_resumable(&desc, paths, &downloaded_path, |progress| {
         set_status(
             state,
             VmPhase::Downloading,
@@ -438,116 +573,195 @@ fn ensure_managed_distro_disk(
     set_status(
         state,
         VmPhase::Converting,
-        format!("Preparing sparse disk image ({} GB)…", lm.disk_gb),
+        "Preparing sparse Ubuntu base image…",
         None,
         Some(desc.version.clone()),
     );
-    let min_bytes = u64::from(lm.disk_gb.max(4)) * 1024 * 1024 * 1024;
-    let tmp_raw = raw_path.with_extension("raw.tmp");
-    if qcow2::is_qcow2(&qcow_path)? {
-        qcow2::convert_qcow2_to_sparse_raw(&qcow_path, &tmp_raw, min_bytes, |done, total| {
-            set_status(
-                state,
-                VmPhase::Converting,
-                format!("Preparing sparse disk image ({} GB)…", lm.disk_gb),
-                Some(DownloadProgress {
-                    downloaded_bytes: done,
-                    total_bytes: Some(total),
-                    bytes_per_sec: 0,
-                }),
-                Some(desc.version.clone()),
-            );
-        })?;
-        let _ = fs::remove_file(&qcow_path);
-    } else {
-        fs::rename(&qcow_path, &tmp_raw)?;
-        let f = OpenOptions::new().write(true).open(&tmp_raw)?;
-        if f.metadata()?.len() < min_bytes {
-            f.set_len(min_bytes)?;
-        }
-    }
-    fs::rename(&tmp_raw, &raw_path)?;
-
-    let disk_file = raw_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("disk.raw")
-        .to_owned();
-    registry.images.insert(
-        reg_key,
-        DownloadedImage {
-            distro: distro.as_str().to_owned(),
-            version: desc.version.clone(),
-            arch: arch.to_owned(),
-            disk_file,
-            source_url: desc.url,
-            checksum: desc.checksum_hex,
-        },
-    );
-    registry.save(&paths.storage_dir)?;
-    Ok((raw_path, instance_key, Some(desc.version)))
-}
-
-fn resolve_custom_disk(
-    lm: &LinuxMachine,
-    paths: &VmPaths,
-    state: &Arc<Mutex<DaemonState>>,
-) -> Result<(PathBuf, String, Option<String>)> {
-    let raw_cfg = lm
-        .custom_image_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            anyhow!(
-                "Custom Linux is selected, but `linux_machine.custom_image_path` is empty. Set a valid image path in Settings → Linux Machine."
-            )
-        })?;
-    let path = expand_tilde(raw_cfg);
-    if !path.is_file() {
-        bail!(
-            "Custom Linux image not found at `{}`. Verify the path or switch distribution in Settings → Linux Machine.",
-            path.display()
-        );
-    }
-
-    let mut hasher = Sha256::new();
-    hasher.update(path.to_string_lossy().as_bytes());
-    let key_hash = format!("{:x}", hasher.finalize());
-    let short_hash = &key_hash[..12];
-    let instance_key = format!("custom-{short_hash}");
-
-    if qcow2::is_qcow2(&path)? {
-        let cached_raw = paths.custom_qcow2_cache_path(short_hash);
-        if !cached_raw.is_file() {
-            set_status(
-                state,
-                VmPhase::Converting,
-                format!("Converting custom QCOW2 image `{}`…", path.display()),
-                None,
-                None,
-            );
-            let tmp = cached_raw.with_extension("raw.tmp");
-            qcow2::convert_qcow2_to_sparse_raw(&path, &tmp, 0, |done, total| {
+    let min_bytes = u64::from(MIN_VM_DISK_GB) * 1024 * 1024 * 1024;
+    let tmp_raw = base_path.with_extension("raw.tmp");
+    if qcow2::is_qcow2(&downloaded_path)? {
+        qcow2::convert_qcow2_to_sparse_raw(
+            &downloaded_path,
+            &tmp_raw,
+            min_bytes,
+            |done, total| {
                 set_status(
                     state,
                     VmPhase::Converting,
-                    format!("Converting custom QCOW2 image `{}`…", path.display()),
+                    "Preparing sparse Ubuntu base image…",
                     Some(DownloadProgress {
                         downloaded_bytes: done,
                         total_bytes: Some(total),
                         bytes_per_sec: 0,
                     }),
-                    None,
+                    Some(desc.version.clone()),
                 );
-            })?;
-            fs::rename(&tmp, &cached_raw)?;
-        }
-        Ok((cached_raw, instance_key, None))
+            },
+        )?;
+        let _ = fs::remove_file(&downloaded_path);
     } else {
-        // Boot raw custom image directly in-place (no copy).
-        Ok((path, instance_key, None))
+        fs::rename(&downloaded_path, &tmp_raw)?;
+        let f = OpenOptions::new().write(true).open(&tmp_raw)?;
+        if f.metadata()?.len() < min_bytes {
+            f.set_len(min_bytes)?;
+        }
     }
+
+    set_status(
+        state,
+        VmPhase::Verifying,
+        "Computing base image checksum…",
+        None,
+        Some(desc.version.clone()),
+    );
+    let base_sha256 = compute_file_sha256(&tmp_raw)?;
+    fs::rename(&tmp_raw, &base_path)?;
+    fs::write(paths.base_checksum_path(arch), format!("{base_sha256}\n"))?;
+
+    let disk_file = base_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("ubuntu-base.raw")
+        .to_owned();
+    let mut registry = ImageRegistry::load(&paths.storage_dir);
+    registry.images.insert(
+        ImageRegistry::key(arch),
+        DownloadedImage {
+            version: desc.version.clone(),
+            arch: arch.to_owned(),
+            disk_file,
+            source_url: desc.url,
+            base_sha256,
+        },
+    );
+    registry.save(&paths.storage_dir)?;
+
+    Ok((base_path, desc.version))
+}
+
+fn enable_docker_and_bridge(
+    vm: &Arc<VzHandle>,
+    paths: &VmPaths,
+    state: &Arc<Mutex<DaemonState>>,
+) -> Result<()> {
+    let mut vsock = vm
+        .connect_vsock(GUEST_VSOCK_PORT)
+        .context("failed to connect to guest agent for Docker setup")?;
+    write_json(&mut vsock, &json!({"op": "setup_docker"}))?;
+    let reply: Value = read_json(&mut vsock).context("guest agent closed during Docker setup")?;
+    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+        let msg = reply
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("Docker setup failed inside VM");
+        bail!("{msg}");
+    }
+
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.docker_bridge.is_none() {
+        let bridge = start_docker_bridge(Arc::clone(vm), paths.docker_socket_path.clone())?;
+        guard.docker_bridge = Some(bridge);
+    }
+    Ok(())
+}
+
+fn disable_docker_bridge(state: &Arc<Mutex<DaemonState>>) {
+    let bridge = state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .docker_bridge
+        .take();
+    if let Some(b) = bridge {
+        b.stop_and_remove();
+    }
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    guard.status.docker_ready = false;
+    guard.status.docker_error = None;
+}
+
+fn start_docker_bridge(vm: Arc<VzHandle>, socket_path: PathBuf) -> Result<DockerBridgeHandle> {
+    if let Some(parent) = socket_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let _ = fs::remove_file(&socket_path);
+    let listener = UnixListener::bind(&socket_path).with_context(|| {
+        format!(
+            "failed to bind macOS Docker bridge socket at {}",
+            socket_path.display()
+        )
+    })?;
+    listener.set_nonblocking(true)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let sock_for_thread = socket_path.clone();
+
+    thread::Builder::new()
+        .name("linux-vm-docker-bridge".to_owned())
+        .spawn(move || {
+            while !stop_c.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((client, _)) => {
+                        let _ = client.set_nonblocking(false);
+                        let vm_c = Arc::clone(&vm);
+                        thread::spawn(move || proxy_docker_connection(client, vm_c));
+                    },
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    },
+                    Err(_) => {
+                        thread::sleep(Duration::from_millis(50));
+                    },
+                }
+            }
+            let _ = fs::remove_file(&sock_for_thread);
+        })?;
+
+    Ok(DockerBridgeHandle { stop, socket_path })
+}
+
+fn proxy_docker_connection(client: UnixStream, vm: Arc<VzHandle>) {
+    let Ok(mut vsock) = vm.connect_vsock(GUEST_VSOCK_PORT) else {
+        return;
+    };
+    if write_json(&mut vsock, &json!({"op": "docker_proxy"})).is_err() {
+        return;
+    }
+    match read_json::<_, Value>(&mut vsock) {
+        Ok(reply) if reply.get("ok").and_then(Value::as_bool) == Some(true) => {},
+        _ => return,
+    }
+
+    let Ok(mut unix_reader) = client.try_clone() else {
+        return;
+    };
+    let mut unix_writer = client;
+    let vsock = Arc::new(vsock);
+    let vsock_fd = vsock.raw_fd();
+
+    let vsock_tx = Arc::clone(&vsock);
+    let tx = thread::spawn(move || {
+        let mut buf = [0u8; 32768];
+        let mut out = RawFdIo(vsock_fd);
+        while let Ok(n) = unix_reader.read(&mut buf) {
+            if n == 0 || out.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+        unsafe {
+            libc::shutdown(vsock_tx.raw_fd(), libc::SHUT_WR);
+        }
+    });
+
+    let mut buf = [0u8; 32768];
+    let mut inp = RawFdIo(vsock_fd);
+    while let Ok(n) = inp.read(&mut buf) {
+        if n == 0 || unix_writer.write_all(&buf[..n]).is_err() {
+            break;
+        }
+    }
+    let _ = unix_writer.shutdown(std::net::Shutdown::Both);
+    vsock.shutdown_both();
+    let _ = tx.join();
 }
 
 fn wait_for_guest_agent(
@@ -563,7 +777,7 @@ fn wait_for_guest_agent(
         if !vm.is_running() {
             let tail = read_boot_log_tail(boot_log_path);
             bail!(
-                "Linux VM exited unexpectedly during boot (verify image architecture matches host {}).{}",
+                "Ubuntu Server VM exited unexpectedly during boot ({}).{}",
                 host_arch_slug(),
                 tail
             );
@@ -581,7 +795,7 @@ fn wait_for_guest_agent(
     }
     let tail = read_boot_log_tail(boot_log_path);
     bail!(
-        "timed out waiting for guest agent inside Linux VM. Ensure the image is UEFI-bootable ({}) with cloud-init and virtio-vsock support.{}",
+        "timed out waiting for guest agent inside Ubuntu Server VM ({}).{}",
         host_arch_slug(),
         tail
     );
@@ -599,76 +813,242 @@ fn read_boot_log_tail(path: &Path) -> String {
     format!("\n\nLast console output:\n{}", lines[start..].join("\n"))
 }
 
-fn build_share_plan(
+/// Deterministic content-addressed VirtioFS share key for an immutable mount
+/// identity `(host, guest, read_only)`. Any change produces a distinct key so
+/// reconciliation deletes the old mount and creates a new one.
+pub fn mount_share_key(m: &MountEntrySpec) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(m.host.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(m.guest.as_bytes());
+    hasher.update([0u8, u8::from(m.read_only)]);
+    let digest = hex_lower(&hasher.finalize());
+    format!("m_{}", &digest[..16])
+}
+
+/// Validates configured host folders and removable volumes individually.
+/// Invalid mounts (missing path, file instead of folder, invalid/duplicate VM
+/// path) are skipped with human-readable error messages so valid mounts continue.
+pub fn plan_validated_mounts(
     configured: &[MountEntrySpec],
     volumes: &[MountEntrySpec],
-) -> (Vec<(String, PathBuf, bool)>, Vec<Value>) {
-    let mut shares = Vec::new();
-    let mut agent_entries = Vec::new();
+) -> (BTreeMap<String, MountEntrySpec>, Vec<String>) {
+    let mut desired = BTreeMap::new();
+    let mut errors = Vec::new();
     let mut seen_guests = BTreeMap::<String, ()>::new();
 
-    for (idx, m) in configured.iter().chain(volumes.iter()).enumerate() {
-        if seen_guests.contains_key(&m.guest) {
+    for m in configured {
+        let host_raw = m.host.trim();
+        let guest = m.guest.trim();
+        if host_raw.is_empty() || guest.is_empty() {
+            errors.push("Skipped mount with empty host or VM path".to_owned());
             continue;
         }
-        let host_path = expand_tilde(&m.host);
+        if !guest.starts_with('/') || guest.trim_end_matches('/').is_empty() {
+            errors.push(format!(
+                "Mount '{host_raw} -> {guest}' skipped: VM path must be an absolute non-root folder path"
+            ));
+            continue;
+        }
+        if seen_guests.contains_key(guest) {
+            errors.push(format!(
+                "Mount '{host_raw} -> {guest}' skipped: duplicate VM mount path"
+            ));
+            continue;
+        }
+        let host_path = expand_tilde(host_raw);
+        if !host_path.exists() {
+            errors.push(format!(
+                "Mount '{host_raw} -> {guest}' skipped: host folder does not exist"
+            ));
+            continue;
+        }
+        if !host_path.is_dir() {
+            errors.push(format!(
+                "Mount '{host_raw} -> {guest}' skipped: only folders can be mounted (not files)"
+            ));
+            continue;
+        }
+        let canonical_host = host_path
+            .canonicalize()
+            .unwrap_or(host_path)
+            .to_string_lossy()
+            .into_owned();
+        let normalized = MountEntrySpec {
+            host: canonical_host,
+            guest: guest.to_owned(),
+            read_only: m.read_only,
+        };
+        seen_guests.insert(guest.to_owned(), ());
+        desired.insert(mount_share_key(&normalized), normalized);
+    }
+
+    for m in volumes {
+        let guest = m.guest.trim();
+        if guest.is_empty() || seen_guests.contains_key(guest) {
+            continue;
+        }
+        let host_path = expand_tilde(m.host.trim());
         if !host_path.is_dir() {
             continue;
         }
-        let key = format!("m{idx}");
-        seen_guests.insert(m.guest.clone(), ());
-        shares.push((key.clone(), host_path, m.read_only));
-        agent_entries.push(json!({
-            "key": key,
-            "guest": m.guest,
-            "read_only": m.read_only,
-        }));
+        let normalized = MountEntrySpec {
+            host: host_path.to_string_lossy().into_owned(),
+            guest: guest.to_owned(),
+            read_only: m.read_only,
+        };
+        seen_guests.insert(guest.to_owned(), ());
+        desired.insert(mount_share_key(&normalized), normalized);
     }
-    (shares, agent_entries)
+
+    (desired, errors)
 }
 
-fn apply_all_mounts(
+/// Computes `(removed_keys, added_keys)` between previously applied mounts and
+/// desired mounts. Identical entries stay untouched; modified entries appear in
+/// both `removed_keys` and `added_keys` so they are deleted then recreated.
+pub fn diff_mount_states(
+    applied: &BTreeMap<String, MountEntrySpec>,
+    desired: &BTreeMap<String, MountEntrySpec>,
+) -> (Vec<String>, Vec<String>) {
+    let removed = applied
+        .keys()
+        .filter(|k| !desired.contains_key(*k))
+        .cloned()
+        .collect();
+    let added = desired
+        .keys()
+        .filter(|k| !applied.contains_key(*k))
+        .cloned()
+        .collect();
+    (removed, added)
+}
+
+fn build_virtiofs_shares(
+    desired: &BTreeMap<String, MountEntrySpec>,
+) -> Vec<(String, PathBuf, bool)> {
+    desired
+        .iter()
+        .map(|(key, m)| (key.clone(), PathBuf::from(&m.host), m.read_only))
+        .collect()
+}
+
+fn reconcile_mounts(
     vm: &VzHandle,
+    state: &Arc<Mutex<DaemonState>>,
     configured: &[MountEntrySpec],
     volumes: &[MountEntrySpec],
 ) -> Vec<String> {
-    let mut errors = Vec::new();
-    for m in configured {
-        let host_path = expand_tilde(&m.host);
-        if !host_path.is_dir() {
-            errors.push(format!(
-                "{} -> {}: host directory does not exist",
-                m.host, m.guest
-            ));
+    let (desired, mut errors) = plan_validated_mounts(configured, volumes);
+    for err in &errors {
+        error!(error = %err, "Linux VM mount validation failed");
+    }
+
+    let prev_applied = state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .applied_mounts
+        .clone();
+    let (removed_keys, added_keys) = diff_mount_states(&prev_applied, &desired);
+
+    // Step 1: Delete (unmount) every removed or modified mount first.
+    if !removed_keys.is_empty() {
+        let guests: Vec<String> = removed_keys
+            .iter()
+            .filter_map(|k| prev_applied.get(k).map(|m| m.guest.clone()))
+            .collect();
+        match vm.connect_vsock(GUEST_VSOCK_PORT) {
+            Ok(mut vsock) => {
+                let req = json!({
+                    "op": "unmount_mounts",
+                    "guests": guests,
+                });
+                if let Err(err) = write_json(&mut vsock, &req) {
+                    let msg = format!("Failed to unmount removed mounts in VM: {err:#}");
+                    error!(error = %msg, "Linux VM unmount failed");
+                    errors.push(msg);
+                } else {
+                    let _: Result<Value> = read_json(&mut vsock);
+                }
+            },
+            Err(err) => {
+                let msg = format!("Guest agent unavailable while unmounting old mounts: {err:#}");
+                error!(error = %msg, "Linux VM unmount failed");
+                errors.push(msg);
+            },
+        }
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        for key in &removed_keys {
+            guard.applied_mounts.remove(key);
         }
     }
-    let (shares, agent_entries) = build_share_plan(configured, volumes);
+
+    // Step 2: Publish the desired VirtioFS shares (kept + added).
+    let shares = build_virtiofs_shares(&desired);
     if let Err(err) = vm.update_shares(&shares) {
-        errors.push(format!("VirtioFS update failed: {err:#}"));
+        let msg = format!("Failed to update shared folders in VM: {err:#}");
+        error!(error = %msg, "VirtioFS share update failed");
+        errors.push(msg);
         return errors;
     }
-    match vm.connect_vsock(GUEST_VSOCK_PORT) {
-        Ok(mut vsock) => {
-            let req = json!({
-                "op": "sync_mounts",
-                "mounts": agent_entries,
-            });
-            if let Err(err) = write_json(&mut vsock, &req) {
-                errors.push(format!("failed to send mounts to guest: {err:#}"));
-            } else if let Ok(reply) = read_json::<_, Value>(&mut vsock)
-                && let Some(arr) = reply.get("errors").and_then(Value::as_array)
-            {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        errors.push(s.to_owned());
+
+    // Step 3: Create (mount) every newly added or replaced mount individually.
+    if !added_keys.is_empty() {
+        let entries: Vec<Value> = added_keys
+            .iter()
+            .filter_map(|key| {
+                let m = desired.get(key)?;
+                Some(json!({
+                    "key": key,
+                    "host": m.host,
+                    "guest": m.guest,
+                    "read_only": m.read_only,
+                }))
+            })
+            .collect();
+        match vm.connect_vsock(GUEST_VSOCK_PORT) {
+            Ok(mut vsock) => {
+                let req = json!({
+                    "op": "mount_mounts",
+                    "mounts": entries,
+                });
+                if let Err(err) = write_json(&mut vsock, &req) {
+                    let msg = format!("Failed to send mounts to Linux VM: {err:#}");
+                    error!(error = %msg, "Linux VM mount request failed");
+                    errors.push(msg);
+                } else if let Ok(reply) = read_json::<_, Value>(&mut vsock) {
+                    if let Some(mounted) = reply.get("mounted").and_then(Value::as_array) {
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        for key_val in mounted {
+                            if let Some(key) = key_val.as_str()
+                                && let Some(spec) = desired.get(key)
+                            {
+                                guard.applied_mounts.insert(key.to_owned(), spec.clone());
+                            }
+                        }
                     }
+                    if let Some(arr) = reply.get("errors").and_then(Value::as_array) {
+                        for item in arr {
+                            if let Some(s) = item.as_str() {
+                                error!(error = %s, "Linux VM guest mount failed");
+                                errors.push(s.to_owned());
+                            }
+                        }
+                    }
+                } else {
+                    let msg = "Linux VM guest agent closed connection during mount".to_owned();
+                    error!(error = %msg, "Linux VM mount reply failed");
+                    errors.push(msg);
                 }
-            }
-        },
-        Err(err) => {
-            errors.push(format!("guest agent unavailable for mount sync: {err:#}"));
-        },
+            },
+            Err(err) => {
+                let msg = format!("Guest agent unavailable for mount sync: {err:#}");
+                error!(error = %msg, "Linux VM mount connect failed");
+                errors.push(msg);
+            },
+        }
     }
+
     errors
 }
 
@@ -678,6 +1058,7 @@ fn handle_client(
     paths: &VmPaths,
     state: Arc<Mutex<DaemonState>>,
     boot_in_progress: Arc<AtomicBool>,
+    watched_ppid: Arc<AtomicU32>,
     stop_flag: Arc<AtomicBool>,
 ) {
     let Ok(req) = read_json::<_, DaemonRequest>(&mut stream) else {
@@ -694,13 +1075,22 @@ fn handle_client(
             resp.status = Some(status);
             let _ = write_json(&mut stream, &resp);
         },
+        DaemonRequest::AdoptParent { pid } => {
+            watched_ppid.store(pid, Ordering::Release);
+            {
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.exit_after_download = false;
+            }
+            let _ = write_json(&mut stream, &DaemonResponse::ok());
+        },
         DaemonRequest::Retry => {
             let can_retry = {
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                 if guard.status.state == VmPhase::Error {
                     guard.vm = None;
+                    guard.exit_after_download = false;
                     guard.status.state = VmPhase::Preparing;
-                    guard.status.message = "Retrying Linux VM startup…".to_owned();
+                    guard.status.message = "Retrying Ubuntu Server VM startup…".to_owned();
                     guard.status.error = None;
                     guard.status.progress = None;
                     true
@@ -727,9 +1117,39 @@ fn handle_client(
             };
             let mut resp = DaemonResponse::ok();
             if let Some(vm) = vm {
-                resp.mount_errors = apply_all_mounts(&vm, &mounts, &volumes);
+                resp.mount_errors = reconcile_mounts(&vm, &state, &mounts, &volumes);
             }
             let _ = write_json(&mut stream, &resp);
+        },
+        DaemonRequest::SetupDocker { enable } => {
+            if !enable {
+                disable_docker_bridge(&state);
+                let _ = write_json(&mut stream, &DaemonResponse::ok());
+                return;
+            }
+            let vm = state.lock().unwrap_or_else(|e| e.into_inner()).vm.clone();
+            let Some(vm) = vm else {
+                let _ = write_json(&mut stream, &DaemonResponse::err("Linux VM is not running"));
+                return;
+            };
+            match enable_docker_and_bridge(&vm, paths, &state) {
+                Ok(()) => {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.status.docker_ready = true;
+                    guard.status.docker_error = None;
+                    drop(guard);
+                    let _ = write_json(&mut stream, &DaemonResponse::ok());
+                },
+                Err(err) => {
+                    let msg = format!("{err:#}");
+                    error!(error = %msg, "Docker Engine setup request failed");
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.status.docker_ready = false;
+                    guard.status.docker_error = Some(msg.clone());
+                    drop(guard);
+                    let _ = write_json(&mut stream, &DaemonResponse::err(msg));
+                },
+            }
         },
         DaemonRequest::OpenPty {
             cols,
@@ -738,7 +1158,11 @@ fn handle_client(
             term,
             colorterm,
         } => {
-            let vm = state.lock().unwrap_or_else(|e| e.into_inner()).vm.clone();
+            let vm = {
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.exit_after_download = false;
+                guard.vm.clone()
+            };
             let Some(vm) = vm else {
                 let _ = write_json(&mut stream, &DaemonResponse::err("Linux VM is not running"));
                 return;
@@ -821,7 +1245,6 @@ fn handle_client(
                     return;
                 },
             }
-            // Stream tar chunks client -> guest until empty sentinel frame.
             while let Ok(Some(chunk)) = read_frame(&mut stream) {
                 let done = chunk.is_empty();
                 if write_frame(&mut vsock, &chunk).is_err() {
@@ -902,15 +1325,29 @@ fn handle_client(
                 }
             }
         },
-        DaemonRequest::Shutdown => {
-            {
+        DaemonRequest::Shutdown {
+            cleanup_instance,
+            allow_download_finish,
+        } => {
+            let defer_for_download = {
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.shutting_down = true;
-                guard.status.state = VmPhase::Stopping;
-                guard.status.message = "Shutting down Linux VM…".to_owned();
-            }
+                if cleanup_instance {
+                    guard.cleanup_instance_on_exit = true;
+                }
+                if allow_download_finish && guard.status.state.is_downloading() {
+                    guard.exit_after_download = true;
+                    true
+                } else {
+                    guard.shutting_down = true;
+                    guard.status.state = VmPhase::Stopping;
+                    guard.status.message = "Shutting down Linux VM…".to_owned();
+                    false
+                }
+            };
             let _ = write_json(&mut stream, &DaemonResponse::ok());
-            stop_flag.store(true, Ordering::Release);
+            if !defer_for_download {
+                stop_flag.store(true, Ordering::Release);
+            }
         },
     }
 }

@@ -1,42 +1,56 @@
 use std::{
     collections::VecDeque,
     env, fs,
-    os::unix::net::UnixStream,
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
     process::{Command, Stdio},
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
+use tracing::{error, warn};
 use winit::event_loop::EventLoopProxy;
 
 use crate::{
     linux_vm::{
-        paths::VmPaths,
+        paths::{VmPaths, cleanup_instance_state, delete_all_images_and_state},
         protocol::{
-            DaemonRequest, DaemonResponse, MountEntrySpec, VmPhase, VmStatus, read_json, write_json,
+            DaemonRequest, DaemonResponse, GuiControlRequest, GuiControlResponse, MountEntrySpec,
+            VmPhase, VmStatus, read_json, write_json,
         },
     },
     manifest::{LinuxMachine, expand_tilde},
 };
 
-/// Deferred GUI events emitted by background Linux VM worker threads.
+/// Deferred GUI events emitted by background Linux VM worker threads or the
+/// main-terminal GUI control socket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinuxVmEvent {
-    ErrorToast(String),
-    KeepRunningFailed(String),
+    Toast(String),
+    DockerFailed(String),
+    DisableDockerConfig,
     RestartLinuxTabs { conf_path: String },
+    GuiControl(GuiControlRequest),
 }
 
 static PENDING_EVENTS: OnceLock<Mutex<VecDeque<LinuxVmEvent>>> = OnceLock::new();
+static SPAWN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static VM_OP_GEN: AtomicU64 = AtomicU64::new(0);
+static REPORTED_BOOT_MOUNT_SEQ: AtomicU64 = AtomicU64::new(0);
+static FALLBACK_SLOT: AtomicU32 = AtomicU32::new(0);
+static GUI_CONTROL_STOP: AtomicBool = AtomicBool::new(false);
 
 fn pending_events() -> &'static Mutex<VecDeque<LinuxVmEvent>> {
     PENDING_EVENTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn spawn_lock() -> &'static Mutex<()> {
+    SPAWN_LOCK.get_or_init(|| Mutex::new(()))
 }
 
 fn push_event(event: LinuxVmEvent, proxy: &EventLoopProxy) {
@@ -55,12 +69,106 @@ pub fn take_pending_event() -> Option<LinuxVmEvent> {
         .pop_front()
 }
 
-/// Advances the background operation generation, cancelling older VM monitor tasks.
 pub fn bump_generation() -> u64 {
     VM_OP_GEN.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-/// Returns true if a Linux VM daemon is currently listening and responding to `Status`.
+/// Resolves active `VmPaths`, applying any active fallback slot if a previous
+/// leaked daemon could not be terminated.
+pub fn active_paths(storage_dir: PathBuf) -> VmPaths {
+    let base = VmPaths::new(storage_dir);
+    let slot = FALLBACK_SLOT.load(Ordering::Acquire);
+    if slot == 0 {
+        base
+    } else {
+        base.with_fallback_slot(slot)
+    }
+}
+
+/// Returns the active fallback slot number if one was allocated.
+pub fn active_slot() -> Option<u32> {
+    let slot = FALLBACK_SLOT.load(Ordering::Acquire);
+    (slot != 0).then_some(slot)
+}
+
+/// Starts the main-terminal GUI control Unix socket server so Settings TUI
+/// buttons delegate all VM stop/kill/restart/recreate work to the main terminal.
+pub fn start_gui_control_server(proxy: EventLoopProxy) {
+    GUI_CONTROL_STOP.store(false, Ordering::Release);
+    let paths = VmPaths::new(LinuxMachine::default_storage_path());
+    let _ = fs::create_dir_all(&paths.runtime_dir);
+    let _ = fs::remove_file(&paths.gui_control_socket_path);
+    let Ok(listener) = UnixListener::bind(&paths.gui_control_socket_path) else {
+        return;
+    };
+    let _ = listener.set_nonblocking(true);
+    let sock_path = paths.gui_control_socket_path;
+
+    let _ = thread::Builder::new()
+        .name("linux-vm-gui-ctl".to_owned())
+        .spawn(move || {
+            while !GUI_CONTROL_STOP.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                        if let Ok(req) = read_json::<_, GuiControlRequest>(&mut stream) {
+                            let msg = match &req {
+                                GuiControlRequest::RestartVm => {
+                                    "Restarting running Linux VM in background…".to_owned()
+                                },
+                                GuiControlRequest::RecreateVm => {
+                                    "Recreating clean Linux VM in background…".to_owned()
+                                },
+                                GuiControlRequest::DeleteDownloadedImages { .. } => {
+                                    "Stopping VM and deleting downloaded images…".to_owned()
+                                },
+                            };
+                            push_event(LinuxVmEvent::GuiControl(req), &proxy);
+                            let _ = write_json(
+                                &mut stream,
+                                &GuiControlResponse {
+                                    ok: true,
+                                    message: msg,
+                                },
+                            );
+                        }
+                    },
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(40));
+                    },
+                    Err(_) => {
+                        thread::sleep(Duration::from_millis(80));
+                    },
+                }
+            }
+            let _ = fs::remove_file(&sock_path);
+        });
+}
+
+pub fn stop_gui_control_server() {
+    GUI_CONTROL_STOP.store(true, Ordering::Release);
+    let paths = VmPaths::new(LinuxMachine::default_storage_path());
+    let _ = fs::remove_file(&paths.gui_control_socket_path);
+}
+
+/// Sends a VM action from Settings TUI to the running main Navix terminal GUI.
+/// Returns `Ok(Some(msg))` when handled by the main terminal, or `Ok(None)` if
+/// no main terminal GUI is listening.
+pub fn send_gui_control_request(req: &GuiControlRequest) -> Result<Option<GuiControlResponse>> {
+    let paths = VmPaths::new(LinuxMachine::default_storage_path());
+    let mut stream = match UnixStream::connect(&paths.gui_control_socket_path) {
+        Ok(s) => s,
+        Err(_) => return Ok(None),
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    write_json(&mut stream, req)?;
+    let resp: GuiControlResponse = read_json(&mut stream)?;
+    Ok(Some(resp))
+}
+
 pub fn is_daemon_reachable(paths: &VmPaths) -> bool {
     query_status(paths).is_ok()
 }
@@ -75,15 +183,30 @@ pub fn query_status(paths: &VmPaths) -> Result<VmStatus> {
         .ok_or_else(|| anyhow::anyhow!("daemon returned empty status"))
 }
 
+fn adopt_parent(paths: &VmPaths, pid: u32) -> Result<()> {
+    let mut stream = UnixStream::connect(&paths.socket_path)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    write_json(&mut stream, &DaemonRequest::AdoptParent { pid })?;
+    let _: DaemonResponse = read_json(&mut stream)?;
+    Ok(())
+}
+
 /// Ensures the single per-app Linux VM daemon is running and listening.
-/// If a stale or unreachable daemon process exists, kills it first.
+/// Serialized via an in-process lock + daemon `flock` so opening multiple tabs
+/// simultaneously never triggers duplicate downloads or VMs.
 pub fn ensure_daemon_running(conf_path: &str, lm: &LinuxMachine) -> Result<VmPaths> {
-    let paths = VmPaths::new(lm.resolved_storage_path());
+    let _guard = spawn_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut paths = active_paths(lm.resolved_storage_path());
     if is_daemon_reachable(&paths) {
         return Ok(paths);
     }
 
-    cleanup_leaked_vm(&paths);
+    if !try_cleanup_leaked_vm(&paths) {
+        let slot = std::process::id();
+        FALLBACK_SLOT.store(slot, Ordering::Release);
+        paths = VmPaths::new(lm.resolved_storage_path()).with_fallback_slot(slot);
+    }
 
     let exe = env::current_exe().context("failed to resolve navix executable path")?;
     let mut cmd = Command::new(exe);
@@ -93,10 +216,13 @@ pub fn ensure_daemon_running(conf_path: &str, lm: &LinuxMachine) -> Result<VmPat
         conf_path,
         "--parent-pid",
         &std::process::id().to_string(),
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    ]);
+    if let Some(slot) = active_slot() {
+        cmd.args(["--slot", &slot.to_string()]);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
 
     cmd.spawn().context("failed to launch Linux VM daemon")?;
 
@@ -112,12 +238,28 @@ pub fn ensure_daemon_running(conf_path: &str, lm: &LinuxMachine) -> Result<VmPat
 }
 
 /// Gracefully shuts down the running Linux VM (with forced fallback on timeout).
-pub fn shutdown_vm(paths: &VmPaths) {
+pub fn shutdown_vm(paths: &VmPaths, cleanup_instance: bool, allow_download_finish: bool) {
     if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-        let _ = write_json(&mut stream, &DaemonRequest::Shutdown);
+        let _ = write_json(
+            &mut stream,
+            &DaemonRequest::Shutdown {
+                cleanup_instance,
+                allow_download_finish,
+            },
+        );
         let _: Result<DaemonResponse> = read_json(&mut stream);
+    }
+
+    if allow_download_finish {
+        // If a download is actively running, let the daemon finish saving the
+        // image and exit on its own instead of force-killing it.
+        if let Ok(status) = query_status(paths)
+            && status.state.is_downloading()
+        {
+            return;
+        }
     }
 
     let pid = read_daemon_pid(paths);
@@ -125,28 +267,42 @@ pub fn shutdown_vm(paths: &VmPaths) {
     while Instant::now() < deadline {
         let alive = pid.is_some_and(pid_is_alive);
         if !alive && !paths.socket_path.exists() {
+            if cleanup_instance {
+                let _ = cleanup_instance_state(&paths.storage_dir);
+            }
             return;
         }
         thread::sleep(Duration::from_millis(80));
     }
 
-    cleanup_leaked_vm(paths);
-}
-
-/// Sends a fast, non-blocking shutdown request during process exit. The daemon's
-/// `kqueue` parent-exit watcher guarantees termination even if the parent exits
-/// immediately afterward.
-pub fn request_shutdown_fast(paths: &VmPaths) {
-    if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-        let _ = write_json(&mut stream, &DaemonRequest::Shutdown);
-        let _: Result<DaemonResponse> = read_json(&mut stream);
+    let _ = try_cleanup_leaked_vm(paths);
+    if cleanup_instance {
+        let _ = cleanup_instance_state(&paths.storage_dir);
     }
 }
 
-/// Kills any leftover/leaked VM daemon process and cleans up stale runtime files.
-pub fn cleanup_leaked_vm(paths: &VmPaths) {
+/// Fast non-blocking shutdown request used when closing the main terminal window.
+/// Always stops the VM even when `docker` (always-on) is enabled.
+pub fn request_shutdown_on_window_close(paths: &VmPaths, cleanup_instance: bool) {
+    if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+        let _ = write_json(
+            &mut stream,
+            &DaemonRequest::Shutdown {
+                cleanup_instance,
+                allow_download_finish: false,
+            },
+        );
+        let _: Result<DaemonResponse> = read_json(&mut stream);
+    }
+    let _ = fs::remove_file(&paths.docker_socket_path);
+}
+
+/// Attempts to terminate a leaked/unresponsive VM daemon and clean stale files.
+/// Returns `true` if no leaked process remains alive, `false` if killing failed.
+pub fn try_cleanup_leaked_vm(paths: &VmPaths) -> bool {
+    let mut killed = true;
     if let Some(pid) = read_daemon_pid(paths)
         && pid != std::process::id()
         && pid_is_alive(pid)
@@ -162,39 +318,26 @@ pub fn cleanup_leaked_vm(paths: &VmPaths) {
             unsafe {
                 libc::kill(pid as libc::pid_t, libc::SIGKILL);
             }
+            thread::sleep(Duration::from_millis(150));
+            if pid_is_alive(pid) {
+                killed = false;
+            }
         }
     }
-    let _ = fs::remove_file(&paths.socket_path);
-    let _ = fs::remove_file(&paths.pid_path);
+    if killed {
+        let _ = fs::remove_file(&paths.socket_path);
+        let _ = fs::remove_file(&paths.pid_path);
+    }
+    let _ = fs::remove_file(&paths.docker_socket_path);
+    killed
 }
 
-/// Spawns a background thread to clean up any leaked VM without blocking the UI.
-pub fn spawn_cleanup_leaked_vm(paths: VmPaths) {
-    let _ = thread::Builder::new()
-        .name("linux-vm-cleanup".to_owned())
-        .spawn(move || cleanup_leaked_vm(&paths));
-}
-
-/// Spawns a background thread to shut down the running VM without blocking the UI.
-pub fn spawn_shutdown_vm(paths: VmPaths) {
-    bump_generation();
-    let _ = thread::Builder::new()
-        .name("linux-vm-shutdown".to_owned())
-        .spawn(move || shutdown_vm(&paths));
-}
-
-/// Spawns a background thread to ensure the VM daemon is running (for restored tabs).
-pub fn spawn_ensure_daemon(conf_path: String, lm: LinuxMachine) {
-    let _ = thread::Builder::new()
-        .name("linux-vm-ensure".to_owned())
-        .spawn(move || {
-            let _ = ensure_daemon_running(&conf_path, &lm);
-        });
-}
-
-/// Starts the VM in a background thread for `keep_running: true` and monitors
-/// startup until Ready or Error. On error, disables `keep_running` via GUI event.
-pub fn spawn_start_keep_running(
+/// Startup coordinator (runs on a background thread, never blocks UI):
+/// - Reuses a healthy leaked VM if present (adopting the new GUI PID).
+/// - Kills an unreachable leaked VM (or allocates a fresh slot if kill fails) and always notifies
+///   the user via an error toast.
+/// - Starts the VM if Linux tabs were restored or `docker` always-on is enabled.
+pub fn spawn_startup_lifecycle(
     conf_path: String,
     lm: LinuxMachine,
     has_linux_tabs: bool,
@@ -202,28 +345,97 @@ pub fn spawn_start_keep_running(
 ) {
     let gen_id = bump_generation();
     let _ = thread::Builder::new()
-        .name("linux-vm-keep-running".to_owned())
+        .name("linux-vm-startup".to_owned())
         .spawn(move || {
-            let paths = match ensure_daemon_running(&conf_path, &lm) {
-                Ok(p) => p,
-                Err(err) => {
-                    if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
-                        push_event(LinuxVmEvent::KeepRunningFailed(format!("{err:#}")), &proxy);
-                    }
+            let paths = active_paths(lm.resolved_storage_path());
+            let had_leak_marker =
+                paths.socket_path.exists() || read_daemon_pid(&paths).is_some_and(pid_is_alive);
+
+            if is_daemon_reachable(&paths) {
+                let _ = adopt_parent(&paths, std::process::id());
+                if !has_linux_tabs && !lm.docker {
+                    shutdown_vm(&paths, !lm.persist_vm, true);
                     return;
-                },
-            };
-            monitor_keep_running_boot(&paths, gen_id, has_linux_tabs, &proxy);
+                }
+                if lm.docker {
+                    monitor_boot_and_docker(&paths, gen_id, true, has_linux_tabs, &lm, &proxy);
+                }
+                return;
+            }
+
+            if had_leak_marker {
+                if try_cleanup_leaked_vm(&paths) {
+                    warn!("found an unresponsive leaked Linux VM; stopped it and cleaned up");
+                    push_event(
+                        LinuxVmEvent::Toast(
+                            "Found an unresponsive leaked Linux VM; stopped it and cleaned up."
+                                .to_owned(),
+                        ),
+                        &proxy,
+                    );
+                } else {
+                    let slot = std::process::id();
+                    FALLBACK_SLOT.store(slot, Ordering::Release);
+                    error!(
+                        slot,
+                        "could not stop leaked Linux VM; falling back to fresh VM socket slot"
+                    );
+                    push_event(
+                        LinuxVmEvent::Toast(
+                            "Could not stop a leaked Linux VM; using a fresh VM instance."
+                                .to_owned(),
+                        ),
+                        &proxy,
+                    );
+                }
+            }
+
+            if has_linux_tabs || lm.docker {
+                match ensure_daemon_running(&conf_path, &lm) {
+                    Ok(active) => {
+                        if lm.docker {
+                            monitor_boot_and_docker(
+                                &active,
+                                gen_id,
+                                false,
+                                has_linux_tabs,
+                                &lm,
+                                &proxy,
+                            );
+                        } else {
+                            watch_boot_mount_errors(&active, gen_id, &proxy);
+                        }
+                    },
+                    Err(err) => {
+                        error!(error = %format!("{err:#}"), "failed to start Linux VM at startup");
+                        if lm.docker {
+                            push_event(LinuxVmEvent::DockerFailed(format!("{err:#}")), &proxy);
+                        } else {
+                            push_event(
+                                LinuxVmEvent::Toast(format!("Linux VM failed to start: {err:#}")),
+                                &proxy,
+                            );
+                        }
+                    },
+                }
+            }
         });
 }
 
-/// Kills the previous VM first, starts the new VM for the updated Linux image,
-/// and notifies the GUI to reconnect all active Linux tabs and panes — entirely
-/// off the UI thread.
-pub fn spawn_restart_for_image_change(
+/// Spawns a background shutdown when the last Linux tab closes (preserving any
+/// active download so it finishes in the background).
+pub fn spawn_shutdown_vm(paths: VmPaths, cleanup_instance: bool, allow_download_finish: bool) {
+    bump_generation();
+    let _ = thread::Builder::new()
+        .name("linux-vm-shutdown".to_owned())
+        .spawn(move || shutdown_vm(&paths, cleanup_instance, allow_download_finish));
+}
+
+/// Spawns a background thread to restart the VM if and only if it is currently running,
+/// then automatically reconnects all active Linux tabs & panes.
+pub fn spawn_restart_running_vm(
     conf_path: String,
-    old_paths: VmPaths,
-    next_lm: LinuxMachine,
+    lm: LinuxMachine,
     has_linux_tabs: bool,
     proxy: EventLoopProxy,
 ) {
@@ -231,40 +443,48 @@ pub fn spawn_restart_for_image_change(
     let _ = thread::Builder::new()
         .name("linux-vm-restart".to_owned())
         .spawn(move || {
-            shutdown_vm(&old_paths);
-            if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
-                return;
-            }
-            if !has_linux_tabs && !next_lm.keep_running {
-                return;
-            }
-
-            let start_res = ensure_daemon_running(&conf_path, &next_lm);
-            if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
-                return;
-            }
-
-            if has_linux_tabs {
+            let paths = active_paths(lm.resolved_storage_path());
+            if !is_daemon_reachable(&paths) {
                 push_event(
-                    LinuxVmEvent::RestartLinuxTabs {
-                        conf_path: conf_path.clone(),
-                    },
+                    LinuxVmEvent::Toast("Linux VM is not running.".to_owned()),
                     &proxy,
                 );
+                return;
             }
-
-            match start_res {
-                Ok(paths) => {
-                    if next_lm.keep_running {
-                        monitor_keep_running_boot(&paths, gen_id, has_linux_tabs, &proxy);
+            shutdown_vm(&paths, false, false);
+            if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
+                return;
+            }
+            match ensure_daemon_running(&conf_path, &lm) {
+                Ok(active) => {
+                    if has_linux_tabs {
+                        push_event(
+                            LinuxVmEvent::RestartLinuxTabs {
+                                conf_path: conf_path.clone(),
+                            },
+                            &proxy,
+                        );
+                    }
+                    if lm.docker {
+                        monitor_boot_and_docker(
+                            &active,
+                            gen_id,
+                            false,
+                            has_linux_tabs,
+                            &lm,
+                            &proxy,
+                        );
+                    } else {
+                        watch_boot_mount_errors(&active, gen_id, &proxy);
                     }
                 },
                 Err(err) => {
-                    if next_lm.keep_running {
-                        push_event(LinuxVmEvent::KeepRunningFailed(format!("{err:#}")), &proxy);
-                    } else if !has_linux_tabs {
+                    error!(error = %format!("{err:#}"), "failed to restart Linux VM");
+                    if lm.docker {
+                        push_event(LinuxVmEvent::DockerFailed(format!("{err:#}")), &proxy);
+                    } else {
                         push_event(
-                            LinuxVmEvent::ErrorToast(format!("Linux VM failed: {err:#}")),
+                            LinuxVmEvent::Toast(format!("Failed to restart Linux VM: {err:#}")),
                             &proxy,
                         );
                     }
@@ -273,32 +493,176 @@ pub fn spawn_restart_for_image_change(
         });
 }
 
-/// Pushes updated mounts live to the running VM on a background thread and reports
-/// any mount errors back to the GUI as a non-fatal error toast.
-pub fn spawn_sync_mounts(lm: LinuxMachine, proxy: EventLoopProxy) {
+/// Stops the VM if running, wipes all VM instance state/files (`instance/`),
+/// starts a fresh clean VM from the verified base image, and reconnects active
+/// Linux tabs & panes.
+pub fn spawn_recreate_vm(
+    conf_path: String,
+    lm: LinuxMachine,
+    has_linux_tabs: bool,
+    proxy: EventLoopProxy,
+) {
+    let gen_id = bump_generation();
     let _ = thread::Builder::new()
-        .name("linux-vm-mount-sync".to_owned())
-        .spawn(move || match sync_mounts(&lm) {
-            Ok(errs) if !errs.is_empty() => {
+        .name("linux-vm-recreate".to_owned())
+        .spawn(move || {
+            let paths = active_paths(lm.resolved_storage_path());
+            let was_running = is_daemon_reachable(&paths);
+            if was_running {
+                shutdown_vm(&paths, true, false);
+            }
+            if let Err(err) = cleanup_instance_state(&paths.storage_dir) {
+                error!(error = %format!("{err:#}"), "failed to clean Linux VM instance state");
                 push_event(
-                    LinuxVmEvent::ErrorToast(format!("Linux mount error: {}", errs.join("; "))),
+                    LinuxVmEvent::Toast(format!("Failed to clean VM state: {err:#}")),
                     &proxy,
                 );
-            },
-            Err(err) => {
+                return;
+            }
+            if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
+                return;
+            }
+            if !(was_running || has_linux_tabs || lm.docker) {
                 push_event(
-                    LinuxVmEvent::ErrorToast(format!("Linux mount error: {err:#}")),
+                    LinuxVmEvent::Toast(
+                        "VM state cleared; next launch will start fresh.".to_owned(),
+                    ),
                     &proxy,
                 );
-            },
-            Ok(_) => {},
+                return;
+            }
+            match ensure_daemon_running(&conf_path, &lm) {
+                Ok(active) => {
+                    if has_linux_tabs {
+                        push_event(
+                            LinuxVmEvent::RestartLinuxTabs {
+                                conf_path: conf_path.clone(),
+                            },
+                            &proxy,
+                        );
+                    }
+                    if lm.docker {
+                        monitor_boot_and_docker(
+                            &active,
+                            gen_id,
+                            false,
+                            has_linux_tabs,
+                            &lm,
+                            &proxy,
+                        );
+                    } else {
+                        watch_boot_mount_errors(&active, gen_id, &proxy);
+                    }
+                },
+                Err(err) => {
+                    error!(error = %format!("{err:#}"), "failed to recreate Linux VM");
+                    if lm.docker {
+                        push_event(LinuxVmEvent::DockerFailed(format!("{err:#}")), &proxy);
+                    } else {
+                        push_event(
+                            LinuxVmEvent::Toast(format!("Failed to recreate Linux VM: {err:#}")),
+                            &proxy,
+                        );
+                    }
+                },
+            }
         });
 }
 
-fn monitor_keep_running_boot(
+/// Stops/kills the VM, deletes all downloaded base images, checksums, partial
+/// downloads, and VM instance state, and disables `linux_machine.docker`.
+pub fn spawn_delete_all_images(storage_dir: PathBuf, proxy: EventLoopProxy) {
+    bump_generation();
+    let _ = thread::Builder::new()
+        .name("linux-vm-delete-images".to_owned())
+        .spawn(move || {
+            let paths = active_paths(storage_dir.clone());
+            shutdown_vm(&paths, true, false);
+            match delete_all_images_and_state(&storage_dir) {
+                Ok(removed) => {
+                    push_event(LinuxVmEvent::DisableDockerConfig, &proxy);
+                    let msg = if removed == 0 {
+                        "Linux VM stopped and cleaned up (no downloaded images found).".to_owned()
+                    } else {
+                        format!(
+                            "Stopped Linux VM, deleted {removed} image/state item(s), and disabled Docker."
+                        )
+                    };
+                    push_event(LinuxVmEvent::Toast(msg), &proxy);
+                },
+                Err(err) => {
+                    error!(error = %format!("{err:#}"), "failed to delete downloaded Linux images");
+                    push_event(
+                        LinuxVmEvent::Toast(format!("Failed to delete Linux images: {err:#}")),
+                        &proxy,
+                    );
+                },
+            }
+        });
+}
+
+/// Handles toggling `linux_machine.docker` (merged always-on + Docker Engine)
+/// completely off the UI thread.
+pub fn spawn_toggle_docker(
+    conf_path: String,
+    lm: LinuxMachine,
+    enable: bool,
+    has_linux_tabs: bool,
+    proxy: EventLoopProxy,
+) {
+    let gen_id = bump_generation();
+    let _ = thread::Builder::new()
+        .name("linux-vm-docker-toggle".to_owned())
+        .spawn(move || {
+            let paths = active_paths(lm.resolved_storage_path());
+            if !enable {
+                if is_daemon_reachable(&paths) {
+                    let _ = send_setup_docker(&paths, false);
+                }
+                let _ = fs::remove_file(&paths.docker_socket_path);
+                if !has_linux_tabs {
+                    shutdown_vm(&paths, !lm.persist_vm, true);
+                }
+                return;
+            }
+
+            let was_running = is_daemon_reachable(&paths);
+            let active = match ensure_daemon_running(&conf_path, &lm) {
+                Ok(p) => p,
+                Err(err) => {
+                    error!(error = %format!("{err:#}"), "failed to start Linux VM for Docker mode");
+                    if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
+                        push_event(LinuxVmEvent::DockerFailed(format!("{err:#}")), &proxy);
+                    }
+                    return;
+                },
+            };
+            monitor_boot_and_docker(&active, gen_id, was_running, has_linux_tabs, &lm, &proxy);
+        });
+}
+
+fn send_setup_docker(paths: &VmPaths, enable: bool) -> Result<()> {
+    let mut stream = UnixStream::connect(&paths.socket_path)?;
+    stream.set_read_timeout(Some(Duration::from_secs(180)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    write_json(&mut stream, &DaemonRequest::SetupDocker { enable })?;
+    let resp: DaemonResponse = read_json(&mut stream)?;
+    if !resp.ok {
+        bail!(
+            "{}",
+            resp.error
+                .unwrap_or_else(|| "Docker setup failed inside VM".to_owned())
+        );
+    }
+    Ok(())
+}
+
+fn monitor_boot_and_docker(
     paths: &VmPaths,
     gen_id: u64,
+    already_running: bool,
     has_linux_tabs: bool,
+    lm: &LinuxMachine,
     proxy: &EventLoopProxy,
 ) {
     loop {
@@ -307,14 +671,40 @@ fn monitor_keep_running_boot(
         }
         match query_status(paths) {
             Ok(status) => match status.state {
-                VmPhase::Ready => return,
+                VmPhase::Ready => {
+                    report_boot_mount_errors(&status, proxy);
+                    if status.docker_ready {
+                        return;
+                    }
+                    if let Some(err) = status.docker_error {
+                        error!(error = %err, "Linux VM Docker setup reported error");
+                        if !has_linux_tabs {
+                            shutdown_vm(paths, !lm.persist_vm, false);
+                        }
+                        if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
+                            push_event(LinuxVmEvent::DockerFailed(err), proxy);
+                        }
+                        return;
+                    }
+                    if already_running && let Err(err) = send_setup_docker(paths, true) {
+                        error!(error = %format!("{err:#}"), "Linux VM Docker setup failed");
+                        if !has_linux_tabs {
+                            shutdown_vm(paths, !lm.persist_vm, false);
+                        }
+                        if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
+                            push_event(LinuxVmEvent::DockerFailed(format!("{err:#}")), proxy);
+                        }
+                    }
+                    return;
+                },
                 VmPhase::Error => {
                     let detail = status.error.unwrap_or(status.message);
+                    error!(error = %detail, "Linux VM entered error phase during Docker boot");
                     if !has_linux_tabs {
-                        shutdown_vm(paths);
+                        shutdown_vm(paths, !lm.persist_vm, false);
                     }
                     if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
-                        push_event(LinuxVmEvent::KeepRunningFailed(detail), proxy);
+                        push_event(LinuxVmEvent::DockerFailed(detail), proxy);
                     }
                     return;
                 },
@@ -326,12 +716,13 @@ fn monitor_keep_running_boot(
                 | VmPhase::Booting => {},
             },
             Err(err) => {
+                error!(error = %format!("{err:#}"), "Linux VM daemon became unavailable during Docker boot");
                 if !has_linux_tabs {
-                    cleanup_leaked_vm(paths);
+                    let _ = try_cleanup_leaked_vm(paths);
                 }
                 if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
                     push_event(
-                        LinuxVmEvent::KeepRunningFailed(format!("daemon unavailable: {err:#}")),
+                        LinuxVmEvent::DockerFailed(format!("VM daemon unavailable: {err:#}")),
                         proxy,
                     );
                 }
@@ -342,9 +733,101 @@ fn monitor_keep_running_boot(
     }
 }
 
-/// Pushes updated host mounts live to the running VM; returns any per-mount errors.
+/// Watches a newly opened Linux tab's VM boot in the background so any initial
+/// folder mount errors are logged and surfaced as a human-readable toast.
+pub fn spawn_watch_boot_mounts(storage_dir: PathBuf, proxy: EventLoopProxy) {
+    let gen_id = VM_OP_GEN.load(Ordering::Acquire);
+    let _ = thread::Builder::new()
+        .name("linux-vm-boot-mounts".to_owned())
+        .spawn(move || {
+            let paths = active_paths(storage_dir);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline && !is_daemon_reachable(&paths) {
+                thread::sleep(Duration::from_millis(150));
+            }
+            watch_boot_mount_errors(&paths, gen_id, &proxy);
+        });
+}
+
+fn watch_boot_mount_errors(paths: &VmPaths, gen_id: u64, proxy: &EventLoopProxy) {
+    loop {
+        if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
+            return;
+        }
+        match query_status(paths) {
+            Ok(status) => match status.state {
+                VmPhase::Ready => {
+                    report_boot_mount_errors(&status, proxy);
+                    return;
+                },
+                VmPhase::Error | VmPhase::Stopping => return,
+                VmPhase::Preparing
+                | VmPhase::Downloading
+                | VmPhase::Verifying
+                | VmPhase::Converting
+                | VmPhase::Booting => {},
+            },
+            Err(_) => return,
+        }
+        thread::sleep(Duration::from_millis(350));
+    }
+}
+
+fn report_boot_mount_errors(status: &VmStatus, proxy: &EventLoopProxy) {
+    if status.mount_errors.is_empty() || status.boot_seq == 0 {
+        return;
+    }
+    let prev = REPORTED_BOOT_MOUNT_SEQ.swap(status.boot_seq, Ordering::AcqRel);
+    if prev == status.boot_seq {
+        return;
+    }
+    for err in &status.mount_errors {
+        error!(error = %err, "Linux VM initial mount error");
+    }
+    push_event(
+        LinuxVmEvent::Toast(format_mount_error_toast(&status.mount_errors)),
+        proxy,
+    );
+}
+
+fn format_mount_error_toast(errs: &[String]) -> String {
+    if errs.len() == 1 {
+        errs[0].clone()
+    } else {
+        format!(
+            "{} (+{} more — see log for details)",
+            errs[0],
+            errs.len() - 1
+        )
+    }
+}
+
+/// Pushes updated mounts live to the running VM on a background thread, logs
+/// every failed mount, and reports a human-readable error toast without stopping
+/// valid mounts.
+pub fn spawn_sync_mounts(lm: LinuxMachine, proxy: EventLoopProxy) {
+    let _ = thread::Builder::new()
+        .name("linux-vm-mount-sync".to_owned())
+        .spawn(move || match sync_mounts(&lm) {
+            Ok(errs) if !errs.is_empty() => {
+                for err in &errs {
+                    error!(error = %err, "Linux VM folder mount error");
+                }
+                push_event(LinuxVmEvent::Toast(format_mount_error_toast(&errs)), &proxy);
+            },
+            Err(err) => {
+                error!(error = %format!("{err:#}"), "Linux VM mount sync failed");
+                push_event(
+                    LinuxVmEvent::Toast(format!("Linux mount sync failed: {err:#}")),
+                    &proxy,
+                );
+            },
+            Ok(_) => {},
+        });
+}
+
 pub fn sync_mounts(lm: &LinuxMachine) -> Result<Vec<String>> {
-    let paths = VmPaths::new(lm.resolved_storage_path());
+    let paths = active_paths(lm.resolved_storage_path());
     if !paths.socket_path.exists() {
         return Ok(Vec::new());
     }

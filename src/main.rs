@@ -75,18 +75,26 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         },
         #[cfg(target_os = "macos")]
-        Some(Commands::LinuxVmDaemon { config, parent_pid }) => {
+        Some(Commands::LinuxVmDaemon {
+            config,
+            parent_pid,
+            slot,
+        }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = navix::linux_vm::daemon::run_daemon(&conf_path, parent_pid) {
+            if let Err(err) = navix::linux_vm::daemon::run_daemon(&conf_path, parent_pid, slot) {
                 eprintln!("linux vm daemon failed: {err:#}");
                 return ExitCode::FAILURE;
             }
             return ExitCode::SUCCESS;
         },
         #[cfg(target_os = "macos")]
-        Some(Commands::LinuxAttach { config, cwd }) => {
+        Some(Commands::LinuxAttach {
+            config,
+            cwd,
+            socket,
+        }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = navix::linux_vm::attach::run_attach(&conf_path, cwd) {
+            if let Err(err) = navix::linux_vm::attach::run_attach(&conf_path, cwd, socket) {
                 eprintln!("linux machine attach failed: {err:#}");
                 return ExitCode::FAILURE;
             }
