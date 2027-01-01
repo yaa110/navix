@@ -88,9 +88,17 @@ pub enum DaemonRequest {
     },
     CopyToVm {
         guest_path: String,
+        #[serde(default)]
+        src_is_dir: bool,
+        #[serde(default)]
+        force: bool,
     },
     CopyFromVm {
         guest_path: String,
+        #[serde(default)]
+        exclude_dirs: Vec<String>,
+        #[serde(default)]
+        include_git: bool,
     },
     Shutdown {
         #[serde(default)]

@@ -66,9 +66,26 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         },
         #[cfg(target_os = "macos")]
-        Some(Commands::Cp { src, dst, config }) => {
+        Some(Commands::Cp {
+            src,
+            dst,
+            force,
+            exclude_dir,
+            include_git,
+            config,
+        }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = navix::linux_vm::cp::run_cp(&conf_path, &src, &dst) {
+            let res = navix::linux_vm::cp::resolve_cp_cli_args(src, dst, exclude_dir).and_then(
+                |(src, dst, exclude_dirs)| {
+                    let opts = navix::linux_vm::cp::CpOptions {
+                        force,
+                        exclude_dirs,
+                        include_git,
+                    };
+                    navix::linux_vm::cp::run_cp(&conf_path, &src, &dst, &opts)
+                },
+            );
+            if let Err(err) = res {
                 eprintln!("cp failed: {err:#}");
                 return ExitCode::FAILURE;
             }

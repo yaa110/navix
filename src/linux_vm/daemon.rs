@@ -1205,7 +1205,11 @@ fn handle_client(
                 },
             }
         },
-        DaemonRequest::CopyToVm { guest_path } => {
+        DaemonRequest::CopyToVm {
+            guest_path,
+            src_is_dir,
+            force,
+        } => {
             let vm = state.lock().unwrap_or_else(|e| e.into_inner()).vm.clone();
             let Some(vm) = vm else {
                 let _ = write_json(&mut stream, &DaemonResponse::err("Linux VM is not running"));
@@ -1218,7 +1222,12 @@ fn handle_client(
                 );
                 return;
             };
-            let agent_req = json!({"op": "copy_to_vm", "guest_path": guest_path});
+            let agent_req = json!({
+                "op": "copy_to_vm",
+                "guest_path": guest_path,
+                "src_is_dir": src_is_dir,
+                "force": force,
+            });
             if write_json(&mut vsock, &agent_req).is_err() {
                 let _ = write_json(
                     &mut stream,
@@ -1270,7 +1279,11 @@ fn handle_client(
                 },
             }
         },
-        DaemonRequest::CopyFromVm { guest_path } => {
+        DaemonRequest::CopyFromVm {
+            guest_path,
+            exclude_dirs,
+            include_git,
+        } => {
             let vm = state.lock().unwrap_or_else(|e| e.into_inner()).vm.clone();
             let Some(vm) = vm else {
                 let _ = write_json(&mut stream, &DaemonResponse::err("Linux VM is not running"));
@@ -1283,7 +1296,12 @@ fn handle_client(
                 );
                 return;
             };
-            let agent_req = json!({"op": "copy_from_vm", "guest_path": guest_path});
+            let agent_req = json!({
+                "op": "copy_from_vm",
+                "guest_path": guest_path,
+                "exclude_dirs": exclude_dirs,
+                "include_git": include_git,
+            });
             if write_json(&mut vsock, &agent_req).is_err() {
                 let _ = write_json(
                     &mut stream,

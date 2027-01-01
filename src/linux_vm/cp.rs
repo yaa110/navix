@@ -17,10 +17,46 @@ use crate::{
     manifest::{Config, Spec},
 };
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CpOptions {
+    pub force: bool,
+    pub exclude_dirs: Vec<String>,
+    pub include_git: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CopyDirection {
     HostToVm { host: PathBuf, guest: String },
     VmToHost { guest: String, host: PathBuf },
+}
+
+/// Resolves positional `<SRC>` and `<DST>` together with greedy `--exclude-dir`
+/// values so all three flag placements work seamlessly:
+/// - `navix cp ./src vm:/dst --exclude-dir a b --exclude-dir c`
+/// - `navix cp --exclude-dir a b --exclude-dir c -- ./src vm:/dst`
+/// - `navix cp --exclude-dir a b --exclude-dir c ./src vm:/dst`
+pub fn resolve_cp_cli_args(
+    src: Option<String>,
+    dst: Option<String>,
+    mut exclude_dirs: Vec<String>,
+) -> Result<(String, String, Vec<String>)> {
+    match (src, dst) {
+        (Some(s), Some(d)) => Ok((s, d, exclude_dirs)),
+        (None, None) if exclude_dirs.len() >= 3 => {
+            let n = exclude_dirs.len();
+            let last_two_has_vm =
+                exclude_dirs[n - 2].starts_with("vm:") || exclude_dirs[n - 1].starts_with("vm:");
+            if !last_two_has_vm {
+                bail!("missing required <SRC> and <DST> paths (one must start with `vm:`)");
+            }
+            let d = exclude_dirs.pop().unwrap();
+            let s = exclude_dirs.pop().unwrap();
+            Ok((s, d, exclude_dirs))
+        },
+        _ => bail!(
+            "navix cp requires exactly one <SRC> and one <DST> path (use `--` after `--exclude-dir` if needed)"
+        ),
+    }
 }
 
 /// Parses `navix cp <SRC> <DST>` endpoints where exactly one side uses `vm:<path>`.
@@ -30,7 +66,7 @@ pub fn parse_cp_endpoints(src: &str, dst: &str) -> Result<CopyDirection> {
     match (src_vm, dst_vm) {
         (Some(_), Some(_)) => bail!("cannot copy from vm: to vm:; one side must be a host path"),
         (None, None) => bail!(
-            "one path must target the Linux VM using the `vm:` prefix (e.g. `navix cp ./file vm:/home/navix/`)"
+            "one path must target the Linux VM using the `vm:` prefix (e.g. `navix cp ./file vm:/home/navix/file`)"
         ),
         (None, Some(guest)) => {
             if guest.trim().is_empty() {
@@ -53,8 +89,204 @@ pub fn parse_cp_endpoints(src: &str, dst: &str) -> Result<CopyDirection> {
     }
 }
 
+/// Computes normalized directory exclusion patterns (always includes `.git`
+/// unless `include_git` is true).
+pub fn effective_exclude_dirs(opts: &CpOptions) -> Vec<String> {
+    let mut patterns = Vec::new();
+    if !opts.include_git {
+        patterns.push(".git".to_owned());
+    }
+    for raw in &opts.exclude_dirs {
+        let mut p = raw.trim();
+        while let Some(rest) = p.strip_prefix("./") {
+            p = rest;
+        }
+        let p = p.trim_matches('/');
+        if !p.is_empty() && !patterns.iter().any(|existing| existing == p) {
+            patterns.push(p.to_owned());
+        }
+    }
+    patterns
+}
+
+/// Returns `true` if a subdirectory at relative POSIX path `rel_posix` with
+/// basename `dir_name` matches any exclusion pattern.
+pub fn should_exclude_dir(rel_posix: &str, dir_name: &str, patterns: &[String]) -> bool {
+    for pat in patterns {
+        if pat.contains('/') {
+            if rel_posix == pat
+                || rel_posix
+                    .strip_prefix(pat.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            {
+                return true;
+            }
+        } else if dir_name == pat {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates a host destination path against source type and `--force`.
+pub fn validate_host_destination(dst_raw: &str, src_is_dir: bool, force: bool) -> Result<PathBuf> {
+    if !src_is_dir && dst_raw.ends_with('/') {
+        bail!("type mismatch: source is a file, but destination '{dst_raw}' refers to a directory");
+    }
+    let trimmed = dst_raw.trim_end_matches('/');
+    if trimmed.is_empty() {
+        bail!("cannot overwrite root directory '/'");
+    }
+    let dst = PathBuf::from(trimmed);
+    if let Ok(meta) = fs::symlink_metadata(&dst) {
+        let dst_is_dir = meta.is_dir();
+        if src_is_dir != dst_is_dir {
+            let src_kind = if src_is_dir { "directory" } else { "file" };
+            let dst_kind = if dst_is_dir { "directory" } else { "file" };
+            bail!(
+                "type mismatch: source is a {src_kind}, but destination '{}' is a {dst_kind}",
+                dst.display()
+            );
+        }
+        if !force {
+            let kind = if dst_is_dir { "directory" } else { "file" };
+            bail!(
+                "destination {kind} '{}' already exists (use --force to overwrite)",
+                dst.display()
+            );
+        }
+    }
+    if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty())
+        && parent.exists()
+        && !parent.is_dir()
+    {
+        bail!("parent path '{}' is not a directory", parent.display());
+    }
+    Ok(dst)
+}
+
+/// Archives `src` (file or directory) into `writer` under the canonical root
+/// entry `"payload"`, recursively excluding matching directories.
+pub fn build_filtered_tar<W: Write>(src: &Path, writer: W, opts: &CpOptions) -> Result<()> {
+    let mut builder = tar::Builder::new(writer);
+    builder.follow_symlinks(false);
+    if src.is_dir() {
+        let patterns = effective_exclude_dirs(opts);
+        builder
+            .append_dir("payload", src)
+            .with_context(|| format!("failed to archive directory {}", src.display()))?;
+        append_dir_recursive(&mut builder, src, Path::new(""), &patterns)?;
+    } else {
+        builder
+            .append_path_with_name(src, "payload")
+            .with_context(|| format!("failed to archive file {}", src.display()))?;
+    }
+    builder.finish()?;
+    Ok(())
+}
+
+fn append_dir_recursive<W: Write>(
+    builder: &mut tar::Builder<W>,
+    src_root: &Path,
+    rel_dir: &Path,
+    patterns: &[String],
+) -> Result<()> {
+    let current = if rel_dir.as_os_str().is_empty() {
+        src_root.to_path_buf()
+    } else {
+        src_root.join(rel_dir)
+    };
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(&current)
+        .with_context(|| format!("failed to read directory {}", current.display()))?
+        .filter_map(|e| e.ok())
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        let file_name = entry.file_name();
+        let name_str = file_name.to_string_lossy();
+        let rel_child = if rel_dir.as_os_str().is_empty() {
+            PathBuf::from(&file_name)
+        } else {
+            rel_dir.join(&file_name)
+        };
+        let full_path = entry.path();
+        let meta = fs::symlink_metadata(&full_path)?;
+        let archive_path = Path::new("payload").join(&rel_child);
+
+        if meta.file_type().is_dir() {
+            let rel_posix = rel_child.to_string_lossy().replace('\\', "/");
+            if should_exclude_dir(&rel_posix, &name_str, patterns) {
+                continue;
+            }
+            builder.append_dir(&archive_path, &full_path)?;
+            append_dir_recursive(builder, src_root, &rel_child, patterns)?;
+        } else {
+            builder
+                .append_path_with_name(&full_path, &archive_path)
+                .with_context(|| format!("failed to archive {}", full_path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Extracts a tar stream whose root entry is `"payload"` into `dst` (atomically
+/// via a sibling temporary directory, replacing `dst` only when `force` is set).
+pub fn extract_payload_to_host<R: Read>(
+    reader: R,
+    dst: &Path,
+    src_is_dir: bool,
+    force: bool,
+) -> Result<()> {
+    let parent = dst
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let tmp_dir = tempfile::Builder::new()
+        .prefix(".navix-cp-")
+        .tempdir_in(parent)?;
+    let mut archive = tar::Archive::new(reader);
+    archive.unpack(tmp_dir.path())?;
+
+    let payload = tmp_dir.path().join("payload");
+    if fs::symlink_metadata(&payload).is_err() {
+        bail!("transferred archive missing payload entry");
+    }
+
+    if let Ok(existing) = fs::symlink_metadata(dst) {
+        if !force {
+            let kind = if existing.is_dir() {
+                "directory"
+            } else {
+                "file"
+            };
+            bail!(
+                "destination {kind} '{}' already exists (use --force to overwrite)",
+                dst.display()
+            );
+        }
+        if existing.is_dir() != src_is_dir {
+            bail!(
+                "type mismatch while replacing destination '{}'",
+                dst.display()
+            );
+        }
+        if existing.is_dir() {
+            fs::remove_dir_all(dst)?;
+        } else {
+            fs::remove_file(dst)?;
+        }
+    }
+
+    fs::rename(&payload, dst)
+        .with_context(|| format!("failed to move transferred data into {}", dst.display()))?;
+    Ok(())
+}
+
 /// Executes `navix cp <SRC> <DST>` against the currently running Linux VM.
-pub fn run_cp(conf_path: &str, src: &str, dst: &str) -> Result<()> {
+pub fn run_cp(conf_path: &str, src: &str, dst: &str, opts: &CpOptions) -> Result<()> {
     let direction = parse_cp_endpoints(src, dst)?;
     let conf = Config::new(conf_path).unwrap_or_else(|_| {
         let mut c = Config::default();
@@ -71,8 +303,12 @@ pub fn run_cp(conf_path: &str, src: &str, dst: &str) -> Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(300)))?;
 
     match direction {
-        CopyDirection::HostToVm { host, guest } => copy_host_to_vm(&mut stream, &host, &guest),
-        CopyDirection::VmToHost { guest, host } => copy_vm_to_host(&mut stream, &guest, &host),
+        CopyDirection::HostToVm { host, guest } => {
+            copy_host_to_vm(&mut stream, &host, &guest, opts)
+        },
+        CopyDirection::VmToHost { guest, host } => {
+            copy_vm_to_host(&mut stream, &guest, &host.to_string_lossy(), opts)
+        },
     }
 }
 
@@ -95,14 +331,28 @@ fn connect_active_daemon(paths: &VmPaths) -> io::Result<UnixStream> {
     UnixStream::connect(&paths.socket_path)
 }
 
-fn copy_host_to_vm(stream: &mut UnixStream, host: &Path, guest: &str) -> Result<()> {
+fn copy_host_to_vm(
+    stream: &mut UnixStream,
+    host: &Path,
+    guest: &str,
+    opts: &CpOptions,
+) -> Result<()> {
     if !host.exists() {
-        bail!("host path does not exist: {}", host.display());
+        bail!("source path does not exist: {}", host.display());
+    }
+    let src_is_dir = host.is_dir();
+    if !src_is_dir && guest.ends_with('/') {
+        bail!(
+            "type mismatch: source '{}' is a file, but destination 'vm:{guest}' refers to a directory",
+            host.display()
+        );
     }
     write_json(
         stream,
         &DaemonRequest::CopyToVm {
             guest_path: guest.to_owned(),
+            src_is_dir,
+            force: opts.force,
         },
     )?;
     let ack: DaemonResponse = read_json(stream)?;
@@ -114,26 +364,8 @@ fn copy_host_to_vm(stream: &mut UnixStream, host: &Path, guest: &str) -> Result<
         );
     }
 
-    let mut frame_writer = FrameStreamWriter { stream };
-    {
-        let mut builder = tar::Builder::new(&mut frame_writer);
-        builder.follow_symlinks(false);
-        let name = host
-            .file_name()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("file"));
-        if host.is_dir() {
-            builder
-                .append_dir_all(&name, host)
-                .with_context(|| format!("failed to archive directory {}", host.display()))?;
-        } else {
-            builder
-                .append_path_with_name(host, &name)
-                .with_context(|| format!("failed to archive file {}", host.display()))?;
-        }
-        builder.finish()?;
-    }
-    // End-of-stream empty sentinel frame.
+    let frame_writer = FrameStreamWriter { stream };
+    build_filtered_tar(host, frame_writer, opts)?;
     write_frame(stream, &[])?;
 
     let final_resp: DaemonResponse = read_json(stream)?;
@@ -148,11 +380,18 @@ fn copy_host_to_vm(stream: &mut UnixStream, host: &Path, guest: &str) -> Result<
     Ok(())
 }
 
-fn copy_vm_to_host(stream: &mut UnixStream, guest: &str, host: &Path) -> Result<()> {
+fn copy_vm_to_host(
+    stream: &mut UnixStream,
+    guest: &str,
+    dst_raw: &str,
+    opts: &CpOptions,
+) -> Result<()> {
     write_json(
         stream,
         &DaemonRequest::CopyFromVm {
             guest_path: guest.to_owned(),
+            exclude_dirs: opts.exclude_dirs.clone(),
+            include_git: opts.include_git,
         },
     )?;
     let ack: DaemonResponse = read_json(stream)?;
@@ -164,21 +403,7 @@ fn copy_vm_to_host(stream: &mut UnixStream, guest: &str, host: &Path) -> Result<
         );
     }
 
-    let host_is_existing_dir = host.is_dir();
-    let dst_str = host.to_string_lossy();
-    let treat_as_dir = host_is_existing_dir || dst_str.ends_with('/');
-
-    let staging_parent = if treat_as_dir {
-        fs::create_dir_all(host)?;
-        host.to_path_buf()
-    } else {
-        let parent = host
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent)?;
-        parent.to_path_buf()
-    };
+    let dst = validate_host_destination(dst_raw, ack.is_dir, opts.force)?;
 
     let reader = FrameStreamReader {
         stream,
@@ -186,38 +411,7 @@ fn copy_vm_to_host(stream: &mut UnixStream, guest: &str, host: &Path) -> Result<
         pos: 0,
         eof: false,
     };
-
-    if treat_as_dir {
-        let mut archive = tar::Archive::new(reader);
-        archive.unpack(host)?;
-    } else {
-        let tmp_dir = tempfile::Builder::new()
-            .prefix(".navix-cp-")
-            .tempdir_in(&staging_parent)?;
-        let mut archive = tar::Archive::new(reader);
-        archive.unpack(tmp_dir.path())?;
-        let mut entries: Vec<PathBuf> = fs::read_dir(tmp_dir.path())?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .collect();
-        if entries.len() == 1 {
-            let single = entries.remove(0);
-            if host.exists() {
-                if host.is_dir() {
-                    fs::remove_dir_all(host)?;
-                } else {
-                    fs::remove_file(host)?;
-                }
-            }
-            fs::rename(&single, host)?;
-        } else {
-            fs::create_dir_all(host)?;
-            for entry in entries {
-                if let Some(name) = entry.file_name() {
-                    fs::rename(&entry, host.join(name))?;
-                }
-            }
-        }
-    }
+    extract_payload_to_host(reader, &dst, ack.is_dir, opts.force)?;
     thread::yield_now();
     Ok(())
 }

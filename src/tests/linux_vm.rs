@@ -5,11 +5,13 @@ use std::{
     path::PathBuf,
 };
 
+use clap::Parser as _;
 use flate2::{Compression, write::DeflateEncoder};
 use navix_settings::Host as _;
 use tempfile::tempdir;
 
 use crate::{
+    cmd::{Args, Commands},
     gui::{
         WindowProfile,
         handlers::Action,
@@ -18,7 +20,11 @@ use crate::{
     linux_vm::{
         catalog::{descriptor_for_direct_url, parse_ubuntu_latest_lts},
         cloud_init::build_fat16_cidata,
-        cp::{CopyDirection, parse_cp_endpoints},
+        cp::{
+            CopyDirection, CpOptions, build_filtered_tar, effective_exclude_dirs,
+            extract_payload_to_host, parse_cp_endpoints, resolve_cp_cli_args,
+            validate_host_destination,
+        },
         daemon::{diff_mount_states, mount_share_key, plan_validated_mounts},
         paths::{
             DownloadedImage, ImageRegistry, VmPaths, cleanup_instance_state,
@@ -437,6 +443,167 @@ fn cp_endpoint_parsing_handles_directions_and_errors() {
     assert!(parse_cp_endpoints("./a", "./b").is_err());
     assert!(parse_cp_endpoints("vm:/a", "vm:/b").is_err());
     assert!(parse_cp_endpoints("./a", "vm:").is_err());
+}
+
+#[test]
+fn cp_cli_supports_repeatable_multi_value_exclude_dir_force_and_include_git() {
+    // Style 1: src dst followed by repeated --exclude-dir with multiple values.
+    let parsed = Args::try_parse_from([
+        "navix",
+        "cp",
+        "./proj",
+        "vm:/home/navix/proj",
+        "--exclude-dir",
+        "node_modules",
+        "target",
+        "--exclude-dir",
+        "apps/web/dist",
+        "--force",
+    ])
+    .unwrap();
+    let Some(Commands::Cp {
+        src,
+        dst,
+        force,
+        exclude_dir,
+        include_git,
+        ..
+    }) = parsed.command
+    else {
+        panic!("expected Cp subcommand");
+    };
+    let (s, d, ex) = resolve_cp_cli_args(src, dst, exclude_dir).unwrap();
+    assert_eq!(s, "./proj");
+    assert_eq!(d, "vm:/home/navix/proj");
+    assert_eq!(ex, vec!["node_modules", "target", "apps/web/dist"]);
+    assert!(force);
+    assert!(!include_git);
+
+    // Style 2: --exclude-dir before positional src dst without `--`.
+    let parsed = Args::try_parse_from([
+        "navix",
+        "cp",
+        "--exclude-dir",
+        "node_modules",
+        "target",
+        "--exclude-dir",
+        "dist",
+        "./proj",
+        "vm:/home/navix/proj",
+        "--include-git",
+    ])
+    .unwrap();
+    let Some(Commands::Cp {
+        src,
+        dst,
+        exclude_dir,
+        include_git,
+        ..
+    }) = parsed.command
+    else {
+        panic!("expected Cp subcommand");
+    };
+    let (s, d, ex) = resolve_cp_cli_args(src, dst, exclude_dir).unwrap();
+    assert_eq!(s, "./proj");
+    assert_eq!(d, "vm:/home/navix/proj");
+    assert_eq!(ex, vec!["node_modules", "target", "dist"]);
+    assert!(include_git);
+
+    // Style 3: explicit `--` separator.
+    let parsed = Args::try_parse_from([
+        "navix",
+        "cp",
+        "--exclude-dir",
+        "a",
+        "b",
+        "--",
+        "vm:/etc/hosts",
+        "./hosts",
+    ])
+    .unwrap();
+    let Some(Commands::Cp {
+        src,
+        dst,
+        exclude_dir,
+        ..
+    }) = parsed.command
+    else {
+        panic!("expected Cp subcommand");
+    };
+    let (s, d, ex) = resolve_cp_cli_args(src, dst, exclude_dir).unwrap();
+    assert_eq!(s, "vm:/etc/hosts");
+    assert_eq!(d, "./hosts");
+    assert_eq!(ex, vec!["a", "b"]);
+}
+
+#[test]
+fn cp_filters_git_by_default_respects_include_git_and_enforces_force_and_same_type() {
+    let root = tempdir().unwrap();
+    let src_dir = root.path().join("src_proj");
+    fs::create_dir_all(src_dir.join(".git/objects")).unwrap();
+    fs::create_dir_all(src_dir.join("node_modules/pkg")).unwrap();
+    fs::create_dir_all(src_dir.join("apps/web/dist")).unwrap();
+    fs::create_dir_all(src_dir.join("src")).unwrap();
+    fs::write(src_dir.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+    fs::write(src_dir.join("node_modules/pkg/index.js"), b"x").unwrap();
+    fs::write(src_dir.join("apps/web/dist/bundle.js"), b"y").unwrap();
+    fs::write(src_dir.join("src/main.rs"), b"fn main() {}").unwrap();
+
+    // Default excludes `.git` plus custom `--exclude-dir`.
+    let opts = CpOptions {
+        force: false,
+        exclude_dirs: vec!["node_modules".to_owned(), "./apps/web/dist/".to_owned()],
+        include_git: false,
+    };
+    assert_eq!(
+        effective_exclude_dirs(&opts),
+        vec![".git", "node_modules", "apps/web/dist"]
+    );
+
+    let mut tar_bytes = Vec::new();
+    build_filtered_tar(&src_dir, &mut tar_bytes, &opts).unwrap();
+
+    let dst_dir = root.path().join("dst_proj");
+    let validated = validate_host_destination(&dst_dir.to_string_lossy(), true, false).unwrap();
+    extract_payload_to_host(Cursor::new(&tar_bytes), &validated, true, false).unwrap();
+    assert!(dst_dir.join("src/main.rs").is_file());
+    assert!(!dst_dir.join(".git").exists());
+    assert!(!dst_dir.join("node_modules").exists());
+    assert!(!dst_dir.join("apps/web/dist").exists());
+
+    // Existing destination directory requires `--force`.
+    assert!(validate_host_destination(&dst_dir.to_string_lossy(), true, false).is_err());
+
+    // `--force` + `--include-git` overwrites directory and includes `.git`.
+    let opts_git = CpOptions {
+        force: true,
+        exclude_dirs: vec!["node_modules".to_owned()],
+        include_git: true,
+    };
+    let mut tar_git = Vec::new();
+    build_filtered_tar(&src_dir, &mut tar_git, &opts_git).unwrap();
+    let validated_force =
+        validate_host_destination(&dst_dir.to_string_lossy(), true, true).unwrap();
+    extract_payload_to_host(Cursor::new(&tar_git), &validated_force, true, true).unwrap();
+    assert!(dst_dir.join(".git/HEAD").is_file());
+    assert!(!dst_dir.join("node_modules").exists());
+
+    // Type mismatch ALWAYS errors, even with `--force`.
+    let src_file = root.path().join("one.txt");
+    fs::write(&src_file, b"v1").unwrap();
+    assert!(validate_host_destination(&dst_dir.to_string_lossy(), false, true).is_err());
+    assert!(validate_host_destination(&src_file.to_string_lossy(), true, true).is_err());
+
+    // Existing destination file requires `--force`, succeeds with `--force`.
+    let dst_file = root.path().join("two.txt");
+    fs::write(&dst_file, b"old").unwrap();
+    assert!(validate_host_destination(&dst_file.to_string_lossy(), false, false).is_err());
+    let mut file_tar = Vec::new();
+    build_filtered_tar(&src_file, &mut file_tar, &CpOptions::default()).unwrap();
+    let validated_file =
+        validate_host_destination(&dst_file.to_string_lossy(), false, true).unwrap();
+    extract_payload_to_host(Cursor::new(&file_tar), &validated_file, false, true).unwrap();
+    assert_eq!(fs::read(&dst_file).unwrap(), b"v1");
 }
 
 #[test]

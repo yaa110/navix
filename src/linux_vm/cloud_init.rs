@@ -575,14 +575,90 @@ def handle_pty(conn, req):
         reader.join(timeout=1.0)
 
 
+def expand_guest_path(path):
+    if path == "~" or path.startswith("~/"):
+        pw = resolve_user()
+        return pw.pw_dir if path == "~" else os.path.join(pw.pw_dir, path[2:])
+    return path
+
+
+def normalize_exclude_patterns(exclude_dirs, include_git):
+    patterns = []
+    if not include_git:
+        patterns.append(".git")
+    for raw in exclude_dirs or []:
+        p = str(raw).strip()
+        while p.startswith("./"):
+            p = p[2:]
+        p = p.strip("/")
+        if p and p not in patterns:
+            patterns.append(p)
+    return patterns
+
+
+def should_exclude_dir(rel_posix, dir_name, patterns):
+    for pat in patterns:
+        if "/" in pat:
+            if rel_posix == pat or rel_posix.startswith(pat + "/"):
+                return True
+        else:
+            if dir_name == pat:
+                return True
+    return False
+
+
 def handle_copy_to_vm(conn, req):
-    dest = req.get("guest_path", "")
-    if not dest:
+    raw_dest = req.get("guest_path", "")
+    src_is_dir = bool(req.get("src_is_dir", False))
+    force = bool(req.get("force", False))
+    if not raw_dest or not raw_dest.strip():
         write_frame(conn, json.dumps({"ok": False, "error": "missing guest_path"}).encode("utf-8"))
         return
-    dest = os.path.expanduser(dest)
-    is_dir_hint = dest.endswith("/") or os.path.isdir(dest)
-    parent = dest if is_dir_hint else (os.path.dirname(dest) or "/")
+    if not src_is_dir and raw_dest.endswith("/"):
+        write_frame(
+            conn,
+            json.dumps({
+                "ok": False,
+                "error": f"type mismatch: source is a file, but destination '{raw_dest}' refers to a directory",
+            }).encode("utf-8"),
+        )
+        return
+    dest = expand_guest_path(raw_dest.strip()).rstrip("/")
+    if not dest:
+        write_frame(conn, json.dumps({"ok": False, "error": "cannot overwrite root directory '/'"}).encode("utf-8"))
+        return
+    if os.path.lexists(dest):
+        dst_is_dir = os.path.isdir(dest) and not os.path.islink(dest)
+        if src_is_dir != dst_is_dir:
+            src_kind = "directory" if src_is_dir else "file"
+            dst_kind = "directory" if dst_is_dir else "file"
+            write_frame(
+                conn,
+                json.dumps({
+                    "ok": False,
+                    "error": f"type mismatch: source is a {src_kind}, but destination '{dest}' is a {dst_kind}",
+                }).encode("utf-8"),
+            )
+            return
+        if not force:
+            kind = "directory" if dst_is_dir else "file"
+            write_frame(
+                conn,
+                json.dumps({
+                    "ok": False,
+                    "error": f"destination {kind} '{dest}' already exists (use --force to overwrite)",
+                }).encode("utf-8"),
+            )
+            return
+
+    parent = os.path.dirname(dest) or "/"
+    if os.path.exists(parent) and not os.path.isdir(parent):
+        write_frame(
+            conn,
+            json.dumps({"ok": False, "error": f"parent path '{parent}' is not a directory"}).encode("utf-8"),
+        )
+        return
+
     staging = None
     try:
         os.makedirs(parent, exist_ok=True)
@@ -601,28 +677,23 @@ def handle_copy_to_vm(conn, req):
 
         t = threading.Thread(target=feeder, daemon=True)
         t.start()
-        extract_root = dest if is_dir_hint else tempfile.mkdtemp(prefix=".navix-cp-", dir=parent)
-        if not is_dir_hint:
-            staging = extract_root
+        staging = tempfile.mkdtemp(prefix=".navix-cp-", dir=parent)
         with os.fdopen(r_fd, "rb") as rf:
             with tarfile.open(fileobj=rf, mode="r|*") as tf:
-                tf.extractall(path=extract_root)
+                tf.extractall(path=staging)
         t.join(timeout=2.0)
-        if staging is not None:
-            entries = os.listdir(staging)
-            if len(entries) == 1:
-                src_entry = os.path.join(staging, entries[0])
-                if os.path.exists(dest) and os.path.isdir(dest) and not os.path.islink(dest):
-                    shutil.rmtree(dest)
-                elif os.path.lexists(dest):
-                    os.unlink(dest)
-                shutil.move(src_entry, dest)
+
+        payload = os.path.join(staging, "payload")
+        if not os.path.lexists(payload):
+            raise RuntimeError("transferred archive missing payload entry")
+        if os.path.lexists(dest):
+            if os.path.isdir(dest) and not os.path.islink(dest):
+                shutil.rmtree(dest)
             else:
-                os.makedirs(dest, exist_ok=True)
-                for name in entries:
-                    shutil.move(os.path.join(staging, name), os.path.join(dest, name))
-            shutil.rmtree(staging, ignore_errors=True)
-            staging = None
+                os.unlink(dest)
+        shutil.move(payload, dest)
+        shutil.rmtree(staging, ignore_errors=True)
+        staging = None
         write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
     except Exception as exc:
         if staging is not None:
@@ -631,19 +702,44 @@ def handle_copy_to_vm(conn, req):
 
 
 def handle_copy_from_vm(conn, req):
-    src = req.get("guest_path", "")
+    raw_src = req.get("guest_path", "")
+    src = expand_guest_path(raw_src.strip()) if raw_src else ""
     if not src or not os.path.exists(src):
-        write_frame(conn, json.dumps({"ok": False, "error": f"path not found in VM: {src}"}).encode("utf-8"))
+        write_frame(conn, json.dumps({"ok": False, "error": f"source path not found in VM: {raw_src}"}).encode("utf-8"))
         return
-    write_frame(conn, json.dumps({"ok": True, "is_dir": os.path.isdir(src)}).encode("utf-8"))
+    src_is_dir = os.path.isdir(src)
+    patterns = normalize_exclude_patterns(
+        req.get("exclude_dirs", []),
+        bool(req.get("include_git", False)),
+    )
+    write_frame(conn, json.dumps({"ok": True, "is_dir": src_is_dir}).encode("utf-8"))
     r_fd, w_fd = os.pipe()
 
     def writer():
         try:
             with os.fdopen(w_fd, "wb") as wf:
                 with tarfile.open(fileobj=wf, mode="w|") as tf:
-                    arcname = os.path.basename(src.rstrip("/")) or "root"
-                    tf.add(src, arcname=arcname)
+                    if not src_is_dir:
+                        tf.add(src, arcname="payload", recursive=False)
+                    else:
+                        src_root = src.rstrip("/") or "/"
+                        tf.add(src_root, arcname="payload", recursive=False)
+                        for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+                            rel_dir = os.path.relpath(dirpath, src_root)
+                            kept_dirs = []
+                            for d in sorted(dirnames):
+                                rel_sub = d if rel_dir == "." else os.path.join(rel_dir, d)
+                                rel_posix = rel_sub.replace(os.sep, "/")
+                                if should_exclude_dir(rel_posix, d, patterns):
+                                    continue
+                                kept_dirs.append(d)
+                                full_d = os.path.join(dirpath, d)
+                                tf.add(full_d, arcname=os.path.join("payload", rel_sub), recursive=False)
+                            dirnames[:] = kept_dirs
+                            for fn in sorted(filenames):
+                                rel_file = fn if rel_dir == "." else os.path.join(rel_dir, fn)
+                                full_f = os.path.join(dirpath, fn)
+                                tf.add(full_f, arcname=os.path.join("payload", rel_file), recursive=False)
         except Exception:
             pass
 

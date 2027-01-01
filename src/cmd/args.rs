@@ -51,13 +51,26 @@ pub enum Commands {
         #[arg(short, long, value_name = "PATH")]
         config: Option<String>,
     },
-    /// Copy files or folders between macOS host and the running Linux VM (use `vm:<path>`).
+    /// Copy a file or directory (always recursive) between macOS host and the running Linux VM (use
+    /// `vm:<path>`).
     #[cfg(target_os = "macos")]
     Cp {
         /// Source path (`host/path` or `vm:/guest/path`).
-        src: String,
+        #[arg(value_name = "SRC")]
+        src: Option<String>,
         /// Destination path (`vm:/guest/path` or `host/path`).
-        dst: String,
+        #[arg(value_name = "DST")]
+        dst: Option<String>,
+        /// Overwrite an existing destination file or directory of the same type.
+        #[arg(short, long)]
+        force: bool,
+        /// Directory names or relative paths to exclude when copying a directory (repeatable;
+        /// `.git` is excluded by default).
+        #[arg(long = "exclude-dir", value_name = "DIR", num_args = 1.., action = clap::ArgAction::Append)]
+        exclude_dir: Vec<String>,
+        /// Include `.git` directories (excluded by default).
+        #[arg(long = "include-git")]
+        include_git: bool,
         /// Path to the configuration file.
         #[arg(short, long, value_name = "PATH")]
         config: Option<String>,
