@@ -1,0 +1,21 @@
+Cargo.lock
+  s_95b9d6083b27d1::t_d4f9498db4e4b9 1794
+Cargo.toml
+  s_95b9d6083b27d1::t_5b5cc5968b7acc 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b57c02f6a4703d37c429556ba1c35f13bda59c40",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
