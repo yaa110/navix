@@ -127,16 +127,23 @@ impl WindowProfile {
     pub fn allows_action(&self, action: Action) -> bool {
         match self.mode {
             AppMode::Main => true,
-            AppMode::Quick => !matches!(
-                action,
-                Action::PaneOpenFloating
-                    | Action::KeyboardShortcuts
-                    | Action::SetDefaultTerminal
-                    | Action::Quit
-                    | Action::WindowFullscreen
-                    | Action::WindowMaximize
-                    | Action::WindowMinimize
-            ),
+            AppMode::Quick => {
+                // Without a tab bar there is no way to switch between tabs, so
+                // do not allow shortcut-created tabs in that configuration.
+                if !self.tab_bar_available && matches!(action, Action::TabNew(_)) {
+                    return false;
+                }
+                !matches!(
+                    action,
+                    Action::PaneOpenFloating
+                        | Action::KeyboardShortcuts
+                        | Action::SetDefaultTerminal
+                        | Action::Quit
+                        | Action::WindowFullscreen
+                        | Action::WindowMaximize
+                        | Action::WindowMinimize
+                )
+            },
         }
     }
 }

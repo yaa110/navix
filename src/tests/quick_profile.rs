@@ -30,7 +30,7 @@ fn quick_profile_disables_chrome_floating_and_shortcuts_dialog() {
     assert!(!quick.allows_shortcuts_dialog());
     assert!(!quick.allows_action(Action::PaneOpenFloating));
     assert!(!quick.allows_action(Action::KeyboardShortcuts));
-    assert!(quick.allows_action(Action::TabNew(None)));
+    assert!(!quick.allows_action(Action::TabNew(None)));
     assert!(quick.allows_action(Action::PaneSplitHorizontal(None)));
     assert!(quick.allows_action(Action::SettingsOpen));
     assert!(quick.allows_action(Action::CaptureScreenshot));
@@ -232,4 +232,23 @@ fn quick_overflow_menu_contains_only_three_items() {
             (Action::SettingsOpen, "Settings"),
         ]
     );
+}
+
+#[test]
+fn quick_terminal_new_tab_shortcut_requires_a_tab_bar() {
+    let mut config = Config::default();
+    config.quick_terminal.tab_position = QuickTerminalTabPosition::Auto;
+    let quick = WindowProfile::for_mode(AppMode::Quick, &config);
+    assert!(quick.tab_bar_available);
+    assert!(quick.allows_action(Action::TabNew(None)));
+
+    config.quick_terminal.tab_position = QuickTerminalTabPosition::None;
+    let quick = WindowProfile::for_mode(AppMode::Quick, &config);
+    assert!(!quick.tab_bar_available);
+    assert!(!quick.allows_action(Action::TabNew(None)));
+
+    config.window.toolbar = false;
+    let main = WindowProfile::for_mode(AppMode::Main, &config);
+    assert!(!main.tab_bar_available);
+    assert!(main.allows_action(Action::TabNew(None)));
 }
