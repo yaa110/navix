@@ -1,0 +1,20 @@
+Makefile
+  h_20fc4d483d1064 4-6,9-10
+README.md
+  h_20fc4d483d1064 31-32,131-163
+assets/navix.entitlements
+  h_20fc4d483d1064 1-8
+scripts/build-macos-app.sh
+  h_20fc4d483d1064 126-129,131-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7ba9ed6d7ee3af7b4a01f2a532e65266d4bcb6f4",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
