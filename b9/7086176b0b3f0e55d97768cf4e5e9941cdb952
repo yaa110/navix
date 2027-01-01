@@ -1,0 +1,88 @@
+data/config.yaml
+  h_20fc4d483d1064 18-25
+example/config.yaml
+  h_20fc4d483d1064 49-62
+src/cmd/args.rs
+  h_20fc4d483d1064 54-86
+src/gui/app.rs
+  h_20fc4d483d1064 140,144-161,554-562
+src/gui/context.rs
+  h_20fc4d483d1064 258-259,293-311
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 62,166,1078-1088
+src/gui/profile.rs
+  h_20fc4d483d1064 129,138-139
+src/gui/render/operators/pane.rs
+  h_20fc4d483d1064 561-569,617-628
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 49-64,293-409,411-413,422-426,784-786,792-796,812-820
+src/gui/session.rs
+  h_20fc4d483d1064 220-221,353,835,851-863,1295,1328
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 65,117,137,152-171,176,213,237,306,314,385-389,397,401,408-422,787,1020
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 123-125,645-673,713,725-729,1452
+src/lib.rs
+  h_20fc4d483d1064 13,19-21,208-209,342-343
+src/linux_vm/attach.rs
+  h_20fc4d483d1064 1-477
+src/linux_vm/catalog.rs
+  h_20fc4d483d1064 1-217
+src/linux_vm/client.rs
+  h_20fc4d483d1064 1-158
+src/linux_vm/cloud_init.rs
+  h_20fc4d483d1064 1-641
+src/linux_vm/cp.rs
+  h_20fc4d483d1064 1-257
+src/linux_vm/daemon.rs
+  h_20fc4d483d1064 1-982
+src/linux_vm/download.rs
+  h_20fc4d483d1064 1-163
+src/linux_vm/mod.rs
+  h_20fc4d483d1064 1-20
+src/linux_vm/paths.rs
+  h_20fc4d483d1064 1-174
+src/linux_vm/protocol.rs
+  h_20fc4d483d1064 1-158
+src/linux_vm/qcow2.rs
+  h_20fc4d483d1064 1-194
+src/linux_vm/volumes.rs
+  h_20fc4d483d1064 1-103
+src/linux_vm/vz.rs
+  h_20fc4d483d1064 1-522
+src/main.rs
+  h_20fc4d483d1064 68-94
+src/manifest/config.rs
+  h_20fc4d483d1064 16-19,58-63,595,634-635,649-650,729-743
+src/manifest/keymap.rs
+  h_20fc4d483d1064 532-537,645,742
+src/manifest/linux_machine.rs
+  h_20fc4d483d1064 1-180
+src/settings_host.rs
+  h_20fc4d483d1064 20,28-32,141-152,214-217,320-387
+src/tests/linux_vm.rs
+  h_20fc4d483d1064 1-399
+src/tests/manifest.rs
+  h_20fc4d483d1064 561-570
+src/tests/quick_bootstrap.rs
+  h_20fc4d483d1064 87
+src/tests/quick_lifecycle.rs
+  h_20fc4d483d1064 55
+src/tests/settings_schema.rs
+  h_20fc4d483d1064 17-40,113-114
+src/tests/settings_tab.rs
+  h_20fc4d483d1064 16,30,63
+src/tests/settings_tui.rs
+  h_20fc4d483d1064 172-174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b97086176b0b3f0e55d97768cf4e5e9941cdb952",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
