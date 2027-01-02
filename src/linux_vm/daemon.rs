@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::{
@@ -66,6 +66,10 @@ struct DaemonState {
     /// Any mount whose `(host, guest, read_only)` changes gets a new key so the
     /// old mount is deleted (unmounted) and the new one is created cleanly.
     applied_mounts: BTreeMap<String, MountEntrySpec>,
+    /// Share keys currently published in the VM's VirtioFS directory share.
+    /// Updating the share replaces all guest FUSE dentries, so only update it
+    /// when this set actually changes.
+    published_shares: BTreeSet<String>,
     docker_bridge: Option<DockerBridgeHandle>,
     persist_vm: bool,
     cleanup_instance_on_exit: bool,
@@ -98,6 +102,7 @@ impl DaemonState {
             configured_mounts: Vec::new(),
             volume_mounts: Vec::new(),
             applied_mounts: BTreeMap::new(),
+            published_shares: BTreeSet::new(),
             docker_bridge: None,
             persist_vm,
             cleanup_instance_on_exit: !persist_vm,
@@ -479,6 +484,7 @@ fn prepare_and_boot(
         guard.status.docker_error = None;
         guard.status.mount_errors.clear();
         guard.applied_mounts.clear();
+        guard.published_shares.clear();
     }
 
     let arch = host_arch_slug();
@@ -560,6 +566,10 @@ fn prepare_and_boot(
     }
     let (desired_mounts, _) = plan_validated_mounts(&configured_mounts, &volume_mounts);
     let initial_shares = build_virtiofs_shares(&desired_mounts);
+    {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.published_shares = desired_mounts.keys().cloned().collect();
+    }
 
     set_status(
         state,
@@ -1096,80 +1106,100 @@ fn build_virtiofs_shares(
         .collect()
 }
 
+fn send_unmount_mounts(vm: &VzHandle, guests: Vec<String>) -> Result<()> {
+    if guests.is_empty() {
+        return Ok(());
+    }
+    let mut vsock = vm.connect_vsock(GUEST_VSOCK_PORT).map_err(|err| {
+        anyhow::anyhow!("guest agent unavailable while unmounting old mounts: {err:#}")
+    })?;
+    vsock.set_timeouts(Some(Duration::from_secs(10)), Some(Duration::from_secs(5)));
+    let req = json!({
+        "op": "unmount_mounts",
+        "guests": guests,
+    });
+    write_json(&mut vsock, &req)
+        .map_err(|err| anyhow::anyhow!("failed to send unmount request: {err:#}"))?;
+    let reply: Value =
+        read_json(&mut vsock).context("guest agent closed connection during unmount")?;
+    if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        let msg = reply
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("guest rejected unmount");
+        bail!("{msg}")
+    }
+}
+
 fn reconcile_mounts(vm: &VzHandle, state: &Arc<Mutex<DaemonState>>) -> (Vec<String>, bool) {
     let _reconcile_guard = MOUNT_RECONCILE_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let (configured, volumes, prev_applied) = {
+    let (configured, volumes, prev_applied, published_shares) = {
         let guard = state.lock().unwrap_or_else(|e| e.into_inner());
         (
             guard.configured_mounts.clone(),
             guard.volume_mounts.clone(),
             guard.applied_mounts.clone(),
+            guard.published_shares.clone(),
         )
     };
     let (desired, mut errors) = plan_validated_mounts(&configured, &volumes);
     for err in &errors {
         error!(error = %err, "Linux VM mount validation failed");
     }
+    let desired_share_keys: BTreeSet<String> = desired.keys().cloned().collect();
+    let shares_changed = published_shares != desired_share_keys;
 
-    let (removed_keys, added_keys) = diff_mount_states(&prev_applied, &desired);
-
-    // Step 1: Delete (unmount) every removed or modified mount first. Keep the
-    // old applied state until the guest confirms the unmount so a transient
-    // failure can be retried on the next sync.
-    if !removed_keys.is_empty() {
-        let guests: Vec<String> = removed_keys
+    // Step 1: Unmount removed or replaced mounts first. Updating the VirtioFS
+    // directory share replaces the guest FUSE tree, so when shares change we
+    // refresh all previously bound mounts to avoid dangling guest entries.
+    let (removed_keys, _) = diff_mount_states(&prev_applied, &desired);
+    let guests_to_unmount: Vec<String> = if shares_changed {
+        prev_applied.values().map(|m| m.guest.clone()).collect()
+    } else {
+        removed_keys
             .iter()
             .filter_map(|k| prev_applied.get(k).map(|m| m.guest.clone()))
-            .collect();
-        let unmount_result: Result<()> = match vm.connect_vsock(GUEST_VSOCK_PORT) {
-            Ok(mut vsock) => {
-                vsock.set_timeouts(Some(Duration::from_secs(10)), Some(Duration::from_secs(5)));
-                let req = json!({
-                    "op": "unmount_mounts",
-                    "guests": guests,
-                });
-                write_json(&mut vsock, &req)
-                    .map_err(|err| anyhow::anyhow!("failed to send unmount request: {err:#}"))
-                    .and_then(|()| {
-                        let reply: Value = read_json(&mut vsock)
-                            .context("guest agent closed connection during unmount")?;
-                        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
-                            Ok(())
-                        } else {
-                            let msg = reply
-                                .get("error")
-                                .and_then(Value::as_str)
-                                .unwrap_or("guest rejected unmount");
-                            anyhow::bail!("{msg}")
-                        }
-                    })
-            },
-            Err(err) => Err(anyhow::anyhow!(
-                "guest agent unavailable while unmounting old mounts: {err:#}"
-            )),
-        };
-        if let Err(err) = unmount_result {
-            let msg = format!("Failed to unmount removed mounts in VM: {err:#}");
-            error!(error = %msg, "Linux VM unmount failed");
+            .collect()
+    };
+    if let Err(err) = send_unmount_mounts(vm, guests_to_unmount) {
+        let msg = format!("Failed to unmount old mounts in VM: {err:#}");
+        error!(error = %msg, "Linux VM unmount failed");
+        errors.push(msg);
+        return (errors, false);
+    }
+    {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        if shares_changed {
+            guard.applied_mounts.clear();
+        } else {
+            for key in &removed_keys {
+                guard.applied_mounts.remove(key);
+            }
+        }
+    }
+
+    // Step 2: Publish the desired VirtioFS shares only when their key set
+    // changed. Re-publishing unchanged shares invalidates existing mounts.
+    if shares_changed {
+        let shares = build_virtiofs_shares(&desired);
+        if let Err(err) = vm.update_shares(&shares) {
+            let msg = format!("Failed to update shared folders in VM: {err:#}");
+            error!(error = %msg, "VirtioFS share update failed");
             errors.push(msg);
             return (errors, false);
         }
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-        for key in &removed_keys {
-            guard.applied_mounts.remove(key);
-        }
+        guard.published_shares = desired_share_keys;
     }
 
-    // Step 2: Publish the desired VirtioFS shares (kept + added).
-    let shares = build_virtiofs_shares(&desired);
-    if let Err(err) = vm.update_shares(&shares) {
-        let msg = format!("Failed to update shared folders in VM: {err:#}");
-        error!(error = %msg, "VirtioFS share update failed");
-        errors.push(msg);
-        return (errors, false);
-    }
+    let (_, added_keys) = {
+        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        diff_mount_states(&guard.applied_mounts, &desired)
+    };
 
     // Step 3: Create (mount) every newly added or replaced mount individually.
     let mut completed = true;
