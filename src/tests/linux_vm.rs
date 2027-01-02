@@ -378,9 +378,11 @@ fn fat16_cidata_contains_boot_signature_label_and_files() {
 fn cloud_init_configures_passwordless_sudo_without_default_password() {
     let ud = render_user_data();
     assert!(ud.contains("name: navix"));
+    assert!(ud.contains("groups: [sudo, docker]"));
     assert!(ud.contains("NOPASSWD:ALL"));
     assert!(ud.contains("/etc/sudoers.d/90-navix"));
     assert!(ud.contains("lock_passwd: true"));
+    assert!(ud.contains("SocketMode=0666"));
     assert!(!ud.contains("plain_text_passwd"));
     assert!(!ud.contains("chpasswd"));
 }

@@ -186,10 +186,12 @@ pub fn render_user_data() -> String {
 
     format!(
         r#"#cloud-config
+groups:
+  - docker
 users:
   - name: navix
     sudo: ALL=(ALL) NOPASSWD:ALL
-    groups: [sudo]
+    groups: [sudo, docker]
     shell: /bin/bash
     lock_passwd: true
 growpart:
@@ -396,9 +398,47 @@ def docker_socket_ready():
         return False
 
 
+def ensure_docker_nonroot_access():
+    try:
+        subprocess.run(
+            ["usermod", "-aG", "docker", "navix"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except Exception:
+        pass
+    try:
+        dropin_dir = "/etc/systemd/system/docker.socket.d"
+        os.makedirs(dropin_dir, exist_ok=True)
+        dropin_path = os.path.join(dropin_dir, "navix.conf")
+        desired = "[Socket]\nSocketUser=root\nSocketGroup=docker\nSocketMode=0666\n"
+        existing = None
+        if os.path.exists(dropin_path):
+            with open(dropin_path, "r", encoding="utf-8") as fh:
+                existing = fh.read()
+        if existing != desired:
+            with open(dropin_path, "w", encoding="utf-8") as fh:
+                fh.write(desired)
+            subprocess.run(
+                ["systemctl", "daemon-reload"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            )
+    except Exception:
+        pass
+    try:
+        if os.path.exists(DOCKER_SOCK):
+            os.chmod(DOCKER_SOCK, 0o666)
+    except OSError:
+        pass
+
+
 def setup_docker():
     with DOCKER_LOCK:
         if docker_socket_ready():
+            ensure_docker_nonroot_access()
             return None
         env = os.environ.copy()
         env["DEBIAN_FRONTEND"] = "noninteractive"
@@ -427,18 +467,10 @@ def setup_docker():
                 return "docker.io installation timed out"
             if inst.returncode != 0:
                 return f"docker.io installation failed: {inst.stderr.strip() or inst.stdout.strip()}"
-        try:
-            subprocess.run(
-                ["usermod", "-aG", "docker", "navix"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-            )
-        except subprocess.TimeoutExpired:
-            return "usermod timed out"
+        ensure_docker_nonroot_access()
         try:
             start = subprocess.run(
-                ["systemctl", "enable", "--now", "docker.service"],
+                ["systemctl", "enable", "--now", "docker.socket", "docker.service"],
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -450,6 +482,7 @@ def setup_docker():
         deadline = time.time() + 25.0
         while time.time() < deadline:
             if docker_socket_ready():
+                ensure_docker_nonroot_access()
                 return None
             time.sleep(0.25)
         return "docker.service started, but /var/run/docker.sock did not become ready"
