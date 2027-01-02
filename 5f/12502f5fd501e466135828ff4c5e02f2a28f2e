@@ -1,0 +1,23 @@
+src/tests/linux_vm.rs
+  s_95b9d6083b27d1::t_658557c71d3209 400-402,404-407
+  s_95b9d6083b27d1::t_db35b448349ff7 403
+  s_95b9d6083b27d1::t_9184c56abbcc1d 399
+src/linux_vm/cloud_init.rs
+  s_95b9d6083b27d1::t_ea6e28ae441d65 1089-1159,1162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5f12502f5fd501e466135828ff4c5e02f2a28f2e",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
