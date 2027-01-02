@@ -602,7 +602,8 @@ fn cp_filters_git_by_default_respects_include_git_and_enforces_force_and_same_ty
     assert!(dst_dir.join("src_proj/src/main.rs").is_file());
     assert!(!dst_dir.join("src_proj/.git").exists());
 
-    // Copying `src_proj` into `dst_dir` again when `dst_dir/src_proj` already exists requires `--force`.
+    // Copying `src_proj` into `dst_dir` again when `dst_dir/src_proj` already exists requires
+    // `--force`.
     assert!(
         validate_host_destination(&dst_dir.to_string_lossy(), Some("src_proj"), true, false)
             .is_err()
@@ -645,7 +646,8 @@ fn cp_filters_git_by_default_respects_include_git_and_enforces_force_and_same_ty
             .unwrap();
     assert_eq!(file_into_dir_force, dst_dir.join("one.txt"));
 
-    // Type mismatch ALWAYS errors, even with `--force` (file onto existing dir entry of same name, or dir onto file).
+    // Type mismatch ALWAYS errors, even with `--force` (file onto existing dir entry of same name,
+    // or dir onto file).
     assert!(
         validate_host_destination(&dst_dir.to_string_lossy(), Some("src_proj"), false, true)
             .is_err()
@@ -1002,6 +1004,43 @@ fn hiding_tab_bar_retains_linux_tabs_and_selected_regular_tab() {
     assert!(bar.drop_tabs());
     let ids: Vec<u64> = bar.tabs.iter().map(|t| t.id).collect();
     assert_eq!(ids, vec![1, 2]);
+}
+
+#[test]
+fn linux_tab_cleanup_detects_when_normal_host_tab_must_be_created_first() {
+    let make_tab = |id: u64, is_linux: bool, is_settings: bool| Tab {
+        id,
+        title: format!("tab-{id}"),
+        pinned: false,
+        custom_title: false,
+        last_shell_title_key: (0, 0),
+        last_panes_title_gen_sum: 0,
+        last_bell_gen_sum: 0,
+        has_bell: false,
+        is_settings,
+        is_linux,
+        history_loading: None,
+        visual_offset_x: 0.0,
+    };
+
+    let mut only_linux = TabBar::new();
+    only_linux.tabs = vec![make_tab(1, true, false)];
+    assert_eq!(only_linux.linux_tab_ids(), vec![1]);
+    assert!(!only_linux.has_non_linux_normal_tab());
+
+    let mut linux_and_settings = TabBar::new();
+    linux_and_settings.tabs = vec![make_tab(1, true, false), make_tab(2, false, true)];
+    assert_eq!(linux_and_settings.linux_tab_ids(), vec![1]);
+    assert!(!linux_and_settings.has_non_linux_normal_tab());
+
+    let mut mixed = TabBar::new();
+    mixed.tabs = vec![
+        make_tab(1, false, false),
+        make_tab(2, true, false),
+        make_tab(3, true, false),
+    ];
+    assert_eq!(mixed.linux_tab_ids(), vec![2, 3]);
+    assert!(mixed.has_non_linux_normal_tab());
 }
 
 #[test]

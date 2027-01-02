@@ -62,6 +62,7 @@ pub trait TabOperator {
         guest_cwd: Option<&str>,
     ) -> bool;
     fn tab_restart_linux_tabs(&mut self, ctx: &Context, conf_path: &str) -> bool;
+    fn tab_close_all_linux(&mut self, ctx: &Context) -> bool;
     fn has_linux_tabs(&self) -> bool;
     fn tab_drag_begin(
         &mut self,
@@ -870,6 +871,47 @@ impl TabOperator for Engine {
             mouse_position[0] / scale_factor,
             mouse_position[1] / scale_factor,
         );
+    }
+
+    fn tab_close_all_linux(&mut self, ctx: &Context) -> bool {
+        self.renderer.on_escape(ctx, &self.device, &self.queue);
+        let (linux_ids, has_normal_tab, prev_selected) = {
+            let bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+            (
+                bar.linux_tab_ids(),
+                bar.has_non_linux_normal_tab(),
+                bar.state.selected,
+            )
+        };
+        if linux_ids.is_empty() {
+            return false;
+        }
+        // Create a normal host tab before closing the Linux Machine tabs when
+        // no regular host tab exists so the terminal window never exits.
+        if !has_normal_tab {
+            self.tab_create_in_dir(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First, None);
+        }
+        let bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
+        for id in &linux_ids {
+            bar.close(*id);
+        }
+        if !linux_ids.contains(&prev_selected) && bar.position(prev_selected).is_some() {
+            bar.select(prev_selected);
+        }
+        self.renderer.chrome.pipeline.bindings.update_tab_bar();
+        self.tab_refresh_hover(ctx);
+        self.renderer.render_tabs(ctx, &self.queue);
+        self.renderer
+            .render_pane_chrome(ctx, &self.device, &self.queue);
+        self.renderer
+            .chrome
+            .pipeline
+            .bindings
+            .update_tabs_scrollbar();
+        self.renderer.chrome.update_tabs_scrollbar(&self.queue);
+        self.renderer.chrome.update_new_tab(&self.queue);
+        session::save_session_async(self);
+        true
     }
 
     fn tab_close(&mut self, ctx: &Context, id: TabId) {

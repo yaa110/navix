@@ -397,7 +397,7 @@ impl Host for NavixHost {
                 CategoryAction {
                     id: "linux_machine.delete_downloaded_images",
                     label: "Delete downloaded images",
-                    description: "Stop the VM, remove all downloaded Ubuntu images and VM state, and turn off Docker always-on mode",
+                    description: "Kill and clean up the VM, close all Linux Machine tabs, disable Docker, and delete all downloaded Ubuntu images",
                 },
             ]
         } else {

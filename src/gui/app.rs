@@ -296,6 +296,8 @@ impl ApplicationHandler for App {
                                     );
                                 },
                                 GuiControlRequest::DeleteDownloadedImages { storage_path } => {
+                                    engine.tab_close_all_linux(ctx);
+                                    disable_docker_setting(ctx, engine, &self.conf_path);
                                     let storage = storage_path
                                         .as_deref()
                                         .map(crate::manifest::expand_tilde)
@@ -306,6 +308,7 @@ impl ApplicationHandler for App {
                                         storage,
                                         ctx.event_loop_proxy.clone(),
                                     );
+                                    ctx.window.request_redraw();
                                 },
                                 GuiControlRequest::ReloadConfig => {
                                     let conf_path = self.conf_path.clone();

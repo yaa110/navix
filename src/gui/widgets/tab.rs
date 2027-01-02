@@ -742,6 +742,20 @@ impl TabBar {
         self.tabs.iter().any(|t| t.is_linux)
     }
 
+    /// Returns the IDs of all open Linux Machine tabs.
+    pub fn linux_tab_ids(&self) -> Vec<TabId> {
+        self.tabs
+            .iter()
+            .filter(|t| t.is_linux)
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Returns whether at least one regular (non-Linux, non-Settings) tab is open.
+    pub fn has_non_linux_normal_tab(&self) -> bool {
+        self.tabs.iter().any(|t| !t.is_linux && !t.is_settings)
+    }
+
     /// Returns the singleton settings tab id, if open.
     pub fn find_settings(&self) -> Option<TabId> {
         self.tabs.iter().find(|t| t.is_settings).map(|t| t.id)
