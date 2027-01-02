@@ -1,0 +1,16 @@
+crates/settings/src/app.rs
+  h_20fc4d483d1064 753-773,1008-1011,3025-3062
+crates/settings/src/mount_editor.rs
+  h_20fc4d483d1064 53-54,85,93-97,123-125,155-157,199,262-263,451-452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2d61caf70a19dc1de64f1a6c0b25ef07a03bef30",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
