@@ -50,6 +50,8 @@ impl Default for AddMountForm {
 pub(crate) enum MountOutcome {
     /// Keep the Mounts Editor open.
     Stay,
+    /// Save changes immediately to config while staying in the Mounts Editor.
+    Save,
     /// Return to the main Settings screen (stages edits without saving config yet).
     Close,
 }
@@ -80,13 +82,17 @@ impl MountEditor {
             sel: 0,
             scroll: 0,
             adding: None,
-            status: "a add folder mount · d delete · / search · Esc back (then Ctrl+S to save)"
-                .to_owned(),
+            status: "a add folder mount · d delete · / search · Ctrl+S save · Esc back".to_owned(),
         }
     }
 
     pub fn is_dirty(&self) -> bool {
         self.items != self.initial
+    }
+
+    pub fn mark_saved(&mut self, msg: impl Into<String>) {
+        self.initial = self.items.clone();
+        self.status = msg.into();
     }
 
     pub fn filtered_indices(&self) -> Vec<usize> {
@@ -114,6 +120,9 @@ impl MountEditor {
 
         if self.searching {
             match (code, mods) {
+                (KeyCode::Char('s'), m) if m.contains(KeyModifiers::CONTROL) => {
+                    return MountOutcome::Save;
+                },
                 (KeyCode::Esc, _) => {
                     self.query.clear();
                     self.searching = false;
@@ -143,6 +152,9 @@ impl MountEditor {
         }
 
         match (code, mods) {
+            (KeyCode::Char('s'), m) if m.contains(KeyModifiers::CONTROL) => {
+                return MountOutcome::Save;
+            },
             (KeyCode::Esc, _) | (KeyCode::Char('q'), KeyModifiers::NONE) => {
                 if !self.query.is_empty() {
                     self.query.clear();
@@ -184,7 +196,7 @@ impl MountEditor {
                     let new_len = self.filtered_indices().len();
                     self.sel = self.sel.min(new_len.saturating_sub(1));
                     self.status = format!(
-                        "Removed {} → {} (Esc back, then Ctrl+S to save)",
+                        "Removed {} → {} — Ctrl+S to save",
                         removed.host, removed.guest
                     );
                 }
@@ -247,9 +259,8 @@ impl MountEditor {
                             self.adding = None;
                             self.query.clear();
                             self.sel = self.items.len().saturating_sub(1);
-                            self.status = format!(
-                                "Added {host} → {guest} ({mode}) — Esc back, then Ctrl+S to save"
-                            );
+                            self.status =
+                                format!("Added {host} → {guest} ({mode}) — Ctrl+S to save");
                         },
                     }
                 },
@@ -437,6 +448,8 @@ impl MountEditor {
                 Span::styled(" delete  ", Style::default().fg(p.text_muted)),
                 keycap(" / ", p),
                 Span::styled(" search  ", Style::default().fg(p.text_muted)),
+                keycap(" Ctrl+S ", p),
+                Span::styled(" save  ", Style::default().fg(p.text_muted)),
                 keycap(" Esc ", p),
                 Span::styled(" back to settings", Style::default().fg(p.text_muted)),
             ])

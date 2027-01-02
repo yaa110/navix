@@ -750,6 +750,27 @@ impl<H: Host> App<H> {
         self.scratch_edit = false;
     }
 
+    fn save_mount_editor(&mut self) {
+        if let Some(editor) = self.mount_editor.as_ref()
+            && editor.is_dirty()
+            && let Some(meta) = self.field_at_sel().cloned()
+        {
+            let text = serialize_mounts(&editor.items);
+            self.set_edit(meta.path, text);
+        }
+        self.saved = false;
+        self.do_save();
+        if let Some(editor) = self.mount_editor.as_mut() {
+            if self.saved && self.errors.is_empty() {
+                editor.mark_saved("✓ Saved mounts to config");
+            } else if let Some((_, err)) = self.errors.iter().next() {
+                editor.status = format!("Save failed: {err}");
+            } else {
+                editor.status = "Save failed".to_owned();
+            }
+        }
+    }
+
     fn close_mount_editor(&mut self) {
         if let Some(editor) = self.mount_editor.take()
             && editor.is_dirty()
@@ -984,8 +1005,10 @@ impl<H: Host> App<H> {
             Some(editor) => editor.handle_key(code, mods),
             None => MountOutcome::Close,
         };
-        if outcome == MountOutcome::Close {
-            self.close_mount_editor();
+        match outcome {
+            MountOutcome::Stay => {},
+            MountOutcome::Save => self.save_mount_editor(),
+            MountOutcome::Close => self.close_mount_editor(),
         }
     }
 
@@ -2998,5 +3021,43 @@ mod mount_save_tests {
         assert!(!app.is_dirty("linux_machine.mounts"));
         let reloaded = load_values(path.to_str().unwrap());
         assert!(reloaded["linux_machine.mounts"].contains("/mnt/code"));
+    }
+
+    #[test]
+    fn ctrl_s_inside_mount_editor_saves_immediately() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        let fields = [FieldMeta {
+            path: "linux_machine.mounts",
+            display_name: "Mounts",
+            description: "Folder mounts",
+            kind: FieldKind::MountList,
+        }];
+        let mut app = App::<MountHost>::new(
+            path.to_str().unwrap(),
+            &fields,
+            &[("Linux Machine", vec!["linux_machine.mounts"])],
+        );
+        app.mount_editor = Some(MountEditor::new(Vec::new()));
+        app.mode = Mode::MountEditor;
+        app.mount_editor
+            .as_mut()
+            .unwrap()
+            .items
+            .push(crate::format::MountItem {
+                host: "~/work".to_owned(),
+                guest: "/mnt/work".to_owned(),
+                mode: "ro".to_owned(),
+            });
+
+        app.mount_editor_key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+
+        assert_eq!(app.mode, Mode::MountEditor);
+        assert!(app.saved);
+        assert!(app.edited.is_empty());
+        assert!(!app.mount_editor.as_ref().unwrap().is_dirty());
+        let saved_yaml = std::fs::read_to_string(&path).unwrap();
+        assert!(saved_yaml.contains("~/work"));
+        assert!(saved_yaml.contains("/mnt/work"));
     }
 }
