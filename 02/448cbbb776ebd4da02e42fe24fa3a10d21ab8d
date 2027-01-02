@@ -1,0 +1,20 @@
+src/gui/handlers/mouse.rs
+  h_20fc4d483d1064 1347
+src/gui/render/operators/pane.rs
+  h_20fc4d483d1064 78-98,101-103,120-122,201-203,236-238,255-257,274-276,399-401,418-420,454-456,479-481,520-523,586-589
+src/linux_vm/client.rs
+  h_20fc4d483d1064 53-64,208,239-243,356,409,494,586,601-602,659-660,737,799-801,923-925,927-933,935,937-953,955-956
+src/tests/linux_vm.rs
+  h_20fc4d483d1064 1064-1081
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "02448cbbb776ebd4da02e42fe24fa3a10d21ab8d",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
