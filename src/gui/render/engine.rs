@@ -105,6 +105,8 @@ pub struct Engine {
     /// `None` means "not yet sampled"; `Some(None)` means sampled when the
     /// file did not yet exist on disk.
     pub settings_config_mtime: Option<Option<SystemTime>>,
+    /// Config file mtime corresponding to the currently loaded `ctx.config`.
+    pub loaded_config_mtime: Option<SystemTime>,
     /// Active tab backscroll persistence policy, synced from config reloads.
     pub tab_restore_history: TabRestoreHistory,
     /// Last observed OSC 0/2 `title_gen` of the floating pane PTY.
@@ -387,6 +389,7 @@ impl Engine {
             tab_double_click: (None, DoubleClick::new()),
             pane_multi_click: Cell::new(None),
             settings_config_mtime: None,
+            loaded_config_mtime: None,
             tab_restore_history: ctx.config.tab.restore_history,
             last_floating_title_gen: u64::MAX,
             last_window_title: env!("CARGO_PKG_NAME").to_owned(),
@@ -531,6 +534,27 @@ impl Engine {
         }
         self.renderer.render_tabs(ctx, &self.queue);
         true
+    }
+
+    /// Reloads `conf_path` when its on-disk modification time differs from the
+    /// last loaded snapshot (ensuring pending Settings edits like Docker mode
+    /// take effect immediately before tab close or after Settings exits).
+    pub fn sync_config_if_modified(&mut self, ctx: &mut Context, conf_path: &str) -> bool {
+        let mtime = std::fs::metadata(conf_path).and_then(|m| m.modified()).ok();
+        if mtime == self.loaded_config_mtime {
+            return false;
+        }
+        match ctx.reload_config(self, conf_path) {
+            Ok(_) => true,
+            Err(err) => {
+                tracing::error!(
+                    error = %err,
+                    path = conf_path,
+                    "failed to reload modified config"
+                );
+                false
+            },
+        }
     }
 
     /// Updates the window cursor icon only when it changes, avoiding redundant

@@ -117,6 +117,7 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>, slot: Option<u32>) -
 
     SIGNAL_STOP.store(false, Ordering::Release);
     unsafe {
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
         libc::signal(libc::SIGTERM, handle_term_signal as *const () as usize);
         libc::signal(libc::SIGINT, handle_term_signal as *const () as usize);
     }

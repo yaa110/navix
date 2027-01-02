@@ -1025,6 +1025,7 @@ impl ActionHandler {
                 Action::TabClose(None),
             ),
             Action::TabCloseOthers(id) => {
+                engine.sync_config_if_modified(ctx, conf_path);
                 let had_settings = engine
                     .renderer
                     .chrome

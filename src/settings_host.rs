@@ -170,7 +170,14 @@ impl Host for NavixHost {
     }
 
     fn on_config_saved(conf_path: &str) -> Result<()> {
-        controller::sync_from_config(conf_path)
+        let res = controller::sync_from_config(conf_path);
+        #[cfg(target_os = "macos")]
+        {
+            let _ = crate::linux_vm::client::send_gui_control_request(
+                &crate::linux_vm::protocol::GuiControlRequest::ReloadConfig,
+            );
+        }
+        res
     }
 
     fn monospace_fonts() -> Result<Vec<String>, String> {

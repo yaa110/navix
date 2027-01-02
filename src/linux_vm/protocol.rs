@@ -133,6 +133,7 @@ pub enum GuiControlRequest {
     RestartVm,
     RecreateVm,
     DeleteDownloadedImages { storage_path: Option<String> },
+    ReloadConfig,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

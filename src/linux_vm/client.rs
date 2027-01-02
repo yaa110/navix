@@ -4,7 +4,10 @@ use std::{
     fs::{self, File, OpenOptions},
     os::{
         fd::AsRawFd,
-        unix::net::{UnixListener, UnixStream},
+        unix::{
+            net::{UnixListener, UnixStream},
+            process::CommandExt,
+        },
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -193,6 +196,9 @@ pub fn start_gui_control_server(proxy: EventLoopProxy) {
                                 GuiControlRequest::DeleteDownloadedImages { .. } => {
                                     "Stopping VM and deleting downloaded images…".to_owned()
                                 },
+                                GuiControlRequest::ReloadConfig => {
+                                    "Config reload queued.".to_owned()
+                                },
                             };
                             push_event(LinuxVmEvent::GuiControl(req), &proxy);
                             let _ = write_json(
@@ -354,6 +360,16 @@ pub fn ensure_daemon_running_for_parent(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // Detach into a dedicated session and process group so closing the
+    // `linux-attach` PTY that spawned the daemon never delivers SIGHUP/SIGTERM
+    // to `linux-vm-daemon` (e.g. when Docker always-on or other Linux tabs
+    // should keep the VM alive).
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
 
     cmd.spawn().context("failed to launch Linux VM daemon")?;
 

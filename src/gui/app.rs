@@ -136,6 +136,9 @@ impl ApplicationHandler for App {
 
         let engine = self.engine.as_mut().expect("engine not initialized");
         let ctx = self.ctx.as_ref().expect("context not initialized");
+        engine.loaded_config_mtime = fs::metadata(&self.conf_path)
+            .and_then(|m| m.modified())
+            .ok();
 
         if !session::restore_session(ctx, engine, &self.conf_path) {
             engine.tab_create(ctx, None, env!("CARGO_PKG_NAME"), TabPosition::First);
@@ -184,6 +187,9 @@ impl ApplicationHandler for App {
 
         let engine = self.engine.as_mut().expect("engine not initialized");
         let ctx = self.ctx.as_ref().expect("context not initialized");
+        engine.loaded_config_mtime = fs::metadata(&self.conf_path)
+            .and_then(|m| m.modified())
+            .ok();
         RedrawRequestedHandler::handle(ctx, engine);
         if matches!(self.mode, AppMode::Main) {
             ctx.window.set_visible(true);
@@ -244,6 +250,16 @@ impl ApplicationHandler for App {
                         LinuxVmEvent::DockerFailed(err) => {
                             error!(error = %err, "Docker VM setup failed; disabling linux_machine.docker");
                             disable_docker_setting(ctx, engine, &self.conf_path);
+                            if !engine.has_linux_tabs() {
+                                let paths = crate::linux_vm::client::active_paths(
+                                    ctx.config.linux_machine.resolved_storage_path(),
+                                );
+                                crate::linux_vm::client::spawn_shutdown_vm(
+                                    paths,
+                                    !ctx.config.linux_machine.persist_vm,
+                                    false,
+                                );
+                            }
                             let summary = err.lines().next().unwrap_or(&err);
                             engine.show_toast(
                                 ctx,
@@ -290,6 +306,18 @@ impl ApplicationHandler for App {
                                         storage,
                                         ctx.event_loop_proxy.clone(),
                                     );
+                                },
+                                GuiControlRequest::ReloadConfig => {
+                                    let conf_path = self.conf_path.clone();
+                                    if let Err(err) = ctx.reload_config(engine, &conf_path) {
+                                        error!(
+                                            error = %err,
+                                            path = conf_path.as_str(),
+                                            "failed to reload config after settings save notification"
+                                        );
+                                    } else {
+                                        ctx.window.request_redraw();
+                                    }
                                 },
                             }
                         },
@@ -399,6 +427,15 @@ impl ApplicationHandler for App {
                 let engine = self.engine.as_mut().expect("engine not initialized");
                 let mut config_reloaded = false;
 
+                let had_settings_open = engine
+                    .renderer
+                    .chrome
+                    .pipeline
+                    .bindings
+                    .tab_bar
+                    .find_settings()
+                    .is_some();
+
                 use crate::gui::render::operators::PaneOperator;
                 let closed_any = engine.close_exited_panes(ctx, event_loop);
                 match runtime::empty_window_action(self.mode, closed_any, engine.tab_is_empty()) {
@@ -415,9 +452,10 @@ impl ApplicationHandler for App {
                     EmptyWindowAction::None => {},
                 }
 
-                // Live-reload while the singleton settings tab is open: the
-                // `navix config` child writes the file, the parent notices the
-                // mtime change on the next frame and applies it immediately.
+                // Live-reload while the singleton settings tab is open, as well
+                // as on the frame right after it exits cleanly (`q`/`Esc` after
+                // saving) so saved changes like `linux_machine.docker` are never
+                // missed.
                 let settings_open = engine
                     .renderer
                     .chrome
@@ -445,6 +483,9 @@ impl ApplicationHandler for App {
                         _ => {},
                     }
                 } else {
+                    if had_settings_open {
+                        config_reloaded = engine.sync_config_if_modified(ctx, &conf_path);
+                    }
                     engine.settings_config_mtime = None;
                 }
                 if config_reloaded && let Some(runtime) = self.quick_runtime.as_mut() {
@@ -637,8 +678,9 @@ fn disable_docker_setting(ctx: &mut Context, engine: &mut Engine, conf_path: &st
             "failed to disable linux_machine.docker in config"
         );
     } else {
-        engine.settings_config_mtime =
-            Some(fs::metadata(conf_path).and_then(|m| m.modified()).ok());
+        let mtime = fs::metadata(conf_path).and_then(|m| m.modified()).ok();
+        engine.loaded_config_mtime = mtime;
+        engine.settings_config_mtime = Some(mtime);
     }
 }
 

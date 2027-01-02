@@ -385,6 +385,7 @@ impl CloseHandler {
         if !tab_exists(engine, tab_id) {
             return false;
         }
+        engine.sync_config_if_modified(ctx, conf_path);
         let closed_settings = tab_is_settings(engine, tab_id);
         engine.tab_close(ctx, tab_id);
         if engine.tab_is_empty() {

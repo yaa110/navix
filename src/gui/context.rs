@@ -286,6 +286,11 @@ impl Context {
         }
         self.config = conf;
         self.profile = profile;
+        let current_mtime = std::fs::metadata(conf_path).and_then(|m| m.modified()).ok();
+        engine.loaded_config_mtime = current_mtime;
+        if engine.settings_config_mtime.is_some() {
+            engine.settings_config_mtime = Some(current_mtime);
+        }
         self.publish_theme_colors();
         if matches!(self.mode, AppMode::Main)
             && let Err(err) = controller::sync_from_config(conf_path)
