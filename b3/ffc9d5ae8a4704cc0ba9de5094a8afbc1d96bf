@@ -1,0 +1,16 @@
+src/linux_vm/client.rs
+  h_20fc4d483d1064 569-574
+src/linux_vm/daemon.rs
+  h_20fc4d483d1064 73-77,105,296-300,473,628,815,1340,1363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b3ffc9d5ae8a4704cc0ba9de5094a8afbc1d96bf",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
