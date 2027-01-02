@@ -147,6 +147,7 @@ fn wait_until_ready_with_ui(
 
     let res = run_status_ui_loop(&mut term, conf_path, conf, paths, gui_pid);
 
+    let _ = emit_osc_progress(term.backend_mut(), 0, 0);
     let _ = disable_raw_mode();
     let _ = execute!(
         term.backend_mut(),
@@ -176,6 +177,7 @@ fn run_status_ui_loop(
 
     let mut buttons = ErrorButtonRects::default();
     let mut copied_until: Option<Instant> = None;
+    let mut last_osc_progress: Option<(u8, u8)> = None;
     loop {
         let status = if let Some(ref err) = last_error {
             VmStatus {
@@ -210,6 +212,11 @@ fn run_status_ui_loop(
 
         if status.state == VmPhase::Ready {
             return Ok(true);
+        }
+        let osc_progress = osc_progress_for_status(&status);
+        if last_osc_progress != Some(osc_progress) {
+            let _ = emit_osc_progress(term.backend_mut(), osc_progress.0, osc_progress.1);
+            last_osc_progress = Some(osc_progress);
         }
         if status.state != VmPhase::Error {
             copied_until = None;
@@ -326,6 +333,32 @@ fn trigger_retry(
     Ok(())
 }
 
+fn osc_progress_for_status(status: &VmStatus) -> (u8, u8) {
+    match status.state {
+        VmPhase::Ready => (0, 0),
+        VmPhase::Error => (2, 100),
+        VmPhase::Downloading | VmPhase::Converting => match &status.progress {
+            Some(p) if p.total_bytes.is_some_and(|t| t > 0) => {
+                let total = p.total_bytes.unwrap_or(1);
+                let pct = ((p.downloaded_bytes as f64 / total as f64).clamp(0.0, 1.0) * 100.0)
+                    .round() as u8;
+                (1, pct)
+            },
+            _ => (3, 0),
+        },
+        VmPhase::Preparing | VmPhase::Verifying | VmPhase::Booting | VmPhase::Stopping => (3, 0),
+    }
+}
+
+fn emit_osc_progress(out: &mut impl Write, state: u8, pct: u8) -> io::Result<()> {
+    match state {
+        0 => write!(out, "\x1b]9;4;0\x1b\\")?,
+        3 => write!(out, "\x1b]9;4;3\x1b\\")?,
+        _ => write!(out, "\x1b]9;4;{state};{pct}\x1b\\")?,
+    }
+    out.flush()
+}
+
 fn render_status_screen(
     f: &mut ratatui::Frame,
     status: &VmStatus,
@@ -336,7 +369,7 @@ fn render_status_screen(
     let card_h = if status.state == VmPhase::Error {
         15
     } else {
-        10
+        9
     };
     let card = Rect {
         x: area.x + area.width.saturating_sub(card_w) / 2,
@@ -438,8 +471,10 @@ fn render_status_screen(
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),
-            Constraint::Length(2),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
             Constraint::Min(1),
         ])
         .split(inner);
@@ -482,7 +517,7 @@ fn render_status_screen(
         .gauge_style(Style::default().fg(Color::Cyan).bg(Color::DarkGray))
         .ratio(ratio)
         .label(label);
-    f.render_widget(gauge, chunks[1]);
+    f.render_widget(gauge, chunks[2]);
 
     f.render_widget(
         Paragraph::new(Span::styled(
@@ -490,7 +525,7 @@ fn render_status_screen(
             Style::default().fg(Color::DarkGray),
         ))
         .alignment(Alignment::Center),
-        chunks[2],
+        chunks[4],
     );
 
     ErrorButtonRects::default()
@@ -656,8 +691,10 @@ impl Drop for RawModeGuard {
 mod tests {
     use ratatui::layout::Rect;
 
-    use super::{error_button_layout, format_error_for_clipboard};
-    use crate::linux_vm::protocol::{VmPhase, VmStatus};
+    use super::{
+        emit_osc_progress, error_button_layout, format_error_for_clipboard, osc_progress_for_status,
+    };
+    use crate::linux_vm::protocol::{DownloadProgress, VmPhase, VmStatus};
 
     #[test]
     fn error_buttons_sit_side_by_side_without_overlapping() {
@@ -688,5 +725,46 @@ mod tests {
             format_error_for_clipboard(&status),
             "Ubuntu Server VM failed to start\nnetwork unreachable"
         );
+    }
+
+    #[test]
+    fn osc_9_4_progress_maps_phases_and_formats_sequences() {
+        let mut status = VmStatus {
+            state: VmPhase::Preparing,
+            message: String::new(),
+            progress: None,
+            error: None,
+            distro: "Ubuntu Server".to_owned(),
+            version: None,
+            docker_ready: false,
+            docker_error: None,
+            boot_seq: 0,
+            mount_errors: Vec::new(),
+        };
+        assert_eq!(osc_progress_for_status(&status), (3, 0));
+
+        status.state = VmPhase::Downloading;
+        status.progress = Some(DownloadProgress {
+            downloaded_bytes: 50,
+            total_bytes: Some(200),
+            bytes_per_sec: 10,
+        });
+        assert_eq!(osc_progress_for_status(&status), (1, 25));
+
+        status.state = VmPhase::Error;
+        assert_eq!(osc_progress_for_status(&status), (2, 100));
+
+        status.state = VmPhase::Ready;
+        assert_eq!(osc_progress_for_status(&status), (0, 0));
+
+        let mut buf = Vec::new();
+        emit_osc_progress(&mut buf, 1, 25).unwrap();
+        assert_eq!(buf, b"\x1b]9;4;1;25\x1b\\");
+        buf.clear();
+        emit_osc_progress(&mut buf, 3, 0).unwrap();
+        assert_eq!(buf, b"\x1b]9;4;3\x1b\\");
+        buf.clear();
+        emit_osc_progress(&mut buf, 0, 0).unwrap();
+        assert_eq!(buf, b"\x1b]9;4;0\x1b\\");
     }
 }
