@@ -30,7 +30,12 @@ struct PartMeta {
 }
 
 fn http_agent() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
     let config = ureq::Agent::config_builder()
+        .tls_config(tls)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_recv_body(Some(Duration::from_secs(30)))
@@ -350,4 +355,33 @@ where
         bytes_per_sec: (session_bytes as f64 / elapsed) as u64,
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::http_agent;
+
+    #[test]
+    fn http_agent_uses_native_tls_provider_without_rustls_feature() {
+        let agent = http_agent();
+        assert_eq!(
+            agent.config().tls_config().provider(),
+            ureq::tls::TlsProvider::NativeTls
+        );
+        assert!(matches!(
+            agent.config().tls_config().root_certs(),
+            ureq::tls::RootCerts::PlatformVerifier
+        ));
+        // Verify HTTPS requests attempt TLS via native-tls + platform roots
+        // rather than failing with a missing Cargo feature error.
+        let err = agent
+            .get("https://127.0.0.1:1/")
+            .call()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !err.contains("requires feature"),
+            "unexpected TLS feature error: {err}"
+        );
+    }
 }
