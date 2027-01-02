@@ -70,6 +70,11 @@ struct DaemonState {
     persist_vm: bool,
     cleanup_instance_on_exit: bool,
     exit_after_download: bool,
+    /// True while Docker always-on mode is active: the daemon keeps running
+    /// (VM + Docker bridge) after the owning Navix GUI exits so the next launch
+    /// can adopt it. Tracked in-daemon so an unreadable/racing config file can
+    /// never tear down a healthy always-on VM.
+    keep_alive_without_gui: bool,
     shutting_down: bool,
 }
 
@@ -97,6 +102,7 @@ impl DaemonState {
             persist_vm,
             cleanup_instance_on_exit: !persist_vm,
             exit_after_download: false,
+            keep_alive_without_gui: false,
             shutting_down: false,
         }
     }
@@ -287,10 +293,11 @@ fn spawn_parent_watcher(
                         && !stop_flag.load(Ordering::Acquire)
                     {
                         let latest_conf = load_config(&conf_path).ok();
-                        if latest_conf
-                            .as_ref()
-                            .is_some_and(|conf| conf.linux_machine.docker)
-                        {
+                        let keep_alive = state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .keep_alive_without_gui;
+                        if keep_alive {
                             // Keep the VM and Docker bridge running after the
                             // Navix window closes so the next Navix launch
                             // adopts and reuses it immediately.
@@ -463,6 +470,7 @@ fn prepare_and_boot(
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         guard.persist_vm = lm.persist_vm;
         guard.cleanup_instance_on_exit = !lm.persist_vm;
+        guard.keep_alive_without_gui = lm.docker;
         guard.configured_mounts = configured_mounts.clone();
         guard.volume_mounts = volume_mounts.clone();
         guard.status.distro = "Ubuntu Server".to_owned();
@@ -617,6 +625,7 @@ fn prepare_and_boot(
             Err(err) => {
                 error!(error = %format!("{err:#}"), "Docker Engine setup failed inside Linux VM");
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.keep_alive_without_gui = false;
                 guard.status.docker_ready = false;
                 guard.status.docker_installing = false;
                 guard.status.docker_error = Some(format!("{err:#}"));
@@ -803,6 +812,7 @@ fn disable_docker_bridge(state: &Arc<Mutex<DaemonState>>) {
         b.stop_and_remove();
     }
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    guard.keep_alive_without_gui = false;
     guard.status.docker_ready = false;
     guard.status.docker_installing = false;
     guard.status.docker_error = None;
@@ -1327,6 +1337,7 @@ fn handle_client(
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                 let vm = guard.vm.clone();
                 if vm.is_some() {
+                    guard.keep_alive_without_gui = true;
                     guard.status.docker_installing = true;
                     guard.status.docker_error = None;
                 }
@@ -1349,6 +1360,7 @@ fn handle_client(
                     let msg = format!("{err:#}");
                     error!(error = %msg, "Docker Engine setup request failed");
                     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.keep_alive_without_gui = false;
                     guard.status.docker_ready = false;
                     guard.status.docker_installing = false;
                     guard.status.docker_error = Some(msg.clone());

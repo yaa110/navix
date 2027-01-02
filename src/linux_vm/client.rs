@@ -566,6 +566,12 @@ pub fn spawn_startup_lifecycle(
 
                 if is_daemon_reachable(&paths) && adopt_parent(&paths, std::process::id()).is_ok() {
                     drop(_cross_lock);
+                    if !lm.docker {
+                        // A previous always-on session may have left the daemon in
+                        // keep-alive mode; clear it so it follows this GUI's lifetime
+                        // and can never leak after the window closes.
+                        let _ = send_setup_docker(&paths, false);
+                    }
                     if !has_linux_tabs && !lm.docker {
                         shutdown_vm(&paths, !lm.persist_vm, true);
                         return;
