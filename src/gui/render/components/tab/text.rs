@@ -180,7 +180,7 @@ impl TabText {
             let is_hovered = tab_bar.is_hovered(tab.id);
 
             if is_pinned && !is_vertical {
-                let pinned_color = if tab.is_linux && tab.has_bell {
+                let pinned_color = if tab.has_bell {
                     bell_rgba
                 } else if is_selected {
                     uniform.pinned_index_rgba
@@ -201,20 +201,6 @@ impl TabText {
                         pinned_color,
                     ),
                 );
-                if tab.has_bell && !tab.is_linux {
-                    self.render_lucide_icon(
-                        &mut vertices,
-                        atlas,
-                        queue,
-                        font_system,
-                        "\u{e059}",
-                        "bell",
-                        tab_x + tab_w - 14.0 * scale_factor,
-                        y + 9.0 * scale_factor,
-                        10.0 * scale_factor,
-                        bell_rgba,
-                    );
-                }
                 continue;
             }
 
@@ -422,7 +408,7 @@ impl TabText {
             };
 
             if is_pinned && !is_vertical {
-                let pinned_color = if tab.is_linux && tab.has_bell {
+                let pinned_color = if tab.has_bell {
                     bell_rgba
                 } else if tab_bar.is_selected(id) {
                     uniform.pinned_index_rgba
@@ -443,20 +429,6 @@ impl TabText {
                         pinned_color,
                     ),
                 );
-                if tab.has_bell && !tab.is_linux {
-                    self.render_lucide_icon(
-                        &mut vertices,
-                        atlas,
-                        queue,
-                        font_system,
-                        "\u{e059}",
-                        "bell",
-                        drag_x + tab_w - 14.0 * scale_factor,
-                        drag_y + 9.0 * scale_factor,
-                        10.0 * scale_factor,
-                        bell_rgba,
-                    );
-                }
             } else {
                 let base_pad = if is_vertical {
                     SIDEBAR_TAB_PADDING_LEFT
@@ -618,30 +590,8 @@ impl TabText {
         let scale_factor = layout.1;
         let color = layout.2;
 
-        let (text, font, size) = if is_linux {
-            let glyph = if has_bell {
-                "\u{e059}"
-            } else {
-                TAB_LINUX_ICON_GLYPH
-            };
-            (
-                glyph.to_string(),
-                &FONT_ICON,
-                TAB_PINNED_ICON_FONT_SIZE * scale_factor,
-            )
-        } else if index < 9 {
-            (
-                char::from_u32(0x2780 + index as u32).unwrap().to_string(),
-                &FONT_UI,
-                TAB_PINNED_NUMBER_FONT_SIZE * scale_factor,
-            )
-        } else {
-            (
-                TAB_PINNED_OVERFLOW_GLYPH.to_string(),
-                &FONT_ICON,
-                TAB_PINNED_ICON_FONT_SIZE * scale_factor,
-            )
-        };
+        let (text, font, base_size) = pinned_tab_glyph(index, is_linux, has_bell);
+        let size = base_size * scale_factor;
 
         let cache_key = format!("pinned:{text}");
         let buf = self.cache.get_or_insert_ref(&cache_key, || {
@@ -866,6 +816,36 @@ fn leading_tab_icon(
     }
 }
 
+/// Resolves the single centered glyph for a horizontal pinned tab: bell
+/// overrides both the Linux `package` icon and circular index numbers.
+fn pinned_tab_glyph(
+    index: usize,
+    is_linux: bool,
+    has_bell: bool,
+) -> (String, &'static Attrs<'static>, f32) {
+    if has_bell {
+        ("\u{e059}".to_owned(), &FONT_ICON, TAB_PINNED_ICON_FONT_SIZE)
+    } else if is_linux {
+        (
+            TAB_LINUX_ICON_GLYPH.to_owned(),
+            &FONT_ICON,
+            TAB_PINNED_ICON_FONT_SIZE,
+        )
+    } else if index < 9 {
+        (
+            char::from_u32(0x2780 + index as u32).unwrap().to_string(),
+            &FONT_UI,
+            TAB_PINNED_NUMBER_FONT_SIZE,
+        )
+    } else {
+        (
+            TAB_PINNED_OVERFLOW_GLYPH.to_owned(),
+            &FONT_ICON,
+            TAB_PINNED_ICON_FONT_SIZE,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use cosmic_text::fontdb;
@@ -946,5 +926,18 @@ mod tests {
             leading_tab_icon(true, false, bell, title),
             Some(("\u{e059}", "bell", bell))
         );
+    }
+
+    #[test]
+    fn pinned_tab_glyph_replaces_number_and_linux_icon_with_bell() {
+        assert_eq!(pinned_tab_glyph(0, false, false).0, "\u{2780}");
+        assert_eq!(pinned_tab_glyph(0, false, true).0, "\u{e059}");
+        assert_eq!(
+            pinned_tab_glyph(10, false, false).0,
+            TAB_PINNED_OVERFLOW_GLYPH
+        );
+        assert_eq!(pinned_tab_glyph(10, false, true).0, "\u{e059}");
+        assert_eq!(pinned_tab_glyph(0, true, false).0, TAB_LINUX_ICON_GLYPH);
+        assert_eq!(pinned_tab_glyph(0, true, true).0, "\u{e059}");
     }
 }
