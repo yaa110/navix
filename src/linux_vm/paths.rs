@@ -10,7 +10,9 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
 };
 
-use anyhow::{Context, Result, bail};
+#[cfg(target_os = "macos")]
+use anyhow::bail;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "macos")]
 use sha2::{Digest, Sha256};
