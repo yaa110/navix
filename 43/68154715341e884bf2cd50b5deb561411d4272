@@ -1,0 +1,22 @@
+README.md
+  h_20fc4d483d1064 140
+src/gui/app.rs
+  h_20fc4d483d1064 662-670
+src/linux_vm/client.rs
+  h_20fc4d483d1064 467-468,945,973-975
+src/linux_vm/daemon.rs
+  h_20fc4d483d1064 289-300
+src/manifest/linux_machine.rs
+  h_20fc4d483d1064 69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4368154715341e884bf2cd50b5deb561411d4272",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
