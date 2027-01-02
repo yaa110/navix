@@ -1,7 +1,6 @@
 use std::{
     io,
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -997,7 +996,11 @@ fn encode_pointer_shape(shape: Option<&str>) -> u8 {
 }
 
 /// Parses an OSC 7 payload (e.g. `file://hostname/Users/foo/my%20dir` or a
-/// bare `/path`) into a validated local directory path.
+/// bare `/path`) into a decoded absolute directory path.
+///
+/// Host existence checks are deferred to host-side callers (`PaneState`) so
+/// guest paths emitted by Linux Machine VM panes (e.g. `/home/navix/...`) are
+/// preserved across pane splits and session restores.
 fn parse_osc7_working_dir(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -1032,5 +1035,28 @@ fn parse_osc7_working_dir(raw: &str) -> Option<String> {
         i += 1;
     }
     let decoded = String::from_utf8(bytes).ok()?;
-    Path::new(&decoded).is_dir().then_some(decoded)
+    (decoded.starts_with('/') && !decoded.contains('\0')).then_some(decoded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_osc7_working_dir;
+
+    #[test]
+    fn parse_osc7_preserves_guest_paths_and_decodes_percent_escapes() {
+        assert_eq!(
+            parse_osc7_working_dir("file://navix/home/navix/my%20project"),
+            Some("/home/navix/my project".to_owned())
+        );
+        assert_eq!(
+            parse_osc7_working_dir("file://ubuntu/var/log/100%25"),
+            Some("/var/log/100%".to_owned())
+        );
+        assert_eq!(
+            parse_osc7_working_dir("/etc/nginx"),
+            Some("/etc/nginx".to_owned())
+        );
+        assert_eq!(parse_osc7_working_dir("relative/path"), None);
+        assert_eq!(parse_osc7_working_dir("file://navix/foo%00bar"), None);
+    }
 }

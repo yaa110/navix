@@ -220,6 +220,7 @@ runcmd:
     modprobe virtiofs || true
     mkdir -p /run/navix/mounts /mnt/volumes
     mount -t virtiofs navix-mounts /run/navix/mounts || true
+    grep -q 'navix-osc7.sh' /etc/bash.bashrc 2>/dev/null || printf '\n[ -r /etc/profile.d/navix-osc7.sh ] && . /etc/profile.d/navix-osc7.sh\n' >> /etc/bash.bashrc
     systemctl daemon-reload
     systemctl enable --now navix-guest-agent.service
 "#
@@ -254,13 +255,20 @@ RestartSec=1
 WantedBy=multi-user.target
 "#;
 
-const OSC7_PROFILE_HOOK: &str = r#"if [ -n "${BASH_VERSION:-}" ]; then
-  __navix_osc7() { printf '\033]7;file://%s%s\007' "${HOSTNAME:-ubuntu}" "$PWD"; }
+const OSC7_PROFILE_HOOK: &str = r#"__navix_osc7() {
+  local p="$PWD"
+  p="${p//%/%25}"
+  p="${p// /%20}"
+  printf '\033]7;file://%s%s\007' "${HOSTNAME:-ubuntu}" "$p"
+}
+if [ -n "${BASH_VERSION:-}" ]; then
   case "${PROMPT_COMMAND:-}" in
     *__navix_osc7*) ;;
     "") PROMPT_COMMAND="__navix_osc7" ;;
     *) PROMPT_COMMAND="__navix_osc7;${PROMPT_COMMAND}" ;;
   esac
+elif [ -n "${ZSH_VERSION:-}" ]; then
+  precmd_functions+=(__navix_osc7)
 fi
 "#;
 
@@ -528,6 +536,7 @@ def handle_pty(conn, req):
             os.chdir(start_dir)
             env = {
                 "HOME": pw.pw_dir,
+                "PWD": start_dir,
                 "USER": pw.pw_name,
                 "LOGNAME": pw.pw_name,
                 "SHELL": shell,
