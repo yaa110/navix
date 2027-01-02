@@ -1,0 +1,20 @@
+src/gui/app.rs
+  h_20fc4d483d1064 108
+src/gui/context.rs
+  h_20fc4d483d1064 297
+src/gui/native_menu.rs
+  h_20fc4d483d1064 4-6,13,18-19,26,42,276-279,282-286,293-295,312-364,370-377,509-615,621-622,628,642,655-664,676-677,695,716,719-728,731,745,749,767-776,786-787,789,793-824,1504-1570
+src/manifest/keymap.rs
+  h_20fc4d483d1064 385-404
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1d68f1ffe2bb891e59a58921e695a54447f019d2",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
