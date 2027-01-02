@@ -1,0 +1,30 @@
+src/gui/app.rs
+  h_20fc4d483d1064 139-141,190-192,253-262,310-321,430-438,455-458,486-488,681-683
+src/gui/context.rs
+  h_20fc4d483d1064 289-293
+src/gui/handlers/action.rs
+  h_20fc4d483d1064 1028
+src/gui/handlers/close.rs
+  h_20fc4d483d1064 388
+src/gui/render/engine.rs
+  h_20fc4d483d1064 108-109,392,539-559
+src/linux_vm/client.rs
+  h_20fc4d483d1064 7-10,199-201,363-372
+src/linux_vm/daemon.rs
+  h_20fc4d483d1064 120
+src/linux_vm/protocol.rs
+  h_20fc4d483d1064 136
+src/settings_host.rs
+  h_20fc4d483d1064 173-180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1770211fb0857fe7305af8e5761249864845949a",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
