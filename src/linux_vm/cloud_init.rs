@@ -382,28 +382,48 @@ def setup_docker():
         env = os.environ.copy()
         env["DEBIAN_FRONTEND"] = "noninteractive"
         if shutil.which("dockerd") is None:
-            upd = subprocess.run(
-                ["apt-get", "-o", "DPkg::Lock::Timeout=60", "update", "-qq"],
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            try:
+                upd = subprocess.run(
+                    ["apt-get", "-o", "DPkg::Lock::Timeout=60", "update", "-qq"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                )
+            except subprocess.TimeoutExpired:
+                return "apt-get update timed out"
             if upd.returncode != 0:
                 return f"apt-get update failed: {upd.stderr.strip() or upd.stdout.strip()}"
-            inst = subprocess.run(
-                ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "-qq", "docker.io"],
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            try:
+                inst = subprocess.run(
+                    ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "-qq", "docker.io"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=900,
+                )
+            except subprocess.TimeoutExpired:
+                return "docker.io installation timed out"
             if inst.returncode != 0:
                 return f"docker.io installation failed: {inst.stderr.strip() or inst.stdout.strip()}"
-        subprocess.run(["usermod", "-aG", "docker", "navix"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        start = subprocess.run(
-            ["systemctl", "enable", "--now", "docker.service"],
-            capture_output=True,
-            text=True,
-        )
+        try:
+            subprocess.run(
+                ["usermod", "-aG", "docker", "navix"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            return "usermod timed out"
+        try:
+            start = subprocess.run(
+                ["systemctl", "enable", "--now", "docker.service"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            return "systemctl enable docker.service timed out"
         if start.returncode != 0:
             return f"failed to start docker.service: {start.stderr.strip() or start.stdout.strip()}"
         deadline = time.time() + 25.0
@@ -585,7 +605,22 @@ def expand_guest_path(path):
     return path
 
 
+def chown_path_if_in_home(path):
+    try:
+        pw = resolve_user()
+        if pw.pw_uid == 0:
+            return
+        home = os.path.realpath(pw.pw_dir)
+        target = os.path.realpath(path)
+        if target != home and not target.startswith(home + os.sep):
+            return
+        os.lchown(path, pw.pw_uid, pw.pw_gid)
+    except OSError:
+        pass
+
+
 def chown_if_in_user_home(dest):
+    chown_path_if_in_home(dest)
     try:
         pw = resolve_user()
         if pw.pw_uid == 0:
@@ -594,7 +629,6 @@ def chown_if_in_user_home(dest):
         target = os.path.realpath(dest)
         if target != home and not target.startswith(home + os.sep):
             return
-        os.lchown(dest, pw.pw_uid, pw.pw_gid)
         if os.path.isdir(dest) and not os.path.islink(dest):
             for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
                 for d in dirnames:
@@ -603,6 +637,24 @@ def chown_if_in_user_home(dest):
                     os.lchown(os.path.join(dirpath, f), pw.pw_uid, pw.pw_gid)
     except OSError:
         pass
+
+
+def normalize_guest_path(raw):
+    if not raw or not raw.strip():
+        return None
+    expanded = expand_guest_path(raw.strip())
+    if not expanded.startswith("/"):
+        return None
+    parts = []
+    for part in expanded.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            return None
+        parts.append(part)
+    if not parts:
+        return None
+    return "/" + "/".join(parts)
 
 
 def normalize_exclude_patterns(exclude_dirs, include_git):
@@ -646,9 +698,15 @@ def handle_copy_to_vm(conn, req):
             }).encode("utf-8"),
         )
         return
-    dest = expand_guest_path(raw_dest.strip()).rstrip("/")
+    dest = normalize_guest_path(raw_dest)
     if not dest:
-        write_frame(conn, json.dumps({"ok": False, "error": "cannot overwrite root directory '/'"}).encode("utf-8"))
+        write_frame(
+            conn,
+            json.dumps({
+                "ok": False,
+                "error": "VM destination path must be an absolute non-root path without '.' or '..' segments",
+            }).encode("utf-8"),
+        )
         return
     if os.path.lexists(dest):
         dst_is_dir = os.path.isdir(dest) and not os.path.islink(dest)
@@ -683,7 +741,12 @@ def handle_copy_to_vm(conn, req):
         return
 
     staging = None
+    created_parents = []
     try:
+        probe = parent
+        while probe and probe != "/" and not os.path.exists(probe):
+            created_parents.append(probe)
+            probe = os.path.dirname(probe)
         os.makedirs(parent, exist_ok=True)
         write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
         r_fd, w_fd = os.pipe()
@@ -694,16 +757,32 @@ def handle_copy_to_vm(conn, req):
                     chunk = read_frame(conn)
                     if not chunk:
                         break
-                    os.write(w_fd, chunk)
+                    view = memoryview(chunk)
+                    while view:
+                        try:
+                            written = os.write(w_fd, view)
+                        except BrokenPipeError:
+                            return
+                        if written <= 0:
+                            return
+                        view = view[written:]
+            except OSError:
+                pass
             finally:
-                os.close(w_fd)
+                try:
+                    os.close(w_fd)
+                except OSError:
+                    pass
 
         t = threading.Thread(target=feeder, daemon=True)
         t.start()
         staging = tempfile.mkdtemp(prefix=".navix-cp-", dir=parent)
         with os.fdopen(r_fd, "rb") as rf:
             with tarfile.open(fileobj=rf, mode="r|*") as tf:
-                tf.extractall(path=staging)
+                try:
+                    tf.extractall(path=staging, filter="data")
+                except TypeError:
+                    tf.extractall(path=staging)
         t.join(timeout=2.0)
 
         payload = os.path.join(staging, "payload")
@@ -716,6 +795,8 @@ def handle_copy_to_vm(conn, req):
                 os.unlink(dest)
         shutil.move(payload, dest)
         chown_if_in_user_home(dest)
+        for created in created_parents:
+            chown_path_if_in_home(created)
         shutil.rmtree(staging, ignore_errors=True)
         staging = None
         write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
@@ -727,8 +808,17 @@ def handle_copy_to_vm(conn, req):
 
 def handle_copy_from_vm(conn, req):
     raw_src = req.get("guest_path", "")
-    src = expand_guest_path(raw_src.strip()) if raw_src else ""
-    if not src or not os.path.exists(src):
+    src = normalize_guest_path(raw_src) if raw_src else None
+    if not src:
+        write_frame(
+            conn,
+            json.dumps({
+                "ok": False,
+                "error": "VM source path must be an absolute non-root path without '.' or '..' segments",
+            }).encode("utf-8"),
+        )
+        return
+    if not os.path.exists(src):
         write_frame(conn, json.dumps({"ok": False, "error": f"source path not found in VM: {raw_src}"}).encode("utf-8"))
         return
     src_is_dir = os.path.isdir(src)

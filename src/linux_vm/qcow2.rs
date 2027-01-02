@@ -73,6 +73,17 @@ where
         src.read_exact(&mut hdr[72..104])
             .context("failed to read QCOW2 v3 header")?;
         let incompatible_features = be_u64(&hdr[72..80]);
+        // Per QEMU QCOW2 v3 spec: bit 0 = dirty, bit 1 = corrupt,
+        // bit 2 = external data file, bit 3 = zstd compression, bit 4 = extended L2.
+        if incompatible_features & (1 << 0) != 0 {
+            bail!("QCOW2 image is marked dirty");
+        }
+        if incompatible_features & (1 << 1) != 0 {
+            bail!("QCOW2 image is marked corrupt");
+        }
+        if incompatible_features & (1 << 2) != 0 {
+            bail!("QCOW2 images with an external data file are not supported");
+        }
         // Bit 3 indicates zstd compression; bit 4 indicates extended L2 entries.
         if incompatible_features & (1 << 3) != 0 {
             bail!("QCOW2 zstd-compressed images are not supported; use zlib or raw");
@@ -80,10 +91,25 @@ where
         if incompatible_features & (1 << 4) != 0 {
             bail!("QCOW2 extended-L2 images are not supported");
         }
+        if incompatible_features & !((1 << 5) - 1) != 0 {
+            bail!(
+                "QCOW2 image uses unsupported incompatible feature bits {incompatible_features:#x}"
+            );
+        }
     }
 
+    let file_len = src.metadata()?.len();
     let l2_entries_per_table = (cluster_size / 8) as usize;
-    let mut l1_raw = vec![0u8; l1_size * 8];
+    let l1_bytes = l1_size
+        .checked_mul(8)
+        .ok_or_else(|| anyhow!("QCOW2 L1 table size overflows"))?;
+    let l1_end = l1_table_offset
+        .checked_add(l1_bytes as u64)
+        .ok_or_else(|| anyhow!("QCOW2 L1 table span overflows"))?;
+    if l1_end > file_len {
+        bail!("QCOW2 L1 table at {l1_table_offset}..{l1_end} exceeds image size {file_len}");
+    }
+    let mut l1_raw = vec![0u8; l1_bytes];
     src.seek(SeekFrom::Start(l1_table_offset))?;
     src.read_exact(&mut l1_raw)
         .context("failed to read QCOW2 L1 table")?;
@@ -109,6 +135,12 @@ where
         if l2_offset == 0 {
             continue;
         }
+        if l2_offset
+            .checked_add(cluster_size)
+            .is_none_or(|end| end > file_len)
+        {
+            bail!("QCOW2 L2 table at {l2_offset} exceeds image size {file_len}");
+        }
         src.seek(SeekFrom::Start(l2_offset))?;
         src.read_exact(&mut l2_raw)
             .with_context(|| format!("failed to read QCOW2 L2 table at {l2_offset}"))?;
@@ -127,7 +159,13 @@ where
             if l2_entry & L2_COMPRESSED_FLAG != 0 {
                 let host_offset = l2_entry & coffset_mask;
                 let nb_sectors = ((l2_entry >> csize_shift) & csize_mask) + 1;
-                let comp_bytes = (nb_sectors * 512) as usize;
+                let max_comp_bytes = nb_sectors.saturating_mul(512);
+                if host_offset >= file_len {
+                    bail!(
+                        "QCOW2 compressed cluster at {host_offset} exceeds image size {file_len}"
+                    );
+                }
+                let comp_bytes = max_comp_bytes.min(file_len - host_offset) as usize;
                 compressed_buf.resize(comp_bytes, 0);
                 src.seek(SeekFrom::Start(host_offset))?;
                 let n = read_up_to(&mut src, &mut compressed_buf)?;
@@ -148,6 +186,12 @@ where
                 let host_offset = l2_entry & L2_OFFSET_MASK;
                 if host_offset == 0 {
                     continue;
+                }
+                if host_offset
+                    .checked_add(write_len as u64)
+                    .is_none_or(|end| end > file_len)
+                {
+                    bail!("QCOW2 data cluster at {host_offset} exceeds image size {file_len}");
                 }
                 src.seek(SeekFrom::Start(host_offset))?;
                 src.read_exact(&mut cluster_buf[..write_len])?;

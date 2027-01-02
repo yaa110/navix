@@ -53,21 +53,35 @@ fn fetch_text(url: &str) -> Result<String> {
 /// Reuses an existing `.part` file via HTTP `Range` when it matches the same URL.
 /// If checksum verification fails after completion, removes the corrupted `.part`
 /// file and retries once from scratch.
-pub fn download_and_verify_resumable<F>(
+pub fn download_and_verify_resumable<F, C>(
     desc: &ImageDescriptor,
     paths: &VmPaths,
     dst_path: &Path,
     mut on_progress: F,
+    should_cancel: C,
 ) -> Result<String>
 where
     F: FnMut(DownloadProgress),
+    C: Fn() -> bool,
 {
     let part_path = paths.download_part_path(&desc.arch);
     let meta_path = paths.download_part_meta_path(&desc.arch);
     fs::create_dir_all(&paths.storage_dir)?;
 
     for attempt in 0..2 {
-        download_into_part(desc, &part_path, &meta_path, &mut on_progress)?;
+        if should_cancel() {
+            bail!("Ubuntu image download cancelled");
+        }
+        download_into_part(
+            desc,
+            &part_path,
+            &meta_path,
+            &mut on_progress,
+            &should_cancel,
+        )?;
+        if should_cancel() {
+            bail!("Ubuntu image download cancelled");
+        }
 
         let actual_sha = compute_file_sha256(&part_path)
             .with_context(|| format!("failed to hash {}", part_path.display()))?;
@@ -109,20 +123,27 @@ where
     unreachable!()
 }
 
-fn download_into_part<F>(
+fn download_into_part<F, C>(
     desc: &ImageDescriptor,
     part_path: &Path,
     meta_path: &Path,
     on_progress: &mut F,
+    should_cancel: &C,
 ) -> Result<()>
 where
     F: FnMut(DownloadProgress),
+    C: Fn() -> bool,
 {
     let existing_meta = fs::read_to_string(meta_path)
         .ok()
         .and_then(|s| serde_json::from_str::<PartMeta>(&s).ok());
     let mut resume_from = match (&existing_meta, fs::metadata(part_path).ok()) {
-        (Some(meta), Some(file_meta)) if meta.url == desc.url && file_meta.len() > 0 => {
+        (Some(meta), Some(file_meta))
+            if meta.url == desc.url
+                && meta.version == desc.version
+                && meta.expected_sha256 == desc.expected_sha256
+                && file_meta.len() > 0 =>
+        {
             if let Some(total) = meta.total_bytes
                 && file_meta.len() == total
             {
@@ -142,24 +163,55 @@ where
         },
     };
 
-    let mut req =
-        ureq::get(&desc.url).header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")));
-    if resume_from > 0 {
-        req = req.header("Range", &format!("bytes={resume_from}-"));
-    }
-
-    let mut response = match req.call() {
-        Ok(resp) => resp,
-        Err(ureq::Error::StatusCode(416)) if resume_from > 0 => {
-            let _ = fs::remove_file(part_path);
-            let _ = fs::remove_file(meta_path);
-            resume_from = 0;
-            ureq::get(&desc.url)
-                .header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")))
-                .call()
-                .with_context(|| format!("failed to download {}", desc.url))?
-        },
-        Err(err) => return Err(err).with_context(|| format!("failed to download {}", desc.url)),
+    let mut restarted = false;
+    let mut response = loop {
+        if should_cancel() {
+            bail!("Ubuntu image download cancelled");
+        }
+        let mut req =
+            ureq::get(&desc.url).header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")));
+        if resume_from > 0 {
+            req = req.header("Range", &format!("bytes={resume_from}-"));
+        }
+        match req.call() {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                if resume_from > 0 && status == 206 {
+                    let expected_range = format!("bytes {resume_from}-");
+                    let range_ok = resp
+                        .headers()
+                        .get("content-range")
+                        .and_then(|v| v.to_str().ok())
+                        .is_some_and(|v| v.trim().starts_with(&expected_range));
+                    if !range_ok {
+                        if restarted {
+                            bail!(
+                                "server returned an invalid Content-Range for resumed download of {}",
+                                desc.url
+                            );
+                        }
+                        let _ = fs::remove_file(part_path);
+                        let _ = fs::remove_file(meta_path);
+                        resume_from = 0;
+                        restarted = true;
+                        continue;
+                    }
+                }
+                break resp;
+            },
+            Err(ureq::Error::StatusCode(416)) if resume_from > 0 && !restarted => {
+                let _ = fs::remove_file(part_path);
+                let _ = fs::remove_file(meta_path);
+                resume_from = 0;
+                restarted = true;
+            },
+            Err(ureq::Error::StatusCode(416)) if resume_from > 0 => {
+                bail!("server rejected resumed download range for {}", desc.url);
+            },
+            Err(err) => {
+                return Err(err).with_context(|| format!("failed to download {}", desc.url));
+            },
+        }
     };
 
     let status = response.status().as_u16();
@@ -214,6 +266,9 @@ where
     });
 
     loop {
+        if should_cancel() {
+            bail!("Ubuntu image download cancelled");
+        }
         let n = reader
             .read(&mut buf)
             .with_context(|| format!("download interrupted for {}", desc.url))?;
@@ -236,6 +291,14 @@ where
     }
 
     file.flush()?;
+    if let Some(expected_total) = total_bytes
+        && downloaded != expected_total
+    {
+        bail!(
+            "download for {} ended early: received {downloaded} of {expected_total} bytes",
+            desc.url
+        );
+    }
     let elapsed = started.elapsed().as_secs_f64().max(0.001);
     on_progress(DownloadProgress {
         downloaded_bytes: downloaded,

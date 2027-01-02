@@ -357,8 +357,19 @@ impl PaneState {
         let total_panes = self.total_panes().max(1);
         let root = self.bsp.get_rect(self.bsp.root_id());
         let zoomed = self.zoomed.is_some();
+        let is_linux = self.is_linux;
         for stack in self.stacks.values_mut() {
             let count = stack.panes.len().max(1);
+            let cwds: Vec<Option<String>> = stack
+                .panes
+                .iter()
+                .map(|pane| {
+                    let pty = pane.pty.as_ref()?;
+                    let sb = pty.scrollback.read().unwrap_or_else(|e| e.into_inner());
+                    let dir = sb.working_dir()?;
+                    (is_linux || Path::new(&dir).is_dir()).then_some(dir)
+                })
+                .collect();
             let content = frame_content_rect(
                 stack.bounds,
                 root.unwrap_or(stack.bounds),
@@ -371,16 +382,17 @@ impl PaneState {
             let (cols, rows) =
                 policy.pty_size(&content, self.glyph_w, self.glyph_h, total_panes, zoomed);
             let mut new_panes = Vec::with_capacity(count);
-            for _ in 0..count {
+            for stack_idx in 0..count {
+                let cwd = cwds.get(stack_idx).and_then(|c| c.as_deref());
                 let pty = Self::create_pty_in_dir(
                     &self.pool,
                     self.shell.as_ref(),
-                    self.is_linux,
+                    is_linux,
                     self.scrollback_size,
                     (self.glyph_w * self.scale_factor).round().max(1.0),
                     (self.glyph_h * self.scale_factor).round().max(1.0),
                     (cols, rows),
-                    None,
+                    cwd,
                 )
                 .map_err(|err| {
                     error!(error = %err, "failed to recreate pty on linux VM restart");

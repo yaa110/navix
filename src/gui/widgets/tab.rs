@@ -974,14 +974,18 @@ impl TabBar {
         dirty
     }
 
-    /// Drops all tabs except the currently selected one.
+    /// Drops ordinary tabs except the currently selected one when the tab bar
+    /// is hidden. Linux Machine tabs are retained because they are only ever
+    /// closed by explicit user actions.
     pub fn drop_tabs(&mut self) -> bool {
         if self.is_empty() {
             return false;
         }
-        self.tabs.retain(|t| t.id == self.state.selected);
-        self.panes.retain(|id, _| *id == self.state.selected);
-        self.state.pinned_count = 0;
+        let selected = self.state.selected;
+        self.tabs.retain(|t| t.id == selected || t.is_linux);
+        self.panes
+            .retain(|id, _| self.tabs.iter().any(|tab| tab.id == *id));
+        self.state.pinned_count = self.tabs.iter().filter(|t| t.pinned).count();
         self.state.previous_selected = None;
         self.state.hover_id = None;
         self.state.close_hover_id = None;

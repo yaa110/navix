@@ -468,6 +468,34 @@ impl TabText {
                         pinned_color,
                     ),
                 );
+                if tab.is_linux {
+                    self.render_lucide_icon(
+                        &mut vertices,
+                        atlas,
+                        queue,
+                        font_system,
+                        TAB_LINUX_ICON_GLYPH,
+                        "linux",
+                        drag_x + 7.0 * scale_factor,
+                        drag_y + (TAB_HEIGHT * 0.5) * scale_factor,
+                        11.0 * scale_factor,
+                        pinned_color,
+                    );
+                }
+                if tab.has_bell {
+                    self.render_lucide_icon(
+                        &mut vertices,
+                        atlas,
+                        queue,
+                        font_system,
+                        "\u{e059}",
+                        "bell",
+                        drag_x + tab_w - 14.0 * scale_factor,
+                        drag_y + 9.0 * scale_factor,
+                        10.0 * scale_factor,
+                        bell_rgba,
+                    );
+                }
             } else {
                 let base_pad = if is_vertical {
                     SIDEBAR_TAB_PADDING_LEFT

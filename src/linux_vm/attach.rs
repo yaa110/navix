@@ -75,7 +75,7 @@ pub fn run_attach(
                 ..
             })
         );
-        if !ready_now && !wait_until_ready_with_ui(conf_path, &conf, &paths)? {
+        if !ready_now && !wait_until_ready_with_ui(conf_path, &conf, &mut paths)? {
             return Ok(());
         }
 
@@ -99,25 +99,38 @@ fn wait_for_reconnect_prompt() -> Result<bool> {
     let _ = out.flush();
 
     let result = loop {
-        if event::poll(Duration::from_millis(200))?
-            && let Event::Key(k) = event::read()?
-        {
-            match k.code {
-                KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('R') => break Ok(true),
-                _ => {},
-            }
+        match event::poll(Duration::from_millis(200)) {
+            Ok(true) => match event::read() {
+                Ok(Event::Key(k)) => match k.code {
+                    KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('R') => break Ok(true),
+                    _ => {},
+                },
+                Ok(_) => {},
+                Err(err) => break Err(err.into()),
+            },
+            Ok(false) => {},
+            Err(err) => break Err(err.into()),
         }
     };
     let _ = disable_raw_mode();
     result
 }
 
-fn wait_until_ready_with_ui(conf_path: &str, conf: &Config, paths: &VmPaths) -> Result<bool> {
+fn wait_until_ready_with_ui(conf_path: &str, conf: &Config, paths: &mut VmPaths) -> Result<bool> {
     enable_raw_mode()?;
     let mut out = stdout();
-    execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
+    if let Err(err) = execute!(out, EnterAlternateScreen, EnableMouseCapture) {
+        let _ = disable_raw_mode();
+        return Err(err.into());
+    }
     let backend = CrosstermBackend::new(out);
-    let mut term = Terminal::new(backend)?;
+    let mut term = match Terminal::new(backend) {
+        Ok(term) => term,
+        Err(err) => {
+            let _ = disable_raw_mode();
+            return Err(err.into());
+        },
+    };
 
     let res = run_status_ui_loop(&mut term, conf_path, conf, paths);
 
@@ -135,13 +148,14 @@ fn run_status_ui_loop(
     term: &mut Terminal<CrosstermBackend<Stdout>>,
     conf_path: &str,
     conf: &Config,
-    paths: &VmPaths,
+    paths: &mut VmPaths,
 ) -> Result<bool> {
     let mut last_error: Option<String> = None;
-    if !client::is_daemon_reachable(paths)
-        && let Err(err) = client::ensure_daemon_running(conf_path, &conf.linux_machine)
-    {
-        last_error = Some(format!("{err:#}"));
+    if !client::is_daemon_reachable(paths) {
+        match client::ensure_daemon_running(conf_path, &conf.linux_machine) {
+            Ok(active) => *paths = active,
+            Err(err) => last_error = Some(format!("{err:#}")),
+        }
     }
 
     let mut retry_button_rect = Rect::default();
@@ -212,9 +226,9 @@ fn run_status_ui_loop(
     }
 }
 
-fn trigger_retry(conf_path: &str, conf: &Config, paths: &VmPaths) -> Result<()> {
+fn trigger_retry(conf_path: &str, conf: &Config, paths: &mut VmPaths) -> Result<()> {
     if !client::is_daemon_reachable(paths) {
-        client::ensure_daemon_running(conf_path, &conf.linux_machine)?;
+        *paths = client::ensure_daemon_running(conf_path, &conf.linux_machine)?;
     }
     let mut stream = UnixStream::connect(&paths.socket_path)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;

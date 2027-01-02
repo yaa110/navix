@@ -25,7 +25,7 @@ use winit::keyboard::KeyCode;
 use crate::{
     color::Color,
     gui::handlers::Action,
-    linux_vm::paths::{delete_all_images_and_state, downloaded_ubuntu_version},
+    linux_vm::paths::downloaded_ubuntu_version,
     manifest::{
         Config, DEFAULT_VM_CPUS, DEFAULT_VM_DISK_GB, DEFAULT_VM_MEMORY_MB, KeyBinding, KeyMapping,
         KeymapSpec, LinuxMachine, MAX_VM_DISK_GB, MIN_VM_CPUS, MIN_VM_DISK_GB, MIN_VM_MEMORY_MB,
@@ -405,13 +405,12 @@ impl Host for NavixHost {
     ) -> Result<ActionOutcome> {
         #[cfg(target_os = "macos")]
         {
-            use crate::linux_vm::{
-                client, paths::cleanup_instance_state, protocol::GuiControlRequest,
-            };
+            use crate::linux_vm::{client, protocol::GuiControlRequest};
             match action_id {
                 "linux_machine.restart_vm" => {
                     return match client::send_gui_control_request(&GuiControlRequest::RestartVm)? {
-                        Some(resp) => Ok(ActionOutcome::message(resp.message)),
+                        Some(resp) if resp.ok => Ok(ActionOutcome::message(resp.message)),
+                        Some(resp) => Err(anyhow::anyhow!(resp.message)),
                         None => Ok(ActionOutcome::message(
                             "Navix terminal is not running; cannot restart VM.",
                         )),
@@ -419,14 +418,11 @@ impl Host for NavixHost {
                 },
                 "linux_machine.recreate_vm" => {
                     return match client::send_gui_control_request(&GuiControlRequest::RecreateVm)? {
-                        Some(resp) => Ok(ActionOutcome::message(resp.message)),
-                        None => {
-                            let storage = resolve_storage_dir_from_values(values);
-                            cleanup_instance_state(&storage)?;
-                            Ok(ActionOutcome::message(
-                                "Cleared VM state; next launch will create a fresh VM.",
-                            ))
-                        },
+                        Some(resp) if resp.ok => Ok(ActionOutcome::message(resp.message)),
+                        Some(resp) => Err(anyhow::anyhow!(resp.message)),
+                        None => Ok(ActionOutcome::message(
+                            "Navix terminal is not running; open Navix to recreate the VM.",
+                        )),
                     };
                 },
                 "linux_machine.delete_downloaded_images" => {
@@ -434,35 +430,23 @@ impl Host for NavixHost {
                         .get("linux_machine.storage_path")
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty() && s != "(unset)");
-                    if let Some(resp) = client::send_gui_control_request(
+                    return match client::send_gui_control_request(
                         &GuiControlRequest::DeleteDownloadedImages {
                             storage_path: storage_raw,
                         },
                     )? {
-                        return Ok(ActionOutcome::message(resp.message)
-                            .with_field("linux_machine.docker", "false"));
-                    }
-                    let storage = resolve_storage_dir_from_values(values);
-                    let removed = delete_all_images_and_state(&storage)?;
-                    let mut edits = BTreeMap::new();
-                    edits.insert("linux_machine.docker".to_owned(), "false".to_owned());
-                    let _ = navix_settings::save_config(conf_path, &edits);
-                    let msg = if removed == 0 {
-                        "No downloaded Ubuntu images or VM state were present.".to_owned()
-                    } else {
-                        format!(
-                            "Deleted {removed} downloaded image/state item(s) from {}.",
-                            storage.display()
-                        )
+                        Some(resp) if resp.ok => Ok(ActionOutcome::message(resp.message)
+                            .with_field("linux_machine.docker", "false")),
+                        Some(resp) => Err(anyhow::anyhow!(resp.message)),
+                        None => anyhow::bail!(
+                            "Navix terminal is not running; open Navix to stop the VM and delete downloaded images."
+                        ),
                     };
-                    return Ok(
-                        ActionOutcome::message(msg).with_field("linux_machine.docker", "false")
-                    );
                 },
                 _ => {},
             }
         }
-        let _ = (action_id, conf_path, values, delete_all_images_and_state);
+        let _ = (action_id, conf_path, values);
         anyhow::bail!("unknown settings action `{action_id}`")
     }
 }

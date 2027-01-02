@@ -28,6 +28,7 @@ pub struct VmPaths {
     pub lock_path: PathBuf,
     pub boot_log_path: PathBuf,
     pub docker_socket_path: PathBuf,
+    slot: Option<u32>,
 }
 
 impl VmPaths {
@@ -42,6 +43,7 @@ impl VmPaths {
             boot_log_path: runtime_dir.join("serial.log"),
             docker_socket_path: LinuxMachine::docker_socket_path(),
             runtime_dir,
+            slot: None,
         }
     }
 
@@ -53,6 +55,7 @@ impl VmPaths {
         next.pid_path = self.runtime_dir.join(format!("daemon-{tag}.pid"));
         next.lock_path = self.runtime_dir.join(format!("daemon-{tag}.lock"));
         next.boot_log_path = self.runtime_dir.join(format!("serial-{tag}.log"));
+        next.slot = Some(tag);
         next
     }
 
@@ -66,17 +69,30 @@ impl VmPaths {
     }
 
     pub fn download_part_path(&self, arch: &str) -> PathBuf {
-        self.storage_dir
-            .join(format!("ubuntu-download-{arch}.part"))
+        let prefix = match self.slot {
+            Some(tag) => format!("ubuntu-download-{tag}-{arch}"),
+            None => format!("ubuntu-download-{arch}"),
+        };
+        self.storage_dir.join(format!("{prefix}.part"))
     }
 
     pub fn download_part_meta_path(&self, arch: &str) -> PathBuf {
-        self.storage_dir
-            .join(format!("ubuntu-download-{arch}.part.meta"))
+        let prefix = match self.slot {
+            Some(tag) => format!("ubuntu-download-{tag}-{arch}"),
+            None => format!("ubuntu-download-{arch}"),
+        };
+        self.storage_dir.join(format!("{prefix}.part.meta"))
     }
 
     pub fn instance_dir(&self) -> PathBuf {
-        self.storage_dir.join("instance")
+        match self.slot {
+            Some(tag) => self.storage_dir.join(format!("instance-slot-{tag}")),
+            None => self.storage_dir.join("instance"),
+        }
+    }
+
+    pub fn cleanup_instance(&self) -> Result<()> {
+        cleanup_instance_dir(&self.instance_dir())
     }
 
     pub fn instance_disk_path(&self) -> PathBuf {
@@ -163,9 +179,12 @@ pub fn downloaded_ubuntu_version(storage_dir: &Path) -> Option<String> {
 /// Removes only the mutable VM instance state (`instance/`), keeping the
 /// verified base image intact for instant fresh cloning.
 pub fn cleanup_instance_state(storage_dir: &Path) -> Result<()> {
-    let dir = storage_dir.join("instance");
+    cleanup_instance_dir(&storage_dir.join("instance"))
+}
+
+fn cleanup_instance_dir(dir: &Path) -> Result<()> {
     if dir.exists() {
-        fs::remove_dir_all(&dir)
+        fs::remove_dir_all(dir)
             .with_context(|| format!("failed to remove VM instance dir {}", dir.display()))?;
     }
     Ok(())
@@ -178,10 +197,18 @@ pub fn delete_all_images_and_state(storage_dir: &Path) -> Result<usize> {
         return Ok(0);
     }
     let mut removed = 0usize;
-    let instance_dir = storage_dir.join("instance");
-    if instance_dir.exists() {
-        fs::remove_dir_all(&instance_dir)?;
-        removed += 1;
+    for entry in fs::read_dir(storage_dir)? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if path.is_dir() && (name == "instance" || name.starts_with("instance-slot-")) {
+            fs::remove_dir_all(&path)?;
+            removed += 1;
+        }
     }
 
     for entry in fs::read_dir(storage_dir)? {
@@ -196,14 +223,17 @@ pub fn delete_all_images_and_state(storage_dir: &Path) -> Result<usize> {
             continue;
         };
         let is_managed = name == "images.json"
-            || name.starts_with("ubuntu-")
-            || name.ends_with(".part")
-            || name.ends_with(".part.meta")
-            || name.ends_with(".sha256")
-            || name.ends_with(".raw.tmp");
+            || name.starts_with("images.json.tmp.")
+            || (name.starts_with("ubuntu-base-")
+                && (name.ends_with(".raw")
+                    || name.ends_with(".raw.sha256")
+                    || name.ends_with(".raw.tmp")))
+            || (name.starts_with("ubuntu-download-")
+                && (name.ends_with(".part") || name.ends_with(".part.meta")))
+            || (name.starts_with("ubuntu-") && name.ends_with(".img"));
         if is_managed {
             fs::remove_file(&path)?;
-            if name != "images.json" {
+            if name != "images.json" && !name.starts_with("images.json.tmp.") {
                 removed += 1;
             }
         }

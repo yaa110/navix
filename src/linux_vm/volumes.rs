@@ -20,6 +20,7 @@ pub fn discover_removable_volumes() -> Vec<MountEntrySpec> {
         return Vec::new();
     };
     let mut mounts = Vec::new();
+    let mut used_guests = std::collections::BTreeSet::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -35,10 +36,16 @@ pub fn discover_removable_volumes() -> Vec<MountEntrySpec> {
             continue;
         }
         if is_removable_or_external_volume(&path) {
-            let safe_name = sanitize_volume_name(&name);
+            let base = sanitize_volume_name(&name);
+            let mut guest = format!("/mnt/volumes/{base}");
+            let mut suffix = 2u32;
+            while !used_guests.insert(guest.clone()) {
+                guest = format!("/mnt/volumes/{base}-{suffix}");
+                suffix += 1;
+            }
             mounts.push(MountEntrySpec {
                 host: path.to_string_lossy().into_owned(),
-                guest: format!("/mnt/volumes/{safe_name}"),
+                guest,
                 read_only: false,
             });
         }
@@ -97,7 +104,31 @@ fn is_real_mountpoint(path: &Path) -> bool {
 }
 
 fn sanitize_volume_name(name: &str) -> String {
-    name.chars()
-        .map(|c| if c == '/' || c == '\0' { '_' } else { c })
-        .collect()
+    let mut safe: String = name
+        .chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c == '\0' || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if safe.is_empty() || safe.chars().all(|c| c == '.') {
+        safe = format!("_{safe}");
+    }
+    safe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_volume_name;
+
+    #[test]
+    fn volume_names_cannot_escape_the_mount_root() {
+        assert_eq!(sanitize_volume_name(".."), "_..");
+        assert_eq!(sanitize_volume_name("."), "_.");
+        assert_eq!(sanitize_volume_name("a/b"), "a_b");
+        assert_eq!(sanitize_volume_name("a\0b"), "a_b");
+    }
 }

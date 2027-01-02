@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     os::unix::net::UnixStream,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     thread,
     time::Duration,
 };
@@ -138,6 +138,7 @@ pub fn validate_host_destination(dst_raw: &str, src_is_dir: bool, force: bool) -
         bail!("cannot overwrite root directory '/'");
     }
     let dst = PathBuf::from(trimmed);
+    reject_unsafe_host_destination(&dst)?;
     if let Ok(meta) = fs::symlink_metadata(&dst) {
         let dst_is_dir = meta.is_dir();
         if src_is_dir != dst_is_dir {
@@ -163,6 +164,48 @@ pub fn validate_host_destination(dst_raw: &str, src_is_dir: bool, force: bool) -
         bail!("parent path '{}' is not a directory", parent.display());
     }
     Ok(dst)
+}
+
+fn normalized_absolute(path: &Path) -> Option<PathBuf> {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut out = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            Component::RootDir => out.push(Component::RootDir.as_os_str()),
+            Component::CurDir => {},
+            Component::ParentDir => {
+                out.pop();
+            },
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    Some(out)
+}
+
+fn reject_unsafe_host_destination(dst: &Path) -> Result<()> {
+    let Some(normalized) = normalized_absolute(dst) else {
+        bail!(
+            "cannot resolve destination path '{}' against the current directory",
+            dst.display()
+        );
+    };
+    if normalized == Path::new("/") {
+        bail!("cannot overwrite root directory '/'");
+    }
+    if let Some(cwd) = normalized_absolute(Path::new("."))
+        && (normalized == cwd || cwd.starts_with(&normalized))
+    {
+        bail!(
+            "refusing to overwrite destination '{}' because it is or contains the current working directory",
+            dst.display()
+        );
+    }
+    Ok(())
 }
 
 /// Archives `src` (file or directory) into `writer` under the canonical root
@@ -196,10 +239,16 @@ fn append_dir_recursive<W: Write>(
     } else {
         src_root.join(rel_dir)
     };
-    let mut entries: Vec<fs::DirEntry> = fs::read_dir(&current)
+    let mut entries: Vec<fs::DirEntry> = Vec::new();
+    for entry in fs::read_dir(&current)
         .with_context(|| format!("failed to read directory {}", current.display()))?
-        .filter_map(|e| e.ok())
-        .collect();
+    {
+        entries.push(
+            entry.with_context(|| {
+                format!("failed to read directory entry in {}", current.display())
+            })?,
+        );
+    }
     entries.sort_by_key(|e| e.file_name());
 
     for entry in entries {
@@ -255,6 +304,7 @@ pub fn extract_payload_to_host<R: Read>(
         bail!("transferred archive missing payload entry");
     }
 
+    reject_unsafe_host_destination(dst)?;
     if let Ok(existing) = fs::symlink_metadata(dst) {
         if !force {
             let kind = if existing.is_dir() {

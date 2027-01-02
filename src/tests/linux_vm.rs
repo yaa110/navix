@@ -171,8 +171,14 @@ fn settings_host_version_annotation_and_storage_cleanup() {
     // Delete all images & state removes base, checksum, partial, instance, and registry.
     fs::write(paths.download_part_path(arch), b"partial").unwrap();
     fs::write(paths.download_part_meta_path(arch), b"{}").unwrap();
+    let unrelated = storage.path().join("ubuntu-notes.txt");
+    fs::write(&unrelated, b"keep me").unwrap();
     let removed = delete_all_images_and_state(storage.path()).unwrap();
     assert!(removed >= 3);
+    assert!(
+        unrelated.is_file(),
+        "unrelated user file must not be deleted"
+    );
     assert!(!base.exists());
     assert!(!paths.base_checksum_path(arch).exists());
     assert!(!paths.download_part_path(arch).exists());
@@ -844,4 +850,91 @@ fn mount_state_diff_deletes_then_creates_on_change_and_keeps_unchanged() {
     assert_eq!(removed, vec![mount_share_key(&a_ro)]);
     assert_eq!(added, vec![mount_share_key(&a_rw)]);
     assert_ne!(mount_share_key(&a_ro), mount_share_key(&a_rw));
+}
+
+#[test]
+fn cp_rejects_dot_and_ancestor_force_destinations() {
+    assert!(validate_host_destination(".", true, true).is_err());
+    assert!(validate_host_destination("..", true, true).is_err());
+    assert!(validate_host_destination("./.", true, true).is_err());
+    assert!(validate_host_destination("/", true, true).is_err());
+}
+
+#[test]
+fn qcow2_rejects_external_data_file_and_corrupt_feature_bits() {
+    let dir = tempdir().unwrap();
+    for (feature_bit, needle) in [(2u64, "external data"), (1u64, "corrupt"), (0u64, "dirty")] {
+        let src = dir.path().join(format!("feature-{feature_bit}.qcow2"));
+        let dst = dir.path().join(format!("feature-{feature_bit}.raw"));
+        let mut hdr = vec![0u8; 104];
+        hdr[0..4].copy_from_slice(&QCOW2_MAGIC);
+        hdr[4..8].copy_from_slice(&3u32.to_be_bytes());
+        hdr[20..24].copy_from_slice(&9u32.to_be_bytes());
+        hdr[72..80].copy_from_slice(&(1u64 << feature_bit).to_be_bytes());
+        hdr[96..100].copy_from_slice(&104u32.to_be_bytes());
+        fs::write(&src, &hdr).unwrap();
+        let err = convert_qcow2_to_sparse_raw(&src, &dst, 0, |_, _| {}).unwrap_err();
+        assert!(
+            err.to_string().contains(needle),
+            "feature bit {feature_bit} error was: {err}"
+        );
+    }
+}
+
+#[test]
+fn mount_validation_normalizes_guest_paths_and_rejects_traversal() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().join("project");
+    fs::create_dir_all(&folder).unwrap();
+    let configured = vec![
+        MountEntrySpec {
+            host: folder.to_string_lossy().into_owned(),
+            guest: "/mnt/project/".to_owned(),
+            read_only: true,
+        },
+        MountEntrySpec {
+            host: folder.to_string_lossy().into_owned(),
+            guest: "/mnt/project".to_owned(),
+            read_only: false,
+        },
+        MountEntrySpec {
+            host: folder.to_string_lossy().into_owned(),
+            guest: "/mnt/../etc".to_owned(),
+            read_only: true,
+        },
+    ];
+    let (desired, errors) = plan_validated_mounts(&configured, &[]);
+    assert_eq!(desired.len(), 1);
+    assert_eq!(desired.values().next().unwrap().guest, "/mnt/project");
+    assert_eq!(errors.len(), 2);
+    assert!(errors.iter().any(|e| e.contains("duplicate")));
+    assert!(errors.iter().any(|e| e.contains("without '.' or '..'")));
+}
+
+#[test]
+fn hiding_tab_bar_retains_linux_tabs_and_selected_regular_tab() {
+    let tab = |id, title: &str, is_linux, pinned| Tab {
+        id,
+        title: title.to_owned(),
+        pinned,
+        custom_title: false,
+        last_shell_title_key: (0, 0),
+        last_panes_title_gen_sum: 0,
+        last_bell_gen_sum: 0,
+        has_bell: false,
+        is_settings: false,
+        is_linux,
+        history_loading: None,
+        visual_offset_x: 0.0,
+    };
+    let mut bar = TabBar::new();
+    bar.tabs = vec![
+        tab(1, "Ubuntu", true, false),
+        tab(2, "Regular 1", false, false),
+        tab(3, "Regular 2", false, false),
+    ];
+    bar.state.selected = 2;
+    assert!(bar.drop_tabs());
+    let ids: Vec<u64> = bar.tabs.iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![1, 2]);
 }

@@ -844,10 +844,12 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine, conf_path: &str) -> b
     let restore_history = ctx.config.tab.restore_history;
 
     let mut created_ids = Vec::with_capacity(state.tabs.len());
+    let mut created_by_saved_index: Vec<Option<crate::gui::widgets::TabId>> =
+        Vec::with_capacity(state.tabs.len());
     let mut history_jobs: Vec<HistoryLoadJob> = Vec::new();
 
     for saved_tab in &state.tabs {
-        let initial_cwd = first_leaf_cwd(&saved_tab.layout);
+        let initial_cwd = first_leaf_cwd(&saved_tab.layout, saved_tab.linux);
         if saved_tab.linux {
             if !engine.tab_create_linux_in_dir(
                 ctx,
@@ -856,6 +858,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine, conf_path: &str) -> b
                 TabPosition::Last,
                 initial_cwd,
             ) {
+                created_by_saved_index.push(None);
                 continue;
             }
         } else {
@@ -869,6 +872,7 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine, conf_path: &str) -> b
             .tab_bar
             .state
             .selected;
+        created_by_saved_index.push(Some(tab_id));
         created_ids.push((tab_id, saved_tab.pinned));
         if saved_tab.custom_title
             && let Some(tab) = engine
@@ -939,7 +943,11 @@ pub fn restore_session(ctx: &Context, engine: &mut Engine, conf_path: &str) -> b
         }
     }
 
-    if let Some(&(target_id, _)) = created_ids.get(state.selected_tab) {
+    let target_id = created_by_saved_index
+        .get(state.selected_tab)
+        .and_then(|id| *id)
+        .or_else(|| created_by_saved_index.iter().rev().find_map(|id| *id));
+    if let Some(target_id) = target_id {
         engine.tab_select(ctx, target_id);
     }
 
@@ -1230,13 +1238,13 @@ fn load_pane_kitty_images(history_file: &Path) -> Option<KittyFrameData> {
     Some(KittyFrameData { images, placements })
 }
 
-fn first_leaf_cwd(layout: &SavedLayout) -> Option<&str> {
+fn first_leaf_cwd(layout: &SavedLayout, is_linux: bool) -> Option<&str> {
     match layout {
         SavedLayout::Leaf { cwds, .. } => cwds
             .first()
             .and_then(|c| c.as_deref())
-            .filter(|p| Path::new(p).is_dir()),
-        SavedLayout::Split { first, .. } => first_leaf_cwd(first),
+            .filter(|p| is_linux || Path::new(p).is_dir()),
+        SavedLayout::Split { first, .. } => first_leaf_cwd(first, is_linux),
     }
 }
 
@@ -1340,6 +1348,18 @@ mod tests {
         let loaded = load_session_from_path(&path).unwrap();
         assert_eq!(loaded, state);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_leaf_cwd_keeps_virtual_guest_paths_for_linux_tabs() {
+        let layout = SavedLayout::Leaf {
+            stack_count: 1,
+            active_stack: 0,
+            history_files: vec![],
+            cwds: vec![Some("/home/navix".to_owned())],
+        };
+        assert_eq!(first_leaf_cwd(&layout, true), Some("/home/navix"));
+        assert_eq!(first_leaf_cwd(&layout, false), None);
     }
 
     #[test]
