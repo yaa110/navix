@@ -1,0 +1,24 @@
+src/gui/render/components/term/renderer.rs
+  h_20fc4d483d1064 732-735,2020-2023,2495-2518,2980-2995
+src/gui/widgets/pane.rs
+  h_20fc4d483d1064 428-431
+src/linux_vm/attach.rs
+  h_20fc4d483d1064 191,207,722,743
+src/linux_vm/client.rs
+  h_20fc4d483d1064 57,70-94,254,417,471,649,801,864,866-867,888,923-924,1014-1018,1023-1026,1030
+src/linux_vm/daemon.rs
+  h_20fc4d483d1064 87,589-593,605,612,798,1317-1325,1334,1344
+src/linux_vm/protocol.rs
+  h_20fc4d483d1064 24-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "64e5d9ddd910a7a012660c09e513675c0b45d749",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
