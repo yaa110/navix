@@ -286,9 +286,18 @@ fn spawn_parent_watcher(
                     if watched_ppid.load(Ordering::Acquire) == ppid
                         && !stop_flag.load(Ordering::Acquire)
                     {
-                        let latest_persist = load_config(&conf_path)
-                            .ok()
-                            .map(|conf| conf.linux_machine.persist_vm);
+                        let latest_conf = load_config(&conf_path).ok();
+                        if latest_conf
+                            .as_ref()
+                            .is_some_and(|conf| conf.linux_machine.docker)
+                        {
+                            // Keep the VM and Docker bridge running after the
+                            // Navix window closes so the next Navix launch
+                            // adopts and reuses it immediately.
+                            watched_ppid.store(0, Ordering::Release);
+                            continue;
+                        }
+                        let latest_persist = latest_conf.map(|conf| conf.linux_machine.persist_vm);
                         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(latest_persist) = latest_persist {
                             guard.persist_vm = latest_persist;

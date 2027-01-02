@@ -659,13 +659,15 @@ impl Drop for App {
             && let Some(ctx) = self.ctx.as_ref()
         {
             crate::linux_vm::client::stop_gui_control_server();
-            let paths = crate::linux_vm::client::active_paths(
-                ctx.config.linux_machine.resolved_storage_path(),
-            );
-            crate::linux_vm::client::request_shutdown_on_window_close(
-                &paths,
-                !ctx.config.linux_machine.persist_vm,
-            );
+            if !ctx.config.linux_machine.docker {
+                let paths = crate::linux_vm::client::active_paths(
+                    ctx.config.linux_machine.resolved_storage_path(),
+                );
+                crate::linux_vm::client::request_shutdown_on_window_close(
+                    &paths,
+                    !ctx.config.linux_machine.persist_vm,
+                );
+            }
         }
     }
 }

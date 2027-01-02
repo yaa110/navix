@@ -464,8 +464,8 @@ pub fn shutdown_vm(paths: &VmPaths, cleanup_instance: bool, allow_download_finis
     }
 }
 
-/// Fast non-blocking shutdown request used when closing the main terminal window.
-/// Always stops the VM even when `docker` (always-on) is enabled.
+/// Fast non-blocking shutdown request used when closing the main terminal window
+/// while `docker` always-on mode is disabled.
 pub fn request_shutdown_on_window_close(paths: &VmPaths, cleanup_instance: bool) {
     set_vm_ready(false);
     set_docker_setup_in_progress(false, None);
@@ -920,7 +920,6 @@ fn monitor_boot_and_docker(
     lm: &LinuxMachine,
     proxy: &EventLoopProxy,
 ) {
-    set_docker_setup_in_progress(true, Some(proxy));
     let _progress_guard = DockerProgressGuard { proxy };
     loop {
         if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
@@ -943,6 +942,7 @@ fn monitor_boot_and_docker(
                         }
                         return;
                     }
+                    set_docker_setup_in_progress(true, Some(proxy));
                     if let Err(err) = send_setup_docker(paths, true) {
                         error!(error = %format!("{err:#}"), "Linux VM Docker setup failed");
                         if !has_linux_tabs {
@@ -970,7 +970,9 @@ fn monitor_boot_and_docker(
                 | VmPhase::Downloading
                 | VmPhase::Verifying
                 | VmPhase::Converting
-                | VmPhase::Booting => {},
+                | VmPhase::Booting => {
+                    set_docker_setup_in_progress(true, Some(proxy));
+                },
             },
             Err(err) => {
                 error!(error = %format!("{err:#}"), "Linux VM daemon became unavailable during Docker boot");
