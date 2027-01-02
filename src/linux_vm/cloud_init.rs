@@ -1135,6 +1135,13 @@ def ensure_swap():
                 except OSError:
                     pass
                 return
+            activate = subprocess.run(
+                ["swapon", swap],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if activate.returncode != 0:
+                return
         else:
             os.chmod(swap, 0o600)
         fstab = "/etc/fstab"

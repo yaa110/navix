@@ -401,7 +401,10 @@ fn cloud_init_provisions_default_swap() {
     let ud = render_user_data();
     assert!(ud.contains("def ensure_swap():"));
     assert!(ud.contains("/swapfile"));
-    assert!(ud.contains("swapon"));
+    assert!(
+        ud.matches(r#"["swapon", swap]"#).count() >= 2,
+        "ensure_swap must activate both pre-existing and newly created /swapfile"
+    );
     assert!(ud.contains("ensure_swap()"));
 }
 
