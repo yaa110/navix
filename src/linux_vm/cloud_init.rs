@@ -252,6 +252,7 @@ Type=simple
 ExecStart=/usr/bin/env python3 /usr/local/bin/navix-guest-agent
 Restart=always
 RestartSec=1
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

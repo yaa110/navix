@@ -388,6 +388,15 @@ fn cloud_init_configures_passwordless_sudo_without_default_password() {
 }
 
 #[test]
+fn cloud_init_keeps_guest_agent_running_when_a_child_is_oom_killed() {
+    let ud = render_user_data();
+    assert!(
+        ud.contains("OOMPolicy=continue"),
+        "guest agent service must not tear down PTY sessions when a child process is OOM-killed"
+    );
+}
+
+#[test]
 fn protocol_frames_and_control_messages_round_trip() {
     let mut buf = Vec::new();
     let req = DaemonRequest::OpenPty {
