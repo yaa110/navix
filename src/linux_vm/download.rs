@@ -29,6 +29,9 @@ struct PartMeta {
     last_modified: Option<String>,
 }
 
+/// Generous cap for Ubuntu SimpleStreams catalog JSON (~15–30 MiB uncompressed).
+const MAX_CATALOG_BYTES: u64 = 128 * 1024 * 1024;
+
 fn http_agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
@@ -38,7 +41,8 @@ fn http_agent() -> ureq::Agent {
         .tls_config(tls)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .timeout_per_write(Some(Duration::from_secs(30)))
         .build();
     config.into()
 }
@@ -64,6 +68,8 @@ fn fetch_text(url: &str) -> Result<String> {
         .with_context(|| format!("HTTP GET failed for {url}"))?;
     response
         .body_mut()
+        .with_config()
+        .limit(MAX_CATALOG_BYTES)
         .read_to_string()
         .with_context(|| format!("failed to read HTTP body from {url}"))
 }
@@ -359,19 +365,27 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::http_agent;
 
     #[test]
-    fn http_agent_uses_native_tls_provider_without_rustls_feature() {
+    fn http_agent_uses_native_tls_and_per_read_timeout_without_body_cap() {
         let agent = http_agent();
+        let cfg = agent.config();
         assert_eq!(
-            agent.config().tls_config().provider(),
+            cfg.tls_config().provider(),
             ureq::tls::TlsProvider::NativeTls
         );
         assert!(matches!(
-            agent.config().tls_config().root_certs(),
+            cfg.tls_config().root_certs(),
             ureq::tls::RootCerts::PlatformVerifier
         ));
+        assert_eq!(cfg.timeouts().recv_body, None);
+        assert_eq!(cfg.timeouts().global, None);
+        assert_eq!(cfg.timeouts().per_call, None);
+        assert_eq!(cfg.timeout_per_read(), Some(Duration::from_secs(30)));
+        assert_eq!(cfg.timeout_per_write(), Some(Duration::from_secs(30)));
         // Verify HTTPS requests attempt TLS via native-tls + platform roots
         // rather than failing with a missing Cargo feature error.
         let err = agent
