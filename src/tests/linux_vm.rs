@@ -397,6 +397,15 @@ fn cloud_init_keeps_guest_agent_running_when_a_child_is_oom_killed() {
 }
 
 #[test]
+fn cloud_init_provisions_default_swap() {
+    let ud = render_user_data();
+    assert!(ud.contains("def ensure_swap():"));
+    assert!(ud.contains("/swapfile"));
+    assert!(ud.contains("swapon"));
+    assert!(ud.contains("ensure_swap()"));
+}
+
+#[test]
 fn protocol_frames_and_control_messages_round_trip() {
     let mut buf = Vec::new();
     let req = DaemonRequest::OpenPty {

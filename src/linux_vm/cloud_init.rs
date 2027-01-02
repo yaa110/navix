@@ -1086,8 +1086,80 @@ def grow_root_disk():
         pass
 
 
+def ensure_swap():
+    try:
+        if os.path.exists("/proc/swaps"):
+            with open("/proc/swaps", "r", encoding="utf-8") as f:
+                if len(f.read().strip().splitlines()) > 1:
+                    return
+        swap = "/swapfile"
+        if os.path.isfile(swap):
+            activate = subprocess.run(
+                ["swapon", swap],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if activate.returncode != 0:
+                try:
+                    os.unlink(swap)
+                except OSError:
+                    return
+        if not os.path.isfile(swap):
+            stat = os.statvfs("/")
+            free = stat.f_bavail * stat.f_frsize
+            gib = 1024 ** 3
+            if free >= 14 * gib:
+                size = 8 * gib
+            elif free >= 8 * gib:
+                size = 4 * gib
+            elif free >= 4 * gib:
+                size = 2 * gib
+            else:
+                return
+            res = subprocess.run(
+                ["fallocate", "-l", str(size), swap],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if res.returncode != 0:
+                return
+            os.chmod(swap, 0o600)
+            mk = subprocess.run(
+                ["mkswap", swap],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if mk.returncode != 0:
+                try:
+                    os.unlink(swap)
+                except OSError:
+                    pass
+                return
+        else:
+            os.chmod(swap, 0o600)
+        fstab = "/etc/fstab"
+        try:
+            with open(fstab, "r", encoding="utf-8") as f:
+                has_swap = "/swapfile" in f.read()
+        except OSError:
+            has_swap = False
+        if not has_swap:
+            with open(fstab, "a", encoding="utf-8") as f:
+                f.write("\n/swapfile none swap sw 0 0\n")
+        with open("/etc/sysctl.d/99-navix-swap.conf", "w", encoding="utf-8") as f:
+            f.write("vm.swappiness=30\n")
+        subprocess.run(
+            ["sysctl", "-q", "vm.swappiness=30"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+
 def main():
     grow_root_disk()
+    ensure_swap()
     ensure_virtiofs()
     srv = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
