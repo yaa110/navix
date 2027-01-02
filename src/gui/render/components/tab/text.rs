@@ -180,7 +180,9 @@ impl TabText {
             let is_hovered = tab_bar.is_hovered(tab.id);
 
             if is_pinned && !is_vertical {
-                let pinned_color = if is_selected {
+                let pinned_color = if tab.is_linux && tab.has_bell {
+                    bell_rgba
+                } else if is_selected {
                     uniform.pinned_index_rgba
                 } else {
                     uniform.index_rgba
@@ -192,13 +194,14 @@ impl TabText {
                     font_system,
                     index,
                     tab.is_linux,
+                    tab.has_bell,
                     (
                         [tab_x, y, tab_w, TAB_HEIGHT * scale_factor],
                         scale_factor,
                         pinned_color,
                     ),
                 );
-                if tab.has_bell {
+                if tab.has_bell && !tab.is_linux {
                     self.render_lucide_icon(
                         &mut vertices,
                         atlas,
@@ -228,46 +231,27 @@ impl TabText {
             } else {
                 TAB_PADDING_LEFT
             };
-            let bell_advance = if tab.has_bell {
-                let bell_size = 12.0 * scale_factor;
+            let icon_advance = if let Some((glyph, key, icon_color)) =
+                leading_tab_icon(tab.has_bell, tab.is_linux, bell_rgba, color)
+            {
                 self.render_lucide_icon(
                     &mut vertices,
                     atlas,
                     queue,
                     font_system,
-                    "\u{e059}",
-                    "bell",
+                    glyph,
+                    key,
                     tab_x + (base_pad - 4.0).max(8.0) * scale_factor,
                     y + (tab_h_logical * 0.5) * scale_factor,
-                    bell_size,
-                    bell_rgba,
+                    12.0 * scale_factor,
+                    icon_color,
                 );
                 14.0 * scale_factor
             } else {
                 0.0
             };
 
-            let linux_advance = if tab.is_linux {
-                let icon_size = 12.0 * scale_factor;
-                let icon_x = tab_x + base_pad * scale_factor + bell_advance;
-                self.render_lucide_icon(
-                    &mut vertices,
-                    atlas,
-                    queue,
-                    font_system,
-                    TAB_LINUX_ICON_GLYPH,
-                    "linux",
-                    icon_x,
-                    y + (tab_h_logical * 0.5) * scale_factor,
-                    icon_size,
-                    color,
-                );
-                17.0 * scale_factor
-            } else {
-                0.0
-            };
-
-            let left_pad = base_pad * scale_factor + bell_advance + linux_advance;
+            let left_pad = base_pad * scale_factor + icon_advance;
             let right_reserved = (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
             let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
             let max_title_px = max_title_w.floor() as u32;
@@ -438,7 +422,9 @@ impl TabText {
             };
 
             if is_pinned && !is_vertical {
-                let pinned_color = if tab_bar.is_selected(id) {
+                let pinned_color = if tab.is_linux && tab.has_bell {
+                    bell_rgba
+                } else if tab_bar.is_selected(id) {
                     uniform.pinned_index_rgba
                 } else {
                     uniform.index_rgba
@@ -450,13 +436,14 @@ impl TabText {
                     font_system,
                     drag_index,
                     tab.is_linux,
+                    tab.has_bell,
                     (
                         [drag_x, drag_y, tab_w, TAB_HEIGHT * scale_factor],
                         scale_factor,
                         pinned_color,
                     ),
                 );
-                if tab.has_bell {
+                if tab.has_bell && !tab.is_linux {
                     self.render_lucide_icon(
                         &mut vertices,
                         atlas,
@@ -484,24 +471,26 @@ impl TabText {
                 } else {
                     uniform.title_normal_rgba
                 };
-                let linux_advance = if tab.is_linux {
+                let icon_advance = if let Some((glyph, key, icon_color)) =
+                    leading_tab_icon(tab.has_bell, tab.is_linux, bell_rgba, color)
+                {
                     self.render_lucide_icon(
                         &mut vertices,
                         atlas,
                         queue,
                         font_system,
-                        TAB_LINUX_ICON_GLYPH,
-                        "linux",
-                        drag_x + base_pad * scale_factor,
+                        glyph,
+                        key,
+                        drag_x + (base_pad - 4.0).max(8.0) * scale_factor,
                         drag_y + (tab_h_logical * 0.5) * scale_factor,
                         12.0 * scale_factor,
-                        color,
+                        icon_color,
                     );
-                    17.0 * scale_factor
+                    14.0 * scale_factor
                 } else {
                     0.0
                 };
-                let left_pad = base_pad * scale_factor + linux_advance;
+                let left_pad = base_pad * scale_factor + icon_advance;
                 let right_reserved =
                     (TAB_CLOSE_PADDING_RIGHT + TAB_CLOSE_BG_SIZE + 6.0) * scale_factor;
                 let max_title_w = (tab_w - left_pad - right_reserved).max(0.0);
@@ -622,6 +611,7 @@ impl TabText {
         font_system: &mut FontSystem,
         index: usize,
         is_linux: bool,
+        has_bell: bool,
         layout: ([f32; 4], f32, [f32; 4]),
     ) {
         let tab_bounds = layout.0;
@@ -629,8 +619,13 @@ impl TabText {
         let color = layout.2;
 
         let (text, font, size) = if is_linux {
+            let glyph = if has_bell {
+                "\u{e059}"
+            } else {
+                TAB_LINUX_ICON_GLYPH
+            };
             (
-                TAB_LINUX_ICON_GLYPH.to_string(),
+                glyph.to_string(),
                 &FONT_ICON,
                 TAB_PINNED_ICON_FONT_SIZE * scale_factor,
             )
@@ -854,6 +849,23 @@ fn tab_title_font(is_selected: bool) -> &'static Attrs<'static> {
     }
 }
 
+/// Resolves the single leading icon slot for a tab: transient status icons
+/// (e.g. bell) override the fixed Linux Machine `package` icon until cleared.
+fn leading_tab_icon(
+    has_bell: bool,
+    is_linux: bool,
+    bell_rgba: [f32; 4],
+    title_rgba: [f32; 4],
+) -> Option<(&'static str, &'static str, [f32; 4])> {
+    if has_bell {
+        Some(("\u{e059}", "bell", bell_rgba))
+    } else if is_linux {
+        Some((TAB_LINUX_ICON_GLYPH, "linux", title_rgba))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use cosmic_text::fontdb;
@@ -914,5 +926,25 @@ mod tests {
             Some("Inter18pt-Regular")
         );
         assert_eq!(face_name(&fs, &medium).as_deref(), Some("Inter18pt-Medium"));
+    }
+
+    #[test]
+    fn leading_tab_icon_bell_overrides_linux_package_icon() {
+        let bell = [1.0, 0.5, 0.0, 1.0];
+        let title = [0.9, 0.9, 0.9, 1.0];
+
+        assert_eq!(leading_tab_icon(false, false, bell, title), None);
+        assert_eq!(
+            leading_tab_icon(false, true, bell, title),
+            Some((TAB_LINUX_ICON_GLYPH, "linux", title))
+        );
+        assert_eq!(
+            leading_tab_icon(true, true, bell, title),
+            Some(("\u{e059}", "bell", bell))
+        );
+        assert_eq!(
+            leading_tab_icon(true, false, bell, title),
+            Some(("\u{e059}", "bell", bell))
+        );
     }
 }
