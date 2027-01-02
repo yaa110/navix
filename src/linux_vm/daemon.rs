@@ -24,8 +24,9 @@ use crate::{
     linux_vm::{
         cloud_init, download,
         paths::{
-            DownloadedImage, ImageRegistry, VmPaths, clone_base_to_instance, compute_file_sha256,
-            hex_lower, host_arch_slug, verify_or_purge_base_image,
+            DownloadedImage, ImageRegistry, VmPaths, clone_base_to_instance,
+            compute_file_sha256_cancellable, ensure_private_dir, hex_lower, host_arch_slug,
+            restrict_socket_permissions, verify_or_purge_base_image,
         },
         protocol::{
             DaemonRequest, DaemonResponse, DownloadProgress, GUEST_VSOCK_PORT, MountEntrySpec,
@@ -38,6 +39,11 @@ use crate::{
 };
 
 static MOUNT_RECONCILE_LOCK: Mutex<()> = Mutex::new(());
+static SIGNAL_STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn handle_term_signal(_: libc::c_int) {
+    SIGNAL_STOP.store(true, Ordering::Release);
+}
 
 struct DockerBridgeHandle {
     stop: Arc<AtomicBool>,
@@ -106,20 +112,28 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>, slot: Option<u32>) -
     if let Some(tag) = slot {
         paths = paths.with_fallback_slot(tag);
     }
-    fs::create_dir_all(&paths.runtime_dir)?;
+    ensure_private_dir(&paths.runtime_dir)?;
     fs::create_dir_all(&paths.storage_dir)?;
+
+    SIGNAL_STOP.store(false, Ordering::Release);
+    unsafe {
+        libc::signal(libc::SIGTERM, handle_term_signal as *const () as usize);
+        libc::signal(libc::SIGINT, handle_term_signal as *const () as usize);
+    }
 
     let _lock = acquire_exclusive_lock(&paths.lock_path)?;
     let _ = fs::remove_file(&paths.socket_path);
-    fs::write(&paths.pid_path, std::process::id().to_string())?;
-
     let listener = UnixListener::bind(&paths.socket_path).with_context(|| {
         format!(
             "failed to bind VM control socket {}",
             paths.socket_path.display()
         )
     })?;
+    restrict_socket_permissions(&paths.socket_path);
     listener.set_nonblocking(true)?;
+    // Write PID only after the control socket is bound and accepting so
+    // concurrent launchers never misclassify a starting daemon as leaked.
+    fs::write(&paths.pid_path, std::process::id().to_string())?;
 
     let state = Arc::new(Mutex::new(DaemonState::new(conf.linux_machine.persist_vm)));
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -145,7 +159,7 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>, slot: Option<u32>) -
 
     spawn_volume_watcher(Arc::clone(&state), Arc::clone(&stop_flag));
 
-    while !stop_flag.load(Ordering::Acquire) {
+    while !stop_flag.load(Ordering::Acquire) && !SIGNAL_STOP.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
                 let _ = stream.set_nonblocking(false);
@@ -172,12 +186,27 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>, slot: Option<u32>) -
     }
 
     stop_flag.store(true, Ordering::Release);
+
+    // Tear down any running VM and Docker bridge BEFORE joining `boot_thread`
+    // so an in-flight vsock call (e.g. Docker apt-get setup or mount sync)
+    // unblocks immediately instead of hanging shutdown.
+    let (vm, bridge) = {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        (guard.vm.take(), guard.docker_bridge.take())
+    };
+    if let Some(bridge) = bridge {
+        bridge.stop_and_remove();
+    }
+    if let Some(vm) = vm {
+        vm.shutdown();
+    }
+
     let boot_thread = boot_handle.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(handle) = boot_thread {
         let _ = handle.join();
     }
 
-    let (vm, bridge, cleanup_instance) = {
+    let (late_vm, late_bridge, cleanup_instance) = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         (
             guard.vm.take(),
@@ -185,10 +214,10 @@ pub fn run_daemon(conf_path: &str, parent_pid: Option<u32>, slot: Option<u32>) -
             guard.cleanup_instance_on_exit || !guard.persist_vm,
         )
     };
-    if let Some(bridge) = bridge {
+    if let Some(bridge) = late_bridge {
         bridge.stop_and_remove();
     }
-    if let Some(vm) = vm {
+    if let Some(vm) = late_vm {
         vm.shutdown();
     }
     if cleanup_instance {
@@ -300,12 +329,11 @@ fn spawn_volume_watcher(state: Arc<Mutex<DaemonState>>, stop_flag: Arc<AtomicBoo
                 };
                 let current = volumes::discover_removable_volumes();
                 if current != last {
-                    let configured = {
+                    {
                         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                         guard.volume_mounts = current.clone();
-                        guard.configured_mounts.clone()
-                    };
-                    let (errs, completed) = reconcile_mounts(&vm, &state, &configured, &current);
+                    }
+                    let (errs, completed) = reconcile_mounts(&vm, &state);
                     if completed {
                         last = current;
                     }
@@ -548,11 +576,7 @@ fn prepare_and_boot(
     );
     wait_for_guest_agent(&vm, &paths.boot_log_path, stop_flag)?;
 
-    let (latest_configured, latest_volumes) = {
-        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
-        (guard.configured_mounts.clone(), guard.volume_mounts.clone())
-    };
-    let (boot_mount_errors, _) = reconcile_mounts(&vm, state, &latest_configured, &latest_volumes);
+    let (boot_mount_errors, _) = reconcile_mounts(&vm, state);
     {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         guard.status.mount_errors = boot_mount_errors;
@@ -664,7 +688,7 @@ fn ensure_verified_ubuntu_base(
     let min_bytes = u64::from(MIN_VM_DISK_GB) * 1024 * 1024 * 1024;
     let tmp_raw = base_path.with_extension("raw.tmp");
     if qcow2::is_qcow2(&downloaded_path)? {
-        qcow2::convert_qcow2_to_sparse_raw(
+        qcow2::convert_qcow2_to_sparse_raw_cancellable(
             &downloaded_path,
             &tmp_raw,
             min_bytes,
@@ -681,6 +705,7 @@ fn ensure_verified_ubuntu_base(
                     Some(desc.version.clone()),
                 );
             },
+            || stop_flag.load(Ordering::Acquire),
         )?;
         let _ = fs::remove_file(&downloaded_path);
     } else {
@@ -698,7 +723,8 @@ fn ensure_verified_ubuntu_base(
         None,
         Some(desc.version.clone()),
     );
-    let base_sha256 = compute_file_sha256(&tmp_raw)?;
+    let base_sha256 =
+        compute_file_sha256_cancellable(&tmp_raw, || stop_flag.load(Ordering::Acquire))?;
     fs::rename(&tmp_raw, &base_path)?;
     fs::write(paths.base_checksum_path(arch), format!("{base_sha256}\n"))?;
 
@@ -765,7 +791,7 @@ fn disable_docker_bridge(state: &Arc<Mutex<DaemonState>>) {
 
 fn start_docker_bridge(vm: Arc<VzHandle>, socket_path: PathBuf) -> Result<DockerBridgeHandle> {
     if let Some(parent) = socket_path.parent() {
-        fs::create_dir_all(parent)?;
+        ensure_private_dir(parent)?;
     }
     let _ = fs::remove_file(&socket_path);
     let listener = UnixListener::bind(&socket_path).with_context(|| {
@@ -774,6 +800,7 @@ fn start_docker_bridge(vm: Arc<VzHandle>, socket_path: PathBuf) -> Result<Docker
             socket_path.display()
         )
     })?;
+    restrict_socket_permissions(&socket_path);
     listener.set_nonblocking(true)?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_c = Arc::clone(&stop);
@@ -1040,25 +1067,23 @@ fn build_virtiofs_shares(
         .collect()
 }
 
-fn reconcile_mounts(
-    vm: &VzHandle,
-    state: &Arc<Mutex<DaemonState>>,
-    configured: &[MountEntrySpec],
-    volumes: &[MountEntrySpec],
-) -> (Vec<String>, bool) {
+fn reconcile_mounts(vm: &VzHandle, state: &Arc<Mutex<DaemonState>>) -> (Vec<String>, bool) {
     let _reconcile_guard = MOUNT_RECONCILE_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let (desired, mut errors) = plan_validated_mounts(configured, volumes);
+    let (configured, volumes, prev_applied) = {
+        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            guard.configured_mounts.clone(),
+            guard.volume_mounts.clone(),
+            guard.applied_mounts.clone(),
+        )
+    };
+    let (desired, mut errors) = plan_validated_mounts(&configured, &volumes);
     for err in &errors {
         error!(error = %err, "Linux VM mount validation failed");
     }
 
-    let prev_applied = state
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .applied_mounts
-        .clone();
     let (removed_keys, added_keys) = diff_mount_states(&prev_applied, &desired);
 
     // Step 1: Delete (unmount) every removed or modified mount first. Keep the
@@ -1071,6 +1096,7 @@ fn reconcile_mounts(
             .collect();
         let unmount_result: Result<()> = match vm.connect_vsock(GUEST_VSOCK_PORT) {
             Ok(mut vsock) => {
+                vsock.set_timeouts(Some(Duration::from_secs(10)), Some(Duration::from_secs(5)));
                 let req = json!({
                     "op": "unmount_mounts",
                     "guests": guests,
@@ -1133,6 +1159,7 @@ fn reconcile_mounts(
             .collect();
         match vm.connect_vsock(GUEST_VSOCK_PORT) {
             Ok(mut vsock) => {
+                vsock.set_timeouts(Some(Duration::from_secs(15)), Some(Duration::from_secs(5)));
                 let req = json!({
                     "op": "mount_mounts",
                     "mounts": entries,
@@ -1256,14 +1283,18 @@ fn handle_client(
             let _ = write_json(&mut stream, &DaemonResponse::ok());
         },
         DaemonRequest::SyncMounts { mounts } => {
-            let (vm, volumes) = {
+            let ready_vm = {
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.configured_mounts = mounts.clone();
-                (guard.vm.clone(), guard.volume_mounts.clone())
+                guard.configured_mounts = mounts;
+                if guard.status.state == VmPhase::Ready {
+                    guard.vm.clone()
+                } else {
+                    None
+                }
             };
             let mut resp = DaemonResponse::ok();
-            if let Some(vm) = vm {
-                resp.mount_errors = reconcile_mounts(&vm, &state, &mounts, &volumes).0;
+            if let Some(vm) = ready_vm {
+                resp.mount_errors = reconcile_mounts(&vm, &state).0;
             }
             let _ = write_json(&mut stream, &resp);
         },
@@ -1486,13 +1517,32 @@ fn handle_client(
                     return;
                 },
             }
+            let mut stream_completed = false;
             while let Ok(Some(chunk)) = read_frame(&mut vsock) {
                 let done = chunk.is_empty();
                 if write_frame(&mut stream, &chunk).is_err() {
                     break;
                 }
                 if done {
+                    stream_completed = true;
                     break;
+                }
+            }
+            if stream_completed {
+                match read_json::<_, Value>(&mut vsock) {
+                    Ok(reply) if reply.get("ok").and_then(Value::as_bool) == Some(true) => {
+                        let _ = write_json(&mut stream, &DaemonResponse::ok());
+                    },
+                    Ok(reply) => {
+                        let msg = reply
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("copy from VM failed in guest");
+                        let _ = write_json(&mut stream, &DaemonResponse::err(msg));
+                    },
+                    Err(err) => {
+                        let _ = write_json(&mut stream, &DaemonResponse::err(err.to_string()));
+                    },
                 }
             }
         },
@@ -1502,8 +1552,12 @@ fn handle_client(
         } => {
             let defer_for_download = {
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-                if cleanup_instance {
+                if !guard.shutting_down {
+                    guard.cleanup_instance_on_exit = cleanup_instance;
+                    guard.persist_vm = !cleanup_instance;
+                } else if cleanup_instance {
                     guard.cleanup_instance_on_exit = true;
+                    guard.persist_vm = false;
                 }
                 if allow_download_finish && guard.status.state.is_downloading() {
                     guard.exit_after_download = true;

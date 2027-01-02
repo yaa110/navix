@@ -22,6 +22,8 @@ pub fn is_qcow2(path: &Path) -> Result<bool> {
     Ok(n == 4 && magic == QCOW2_MAGIC)
 }
 
+const MAX_QCOW2_VIRTUAL_SIZE: u64 = 1024 * 1024 * 1024 * 1024; // 1 TiB upper bound
+
 /// Converts a QCOW2 v2/v3 disk image into a sparse raw disk image on disk.
 ///
 /// Zero and unallocated clusters are skipped with `seek` so APFS keeps them
@@ -31,10 +33,32 @@ pub fn convert_qcow2_to_sparse_raw<F>(
     src_path: &Path,
     dst_path: &Path,
     min_virtual_size: u64,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<u64>
 where
     F: FnMut(u64, u64),
+{
+    convert_qcow2_to_sparse_raw_cancellable(
+        src_path,
+        dst_path,
+        min_virtual_size,
+        on_progress,
+        || false,
+    )
+}
+
+/// Cancellable variant of [`convert_qcow2_to_sparse_raw`] used by the daemon
+/// so shutdown aborts conversion cleanly.
+pub fn convert_qcow2_to_sparse_raw_cancellable<F, C>(
+    src_path: &Path,
+    dst_path: &Path,
+    min_virtual_size: u64,
+    mut on_progress: F,
+    should_cancel: C,
+) -> Result<u64>
+where
+    F: FnMut(u64, u64),
+    C: Fn() -> bool,
 {
     let mut src =
         File::open(src_path).with_context(|| format!("failed to open {}", src_path.display()))?;
@@ -62,6 +86,11 @@ where
     }
     let cluster_size = 1u64 << cluster_bits;
     let virtual_size = be_u64(&hdr[24..32]);
+    if virtual_size > MAX_QCOW2_VIRTUAL_SIZE {
+        bail!(
+            "QCOW2 virtual size {virtual_size} bytes exceeds maximum supported size {MAX_QCOW2_VIRTUAL_SIZE}"
+        );
+    }
     let crypt_method = be_u32(&hdr[32..36]);
     if crypt_method != 0 {
         bail!("encrypted QCOW2 images are not supported");
@@ -130,6 +159,9 @@ where
     let coffset_mask = (1u64 << csize_shift) - 1;
 
     for l1_idx in 0..l1_size {
+        if should_cancel() {
+            bail!("QCOW2 image conversion cancelled");
+        }
         let l1_entry = be_u64(&l1_raw[l1_idx * 8..(l1_idx + 1) * 8]);
         let l2_offset = l1_entry & L1_OFLAG_MASK;
         if l2_offset == 0 {
@@ -146,7 +178,15 @@ where
             .with_context(|| format!("failed to read QCOW2 L2 table at {l2_offset}"))?;
 
         for l2_idx in 0..l2_entries_per_table {
-            let guest_offset = ((l1_idx * l2_entries_per_table + l2_idx) as u64) * cluster_size;
+            let Some(cluster_index) = (l1_idx as u64)
+                .checked_mul(l2_entries_per_table as u64)
+                .and_then(|base| base.checked_add(l2_idx as u64))
+            else {
+                bail!("QCOW2 cluster index overflow");
+            };
+            let Some(guest_offset) = cluster_index.checked_mul(cluster_size) else {
+                bail!("QCOW2 guest offset overflow");
+            };
             if guest_offset >= virtual_size {
                 break;
             }

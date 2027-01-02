@@ -7,10 +7,10 @@ use std::{
 use std::{
     fs::File,
     io::{self, Read},
+    os::unix::fs::{MetadataExt, PermissionsExt},
 };
 
-use anyhow::{Context, Result};
-use directories::ProjectDirs;
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "macos")]
 use sha2::{Digest, Sha256};
@@ -26,6 +26,8 @@ pub struct VmPaths {
     pub gui_control_socket_path: PathBuf,
     pub pid_path: PathBuf,
     pub lock_path: PathBuf,
+    pub spawn_lock_path: PathBuf,
+    pub active_slot_path: PathBuf,
     pub boot_log_path: PathBuf,
     pub docker_socket_path: PathBuf,
     slot: Option<u32>,
@@ -40,6 +42,8 @@ impl VmPaths {
             gui_control_socket_path: runtime_dir.join("gui-control.sock"),
             pid_path: runtime_dir.join("daemon.pid"),
             lock_path: runtime_dir.join("daemon.lock"),
+            spawn_lock_path: runtime_dir.join("spawn.lock"),
+            active_slot_path: runtime_dir.join("active-slot"),
             boot_log_path: runtime_dir.join("serial.log"),
             docker_socket_path: LinuxMachine::docker_socket_path(),
             runtime_dir,
@@ -113,9 +117,44 @@ impl VmPaths {
 }
 
 pub fn default_runtime_dir() -> PathBuf {
-    ProjectDirs::from("", "", "run.navix")
-        .map(|dirs| dirs.data_local_dir().join("linux-vm").join("run"))
-        .unwrap_or_else(|| PathBuf::from("/tmp/navix-linux-vm"))
+    // Keep Unix socket paths short (< 103-byte macOS sun_path limit regardless
+    // of username length) and user-scoped by effective UID.
+    let uid = unsafe { libc::geteuid() };
+    PathBuf::from(format!("/tmp/navix-vm-{uid}"))
+}
+
+/// Ensures `dir` exists as a real (non-symlink) directory owned by the current
+/// user with `0o700` permissions.
+#[cfg(target_os = "macos")]
+pub fn ensure_private_dir(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)
+        .with_context(|| format!("failed to create directory {}", dir.display()))?;
+    let meta = fs::symlink_metadata(dir)
+        .with_context(|| format!("failed to stat directory {}", dir.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        bail!(
+            "runtime directory {} must be a real directory, not a symlink",
+            dir.display()
+        );
+    }
+    let expected_uid = unsafe { libc::geteuid() };
+    if meta.uid() != expected_uid {
+        bail!(
+            "runtime directory {} is owned by uid {}, expected {}",
+            dir.display(),
+            meta.uid(),
+            expected_uid
+        );
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("failed to set 0700 permissions on {}", dir.display()))?;
+    Ok(())
+}
+
+/// Restricts a bound Unix domain socket to owner read/write (`0o600`).
+#[cfg(target_os = "macos")]
+pub fn restrict_socket_permissions(path: &Path) {
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -282,10 +321,26 @@ pub fn clone_base_to_instance(base_path: &Path, instance_disk_path: &Path) -> Re
 /// Computes the lowercase hex SHA-256 digest of a file on disk.
 #[cfg(target_os = "macos")]
 pub fn compute_file_sha256(path: &Path) -> io::Result<String> {
+    compute_file_sha256_cancellable(path, || false)
+}
+
+/// Computes the lowercase hex SHA-256 digest of a file on disk, aborting with
+/// `ErrorKind::Interrupted` when `should_cancel()` returns `true`.
+#[cfg(target_os = "macos")]
+pub fn compute_file_sha256_cancellable<C>(path: &Path, should_cancel: C) -> io::Result<String>
+where
+    C: Fn() -> bool,
+{
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
+        if should_cancel() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "checksum verification cancelled",
+            ));
+        }
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;

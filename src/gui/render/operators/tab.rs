@@ -197,10 +197,15 @@ impl TabOperator for Engine {
         let cwd = {
             let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
             let ref_id = source_id.unwrap_or(tab_bar.state.selected);
-            tab_bar
-                .panes
-                .get(&ref_id)
-                .and_then(|pane_state| pane_state.focused_working_dir())
+            let is_ref_linux = tab_bar.tabs.iter().any(|t| t.id == ref_id && t.is_linux);
+            if is_ref_linux {
+                None
+            } else {
+                tab_bar
+                    .panes
+                    .get(&ref_id)
+                    .and_then(|pane_state| pane_state.focused_working_dir())
+            }
         };
         self.tab_create_in_dir(ctx, source_id, title, position, cwd.as_deref());
     }
@@ -356,6 +361,8 @@ impl TabOperator for Engine {
             "linux-attach".to_owned(),
             "--config".to_owned(),
             conf_path.to_owned(),
+            "--gui-pid".to_owned(),
+            std::process::id().to_string(),
         ];
         if crate::linux_vm::client::active_slot().is_some() {
             let paths = crate::linux_vm::client::active_paths(
@@ -434,6 +441,8 @@ impl TabOperator for Engine {
             "linux-attach".to_owned(),
             "--config".to_owned(),
             conf_path.to_owned(),
+            "--gui-pid".to_owned(),
+            std::process::id().to_string(),
         ];
         if crate::linux_vm::client::active_slot().is_some() {
             let paths = crate::linux_vm::client::active_paths(
@@ -548,10 +557,10 @@ impl TabOperator for Engine {
     }
 
     fn tab_select_index(&mut self, ctx: &Context, index: usize) -> bool {
-        if !ctx.profile.tabs_enabled {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if !ctx.profile.tabs_enabled && bindings.tab_bar.tabs.len() <= 1 {
             return false;
         }
-        let bindings = &mut self.renderer.chrome.pipeline.bindings;
 
         let dirty = if bindings.tab_bar.select_index(index) {
             self.tab_refresh_select(ctx);
@@ -565,10 +574,10 @@ impl TabOperator for Engine {
     }
 
     fn tab_select_position(&mut self, ctx: &Context, position: TabPosition) -> bool {
-        if !ctx.profile.tabs_enabled {
+        let bindings = &mut self.renderer.chrome.pipeline.bindings;
+        if !ctx.profile.tabs_enabled && bindings.tab_bar.tabs.len() <= 1 {
             return false;
         }
-        let bindings = &mut self.renderer.chrome.pipeline.bindings;
 
         let dirty = if bindings.tab_bar.select_position(position) {
             self.tab_refresh_select(ctx);
@@ -865,12 +874,6 @@ impl TabOperator for Engine {
 
     fn tab_close(&mut self, ctx: &Context, id: TabId) {
         self.renderer.on_escape(ctx, &self.device, &self.queue);
-
-        if !ctx.profile.tabs_enabled
-            && self.renderer.chrome.pipeline.bindings.tab_bar.tabs.len() > 1
-        {
-            return;
-        }
 
         #[cfg(target_os = "macos")]
         let had_linux = self.has_linux_tabs();

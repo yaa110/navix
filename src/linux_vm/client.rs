@@ -1,7 +1,11 @@
 use std::{
     collections::VecDeque,
-    env, fs,
-    os::unix::net::{UnixListener, UnixStream},
+    env,
+    fs::{self, File, OpenOptions},
+    os::{
+        fd::AsRawFd,
+        unix::net::{UnixListener, UnixStream},
+    },
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
@@ -18,7 +22,9 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::{
     linux_vm::{
-        paths::{VmPaths, delete_all_images_and_state},
+        paths::{
+            VmPaths, delete_all_images_and_state, ensure_private_dir, restrict_socket_permissions,
+        },
         protocol::{
             DaemonRequest, DaemonResponse, GuiControlRequest, GuiControlResponse, MountEntrySpec,
             VmPhase, VmStatus, read_json, write_json,
@@ -73,11 +79,20 @@ pub fn bump_generation() -> u64 {
     VM_OP_GEN.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-/// Resolves active `VmPaths`, applying any active fallback slot if a previous
-/// leaked daemon could not be terminated.
+/// Resolves active `VmPaths`, applying any active fallback slot (in-memory or
+/// persisted in `runtime_dir/active-slot` so GUI, `linux-attach`, and `navix cp`
+/// share the same slot across processes).
 pub fn active_paths(storage_dir: PathBuf) -> VmPaths {
     let base = VmPaths::new(storage_dir);
-    let slot = FALLBACK_SLOT.load(Ordering::Acquire);
+    let mut slot = FALLBACK_SLOT.load(Ordering::Acquire);
+    if slot == 0
+        && let Ok(raw) = fs::read_to_string(&base.active_slot_path)
+        && let Ok(persisted) = raw.trim().parse::<u32>()
+        && persisted != 0
+    {
+        slot = persisted;
+        FALLBACK_SLOT.store(slot, Ordering::Release);
+    }
     if slot == 0 {
         base
     } else {
@@ -85,10 +100,27 @@ pub fn active_paths(storage_dir: PathBuf) -> VmPaths {
     }
 }
 
+fn set_active_fallback_slot(base: &VmPaths, slot: u32) {
+    FALLBACK_SLOT.store(slot, Ordering::Release);
+    let _ = ensure_private_dir(&base.runtime_dir);
+    if slot == 0 {
+        let _ = fs::remove_file(&base.active_slot_path);
+    } else {
+        let _ = fs::write(&base.active_slot_path, slot.to_string());
+    }
+}
+
 /// Returns the active fallback slot number if one was allocated.
 pub fn active_slot() -> Option<u32> {
     let slot = FALLBACK_SLOT.load(Ordering::Acquire);
-    (slot != 0).then_some(slot)
+    if slot != 0 {
+        return Some(slot);
+    }
+    let base = VmPaths::new(LinuxMachine::default_storage_path());
+    fs::read_to_string(&base.active_slot_path)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+        .filter(|&s| s != 0)
 }
 
 /// Starts the main-terminal GUI control Unix socket server so Settings TUI
@@ -96,11 +128,23 @@ pub fn active_slot() -> Option<u32> {
 pub fn start_gui_control_server(proxy: EventLoopProxy) {
     GUI_CONTROL_STOP.store(false, Ordering::Release);
     let paths = VmPaths::new(LinuxMachine::default_storage_path());
-    let _ = fs::create_dir_all(&paths.runtime_dir);
-    let _ = fs::remove_file(&paths.gui_control_socket_path);
-    let Ok(listener) = UnixListener::bind(&paths.gui_control_socket_path) else {
+    if let Err(err) = ensure_private_dir(&paths.runtime_dir) {
+        error!(error = %format!("{err:#}"), "failed to prepare private runtime dir for GUI control socket");
         return;
+    }
+    let _ = fs::remove_file(&paths.gui_control_socket_path);
+    let listener = match UnixListener::bind(&paths.gui_control_socket_path) {
+        Ok(l) => l,
+        Err(err) => {
+            error!(
+                error = %err,
+                path = %paths.gui_control_socket_path.display(),
+                "failed to bind GUI control socket"
+            );
+            return;
+        },
     };
+    restrict_socket_permissions(&paths.gui_control_socket_path);
     let _ = listener.set_nonblocking(true);
     let sock_path = paths.gui_control_socket_path;
 
@@ -199,22 +243,69 @@ fn adopt_parent(paths: &VmPaths, pid: u32) -> Result<()> {
     Ok(())
 }
 
+pub fn adopt_parent_if_running(paths: &VmPaths, pid: u32) -> Result<()> {
+    adopt_parent(paths, pid)
+}
+
+fn acquire_spawn_file_lock(paths: &VmPaths) -> Result<File> {
+    ensure_private_dir(&paths.runtime_dir)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&paths.spawn_lock_path)
+        .with_context(|| {
+            format!(
+                "failed to open spawn lock {}",
+                paths.spawn_lock_path.display()
+            )
+        })?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+    if rc != 0 {
+        bail!(
+            "failed to acquire cross-process spawn lock: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    Ok(file)
+}
+
 /// Ensures the single per-app Linux VM daemon is running and listening.
-/// Serialized via an in-process lock + daemon `flock` so opening multiple tabs
-/// simultaneously never triggers duplicate downloads or VMs.
+/// Serialized across processes via `spawn.lock` (`flock`) + daemon `flock` so
+/// opening multiple tabs or restoring sessions never triggers duplicate VMs.
 pub fn ensure_daemon_running(conf_path: &str, lm: &LinuxMachine) -> Result<VmPaths> {
-    let _guard = spawn_lock().lock().unwrap_or_else(|e| e.into_inner());
+    ensure_daemon_running_for_parent(conf_path, lm, Some(std::process::id()))
+}
+
+pub fn ensure_daemon_running_for_parent(
+    conf_path: &str,
+    lm: &LinuxMachine,
+    parent_pid: Option<u32>,
+) -> Result<VmPaths> {
+    let _in_proc_guard = spawn_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let base = VmPaths::new(lm.resolved_storage_path());
+    let _cross_proc_lock = acquire_spawn_file_lock(&base)?;
+
     let mut paths = active_paths(lm.resolved_storage_path());
     if is_daemon_reachable(&paths) {
-        return Ok(paths);
+        if let Some(pid) = parent_pid
+            && adopt_parent(&paths, pid).is_ok()
+        {
+            return Ok(paths);
+        }
+        if parent_pid.is_none() {
+            return Ok(paths);
+        }
     }
 
     if !try_cleanup_leaked_vm(&paths) {
-        let slot = std::process::id();
-        FALLBACK_SLOT.store(slot, Ordering::Release);
-        paths = VmPaths::new(lm.resolved_storage_path()).with_fallback_slot(slot);
+        let slot = parent_pid.unwrap_or_else(std::process::id);
+        set_active_fallback_slot(&base, slot);
+        paths = base.with_fallback_slot(slot);
     }
 
+    let owner_pid = parent_pid.unwrap_or_else(std::process::id);
     let exe = env::current_exe().context("failed to resolve navix executable path")?;
     let mut cmd = Command::new(exe);
     cmd.args([
@@ -222,7 +313,7 @@ pub fn ensure_daemon_running(conf_path: &str, lm: &LinuxMachine) -> Result<VmPat
         "--config",
         conf_path,
         "--parent-pid",
-        &std::process::id().to_string(),
+        &owner_pid.to_string(),
     ]);
     if let Some(slot) = active_slot() {
         cmd.args(["--slot", &slot.to_string()]);
@@ -385,46 +476,53 @@ pub fn spawn_startup_lifecycle(
     let _ = thread::Builder::new()
         .name("linux-vm-startup".to_owned())
         .spawn(move || {
-            let paths = active_paths(lm.resolved_storage_path());
-            let had_leak_marker = paths.socket_path.exists() || is_vm_daemon_pid_alive(&paths);
+            let base = VmPaths::new(lm.resolved_storage_path());
+            let mut allocated_fallback = false;
+            {
+                let _cross_lock = acquire_spawn_file_lock(&base).ok();
+                let paths = active_paths(lm.resolved_storage_path());
+                let had_leak_marker = paths.socket_path.exists() || is_vm_daemon_pid_alive(&paths);
 
-            if is_daemon_reachable(&paths) && adopt_parent(&paths, std::process::id()).is_ok() {
-                if !has_linux_tabs && !lm.docker {
-                    shutdown_vm(&paths, !lm.persist_vm, true);
+                if is_daemon_reachable(&paths) && adopt_parent(&paths, std::process::id()).is_ok() {
+                    drop(_cross_lock);
+                    if !has_linux_tabs && !lm.docker {
+                        shutdown_vm(&paths, !lm.persist_vm, true);
+                        return;
+                    }
+                    if lm.docker {
+                        monitor_boot_and_docker(&paths, gen_id, has_linux_tabs, &lm, &proxy);
+                    } else if has_linux_tabs {
+                        watch_boot_mount_errors(&paths, gen_id, &proxy);
+                    }
                     return;
                 }
-                if lm.docker {
-                    monitor_boot_and_docker(&paths, gen_id, true, has_linux_tabs, &lm, &proxy);
-                } else if has_linux_tabs {
-                    watch_boot_mount_errors(&paths, gen_id, &proxy);
-                }
-                return;
-            }
 
-            if had_leak_marker {
-                if try_cleanup_leaked_vm(&paths) {
-                    warn!("found an unresponsive leaked Linux VM; stopped it and cleaned up");
-                    push_event(
-                        LinuxVmEvent::Toast(
-                            "Found an unresponsive leaked Linux VM; stopped it and cleaned up."
-                                .to_owned(),
-                        ),
-                        &proxy,
-                    );
-                } else {
-                    let slot = std::process::id();
-                    FALLBACK_SLOT.store(slot, Ordering::Release);
-                    error!(
-                        slot,
-                        "could not stop leaked Linux VM; falling back to fresh VM socket slot"
-                    );
-                    push_event(
-                        LinuxVmEvent::Toast(
-                            "Could not stop a leaked Linux VM; using a fresh VM instance."
-                                .to_owned(),
-                        ),
-                        &proxy,
-                    );
+                if had_leak_marker {
+                    if try_cleanup_leaked_vm(&paths) {
+                        warn!("found an unresponsive leaked Linux VM; stopped it and cleaned up");
+                        push_event(
+                            LinuxVmEvent::Toast(
+                                "Found an unresponsive leaked Linux VM; stopped it and cleaned up."
+                                    .to_owned(),
+                            ),
+                            &proxy,
+                        );
+                    } else {
+                        let slot = std::process::id();
+                        set_active_fallback_slot(&base, slot);
+                        allocated_fallback = true;
+                        error!(
+                            slot,
+                            "could not stop leaked Linux VM; falling back to fresh VM socket slot"
+                        );
+                        push_event(
+                            LinuxVmEvent::Toast(
+                                "Could not stop a leaked Linux VM; using a fresh VM instance."
+                                    .to_owned(),
+                            ),
+                            &proxy,
+                        );
+                    }
                 }
             }
 
@@ -432,15 +530,16 @@ pub fn spawn_startup_lifecycle(
                 match ensure_daemon_running(&conf_path, &lm) {
                     Ok(active) => {
                         let _ = adopt_parent(&active, std::process::id());
-                        if lm.docker {
-                            monitor_boot_and_docker(
-                                &active,
-                                gen_id,
-                                false,
-                                has_linux_tabs,
-                                &lm,
+                        if allocated_fallback && has_linux_tabs {
+                            push_event(
+                                LinuxVmEvent::RestartLinuxTabs {
+                                    conf_path: conf_path.clone(),
+                                },
                                 &proxy,
                             );
+                        }
+                        if lm.docker {
+                            monitor_boot_and_docker(&active, gen_id, has_linux_tabs, &lm, &proxy);
                         } else {
                             watch_boot_mount_errors(&active, gen_id, &proxy);
                         }
@@ -505,14 +604,7 @@ pub fn spawn_restart_running_vm(
                         );
                     }
                     if lm.docker {
-                        monitor_boot_and_docker(
-                            &active,
-                            gen_id,
-                            false,
-                            has_linux_tabs,
-                            &lm,
-                            &proxy,
-                        );
+                        monitor_boot_and_docker(&active, gen_id, has_linux_tabs, &lm, &proxy);
                     } else {
                         watch_boot_mount_errors(&active, gen_id, &proxy);
                     }
@@ -594,14 +686,7 @@ pub fn spawn_recreate_vm(
                         );
                     }
                     if lm.docker {
-                        monitor_boot_and_docker(
-                            &active,
-                            gen_id,
-                            false,
-                            has_linux_tabs,
-                            &lm,
-                            &proxy,
-                        );
+                        monitor_boot_and_docker(&active, gen_id, has_linux_tabs, &lm, &proxy);
                     } else {
                         watch_boot_mount_errors(&active, gen_id, &proxy);
                     }
@@ -701,7 +786,6 @@ pub fn spawn_toggle_docker(
                 return;
             }
 
-            let was_running = is_daemon_reachable(&paths);
             let active = match ensure_daemon_running(&conf_path, &lm) {
                 Ok(p) => p,
                 Err(err) => {
@@ -712,13 +796,14 @@ pub fn spawn_toggle_docker(
                     return;
                 },
             };
-            monitor_boot_and_docker(&active, gen_id, was_running, has_linux_tabs, &lm, &proxy);
+            monitor_boot_and_docker(&active, gen_id, has_linux_tabs, &lm, &proxy);
         });
 }
 
 fn send_setup_docker(paths: &VmPaths, enable: bool) -> Result<()> {
     let mut stream = UnixStream::connect(&paths.socket_path)?;
-    stream.set_read_timeout(Some(Duration::from_secs(180)))?;
+    // Guest `setup_docker` allows up to 600s apt-get update + 900s apt-get install + startup.
+    stream.set_read_timeout(Some(Duration::from_secs(1600)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     write_json(&mut stream, &DaemonRequest::SetupDocker { enable })?;
     let resp: DaemonResponse = read_json(&mut stream)?;
@@ -735,7 +820,6 @@ fn send_setup_docker(paths: &VmPaths, enable: bool) -> Result<()> {
 fn monitor_boot_and_docker(
     paths: &VmPaths,
     gen_id: u64,
-    already_running: bool,
     has_linux_tabs: bool,
     lm: &LinuxMachine,
     proxy: &EventLoopProxy,
@@ -761,7 +845,7 @@ fn monitor_boot_and_docker(
                         }
                         return;
                     }
-                    if already_running && let Err(err) = send_setup_docker(paths, true) {
+                    if let Err(err) = send_setup_docker(paths, true) {
                         error!(error = %format!("{err:#}"), "Linux VM Docker setup failed");
                         if !has_linux_tabs {
                             shutdown_vm(paths, !lm.persist_vm, false);

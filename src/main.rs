@@ -109,9 +109,11 @@ fn main() -> ExitCode {
             config,
             cwd,
             socket,
+            gui_pid,
         }) => {
             let conf_path = config.unwrap_or(args.config);
-            if let Err(err) = navix::linux_vm::attach::run_attach(&conf_path, cwd, socket) {
+            if let Err(err) = navix::linux_vm::attach::run_attach(&conf_path, cwd, socket, gui_pid)
+            {
                 eprintln!("linux machine attach failed: {err:#}");
                 return ExitCode::FAILURE;
             }

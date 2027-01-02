@@ -2,7 +2,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
@@ -13,7 +13,7 @@ use crate::linux_vm::{
     catalog::{
         ImageDescriptor, UBUNTU_STREAMS_URL, descriptor_for_direct_url, parse_ubuntu_latest_lts,
     },
-    paths::{VmPaths, compute_file_sha256, host_arch_slug},
+    paths::{VmPaths, compute_file_sha256_cancellable, host_arch_slug},
     protocol::DownloadProgress,
 };
 
@@ -23,6 +23,19 @@ struct PartMeta {
     version: String,
     expected_sha256: Option<String>,
     total_bytes: Option<u64>,
+    #[serde(default)]
+    etag: Option<String>,
+    #[serde(default)]
+    last_modified: Option<String>,
+}
+
+fn http_agent() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .build();
+    config.into()
 }
 
 /// Resolves the Ubuntu Server LTS image descriptor (custom direct URL if configured,
@@ -38,7 +51,9 @@ pub fn resolve_ubuntu_image(custom_url: Option<&str>) -> Result<ImageDescriptor>
 }
 
 fn fetch_text(url: &str) -> Result<String> {
-    let mut response = ureq::get(url)
+    let agent = http_agent();
+    let mut response = agent
+        .get(url)
         .header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")))
         .call()
         .with_context(|| format!("HTTP GET failed for {url}"))?;
@@ -83,7 +98,7 @@ where
             bail!("Ubuntu image download cancelled");
         }
 
-        let actual_sha = compute_file_sha256(&part_path)
+        let actual_sha = compute_file_sha256_cancellable(&part_path, &should_cancel)
             .with_context(|| format!("failed to hash {}", part_path.display()))?;
         if let Some(expected) = desc.expected_sha256.as_deref()
             && !expected.is_empty()
@@ -146,6 +161,7 @@ where
         {
             if let Some(total) = meta.total_bytes
                 && file_meta.len() == total
+                && desc.expected_sha256.is_some()
             {
                 on_progress(DownloadProgress {
                     downloaded_bytes: total,
@@ -154,7 +170,13 @@ where
                 });
                 return Ok(());
             }
-            file_meta.len()
+            if meta.total_bytes.is_some_and(|t| file_meta.len() >= t) {
+                let _ = fs::remove_file(part_path);
+                let _ = fs::remove_file(meta_path);
+                0
+            } else {
+                file_meta.len()
+            }
         },
         _ => {
             let _ = fs::remove_file(part_path);
@@ -162,16 +184,25 @@ where
             0
         },
     };
+    let if_range = existing_meta
+        .as_ref()
+        .and_then(|m| m.etag.clone().or_else(|| m.last_modified.clone()));
 
+    let agent = http_agent();
     let mut restarted = false;
     let mut response = loop {
         if should_cancel() {
             bail!("Ubuntu image download cancelled");
         }
-        let mut req =
-            ureq::get(&desc.url).header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")));
+        let mut req = agent
+            .get(&desc.url)
+            .header("User-Agent", concat!("navix/", env!("CARGO_PKG_VERSION")))
+            .header("Accept-Encoding", "identity");
         if resume_from > 0 {
             req = req.header("Range", &format!("bytes={resume_from}-"));
+            if let Some(ref validator) = if_range {
+                req = req.header("If-Range", validator);
+            }
         }
         match req.call() {
             Ok(resp) => {
@@ -227,11 +258,24 @@ where
         .and_then(|s| s.parse::<u64>().ok());
     let total_bytes = content_len.map(|cl| if resuming { resume_from + cl } else { cl });
 
+    let etag = response
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let last_modified = response
+        .headers()
+        .get("last-modified")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+
     let meta = PartMeta {
         url: desc.url.clone(),
         version: desc.version.clone(),
         expected_sha256: desc.expected_sha256.clone(),
         total_bytes,
+        etag,
+        last_modified,
     };
     if let Ok(bytes) = serde_json::to_vec(&meta) {
         let _ = fs::write(meta_path, bytes);

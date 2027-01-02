@@ -252,14 +252,13 @@ pub fn host_max_memory_mb() -> u64 {
     {
         if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
             for line in meminfo.lines() {
-                if let Some(rest) = line.strip_prefix("MemTotal:") {
-                    if let Some(kb) = rest
+                if let Some(rest) = line.strip_prefix("MemTotal:")
+                    && let Some(kb) = rest
                         .split_whitespace()
                         .next()
                         .and_then(|v| v.parse::<u64>().ok())
-                    {
-                        return (kb / 1024).max(DEFAULT_VM_MEMORY_MB);
-                    }
+                {
+                    return (kb / 1024).max(DEFAULT_VM_MEMORY_MB);
                 }
             }
         }

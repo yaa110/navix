@@ -56,18 +56,26 @@ pub fn run_attach(
     conf_path: &str,
     cwd: Option<String>,
     socket_override: Option<String>,
+    gui_pid: Option<u32>,
 ) -> Result<()> {
     let conf = Config::new(conf_path).unwrap_or_else(|_| {
         let mut c = Config::default();
         c.mutate();
         c
     });
-    let mut paths = VmPaths::new(conf.linux_machine.resolved_storage_path());
+    let mut paths = client::active_paths(conf.linux_machine.resolved_storage_path());
     if let Some(sock) = socket_override {
         paths.socket_path = PathBuf::from(sock);
     }
 
     loop {
+        if client::is_daemon_reachable(&paths)
+            && let Some(pid) = gui_pid
+        {
+            // Clear any deferred shutdown (e.g. reopening a Linux tab during a
+            // background download) and ensure the daemon tracks the main GUI.
+            let _ = client::adopt_parent_if_running(&paths, pid);
+        }
         let ready_now = matches!(
             client::query_status(&paths),
             Ok(VmStatus {
@@ -75,7 +83,7 @@ pub fn run_attach(
                 ..
             })
         );
-        if !ready_now && !wait_until_ready_with_ui(conf_path, &conf, &mut paths)? {
+        if !ready_now && !wait_until_ready_with_ui(conf_path, &conf, &mut paths, gui_pid)? {
             return Ok(());
         }
 
@@ -116,7 +124,12 @@ fn wait_for_reconnect_prompt() -> Result<bool> {
     result
 }
 
-fn wait_until_ready_with_ui(conf_path: &str, conf: &Config, paths: &mut VmPaths) -> Result<bool> {
+fn wait_until_ready_with_ui(
+    conf_path: &str,
+    conf: &Config,
+    paths: &mut VmPaths,
+    gui_pid: Option<u32>,
+) -> Result<bool> {
     enable_raw_mode()?;
     let mut out = stdout();
     if let Err(err) = execute!(out, EnterAlternateScreen, EnableMouseCapture) {
@@ -132,7 +145,7 @@ fn wait_until_ready_with_ui(conf_path: &str, conf: &Config, paths: &mut VmPaths)
         },
     };
 
-    let res = run_status_ui_loop(&mut term, conf_path, conf, paths);
+    let res = run_status_ui_loop(&mut term, conf_path, conf, paths, gui_pid);
 
     let _ = disable_raw_mode();
     let _ = execute!(
@@ -149,13 +162,16 @@ fn run_status_ui_loop(
     conf_path: &str,
     conf: &Config,
     paths: &mut VmPaths,
+    gui_pid: Option<u32>,
 ) -> Result<bool> {
     let mut last_error: Option<String> = None;
     if !client::is_daemon_reachable(paths) {
-        match client::ensure_daemon_running(conf_path, &conf.linux_machine) {
+        match client::ensure_daemon_running_for_parent(conf_path, &conf.linux_machine, gui_pid) {
             Ok(active) => *paths = active,
             Err(err) => last_error = Some(format!("{err:#}")),
         }
+    } else if let Some(pid) = gui_pid {
+        let _ = client::adopt_parent_if_running(paths, pid);
     }
 
     let mut retry_button_rect = Rect::default();
@@ -205,7 +221,7 @@ fn run_status_ui_loop(
                     KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('R')
                         if status.state == VmPhase::Error =>
                     {
-                        last_error = trigger_retry(conf_path, conf, paths)
+                        last_error = trigger_retry(conf_path, conf, paths, gui_pid)
                             .err()
                             .map(|e| format!("{e:#}"));
                     },
@@ -216,7 +232,7 @@ fn run_status_ui_loop(
                         && matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
                         && rect_contains(retry_button_rect, m.column, m.row) =>
                 {
-                    last_error = trigger_retry(conf_path, conf, paths)
+                    last_error = trigger_retry(conf_path, conf, paths, gui_pid)
                         .err()
                         .map(|e| format!("{e:#}"));
                 },
@@ -226,9 +242,14 @@ fn run_status_ui_loop(
     }
 }
 
-fn trigger_retry(conf_path: &str, conf: &Config, paths: &mut VmPaths) -> Result<()> {
+fn trigger_retry(
+    conf_path: &str,
+    conf: &Config,
+    paths: &mut VmPaths,
+    gui_pid: Option<u32>,
+) -> Result<()> {
     if !client::is_daemon_reachable(paths) {
-        *paths = client::ensure_daemon_running(conf_path, &conf.linux_machine)?;
+        *paths = client::ensure_daemon_running_for_parent(conf_path, &conf.linux_machine, gui_pid)?;
     }
     let mut stream = UnixStream::connect(&paths.socket_path)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -441,9 +462,7 @@ fn run_pty_session(paths: &VmPaths, cwd: Option<String>) -> Result<()> {
     }
 
     let _raw_guard = RawModeGuard::enter()?;
-    unsafe {
-        libc::signal(libc::SIGWINCH, handle_sigwinch as *const () as usize);
-    }
+    WINCH_FLAG.store(true, Ordering::Release);
 
     let mut reader_stream = stream.try_clone()?;
     let done = Arc::new(AtomicBool::new(false));
@@ -492,7 +511,13 @@ fn run_pty_session(paths: &VmPaths, cwd: Option<String>) -> Result<()> {
         let ready = unsafe { libc::poll(&mut pfd, 1, 50) };
         if ready > 0 && (pfd.revents & libc::POLLIN) != 0 {
             let n = unsafe { libc::read(stdin_fd, input_buf.as_mut_ptr().cast(), input_buf.len()) };
-            if n <= 0 {
+            if n < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            if n == 0 {
                 break;
             }
             let mut frame = Vec::with_capacity(1 + n as usize);
@@ -522,17 +547,24 @@ fn current_winsize() -> (u16, u16) {
     }
 }
 
-struct RawModeGuard;
+struct RawModeGuard {
+    prev_sigwinch: libc::sighandler_t,
+}
 
 impl RawModeGuard {
     fn enter() -> Result<Self> {
         enable_raw_mode()?;
-        Ok(Self)
+        let prev_sigwinch =
+            unsafe { libc::signal(libc::SIGWINCH, handle_sigwinch as *const () as usize) };
+        Ok(Self { prev_sigwinch })
     }
 }
 
 impl Drop for RawModeGuard {
     fn drop(&mut self) {
+        unsafe {
+            libc::signal(libc::SIGWINCH, self.prev_sigwinch);
+        }
         let _ = disable_raw_mode();
     }
 }

@@ -938,3 +938,126 @@ fn hiding_tab_bar_retains_linux_tabs_and_selected_regular_tab() {
     let ids: Vec<u64> = bar.tabs.iter().map(|t| t.id).collect();
     assert_eq!(ids, vec![1, 2]);
 }
+
+#[test]
+fn fat16_cidata_is_true_fat16_and_round_trips_full_user_data_chain() {
+    let meta = b"instance-id: test\nlocal-hostname: navix-ubuntu\n";
+    let user = render_user_data();
+    assert!(user.len() > 4096, "user-data must span multiple clusters");
+
+    let img = build_fat16_cidata(meta, user.as_bytes()).unwrap();
+    let sector_size = u16::from_le_bytes([img[11], img[12]]) as usize;
+    let spc = img[13] as usize;
+    let reserved = u16::from_le_bytes([img[14], img[15]]) as usize;
+    let num_fats = img[16] as usize;
+    let root_entries = u16::from_le_bytes([img[17], img[18]]) as usize;
+    let total_sectors = u16::from_le_bytes([img[19], img[20]]) as usize;
+    let spf = u16::from_le_bytes([img[22], img[23]]) as usize;
+
+    let root_sectors = (root_entries * 32).div_ceil(sector_size);
+    let first_data_sector = reserved + num_fats * spf + root_sectors;
+    let count_of_clusters = (total_sectors - first_data_sector) / spc;
+    assert!(
+        count_of_clusters >= 4085,
+        "FAT16 requires >= 4085 clusters so Linux does not mount as FAT12 (got {count_of_clusters})"
+    );
+
+    // Walk FAT16 cluster chain for `USER-D~1   ` and verify full byte-for-byte payload.
+    let fat_off = reserved * sector_size;
+    let root_off = (reserved + num_fats * spf) * sector_size;
+    let data_off = first_data_sector * sector_size;
+    let cluster_bytes = spc * sector_size;
+
+    let mut found = None;
+    for slot in 0..root_entries {
+        let off = root_off + slot * 32;
+        if &img[off..off + 11] == b"USER-D~1   " {
+            let first_cluster = u16::from_le_bytes([img[off + 26], img[off + 27]]);
+            let size =
+                u32::from_le_bytes([img[off + 28], img[off + 29], img[off + 30], img[off + 31]])
+                    as usize;
+            found = Some((first_cluster, size));
+            break;
+        }
+    }
+    let (mut cluster, file_size) = found.expect("USER-D~1 entry missing");
+    assert_eq!(file_size, user.len());
+
+    let mut extracted = Vec::with_capacity(file_size);
+    while (2..0xfff8).contains(&cluster) {
+        let start = data_off + (cluster as usize - 2) * cluster_bytes;
+        extracted.extend_from_slice(&img[start..start + cluster_bytes]);
+        let entry_off = fat_off + (cluster as usize) * 2;
+        cluster = u16::from_le_bytes([img[entry_off], img[entry_off + 1]]);
+    }
+    extracted.truncate(file_size);
+    assert_eq!(extracted, user.as_bytes());
+
+    // Oversized payload returns an error instead of panicking.
+    let too_big = vec![0u8; 3 * 1024 * 1024];
+    assert!(build_fat16_cidata(meta, &too_big).is_err());
+}
+
+#[test]
+fn runtime_socket_paths_stay_well_under_macos_sun_path_limit() {
+    let paths = VmPaths::new(PathBuf::from("/tmp/storage")).with_fallback_slot(999_999);
+    assert!(paths.socket_path.to_string_lossy().len() < 100);
+    assert!(paths.gui_control_socket_path.to_string_lossy().len() < 100);
+    assert!(paths.docker_socket_path.ends_with("docker.sock"));
+}
+
+#[test]
+fn ubuntu_catalog_skips_incomplete_latest_build_missing_disk_item() {
+    let json = r#"{
+        "products": {
+            "com.ubuntu.cloud:server:26.04:arm64": {
+                "arch": "arm64",
+                "supported": true,
+                "release_title": "26.04 LTS",
+                "version": "26.04",
+                "versions": {
+                    "20260420": {
+                        "items": {
+                            "disk1.img": { "path": "resolute/20260420/ubuntu-26.04-arm64.img", "sha256": "abc123" }
+                        }
+                    },
+                    "20260425": {
+                        "items": {
+                            "manifest": { "path": "resolute/20260425/manifest" }
+                        }
+                    }
+                }
+            }
+        }
+    }"#;
+    let desc = parse_ubuntu_latest_lts(json, "arm64").unwrap();
+    assert_eq!(desc.version, "26.04");
+    assert!(desc.url.contains("20260420"));
+}
+
+#[test]
+fn cp_cli_accepts_exclude_dir_between_src_and_dst() {
+    let parsed = Args::try_parse_from([
+        "navix",
+        "cp",
+        "./proj",
+        "--exclude-dir",
+        "node_modules",
+        "target",
+        "vm:/home/navix/proj",
+    ])
+    .unwrap();
+    let Some(Commands::Cp {
+        src,
+        dst,
+        exclude_dir,
+        ..
+    }) = parsed.command
+    else {
+        panic!("expected Cp subcommand");
+    };
+    let (s, d, ex) = resolve_cp_cli_args(src, dst, exclude_dir).unwrap();
+    assert_eq!(s, "./proj");
+    assert_eq!(d, "vm:/home/navix/proj");
+    assert_eq!(ex, vec!["node_modules", "target"]);
+}

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchQueueAttr};
 use objc2::{AnyThread, msg_send, rc::Retained};
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSProcessInfo, NSString, NSURL};
 use objc2_virtualization::{
     VZBootLoader, VZDirectoryShare, VZDirectorySharingDeviceConfiguration,
     VZDiskImageStorageDeviceAttachment, VZEFIBootLoader, VZEFIVariableStore,
@@ -62,6 +62,31 @@ impl VsockStream {
             libc::shutdown(self.fd, libc::SHUT_RDWR);
         }
     }
+
+    pub fn set_timeouts(&self, read_timeout: Option<Duration>, write_timeout: Option<Duration>) {
+        if let Some(d) = read_timeout {
+            set_socket_timeout(self.fd, libc::SO_RCVTIMEO, d);
+        }
+        if let Some(d) = write_timeout {
+            set_socket_timeout(self.fd, libc::SO_SNDTIMEO, d);
+        }
+    }
+}
+
+fn set_socket_timeout(fd: RawFd, opt: libc::c_int, dur: Duration) {
+    let tv = libc::timeval {
+        tv_sec: dur.as_secs() as libc::time_t,
+        tv_usec: dur.subsec_micros() as libc::suseconds_t,
+    };
+    unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            opt,
+            (&raw const tv).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        );
+    }
 }
 
 impl Read for VsockStream {
@@ -109,6 +134,14 @@ unsafe impl Sync for VzHandle {}
 
 impl VzHandle {
     pub fn start(spec: &VzVmSpec) -> Result<Self> {
+        let major_ver = NSProcessInfo::processInfo()
+            .operatingSystemVersion()
+            .majorVersion;
+        if major_ver < 13 {
+            bail!(
+                "Linux Machine requires macOS 13 (Ventura) or newer (detected macOS {major_ver})"
+            );
+        }
         let supported = unsafe { VZVirtualMachine::isSupported() };
         if !supported {
             bail!(

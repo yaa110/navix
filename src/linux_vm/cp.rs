@@ -42,6 +42,16 @@ pub fn resolve_cp_cli_args(
 ) -> Result<(String, String, Vec<String>)> {
     match (src, dst) {
         (Some(s), Some(d)) => Ok((s, d, exclude_dirs)),
+        (Some(s), None) if exclude_dirs.len() >= 2 => {
+            let last_has_vm = exclude_dirs
+                .last()
+                .is_some_and(|last| s.starts_with("vm:") || last.starts_with("vm:"));
+            if !last_has_vm {
+                bail!("missing required <DST> path (one of <SRC>/<DST> must start with `vm:`)");
+            }
+            let d = exclude_dirs.pop().unwrap();
+            Ok((s, d, exclude_dirs))
+        },
         (None, None) if exclude_dirs.len() >= 3 => {
             let n = exclude_dirs.len();
             let last_two_has_vm =
@@ -299,7 +309,16 @@ pub fn extract_payload_to_host<R: Read>(
     let mut archive = tar::Archive::new(reader);
     archive.unpack(tmp_dir.path())?;
 
-    let payload = tmp_dir.path().join("payload");
+    commit_staging_payload(tmp_dir.path(), dst, src_is_dir, force)
+}
+
+fn commit_staging_payload(
+    staging_dir: &Path,
+    dst: &Path,
+    src_is_dir: bool,
+    force: bool,
+) -> Result<()> {
+    let payload = staging_dir.join("payload");
     if fs::symlink_metadata(&payload).is_err() {
         bail!("transferred archive missing payload entry");
     }
@@ -343,7 +362,7 @@ pub fn run_cp(conf_path: &str, src: &str, dst: &str, opts: &CpOptions) -> Result
         c.mutate();
         c
     });
-    let paths = VmPaths::new(conf.linux_machine.resolved_storage_path());
+    let paths = crate::linux_vm::client::active_paths(conf.linux_machine.resolved_storage_path());
     let mut stream = connect_active_daemon(&paths).map_err(|_| {
         anyhow::anyhow!(
             "no Linux VM is currently running. Open a Linux Machine tab in Navix first."
@@ -455,13 +474,38 @@ fn copy_vm_to_host(
 
     let dst = validate_host_destination(dst_raw, ack.is_dir, opts.force)?;
 
-    let reader = FrameStreamReader {
+    let parent = dst
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let tmp_dir = tempfile::Builder::new()
+        .prefix(".navix-cp-")
+        .tempdir_in(parent)?;
+
+    let mut reader = FrameStreamReader {
         stream,
         buf: Vec::new(),
         pos: 0,
         eof: false,
     };
-    extract_payload_to_host(reader, &dst, ack.is_dir, opts.force)?;
+    {
+        let mut archive = tar::Archive::new(&mut reader);
+        archive.unpack(tmp_dir.path())?;
+    }
+    reader.drain_to_sentinel()?;
+
+    let final_resp: DaemonResponse = read_json(stream)?;
+    if !final_resp.ok {
+        bail!(
+            "{}",
+            final_resp
+                .error
+                .unwrap_or_else(|| "copy from VM failed in guest".to_owned())
+        );
+    }
+
+    commit_staging_payload(tmp_dir.path(), &dst, ack.is_dir, opts.force)?;
     thread::yield_now();
     Ok(())
 }
@@ -493,6 +537,27 @@ struct FrameStreamReader<'a> {
     eof: bool,
 }
 
+impl FrameStreamReader<'_> {
+    fn drain_to_sentinel(&mut self) -> io::Result<()> {
+        while !self.eof {
+            match read_frame(self.stream)? {
+                Some(frame) if !frame.is_empty() => {},
+                Some(_) => {
+                    self.eof = true;
+                    return Ok(());
+                },
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Linux VM stream terminated before transfer completed",
+                    ));
+                },
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Read for FrameStreamReader<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if self.eof {
@@ -504,9 +569,15 @@ impl Read for FrameStreamReader<'_> {
                     self.buf = frame;
                     self.pos = 0;
                 },
-                _ => {
+                Some(_) => {
                     self.eof = true;
                     return Ok(0);
+                },
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Linux VM stream terminated unexpectedly",
+                    ));
                 },
             }
         }

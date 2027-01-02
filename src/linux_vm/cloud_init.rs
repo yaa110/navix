@@ -1,18 +1,23 @@
 use std::{fs, path::Path};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::linux_vm::protocol::GUEST_VSOCK_PORT;
 
 const SECTOR_SIZE: usize = 512;
-const SECTORS_PER_CLUSTER: usize = 4; // 2048 bytes per cluster
+const SECTORS_PER_CLUSTER: usize = 1; // 512 bytes per cluster
 const CLUSTER_SIZE: usize = SECTOR_SIZE * SECTORS_PER_CLUSTER;
-const TOTAL_SECTORS: usize = 4096; // 2 MiB FAT16 image
 const RESERVED_SECTORS: usize = 1;
 const NUM_FATS: usize = 2;
 const ROOT_ENTRIES: usize = 64;
 const ROOT_DIR_SECTORS: usize = (ROOT_ENTRIES * 32) / SECTOR_SIZE; // 4
-const SECTORS_PER_FAT: usize = 4;
+// 17 sectors/FAT holds 4,352 16-bit entries. With TOTAL_SECTORS = 4200,
+// data sectors = 4200 - (1 + 2*17 + 4) = 4161 clusters (>= 4085 required for
+// true FAT16 per Microsoft FAT spec and Linux fs/fat/inode.c).
+const SECTORS_PER_FAT: usize = 17;
+const TOTAL_SECTORS: usize = 4200;
+const FIRST_DATA_SECTOR: usize = RESERVED_SECTORS + NUM_FATS * SECTORS_PER_FAT + ROOT_DIR_SECTORS;
+const MAX_DATA_CLUSTERS: usize = (TOTAL_SECTORS - FIRST_DATA_SECTOR) / SECTORS_PER_CLUSTER;
 
 /// Generates a NoCloud `cidata` FAT16 seed disk image containing `meta-data`
 /// and `user-data` for Ubuntu Server cloud-init bootstrap.
@@ -85,6 +90,14 @@ pub fn build_fat16_cidata(meta_data: &[u8], user_data: &[u8]) -> Result<Vec<u8>>
         } else {
             let start = next_cluster;
             let num_clusters = contents.len().div_ceil(CLUSTER_SIZE);
+            let used_after = (start as usize - 2) + num_clusters;
+            if used_after > MAX_DATA_CLUSTERS {
+                bail!(
+                    "cidata payload '{long_name}' ({} bytes) exceeds FAT16 image capacity ({} bytes)",
+                    contents.len(),
+                    MAX_DATA_CLUSTERS * CLUSTER_SIZE
+                );
+            }
             for i in 0..num_clusters {
                 let cluster = start + i as u16;
                 let next_val = if i + 1 == num_clusters {
@@ -534,10 +547,35 @@ def handle_pty(conn, req):
     conn.setblocking(True)
     stop_event = threading.Event()
 
+    def reap_child():
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGKILL):
+            deadline = time.time() + (0.6 if sig != signal.SIGKILL else 1.0)
+            while time.time() < deadline:
+                try:
+                    waited_pid, status = os.waitpid(pid, os.WNOHANG)
+                    if waited_pid == pid:
+                        return os.waitstatus_to_exitcode(status)
+                except ChildProcessError:
+                    return 0
+                time.sleep(0.05)
+            try:
+                os.killpg(pid, sig)
+            except ProcessLookupError:
+                return 0
+            except Exception:
+                pass
+        try:
+            waited_pid, status = os.waitpid(pid, os.WNOHANG)
+            if waited_pid == pid:
+                return os.waitstatus_to_exitcode(status)
+        except Exception:
+            pass
+        return 0
+
     def pty_to_sock():
         try:
             while not stop_event.is_set():
-                r, _, _ = select.select([master_fd], [], [], 0.25)
+                r, _, _ = select.select([master_fd], [], [], 0.1)
                 if not r:
                     continue
                 try:
@@ -553,11 +591,7 @@ def handle_pty(conn, req):
             pass
         finally:
             stop_event.set()
-            try:
-                _, status = os.waitpid(pid, 0)
-                code = os.waitstatus_to_exitcode(status)
-            except Exception:
-                code = 0
+            code = reap_child()
             try:
                 write_frame(conn, b"\x03" + struct.pack(">i", code))
             except Exception:
@@ -579,7 +613,12 @@ def handle_pty(conn, req):
                 continue
             kind = frame[0]
             if kind == 0x01:
-                os.write(master_fd, frame[1:])
+                view = memoryview(frame)[1:]
+                while view and not stop_event.is_set():
+                    written = os.write(master_fd, view)
+                    if written <= 0:
+                        break
+                    view = view[written:]
             elif kind == 0x02 and len(frame) >= 5:
                 c, r = struct.unpack(">HH", frame[1:5])
                 set_winsize(master_fd, r, c)
@@ -591,11 +630,11 @@ def handle_pty(conn, req):
             os.killpg(pid, signal.SIGHUP)
         except Exception:
             pass
+        reader.join(timeout=3.0)
         try:
             os.close(master_fd)
         except Exception:
             pass
-        reader.join(timeout=1.0)
 
 
 def expand_guest_path(path):
@@ -742,12 +781,14 @@ def handle_copy_to_vm(conn, req):
 
     staging = None
     created_parents = []
+    r_fd = None
     try:
         probe = parent
         while probe and probe != "/" and not os.path.exists(probe):
             created_parents.append(probe)
             probe = os.path.dirname(probe)
         os.makedirs(parent, exist_ok=True)
+        staging = tempfile.mkdtemp(prefix=".navix-cp-", dir=parent)
         write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
         r_fd, w_fd = os.pipe()
 
@@ -776,13 +817,33 @@ def handle_copy_to_vm(conn, req):
 
         t = threading.Thread(target=feeder, daemon=True)
         t.start()
-        staging = tempfile.mkdtemp(prefix=".navix-cp-", dir=parent)
-        with os.fdopen(r_fd, "rb") as rf:
+        rf = os.fdopen(r_fd, "rb")
+        r_fd = None
+        staging_real = os.path.realpath(staging)
+        with rf:
             with tarfile.open(fileobj=rf, mode="r|*") as tf:
-                try:
-                    tf.extractall(path=staging, filter="data")
-                except TypeError:
-                    tf.extractall(path=staging)
+                for member in tf:
+                    norm_name = os.path.normpath(member.name)
+                    if (
+                        member.name.startswith("/")
+                        or norm_name == ".."
+                        or norm_name.startswith(".." + os.sep)
+                        or (norm_name != "payload" and not norm_name.startswith("payload" + os.sep))
+                    ):
+                        raise RuntimeError(f"unsafe archive entry path: {member.name}")
+                    if member.isdev() or member.isfifo():
+                        raise RuntimeError(f"unsupported special file in archive: {member.name}")
+                    target_path = os.path.realpath(os.path.join(staging_real, norm_name))
+                    if target_path != staging_real and not target_path.startswith(staging_real + os.sep):
+                        raise RuntimeError(f"archive entry escapes staging dir: {member.name}")
+                    if member.islnk():
+                        link_norm = os.path.normpath(member.linkname)
+                        if link_norm.startswith("/") or link_norm == ".." or link_norm.startswith(".." + os.sep):
+                            raise RuntimeError(f"unsafe hardlink target: {member.linkname}")
+                    try:
+                        tf.extract(member, path=staging, set_attrs=True, filter="fully_trusted")
+                    except TypeError:
+                        tf.extract(member, path=staging, set_attrs=True)
         t.join(timeout=2.0)
 
         payload = os.path.join(staging, "payload")
@@ -801,6 +862,11 @@ def handle_copy_to_vm(conn, req):
         staging = None
         write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
     except Exception as exc:
+        if r_fd is not None:
+            try:
+                os.close(r_fd)
+            except OSError:
+                pass
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)
         write_frame(conn, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"))
@@ -818,16 +884,17 @@ def handle_copy_from_vm(conn, req):
             }).encode("utf-8"),
         )
         return
-    if not os.path.exists(src):
+    if not os.path.lexists(src):
         write_frame(conn, json.dumps({"ok": False, "error": f"source path not found in VM: {raw_src}"}).encode("utf-8"))
         return
-    src_is_dir = os.path.isdir(src)
+    src_is_dir = os.path.isdir(src) and not os.path.islink(src)
     patterns = normalize_exclude_patterns(
         req.get("exclude_dirs", []),
         bool(req.get("include_git", False)),
     )
     write_frame(conn, json.dumps({"ok": True, "is_dir": src_is_dir}).encode("utf-8"))
     r_fd, w_fd = os.pipe()
+    writer_err = [None]
 
     def writer():
         try:
@@ -854,8 +921,8 @@ def handle_copy_from_vm(conn, req):
                                 rel_file = fn if rel_dir == "." else os.path.join(rel_dir, fn)
                                 full_f = os.path.join(dirpath, fn)
                                 tf.add(full_f, arcname=os.path.join("payload", rel_file), recursive=False)
-        except Exception:
-            pass
+        except Exception as exc:
+            writer_err[0] = str(exc)
 
     t = threading.Thread(target=writer, daemon=True)
     t.start()
@@ -869,6 +936,10 @@ def handle_copy_from_vm(conn, req):
     finally:
         os.close(r_fd)
         t.join(timeout=2.0)
+    if writer_err[0] is not None:
+        write_frame(conn, json.dumps({"ok": False, "error": writer_err[0]}).encode("utf-8"))
+    else:
+        write_frame(conn, json.dumps({"ok": True}).encode("utf-8"))
 
 
 def handle_client(conn):

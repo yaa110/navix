@@ -50,13 +50,17 @@ pub fn parse_ubuntu_latest_lts(streams_json: &str, arch: &str) -> Result<ImageDe
         let Some(versions) = product.get("versions").and_then(Value::as_object) else {
             continue;
         };
-        let Some((build_id, latest_build)) = versions.iter().max_by(|a, b| a.0.cmp(b.0)) else {
-            continue;
-        };
-        let Some(items) = latest_build.get("items").and_then(Value::as_object) else {
-            continue;
-        };
-        let Some(disk) = items.get("disk1.img").or_else(|| items.get("disk.img")) else {
+        let Some((build_id, disk)) = versions
+            .iter()
+            .filter_map(|(id, build)| {
+                let items = build.get("items").and_then(Value::as_object)?;
+                let disk = items.get("disk1.img").or_else(|| items.get("disk.img"))?;
+                disk.get("path").and_then(Value::as_str)?;
+                disk.get("sha256").and_then(Value::as_str)?;
+                Some((id, disk))
+            })
+            .max_by(|a, b| a.0.cmp(b.0))
+        else {
             continue;
         };
         let Some(rel_path) = disk.get("path").and_then(Value::as_str) else {

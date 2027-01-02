@@ -102,6 +102,10 @@ pub enum Commands {
         /// Optional control socket path override.
         #[arg(long)]
         socket: Option<String>,
+        /// Owning main Navix GUI process ID so daemon lifetime tracks the window, not a single
+        /// pane.
+        #[arg(long)]
+        gui_pid: Option<u32>,
     },
 }
 
