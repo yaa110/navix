@@ -1,0 +1,14 @@
+src/linux_vm/download.rs
+  h_20fc4d483d1064 32-34,44-45,71-72,368-369,373,375,377,381,384-388
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "544772315ca0b7f3240fe97581a6c79d986864d7",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
