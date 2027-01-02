@@ -687,7 +687,7 @@ def chown_if_in_user_home(dest):
         pass
 
 
-def normalize_guest_path(raw):
+def normalize_guest_path(raw, allow_root=False):
     if not raw or not raw.strip():
         return None
     expanded = expand_guest_path(raw.strip())
@@ -701,8 +701,18 @@ def normalize_guest_path(raw):
             return None
         parts.append(part)
     if not parts:
-        return None
+        return "/" if allow_root else None
     return "/" + "/".join(parts)
+
+
+def is_safe_entry_name(name):
+    return (
+        bool(name)
+        and name not in (".", "..")
+        and "/" not in name
+        and "\\" not in name
+        and "\x00" not in name
+    )
 
 
 def normalize_exclude_patterns(exclude_dirs, include_git):
@@ -732,28 +742,46 @@ def should_exclude_dir(rel_posix, dir_name, patterns):
 
 def handle_copy_to_vm(conn, req):
     raw_dest = req.get("guest_path", "")
+    src_name = str(req.get("src_name") or "").strip()
     src_is_dir = bool(req.get("src_is_dir", False))
     force = bool(req.get("force", False))
     if not raw_dest or not raw_dest.strip():
         write_frame(conn, json.dumps({"ok": False, "error": "missing guest_path"}).encode("utf-8"))
         return
-    if not src_is_dir and raw_dest.endswith("/"):
-        write_frame(
-            conn,
-            json.dumps({
-                "ok": False,
-                "error": f"type mismatch: source is a file, but destination '{raw_dest}' refers to a directory",
-            }).encode("utf-8"),
-        )
-        return
-    dest = normalize_guest_path(raw_dest)
+    dest = normalize_guest_path(raw_dest, allow_root=True)
     if not dest:
         write_frame(
             conn,
             json.dumps({
                 "ok": False,
-                "error": "VM destination path must be an absolute non-root path without '.' or '..' segments",
+                "error": "VM destination path must be an absolute path without '..' segments",
             }).encode("utf-8"),
+        )
+        return
+    if os.path.isdir(dest):
+        if not is_safe_entry_name(src_name):
+            write_frame(
+                conn,
+                json.dumps({
+                    "ok": False,
+                    "error": f"cannot copy into existing directory '{dest}': invalid source name",
+                }).encode("utf-8"),
+            )
+            return
+        dest = os.path.join(dest, src_name)
+    elif not src_is_dir and raw_dest.endswith("/"):
+        write_frame(
+            conn,
+            json.dumps({
+                "ok": False,
+                "error": f"destination directory '{raw_dest}' does not exist",
+            }).encode("utf-8"),
+        )
+        return
+    if dest == "/":
+        write_frame(
+            conn,
+            json.dumps({"ok": False, "error": "cannot overwrite root directory '/'"}).encode("utf-8"),
         )
         return
     if os.path.lexists(dest):
@@ -901,7 +929,10 @@ def handle_copy_from_vm(conn, req):
         req.get("exclude_dirs", []),
         bool(req.get("include_git", False)),
     )
-    write_frame(conn, json.dumps({"ok": True, "is_dir": src_is_dir}).encode("utf-8"))
+    write_frame(
+        conn,
+        json.dumps({"ok": True, "is_dir": src_is_dir, "src_name": os.path.basename(src)}).encode("utf-8"),
+    )
     r_fd, w_fd = os.pipe()
     writer_err = [None]
 

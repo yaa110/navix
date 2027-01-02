@@ -89,6 +89,8 @@ pub enum DaemonRequest {
     CopyToVm {
         guest_path: String,
         #[serde(default)]
+        src_name: String,
+        #[serde(default)]
         src_is_dir: bool,
         #[serde(default)]
         force: bool,
@@ -119,6 +121,8 @@ pub struct DaemonResponse {
     pub mount_errors: Vec<String>,
     #[serde(default)]
     pub is_dir: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src_name: Option<String>,
 }
 
 /// Commands sent from Settings TUI to the running main Navix terminal GUI so
@@ -145,6 +149,7 @@ impl DaemonResponse {
             status: None,
             mount_errors: Vec::new(),
             is_dir: false,
+            src_name: None,
         }
     }
 
@@ -155,6 +160,7 @@ impl DaemonResponse {
             status: None,
             mount_errors: Vec::new(),
             is_dir: false,
+            src_name: None,
         }
     }
 }

@@ -1384,6 +1384,7 @@ fn handle_client(
         },
         DaemonRequest::CopyToVm {
             guest_path,
+            src_name,
             src_is_dir,
             force,
         } => {
@@ -1402,6 +1403,7 @@ fn handle_client(
             let agent_req = json!({
                 "op": "copy_to_vm",
                 "guest_path": guest_path,
+                "src_name": src_name,
                 "src_is_dir": src_is_dir,
                 "force": force,
             });
@@ -1500,6 +1502,10 @@ fn handle_client(
                         .get("is_dir")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
+                    resp.src_name = reply
+                        .get("src_name")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                     if write_json(&mut stream, &resp).is_err() {
                         return;
                     }

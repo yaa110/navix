@@ -581,17 +581,32 @@ fn cp_filters_git_by_default_respects_include_git_and_enforces_force_and_same_ty
     build_filtered_tar(&src_dir, &mut tar_bytes, &opts).unwrap();
 
     let dst_dir = root.path().join("dst_proj");
-    let validated = validate_host_destination(&dst_dir.to_string_lossy(), true, false).unwrap();
+    let validated =
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("src_proj"), true, false)
+            .unwrap();
+    assert_eq!(validated, dst_dir);
     extract_payload_to_host(Cursor::new(&tar_bytes), &validated, true, false).unwrap();
     assert!(dst_dir.join("src/main.rs").is_file());
     assert!(!dst_dir.join(".git").exists());
     assert!(!dst_dir.join("node_modules").exists());
     assert!(!dst_dir.join("apps/web/dist").exists());
 
-    // Existing destination directory requires `--force`.
-    assert!(validate_host_destination(&dst_dir.to_string_lossy(), true, false).is_err());
+    // Copying `src_proj` into an EXISTING directory `dst_dir` places it at `dst_dir/src_proj`.
+    let into_existing =
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("src_proj"), true, false)
+            .unwrap();
+    assert_eq!(into_existing, dst_dir.join("src_proj"));
+    extract_payload_to_host(Cursor::new(&tar_bytes), &into_existing, true, false).unwrap();
+    assert!(dst_dir.join("src_proj/src/main.rs").is_file());
+    assert!(!dst_dir.join("src_proj/.git").exists());
 
-    // `--force` + `--include-git` overwrites directory and includes `.git`.
+    // Copying `src_proj` into `dst_dir` again when `dst_dir/src_proj` already exists requires `--force`.
+    assert!(
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("src_proj"), true, false)
+            .is_err()
+    );
+
+    // `--force` + `--include-git` overwrites `dst_dir/src_proj` and includes `.git`.
     let opts_git = CpOptions {
         force: true,
         exclude_dirs: vec!["node_modules".to_owned()],
@@ -600,27 +615,68 @@ fn cp_filters_git_by_default_respects_include_git_and_enforces_force_and_same_ty
     let mut tar_git = Vec::new();
     build_filtered_tar(&src_dir, &mut tar_git, &opts_git).unwrap();
     let validated_force =
-        validate_host_destination(&dst_dir.to_string_lossy(), true, true).unwrap();
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("src_proj"), true, true)
+            .unwrap();
+    assert_eq!(validated_force, dst_dir.join("src_proj"));
     extract_payload_to_host(Cursor::new(&tar_git), &validated_force, true, true).unwrap();
-    assert!(dst_dir.join(".git/HEAD").is_file());
-    assert!(!dst_dir.join("node_modules").exists());
+    assert!(dst_dir.join("src_proj/.git/HEAD").is_file());
+    assert!(!dst_dir.join("src_proj/node_modules").exists());
 
-    // Type mismatch ALWAYS errors, even with `--force`.
+    // Copying a file into an existing directory places it at `<dir>/<file>`.
     let src_file = root.path().join("one.txt");
     fs::write(&src_file, b"v1").unwrap();
-    assert!(validate_host_destination(&dst_dir.to_string_lossy(), false, true).is_err());
-    assert!(validate_host_destination(&src_file.to_string_lossy(), true, true).is_err());
+    let mut file_tar = Vec::new();
+    build_filtered_tar(&src_file, &mut file_tar, &CpOptions::default()).unwrap();
+    let file_into_dir =
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("one.txt"), false, false)
+            .unwrap();
+    assert_eq!(file_into_dir, dst_dir.join("one.txt"));
+    extract_payload_to_host(Cursor::new(&file_tar), &file_into_dir, false, false).unwrap();
+    assert_eq!(fs::read(dst_dir.join("one.txt")).unwrap(), b"v1");
+    // Copying the same file into the directory again requires `--force`.
+    assert!(
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("one.txt"), false, false)
+            .is_err()
+    );
+    let file_into_dir_force =
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("one.txt"), false, true)
+            .unwrap();
+    assert_eq!(file_into_dir_force, dst_dir.join("one.txt"));
+
+    // Type mismatch ALWAYS errors, even with `--force` (file onto existing dir entry of same name, or dir onto file).
+    assert!(
+        validate_host_destination(&dst_dir.to_string_lossy(), Some("src_proj"), false, true)
+            .is_err()
+    );
+    assert!(
+        validate_host_destination(&src_file.to_string_lossy(), Some("src_proj"), true, true)
+            .is_err()
+    );
 
     // Existing destination file requires `--force`, succeeds with `--force`.
     let dst_file = root.path().join("two.txt");
     fs::write(&dst_file, b"old").unwrap();
-    assert!(validate_host_destination(&dst_file.to_string_lossy(), false, false).is_err());
-    let mut file_tar = Vec::new();
-    build_filtered_tar(&src_file, &mut file_tar, &CpOptions::default()).unwrap();
+    assert!(
+        validate_host_destination(&dst_file.to_string_lossy(), Some("one.txt"), false, false)
+            .is_err()
+    );
     let validated_file =
-        validate_host_destination(&dst_file.to_string_lossy(), false, true).unwrap();
+        validate_host_destination(&dst_file.to_string_lossy(), Some("one.txt"), false, true)
+            .unwrap();
     extract_payload_to_host(Cursor::new(&file_tar), &validated_file, false, true).unwrap();
     assert_eq!(fs::read(&dst_file).unwrap(), b"v1");
+
+    // Trailing slash on non-existent destination for a file errors cleanly.
+    let missing_dir = root.path().join("no_such_dir");
+    assert!(
+        validate_host_destination(
+            &format!("{}/", missing_dir.to_string_lossy()),
+            Some("one.txt"),
+            false,
+            true
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -854,10 +910,17 @@ fn mount_state_diff_deletes_then_creates_on_change_and_keeps_unchanged() {
 
 #[test]
 fn cp_rejects_dot_and_ancestor_force_destinations() {
-    assert!(validate_host_destination(".", true, true).is_err());
-    assert!(validate_host_destination("..", true, true).is_err());
-    assert!(validate_host_destination("./.", true, true).is_err());
-    assert!(validate_host_destination("/", true, true).is_err());
+    assert!(validate_host_destination(".", None, true, true).is_err());
+    assert!(validate_host_destination("..", None, true, true).is_err());
+    assert!(validate_host_destination("./.", None, true, true).is_err());
+    assert!(validate_host_destination("/", None, true, true).is_err());
+    // Copying a named entry INTO `.` resolves safely to `./<name>`.
+    let into_dot =
+        validate_host_destination(".", Some("navix-nonexistent-cp-test"), false, false).unwrap();
+    assert_eq!(
+        into_dot,
+        std::path::PathBuf::from(".").join("navix-nonexistent-cp-test")
+    );
 }
 
 #[test]

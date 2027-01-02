@@ -138,16 +138,76 @@ pub fn should_exclude_dir(rel_posix: &str, dir_name: &str, patterns: &[String]) 
     false
 }
 
-/// Validates a host destination path against source type and `--force`.
-pub fn validate_host_destination(dst_raw: &str, src_is_dir: bool, force: bool) -> Result<PathBuf> {
-    if !src_is_dir && dst_raw.ends_with('/') {
-        bail!("type mismatch: source is a file, but destination '{dst_raw}' refers to a directory");
-    }
-    let trimmed = dst_raw.trim_end_matches('/');
-    if trimmed.is_empty() {
-        bail!("cannot overwrite root directory '/'");
-    }
-    let dst = PathBuf::from(trimmed);
+/// Extracts a validated single-segment basename from a host source path
+/// (resolving `.` / `..` so copying `.` into a directory uses its real name).
+pub fn host_source_name(src: &Path) -> Result<String> {
+    let resolved = fs::canonicalize(src)
+        .ok()
+        .or_else(|| normalized_absolute(src))
+        .unwrap_or_else(|| src.to_path_buf());
+    let name = resolved
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| is_safe_entry_name(s))
+        .ok_or_else(|| anyhow::anyhow!("cannot determine source name for '{}'", src.display()))?;
+    Ok(name.to_owned())
+}
+
+fn guest_source_name(guest_raw: &str) -> Option<String> {
+    let trimmed = guest_raw.trim().trim_end_matches('/');
+    let name = trimmed.rsplit('/').next()?;
+    is_safe_entry_name(name).then(|| name.to_owned())
+}
+
+fn is_safe_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
+
+/// Resolves and validates a host destination path against source type and `--force`.
+///
+/// When `dst_raw` points to an existing directory (including symlinks to
+/// directories such as `/tmp` on macOS) and `src_name` is provided, the copy
+/// targets `<dst>/<src_name>` inside that directory.
+pub fn validate_host_destination(
+    dst_raw: &str,
+    src_name: Option<&str>,
+    src_is_dir: bool,
+    force: bool,
+) -> Result<PathBuf> {
+    let raw_trimmed = dst_raw.trim_end_matches('/');
+    let probe = if raw_trimmed.is_empty() && dst_raw.starts_with('/') {
+        PathBuf::from("/")
+    } else if raw_trimmed.is_empty() {
+        bail!("destination path cannot be empty");
+    } else {
+        PathBuf::from(raw_trimmed)
+    };
+
+    let dst = if fs::metadata(&probe).is_ok_and(|m| m.is_dir()) {
+        if let Some(name) = src_name {
+            if !is_safe_entry_name(name) {
+                bail!("invalid source name '{name}'");
+            }
+            probe.join(name)
+        } else {
+            probe
+        }
+    } else {
+        if !src_is_dir && dst_raw.ends_with('/') {
+            bail!("destination directory '{dst_raw}' does not exist");
+        }
+        if raw_trimmed.is_empty() {
+            bail!("cannot overwrite root directory '/'");
+        }
+        probe
+    };
+
     reject_unsafe_host_destination(&dst)?;
     if let Ok(meta) = fs::symlink_metadata(&dst) {
         let dst_is_dir = meta.is_dir();
@@ -410,16 +470,12 @@ fn copy_host_to_vm(
         bail!("source path does not exist: {}", host.display());
     }
     let src_is_dir = host.is_dir();
-    if !src_is_dir && guest.ends_with('/') {
-        bail!(
-            "type mismatch: source '{}' is a file, but destination 'vm:{guest}' refers to a directory",
-            host.display()
-        );
-    }
+    let src_name = host_source_name(host)?;
     write_json(
         stream,
         &DaemonRequest::CopyToVm {
             guest_path: guest.to_owned(),
+            src_name,
             src_is_dir,
             force: opts.force,
         },
@@ -472,7 +528,12 @@ fn copy_vm_to_host(
         );
     }
 
-    let dst = validate_host_destination(dst_raw, ack.is_dir, opts.force)?;
+    let src_name = ack
+        .src_name
+        .as_deref()
+        .map(str::to_owned)
+        .or_else(|| guest_source_name(guest));
+    let dst = validate_host_destination(dst_raw, src_name.as_deref(), ack.is_dir, opts.force)?;
 
     let parent = dst
         .parent()

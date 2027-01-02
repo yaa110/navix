@@ -148,20 +148,20 @@ On macOS 13+ (Apple Silicon and Intel), Navix can launch **Ubuntu Server (LTS)**
 
 While a Linux Machine VM is running on macOS, copy a single file or directory (always recursive — no `-r` flag needed) between host and VM using `vm:<path>`:
 
-- Source and destination must have the same type (file → file or directory → directory).
-- Overwriting an existing destination file or directory requires `--force` (`-f`).
+- When the destination is an existing directory, the source file or directory is copied *inside* it (`<dst>/<name>`). When the destination does not exist, the source is copied directly as `<dst>`.
+- Overwriting an existing target file or directory requires `--force` (`-f`), and an existing target must have the same type as the source.
 - `.git` directories are excluded by default; pass `--include-git` to include them.
 - Use `--exclude-dir` (repeatable, accepts one or more directory names or relative paths) to skip additional directories.
 
 ```bash
-# Copy a directory from macOS to the Linux VM (skips .git by default)
-navix cp ./project vm:/home/navix/project --exclude-dir node_modules target --exclude-dir dist
+# Copy a directory into /home/navix/project (or as /home/navix/project if it does not exist; skips .git)
+navix cp ./project vm:/home/navix --exclude-dir node_modules target --exclude-dir dist
 
-# Overwrite an existing directory and include .git
-navix cp ./project vm:/home/navix/project --force --include-git
+# Overwrite an existing target and include .git
+navix cp ./project vm:/home/navix --force --include-git
 
-# Copy a file from the Linux VM to macOS
-navix cp vm:/var/log/syslog ./syslog
+# Copy a file from the Linux VM into /tmp on macOS
+navix cp vm:/var/log/syslog /tmp
 ```
 
 ## Documentation
