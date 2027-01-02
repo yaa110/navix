@@ -1,0 +1,19 @@
+src/linux_vm/daemon.rs
+  s_95b9d6083b27d1::t_c3bec23d781dec 2,69-72,105,487,569-572,1109-1135,1140,1146,1153-1163,1166-1191,1196,1199-1202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6c31b2a9ff97ac449cbf322b80a896e6d0246da3",
+  "prompts": {},
+  "sessions": {
+    "s_95b9d6083b27d1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d4b145d85ffeTIL3UaQg07Y10P",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
