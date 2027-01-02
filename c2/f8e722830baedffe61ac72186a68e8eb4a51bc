@@ -1,0 +1,14 @@
+src/linux_vm/attach.rs
+  h_20fc4d483d1064 150,180,216-220,336-361,372,474-477,520,528,694-697,729-769
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c2f8e722830baedffe61ac72186a68e8eb4a51bc",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
