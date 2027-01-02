@@ -65,8 +65,8 @@ pub struct LinuxMachine {
     )]
     pub persist_vm: bool,
     #[config(
-        display_name = "Docker (always-on VM)",
-        description = "Keep the Linux VM running while Navix is open and run Docker Engine inside it (closing Navix still stops the VM). Connect from macOS using DOCKER_HOST."
+        display_name = "Docker",
+        description = "Run Docker Engine inside the Linux VM and keep the VM always on while Navix is open (closing Navix still stops the VM). Connect from macOS using DOCKER_HOST."
     )]
     pub docker: bool,
 }
