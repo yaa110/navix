@@ -246,6 +246,20 @@ impl<H: Host> App<H> {
         values
     }
 
+    /// Saved values across all fields, ignoring unsaved edits. Category
+    /// actions use this map so destructive actions can never target an
+    /// uncommitted storage path.
+    fn saved_values_map(&self) -> BTreeMap<String, String> {
+        let mut values = BTreeMap::new();
+        for f in &self.fields {
+            let val = self.saved_value(f.path);
+            if !val.is_empty() && val != "(unset)" {
+                values.insert(f.path.to_owned(), val);
+            }
+        }
+        values
+    }
+
     /// Rebuilds `visible` + `rows` from the fuzzy filter and conditional visibility.
     fn rebuild(&mut self) {
         let prev_item = self.visible.get(self.sel).cloned();
@@ -456,10 +470,26 @@ impl<H: Host> App<H> {
             }
             return;
         }
-        if save_config_with_removals(&self.conf_path, &self.edited, &self.unset).is_ok() {
+        let mut canonical_edits = BTreeMap::new();
+        for (path, val) in &self.edited {
+            let Some(meta) = self.fields.iter().find(|f| f.path == path.as_str()) else {
+                continue;
+            };
+            match validate_field_edit::<H>(path, &meta.kind, val) {
+                Ok(canonical) => {
+                    canonical_edits.insert(path.clone(), canonical);
+                },
+                Err(e) => {
+                    self.errors.insert(path.clone(), e);
+                    return;
+                },
+            }
+        }
+        if save_config_with_removals(&self.conf_path, &canonical_edits, &self.unset).is_ok() {
             self.saved = true;
             self.errors.clear();
             self.unset.clear();
+            self.edited = canonical_edits;
             self.file_values = load_values(&self.conf_path);
             // Drop edits now identical to the file (e.g. selecting the
             // Default font, which persists YAML `null`).
@@ -530,7 +560,7 @@ impl<H: Host> App<H> {
 
     fn start_edit(&mut self) {
         if let Some(action) = self.action_at_sel().cloned() {
-            let values = self.current_values_map();
+            let values = self.saved_values_map();
             self.action_status = match H::run_action(action.id, &self.conf_path, &values) {
                 Ok(outcome) => {
                     for (path, val) in outcome.updated_fields {
@@ -1710,7 +1740,13 @@ impl<H: Host> App<H> {
                     if let Some(note) = H::value_annotation(field.path, &val, &values) {
                         display_val = format!("{display_val} {note}");
                     }
-                    spans.extend(format_modern_control(&field.kind, &display_val, is_edit, p));
+                    spans.extend(format_modern_control(
+                        &field.kind,
+                        &display_val,
+                        is_edit,
+                        H::int_bounds(field.path),
+                        p,
+                    ));
                     if self.is_using_default(field.path) {
                         spans.push(Span::styled("  default", Style::default().fg(p.text_muted)));
                     }
@@ -2897,5 +2933,62 @@ mod stepping_tests {
 
         app.do_save();
         assert!(app.errors.is_empty(), "{:?}", app.errors);
+    }
+}
+
+#[cfg(test)]
+mod mount_save_tests {
+    use super::*;
+
+    struct MountHost;
+
+    impl Host for MountHost {
+        fn enum_variants(_type_name: &str) -> Option<&'static [&'static str]> {
+            None
+        }
+
+        fn categories() -> Vec<(&'static str, Vec<&'static str>)> {
+            vec![("Linux Machine", vec!["linux_machine.mounts"])]
+        }
+
+        fn theme_names() -> &'static [&'static str] {
+            &[]
+        }
+
+        fn theme_preview(_name: &str) -> ThemePreview {
+            ThemePreview::default()
+        }
+    }
+
+    #[test]
+    fn saving_mounts_clears_dirty_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        let fields = [FieldMeta {
+            path: "linux_machine.mounts",
+            display_name: "Mounts",
+            description: "Folder mounts",
+            kind: FieldKind::MountList,
+        }];
+        let mut app = App::<MountHost>::new(
+            path.to_str().unwrap(),
+            &fields,
+            &[("Linux Machine", vec!["linux_machine.mounts"])],
+        );
+        app.set_edit(
+            "linux_machine.mounts",
+            serialize_mounts(&[crate::format::MountItem {
+                host: "~/code".to_owned(),
+                guest: "/mnt/code/".to_owned(),
+                mode: "rw".to_owned(),
+            }]),
+        );
+        assert!(app.is_dirty("linux_machine.mounts"));
+        app.do_save();
+        assert_eq!(app.errors.len(), 0, "unexpected errors: {:?}", app.errors);
+        assert!(app.edited.is_empty(), "saved mount edit stayed pending");
+        assert!(!app.is_dirty("linux_machine.mounts"));
+        let reloaded = load_values(path.to_str().unwrap());
+        assert!(reloaded["linux_machine.mounts"].contains("/mnt/code"));
     }
 }

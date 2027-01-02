@@ -64,10 +64,13 @@ pub fn validate_scalar<H: Host>(kind: &FieldKind, input: &str) -> Result<String,
             }
             Err("expected a tint name or #rrggbb[aa]".to_owned())
         },
-        FieldKind::Str { .. }
-        | FieldKind::StringList
-        | FieldKind::StringMap
-        | FieldKind::MountList => Ok(input.to_owned()),
+        FieldKind::MountList => {
+            let items = crate::format::parse_mounts_checked(input)?;
+            Ok(crate::format::serialize_mounts(&items))
+        },
+        FieldKind::Str { .. } | FieldKind::StringList | FieldKind::StringMap => {
+            Ok(input.to_owned())
+        },
         FieldKind::KeyBinding => H::validate_key_binding(input),
         FieldKind::Enum { .. } | FieldKind::Nested(_) => {
             Err("edited through its own widget".to_owned())
@@ -104,12 +107,12 @@ pub fn validate_field_edit<H: Host>(
     kind: &FieldKind,
     input: &str,
 ) -> Result<String, String> {
-    if matches!(kind, FieldKind::Int { .. })
+    if let FieldKind::Int { min, max } = kind
         && let Some((lo, hi)) = H::int_bounds(path)
     {
         let bounded = FieldKind::Int {
-            min: Some(lo),
-            max: Some(hi),
+            min: Some(min.map_or(lo, |static_lo| static_lo.max(lo))),
+            max: Some(max.map_or(hi, |static_hi| static_hi.min(hi))),
         };
         return validate_scalar::<H>(&bounded, input);
     }

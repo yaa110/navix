@@ -104,3 +104,23 @@ fn test_validate_color_uses_host_tint_registry() {
     assert!(validate_scalar::<TestHost>(&FieldKind::Color, "chartreuse").is_err());
     assert!(validate_scalar::<TestHost>(&FieldKind::Color, "blue").is_ok());
 }
+
+#[test]
+fn mount_list_validation_canonicalizes_and_rejects_bad_entries() {
+    let kind = FieldKind::MountList;
+    let canonical =
+        validate_scalar::<TestHost>(&kind, "- host: ~/code\n  guest: /mnt/code/\n  mode: rw\n")
+            .unwrap();
+    assert_eq!(
+        canonical,
+        r#"[{"guest":"/mnt/code","host":"~/code","mode":"rw"}]"#
+    );
+    assert!(validate_scalar::<TestHost>(&kind, "{}").is_err());
+    assert!(validate_scalar::<TestHost>(&kind, "- host: ~/code\n").is_err());
+    assert!(validate_scalar::<TestHost>(&kind, "- host: ~/code\n  guest: relative\n").is_err());
+    assert!(validate_scalar::<TestHost>(&kind, "- host: ~/code\n  guest: /mnt/../etc\n").is_err());
+    assert!(
+        validate_scalar::<TestHost>(&kind, "- host: ~/code\n  guest: /mnt/code\n  mode: bad\n")
+            .is_err()
+    );
+}

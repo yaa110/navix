@@ -11,7 +11,7 @@ use ratatui::{
 };
 
 use crate::{
-    format::{MountItem, centered, keycap},
+    format::{MountItem, centered, keycap, normalize_mount_guest},
     palette::Palette,
 };
 
@@ -80,7 +80,7 @@ impl MountEditor {
             sel: 0,
             scroll: 0,
             adding: None,
-            status: "a add folder mount · d delete · / search · Esc back (save config to apply)"
+            status: "a add folder mount · d delete · / search · Esc back (then Ctrl+S to save)"
                 .to_owned(),
         }
     }
@@ -184,7 +184,7 @@ impl MountEditor {
                     let new_len = self.filtered_indices().len();
                     self.sel = self.sel.min(new_len.saturating_sub(1));
                     self.status = format!(
-                        "Removed {} → {} (save config with Ctrl+S to apply)",
+                        "Removed {} → {} (Esc back, then Ctrl+S to save)",
                         removed.host, removed.guest
                     );
                 }
@@ -236,20 +236,21 @@ impl MountEditor {
                     let host = form.host.trim().to_owned();
                     let guest = form.guest.trim().to_owned();
                     let mode = if form.read_only { "ro" } else { "rw" }.to_owned();
-                    if let Err(msg) = validate_new_mount(&host, &guest, &self.items) {
-                        form.error = Some(msg);
-                    } else {
-                        self.items.push(MountItem {
-                            host: host.clone(),
-                            guest: guest.clone(),
-                            mode: mode.clone(),
-                        });
-                        self.adding = None;
-                        self.query.clear();
-                        self.sel = self.items.len().saturating_sub(1);
-                        self.status = format!(
-                            "Added {host} → {guest} ({mode}) — save config with Ctrl+S to apply"
-                        );
+                    match validate_new_mount(&host, &guest, &self.items) {
+                        Err(msg) => form.error = Some(msg),
+                        Ok(guest) => {
+                            self.items.push(MountItem {
+                                host: host.clone(),
+                                guest: guest.clone(),
+                                mode: mode.clone(),
+                            });
+                            self.adding = None;
+                            self.query.clear();
+                            self.sel = self.items.len().saturating_sub(1);
+                            self.status = format!(
+                                "Added {host} → {guest} ({mode}) — Esc back, then Ctrl+S to save"
+                            );
+                        },
                     }
                 },
             },
@@ -270,8 +271,11 @@ impl MountEditor {
                 match form.focus {
                     AddField::Host => form.host.push(c),
                     AddField::Guest => form.guest.push(c),
-                    AddField::Mode if c == 'r' || c == 'w' || c == 'm' => {
-                        form.read_only = !form.read_only;
+                    AddField::Mode if c == 'r' => {
+                        form.read_only = true;
+                    },
+                    AddField::Mode if c == 'w' => {
+                        form.read_only = false;
                     },
                     AddField::Mode => {},
                 }
@@ -667,22 +671,29 @@ fn render_add_modal(f: &mut Frame, area: Rect, form: &AddMountForm, p: &Palette)
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
-fn validate_new_mount(host: &str, guest: &str, existing: &[MountItem]) -> Result<(), String> {
+fn validate_new_mount(host: &str, guest: &str, existing: &[MountItem]) -> Result<String, String> {
     if host.is_empty() {
         return Err("Host folder path cannot be empty.".to_owned());
     }
     if guest.is_empty() || !guest.starts_with('/') {
         return Err("VM mount path must be an absolute path (e.g. /mnt/code).".to_owned());
     }
-    if guest.trim_end_matches('/').is_empty() {
-        return Err("VM mount path cannot be root '/'.".to_owned());
-    }
-    if existing.iter().any(|m| m.guest.trim() == guest) {
+    let Some(normalized) = normalize_mount_guest(guest) else {
+        return Err(
+            "VM mount path must be an absolute non-root path without '.' or '..' segments."
+                .to_owned(),
+        );
+    };
+    if existing
+        .iter()
+        .filter_map(|m| normalize_mount_guest(&m.guest))
+        .any(|g| g == normalized)
+    {
         return Err(format!(
-            "VM path '{guest}' is already mounted; delete it first before adding a new one."
+            "VM path '{normalized}' is already mounted; delete it first before adding a new one."
         ));
     }
-    Ok(())
+    Ok(normalized)
 }
 
 #[cfg(test)]
@@ -745,5 +756,38 @@ mod tests {
             editor.handle_key(KeyCode::Esc, KeyModifiers::NONE),
             MountOutcome::Close
         );
+    }
+
+    #[test]
+    fn mount_editor_normalizes_guests_and_mode_shortcuts() {
+        let existing = vec![MountItem {
+            host: "~/code".to_owned(),
+            guest: "/mnt/code".to_owned(),
+            mode: "ro".to_owned(),
+        }];
+        assert!(validate_new_mount("~/other", "/mnt/code/", &existing).is_err());
+        assert_eq!(
+            validate_new_mount("~/other", "/mnt/new/", &existing).unwrap(),
+            "/mnt/new"
+        );
+        assert!(validate_new_mount("~/other", "/mnt/../etc", &existing).is_err());
+        assert!(validate_new_mount("~/other", "/", &existing).is_err());
+
+        let mut editor = MountEditor::new(Vec::new());
+        editor.handle_key(KeyCode::Char('a'), KeyModifiers::NONE);
+        for c in "~/work".chars() {
+            editor.handle_key(KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        editor.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        for c in "work".chars() {
+            editor.handle_key(KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        editor.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        editor.handle_key(KeyCode::Char('r'), KeyModifiers::NONE);
+        editor.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+        editor.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(editor.items.len(), 1);
+        assert_eq!(editor.items[0].guest, "/mnt/work");
+        assert_eq!(editor.items[0].mode, "rw");
     }
 }

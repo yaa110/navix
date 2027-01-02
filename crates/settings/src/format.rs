@@ -67,6 +67,7 @@ pub(crate) fn format_modern_control(
     kind: &FieldKind,
     val: &str,
     is_edit: bool,
+    int_bounds: Option<(i128, i128)>,
     p: &Palette,
 ) -> Vec<Span<'static>> {
     let val_color = if is_edit {
@@ -95,13 +96,20 @@ pub(crate) fn format_modern_control(
                 )]
             }
         },
-        FieldKind::Int {
-            min: Some(lo),
-            max: Some(hi),
-        } if *hi > *lo => {
-            let cur = val.parse::<i128>().unwrap_or(*lo).clamp(*lo, *hi);
-            let ratio = (cur - *lo) as f64 / (*hi - *lo) as f64;
-            slider_spans(ratio, val, val_color, p)
+        FieldKind::Int { min, max } => {
+            let bounds = int_bounds.or_else(|| min.zip(*max));
+            if let Some((lo, hi)) = bounds
+                && hi > lo
+            {
+                let cur = val.parse::<i128>().unwrap_or(lo).clamp(lo, hi);
+                let ratio = (cur - lo) as f64 / (hi - lo) as f64;
+                return slider_spans(ratio, val, val_color, p);
+            }
+            vec![
+                Span::styled(" [ ", Style::default().fg(p.text_muted)),
+                Span::styled(val.to_owned(), Style::default().fg(val_color)),
+                Span::styled(" ]", Style::default().fg(p.text_muted)),
+            ]
         },
         FieldKind::Float {
             min: Some(lo),
@@ -284,57 +292,105 @@ pub(crate) struct MountItem {
 
 /// Parses a YAML/JSON mount list snippet into structured mount items.
 pub(crate) fn parse_mounts(s: &str) -> Vec<MountItem> {
-    if s.trim().is_empty() || s.trim() == "(unset)" {
-        return Vec::new();
-    }
-    let Ok(Value::Array(items)) = serde_saphyr::from_str::<Value>(s) else {
-        return Vec::new();
-    };
-    items
-        .into_iter()
-        .filter_map(|v| {
-            let obj = v.as_object()?;
-            let host = obj
-                .get("host")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let guest = obj
-                .get("guest")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let mode = match obj.get("mode").and_then(Value::as_str) {
-                Some(m) if m.eq_ignore_ascii_case("rw") => "rw".to_owned(),
-                _ => "ro".to_owned(),
-            };
-            Some(MountItem { host, guest, mode })
-        })
-        .collect()
+    parse_mounts_checked(s).unwrap_or_default()
 }
 
-/// Serializes structured mount items into a YAML/JSON sequence string.
+/// Strict parser used by the save path so malformed mount entries are rejected
+/// instead of silently dropped or persisted as invalid config.
+pub(crate) fn parse_mounts_checked(s: &str) -> Result<Vec<MountItem>, String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed == "(unset)" || trimmed == "[]" {
+        return Ok(Vec::new());
+    }
+    let parsed: Value =
+        serde_saphyr::from_str(trimmed).map_err(|err| format!("invalid mounts list: {err}"))?;
+    let Value::Array(items) = parsed else {
+        return Err("mounts must be a YAML/JSON list".to_owned());
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for (index, value) in items.into_iter().enumerate() {
+        let Some(obj) = value.as_object() else {
+            return Err(format!("mount entry {} must be a mapping", index + 1));
+        };
+        let host = obj
+            .get("host")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("mount entry {} is missing host", index + 1))?;
+        let guest_raw = obj
+            .get("guest")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("mount entry {} is missing guest", index + 1))?;
+        let guest = normalize_mount_guest(guest_raw).ok_or_else(|| {
+            format!(
+                "mount entry {} has invalid guest path '{guest_raw}'",
+                index + 1
+            )
+        })?;
+        let mode = match obj.get("mode").and_then(Value::as_str) {
+            None => "ro",
+            Some(m) if m.eq_ignore_ascii_case("ro") => "ro",
+            Some(m) if m.eq_ignore_ascii_case("rw") => "rw",
+            Some(other) => {
+                return Err(format!(
+                    "mount entry {} has invalid mode '{other}' (expected ro or rw)",
+                    index + 1
+                ));
+            },
+        };
+        out.push(MountItem {
+            host: host.to_owned(),
+            guest,
+            mode: mode.to_owned(),
+        });
+    }
+    Ok(out)
+}
+
+pub(crate) fn normalize_mount_guest(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if !raw.starts_with('/') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in raw.split('/') {
+        match part {
+            "" | "." => {},
+            ".." => return None,
+            part => parts.push(part),
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("/{}", parts.join("/")))
+    }
+}
+
+/// Serializes structured mount items into the same canonical JSON sequence
+/// representation used by `load_values` after a save, so dirty tracking clears.
 pub(crate) fn serialize_mounts(items: &[MountItem]) -> String {
     let arr: Vec<Value> = items
         .iter()
-        .filter(|m| !m.host.trim().is_empty() && !m.guest.trim().is_empty())
-        .map(|m| {
+        .filter(|m| !m.host.trim().is_empty())
+        .filter_map(|m| {
+            let guest = normalize_mount_guest(&m.guest)?;
             let mode = if m.mode.eq_ignore_ascii_case("rw") {
                 "rw"
             } else {
                 "ro"
             };
-            serde_json::json!({
+            Some(serde_json::json!({
                 "host": m.host.trim(),
-                "guest": m.guest.trim(),
+                "guest": guest,
                 "mode": mode,
-            })
+            }))
         })
         .collect();
-    serde_saphyr::to_string(&arr)
-        .unwrap_or_else(|_| "[]".to_owned())
-        .trim()
-        .to_owned()
+    serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_owned())
 }
 
 /// Parses a possibly-YAML mapping snippet into pairs (for the map editor).
@@ -386,5 +442,21 @@ mod display_value_tests {
     #[test]
     fn leaves_other_fields_unchanged() {
         assert_eq!(format_display_value("terminal.font_size", "14.0"), "14.0");
+    }
+
+    #[test]
+    fn mount_list_serializes_to_loaded_canonical_json() {
+        let items = vec![super::MountItem {
+            host: "~/code".to_owned(),
+            guest: "/mnt/code/".to_owned(),
+            mode: "rw".to_owned(),
+        }];
+        let text = super::serialize_mounts(&items);
+        let parsed: super::Value = serde_saphyr::from_str(&text).unwrap();
+        assert_eq!(text, super::scalar_to_string(&parsed));
+        let reparsed = super::parse_mounts(&text);
+        assert_eq!(reparsed.len(), 1);
+        assert_eq!(reparsed[0].guest, "/mnt/code");
+        assert_eq!(reparsed[0].mode, "rw");
     }
 }
