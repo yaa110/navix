@@ -1,0 +1,14 @@
+src/gui/render/components/tab/text.rs
+  h_20fc4d483d1064 183-185,197,204,234-236,242-243,246-247,254,425-427,439,446,474-476,482-484,487,489,493,614,622-626,628,852-868,930-949
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bcaf56c332a0fcccdea1ae8f96d02a96fd111f2f",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
