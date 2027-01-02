@@ -425,6 +425,10 @@ impl PaneState {
         &self.shell.shell_name
     }
 
+    pub fn is_linux(&self) -> bool {
+        self.is_linux
+    }
+
     pub fn glyph_w(&self) -> f32 {
         self.glyph_w
     }

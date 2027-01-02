@@ -84,6 +84,7 @@ impl DaemonState {
                 distro: "Ubuntu Server".to_owned(),
                 version: None,
                 docker_ready: false,
+                docker_installing: false,
                 docker_error: None,
                 boot_seq: 0,
                 mount_errors: Vec::new(),
@@ -585,6 +586,11 @@ fn prepare_and_boot(
     }
 
     if lm.docker {
+        {
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.status.docker_installing = true;
+            guard.status.docker_error = None;
+        }
         set_status(
             state,
             VmPhase::Booting,
@@ -596,12 +602,14 @@ fn prepare_and_boot(
             Ok(()) => {
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.status.docker_ready = true;
+                guard.status.docker_installing = false;
                 guard.status.docker_error = None;
             },
             Err(err) => {
                 error!(error = %format!("{err:#}"), "Docker Engine setup failed inside Linux VM");
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.status.docker_ready = false;
+                guard.status.docker_installing = false;
                 guard.status.docker_error = Some(format!("{err:#}"));
             },
         }
@@ -787,6 +795,7 @@ fn disable_docker_bridge(state: &Arc<Mutex<DaemonState>>) {
     }
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     guard.status.docker_ready = false;
+    guard.status.docker_installing = false;
     guard.status.docker_error = None;
 }
 
@@ -1305,7 +1314,15 @@ fn handle_client(
                 let _ = write_json(&mut stream, &DaemonResponse::ok());
                 return;
             }
-            let vm = state.lock().unwrap_or_else(|e| e.into_inner()).vm.clone();
+            let vm = {
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                let vm = guard.vm.clone();
+                if vm.is_some() {
+                    guard.status.docker_installing = true;
+                    guard.status.docker_error = None;
+                }
+                vm
+            };
             let Some(vm) = vm else {
                 let _ = write_json(&mut stream, &DaemonResponse::err("Linux VM is not running"));
                 return;
@@ -1314,6 +1331,7 @@ fn handle_client(
                 Ok(()) => {
                     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                     guard.status.docker_ready = true;
+                    guard.status.docker_installing = false;
                     guard.status.docker_error = None;
                     drop(guard);
                     let _ = write_json(&mut stream, &DaemonResponse::ok());
@@ -1323,6 +1341,7 @@ fn handle_client(
                     error!(error = %msg, "Docker Engine setup request failed");
                     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                     guard.status.docker_ready = false;
+                    guard.status.docker_installing = false;
                     guard.status.docker_error = Some(msg.clone());
                     drop(guard);
                     let _ = write_json(&mut stream, &DaemonResponse::err(msg));

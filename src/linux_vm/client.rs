@@ -54,6 +54,7 @@ static REPORTED_BOOT_MOUNT_SEQ: AtomicU64 = AtomicU64::new(0);
 static FALLBACK_SLOT: AtomicU32 = AtomicU32::new(0);
 static GUI_CONTROL_STOP: AtomicBool = AtomicBool::new(false);
 static VM_READY: AtomicBool = AtomicBool::new(false);
+static DOCKER_SETUP_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static READINESS_WATCHER_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Non-blocking check used by the GUI thread to know whether the Linux VM is
@@ -64,6 +65,31 @@ pub fn is_vm_ready() -> bool {
 
 pub fn set_vm_ready(ready: bool) {
     VM_READY.store(ready, Ordering::Release);
+}
+
+/// Non-blocking check used by the terminal renderer to show an indeterminate
+/// progress bar on Linux Machine tabs while Docker is installing/setting up.
+pub fn is_docker_setup_in_progress() -> bool {
+    DOCKER_SETUP_IN_PROGRESS.load(Ordering::Acquire)
+}
+
+fn set_docker_setup_in_progress(active: bool, proxy: Option<&EventLoopProxy>) {
+    let prev = DOCKER_SETUP_IN_PROGRESS.swap(active, Ordering::AcqRel);
+    if prev != active
+        && let Some(proxy) = proxy
+    {
+        proxy.wake_up();
+    }
+}
+
+struct DockerProgressGuard<'a> {
+    proxy: &'a EventLoopProxy,
+}
+
+impl Drop for DockerProgressGuard<'_> {
+    fn drop(&mut self) {
+        set_docker_setup_in_progress(false, Some(self.proxy));
+    }
 }
 
 /// Returns `true` when the Linux VM is in `VmPhase::Error` or unreachable
@@ -225,6 +251,7 @@ pub fn start_gui_control_server(proxy: EventLoopProxy) {
 pub fn stop_gui_control_server() {
     GUI_CONTROL_STOP.store(true, Ordering::Release);
     set_vm_ready(false);
+    set_docker_setup_in_progress(false, None);
     let paths = VmPaths::new(LinuxMachine::default_storage_path());
     let _ = fs::remove_file(&paths.gui_control_socket_path);
 }
@@ -387,6 +414,7 @@ pub fn ensure_daemon_running_for_parent(
 /// Gracefully shuts down the running Linux VM (with forced fallback on timeout).
 pub fn shutdown_vm(paths: &VmPaths, cleanup_instance: bool, allow_download_finish: bool) {
     set_vm_ready(false);
+    set_docker_setup_in_progress(false, None);
     if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -440,6 +468,7 @@ pub fn shutdown_vm(paths: &VmPaths, cleanup_instance: bool, allow_download_finis
 /// Always stops the VM even when `docker` (always-on) is enabled.
 pub fn request_shutdown_on_window_close(paths: &VmPaths, cleanup_instance: bool) {
     set_vm_ready(false);
+    set_docker_setup_in_progress(false, None);
     if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
@@ -617,6 +646,7 @@ pub fn spawn_startup_lifecycle(
 pub fn spawn_shutdown_vm(paths: VmPaths, cleanup_instance: bool, allow_download_finish: bool) {
     bump_generation();
     set_vm_ready(false);
+    set_docker_setup_in_progress(false, None);
     let _ = thread::Builder::new()
         .name("linux-vm-shutdown".to_owned())
         .spawn(move || shutdown_vm(&paths, cleanup_instance, allow_download_finish));
@@ -768,6 +798,7 @@ pub fn spawn_recreate_vm(
 pub fn spawn_delete_all_images(storage_dir: PathBuf, proxy: EventLoopProxy) {
     let gen_id = bump_generation();
     set_vm_ready(false);
+    set_docker_setup_in_progress(false, Some(&proxy));
     let _ = thread::Builder::new()
         .name("linux-vm-delete-images".to_owned())
         .spawn(move || {
@@ -830,7 +861,10 @@ pub fn spawn_toggle_docker(
 ) {
     let gen_id = bump_generation();
     if enable {
+        set_docker_setup_in_progress(true, Some(&proxy));
         ensure_readiness_watcher(lm.resolved_storage_path(), proxy.clone());
+    } else {
+        set_docker_setup_in_progress(false, Some(&proxy));
     }
     let _ = thread::Builder::new()
         .name("linux-vm-docker-toggle".to_owned())
@@ -851,6 +885,7 @@ pub fn spawn_toggle_docker(
                 Ok(p) => p,
                 Err(err) => {
                     error!(error = %format!("{err:#}"), "failed to start Linux VM for Docker mode");
+                    set_docker_setup_in_progress(false, Some(&proxy));
                     if VM_OP_GEN.load(Ordering::Acquire) == gen_id {
                         push_event(LinuxVmEvent::DockerFailed(format!("{err:#}")), &proxy);
                     }
@@ -885,6 +920,8 @@ fn monitor_boot_and_docker(
     lm: &LinuxMachine,
     proxy: &EventLoopProxy,
 ) {
+    set_docker_setup_in_progress(true, Some(proxy));
+    let _progress_guard = DockerProgressGuard { proxy };
     loop {
         if VM_OP_GEN.load(Ordering::Acquire) != gen_id {
             return;
@@ -974,14 +1011,23 @@ fn ensure_readiness_watcher(storage_dir: PathBuf, proxy: EventLoopProxy) {
                         Ok(status) => {
                             let ready = status.state == VmPhase::Ready;
                             set_vm_ready(ready);
+                            if status.docker_installing {
+                                set_docker_setup_in_progress(true, Some(&proxy));
+                            } else if status.docker_ready {
+                                set_docker_setup_in_progress(false, Some(&proxy));
+                            }
                             if ready {
                                 report_boot_mount_errors(&paths, &status, &proxy);
                             }
                         },
-                        Err(_) => set_vm_ready(false),
+                        Err(_) => {
+                            set_vm_ready(false);
+                            set_docker_setup_in_progress(false, Some(&proxy));
+                        },
                     }
                 } else {
                     set_vm_ready(false);
+                    set_docker_setup_in_progress(false, Some(&proxy));
                 }
                 thread::sleep(Duration::from_millis(350));
             }

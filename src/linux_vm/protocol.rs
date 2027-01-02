@@ -21,6 +21,8 @@ pub struct VmStatus {
     pub version: Option<String>,
     #[serde(default)]
     pub docker_ready: bool,
+    #[serde(default)]
+    pub docker_installing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker_error: Option<String>,
     #[serde(default)]

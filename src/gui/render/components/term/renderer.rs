@@ -729,7 +729,10 @@ impl TermRenderer {
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state.load(Ordering::Acquire),
+                effective_pane_progress(
+                    sb.progress_state.load(Ordering::Acquire),
+                    pane_state.is_linux(),
+                ),
                 pane_left,
                 pane_top,
                 pane_right - pane_left,
@@ -2014,7 +2017,10 @@ impl TermRenderer {
             let mut progress_animating = false;
             push_progress_bar_vertices(
                 ctx,
-                sb.progress_state.load(Ordering::Acquire),
+                effective_pane_progress(
+                    sb.progress_state.load(Ordering::Acquire),
+                    pane_state.is_linux(),
+                ),
                 pane_left,
                 pane_top,
                 pane_w,
@@ -2486,6 +2492,30 @@ fn clip_pane_vertices_to_bounds(
     glyph.truncate(glyph_start + write);
 }
 
+/// Returns the packed OSC 9;4 progress bar value for a pane, showing an
+/// indeterminate pulsing bar on Linux Machine tabs while Docker is installing
+/// or starting in the background (without overriding an explicit pane progress
+/// bar or touching normal host tabs).
+fn effective_pane_progress(pane_progress: u16, is_linux: bool) -> u16 {
+    #[cfg(target_os = "macos")]
+    let docker_busy = crate::linux_vm::client::is_docker_setup_in_progress();
+    #[cfg(not(target_os = "macos"))]
+    let docker_busy = false;
+    effective_pane_progress_with_docker(pane_progress, is_linux, docker_busy)
+}
+
+fn effective_pane_progress_with_docker(
+    pane_progress: u16,
+    is_linux: bool,
+    docker_busy: bool,
+) -> u16 {
+    if pane_progress == 0 && is_linux && docker_busy {
+        3u16 << 8
+    } else {
+        pane_progress
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn clip_pane_vertices(
@@ -2946,5 +2976,21 @@ mod clipping_tests {
         );
         assert_eq!(glyph[0].origin, [bounds.2 - 2.0, bounds.1]);
         assert_eq!(glyph[0].size, [2.0, 20.0]);
+    }
+
+    #[test]
+    fn linux_panes_show_indeterminate_progress_while_docker_installs() {
+        assert_eq!(
+            effective_pane_progress_with_docker(0, true, true),
+            3u16 << 8
+        );
+        assert_eq!(effective_pane_progress_with_docker(0, true, false), 0);
+        assert_eq!(effective_pane_progress_with_docker(0, false, true), 0);
+        // Explicit pane OSC 9;4 progress takes precedence over Docker install bar.
+        let explicit = (1u16 << 8) | 42;
+        assert_eq!(
+            effective_pane_progress_with_docker(explicit, true, true),
+            explicit
+        );
     }
 }
