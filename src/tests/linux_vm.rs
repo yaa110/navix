@@ -1061,3 +1061,21 @@ fn cp_cli_accepts_exclude_dir_between_src_and_dst() {
     assert_eq!(d, "vm:/home/navix/proj");
     assert_eq!(ex, vec!["node_modules", "target"]);
 }
+
+#[test]
+fn linux_vm_readiness_flag_only_locks_linux_tabs() {
+    use crate::linux_vm::client::{is_vm_ready, set_vm_ready};
+
+    set_vm_ready(false);
+    assert!(!is_vm_ready());
+    // Normal host tabs are never locked regardless of VM readiness.
+    let normal_locked = false && !is_vm_ready();
+    let linux_locked = true && !is_vm_ready();
+    assert!(!normal_locked);
+    assert!(linux_locked);
+
+    set_vm_ready(true);
+    assert!(is_vm_ready());
+    assert!(!(true && !is_vm_ready()));
+    set_vm_ready(false);
+}

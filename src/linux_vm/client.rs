@@ -50,6 +50,18 @@ static VM_OP_GEN: AtomicU64 = AtomicU64::new(0);
 static REPORTED_BOOT_MOUNT_SEQ: AtomicU64 = AtomicU64::new(0);
 static FALLBACK_SLOT: AtomicU32 = AtomicU32::new(0);
 static GUI_CONTROL_STOP: AtomicBool = AtomicBool::new(false);
+static VM_READY: AtomicBool = AtomicBool::new(false);
+static READINESS_WATCHER_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Non-blocking check used by the GUI thread to know whether the Linux VM is
+/// currently in `VmPhase::Ready`.
+pub fn is_vm_ready() -> bool {
+    VM_READY.load(Ordering::Acquire)
+}
+
+pub fn set_vm_ready(ready: bool) {
+    VM_READY.store(ready, Ordering::Release);
+}
 
 fn pending_events() -> &'static Mutex<VecDeque<LinuxVmEvent>> {
     PENDING_EVENTS.get_or_init(|| Mutex::new(VecDeque::new()))
@@ -193,6 +205,7 @@ pub fn start_gui_control_server(proxy: EventLoopProxy) {
 
 pub fn stop_gui_control_server() {
     GUI_CONTROL_STOP.store(true, Ordering::Release);
+    set_vm_ready(false);
     let paths = VmPaths::new(LinuxMachine::default_storage_path());
     let _ = fs::remove_file(&paths.gui_control_socket_path);
 }
@@ -223,8 +236,11 @@ pub fn query_status(paths: &VmPaths) -> Result<VmStatus> {
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     write_json(&mut stream, &DaemonRequest::Status)?;
     let resp: DaemonResponse = read_json(&mut stream)?;
-    resp.status
-        .ok_or_else(|| anyhow::anyhow!("daemon returned empty status"))
+    let status = resp
+        .status
+        .ok_or_else(|| anyhow::anyhow!("daemon returned empty status"))?;
+    set_vm_ready(status.state == VmPhase::Ready);
+    Ok(status)
 }
 
 fn adopt_parent(paths: &VmPaths, pid: u32) -> Result<()> {
@@ -337,6 +353,7 @@ pub fn ensure_daemon_running_for_parent(
 
 /// Gracefully shuts down the running Linux VM (with forced fallback on timeout).
 pub fn shutdown_vm(paths: &VmPaths, cleanup_instance: bool, allow_download_finish: bool) {
+    set_vm_ready(false);
     if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -389,6 +406,7 @@ pub fn shutdown_vm(paths: &VmPaths, cleanup_instance: bool, allow_download_finis
 /// Fast non-blocking shutdown request used when closing the main terminal window.
 /// Always stops the VM even when `docker` (always-on) is enabled.
 pub fn request_shutdown_on_window_close(paths: &VmPaths, cleanup_instance: bool) {
+    set_vm_ready(false);
     if let Ok(mut stream) = UnixStream::connect(&paths.socket_path) {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
@@ -473,6 +491,7 @@ pub fn spawn_startup_lifecycle(
     proxy: EventLoopProxy,
 ) {
     let gen_id = bump_generation();
+    ensure_readiness_watcher(lm.resolved_storage_path(), proxy.clone());
     let _ = thread::Builder::new()
         .name("linux-vm-startup".to_owned())
         .spawn(move || {
@@ -564,6 +583,7 @@ pub fn spawn_startup_lifecycle(
 /// active download so it finishes in the background).
 pub fn spawn_shutdown_vm(paths: VmPaths, cleanup_instance: bool, allow_download_finish: bool) {
     bump_generation();
+    set_vm_ready(false);
     let _ = thread::Builder::new()
         .name("linux-vm-shutdown".to_owned())
         .spawn(move || shutdown_vm(&paths, cleanup_instance, allow_download_finish));
@@ -578,6 +598,8 @@ pub fn spawn_restart_running_vm(
     proxy: EventLoopProxy,
 ) {
     let gen_id = bump_generation();
+    set_vm_ready(false);
+    ensure_readiness_watcher(lm.resolved_storage_path(), proxy.clone());
     let _ = thread::Builder::new()
         .name("linux-vm-restart".to_owned())
         .spawn(move || {
@@ -634,6 +656,8 @@ pub fn spawn_recreate_vm(
     proxy: EventLoopProxy,
 ) {
     let gen_id = bump_generation();
+    set_vm_ready(false);
+    ensure_readiness_watcher(lm.resolved_storage_path(), proxy.clone());
     let _ = thread::Builder::new()
         .name("linux-vm-recreate".to_owned())
         .spawn(move || {
@@ -710,6 +734,7 @@ pub fn spawn_recreate_vm(
 /// downloads, and VM instance state, and disables `linux_machine.docker`.
 pub fn spawn_delete_all_images(storage_dir: PathBuf, proxy: EventLoopProxy) {
     let gen_id = bump_generation();
+    set_vm_ready(false);
     let _ = thread::Builder::new()
         .name("linux-vm-delete-images".to_owned())
         .spawn(move || {
@@ -771,6 +796,9 @@ pub fn spawn_toggle_docker(
     proxy: EventLoopProxy,
 ) {
     let gen_id = bump_generation();
+    if enable {
+        ensure_readiness_watcher(lm.resolved_storage_path(), proxy.clone());
+    }
     let _ = thread::Builder::new()
         .name("linux-vm-docker-toggle".to_owned())
         .spawn(move || {
@@ -892,19 +920,40 @@ fn monitor_boot_and_docker(
     }
 }
 
-/// Watches a newly opened Linux tab's VM boot in the background so any initial
-/// folder mount errors are logged and surfaced as a human-readable toast.
+/// Ensures a single background status watcher is tracking live VM readiness
+/// (`is_vm_ready()`) and reporting any initial boot mount errors without ever
+/// blocking the GUI thread.
 pub fn spawn_watch_boot_mounts(storage_dir: PathBuf, proxy: EventLoopProxy) {
-    let gen_id = VM_OP_GEN.load(Ordering::Acquire);
+    ensure_readiness_watcher(storage_dir, proxy);
+}
+
+fn ensure_readiness_watcher(storage_dir: PathBuf, proxy: EventLoopProxy) {
+    if READINESS_WATCHER_RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let _ = thread::Builder::new()
-        .name("linux-vm-boot-mounts".to_owned())
+        .name("linux-vm-readiness".to_owned())
         .spawn(move || {
-            let paths = active_paths(storage_dir);
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline && !is_daemon_reachable(&paths) {
-                thread::sleep(Duration::from_millis(150));
+            while !GUI_CONTROL_STOP.load(Ordering::Acquire) {
+                let paths = active_paths(storage_dir.clone());
+                if paths.socket_path.exists() {
+                    match query_status(&paths) {
+                        Ok(status) => {
+                            let ready = status.state == VmPhase::Ready;
+                            set_vm_ready(ready);
+                            if ready {
+                                report_boot_mount_errors(&paths, &status, &proxy);
+                            }
+                        },
+                        Err(_) => set_vm_ready(false),
+                    }
+                } else {
+                    set_vm_ready(false);
+                }
+                thread::sleep(Duration::from_millis(350));
             }
-            watch_boot_mount_errors(&paths, gen_id, &proxy);
+            set_vm_ready(false);
+            READINESS_WATCHER_RUNNING.store(false, Ordering::Release);
         });
 }
 

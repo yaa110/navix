@@ -1344,7 +1344,7 @@ impl PointerMovedHandler {
                     y / scale_factor,
                     PANE_BORDER_HIT_AREA,
                 );
-                if !borders.is_empty() {
+                if !borders.is_empty() && !engine.is_linux_layout_locked() {
                     let cursor = if engine.renderer.menu.pipeline.bindings.menu.is_visible {
                         CursorIcon::Default
                     } else if borders.len() >= 2 {

@@ -75,8 +75,32 @@ pub trait PaneOperator {
     fn close_exited_panes(&mut self, ctx: &Context, event_loop: &dyn ActiveEventLoop) -> bool;
 }
 
+impl Engine {
+    /// Returns `true` when the selected tab is a Linux Machine tab and the VM
+    /// is not yet ready, preventing splits and layout mutations while leaving
+    /// normal host tabs unaffected.
+    pub(crate) fn is_linux_layout_locked(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let tab_bar = &self.renderer.chrome.pipeline.bindings.tab_bar;
+            let is_linux = tab_bar
+                .tabs
+                .iter()
+                .any(|t| t.id == tab_bar.state.selected && t.is_linux);
+            is_linux && !crate::linux_vm::client::is_vm_ready()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+}
+
 impl PaneOperator for Engine {
     fn pane_stack_activate(&mut self, ctx: &Context, direction: Direction) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -93,6 +117,9 @@ impl PaneOperator for Engine {
     }
 
     fn pane_stack_select_at(&mut self, ctx: &Context, id: NodeId, logical_y: f32) -> bool {
+        if self.is_linux_layout_locked() {
+            return false;
+        }
         let selected = {
             let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
             tab_bar
@@ -171,6 +198,9 @@ impl PaneOperator for Engine {
     }
 
     fn pane_equalize(&mut self, ctx: &Context) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -203,6 +233,9 @@ impl PaneOperator for Engine {
     }
 
     fn pane_resize(&mut self, ctx: &Context, direction: Direction) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -219,6 +252,9 @@ impl PaneOperator for Engine {
     }
 
     fn pane_swap(&mut self, ctx: &Context, direction: Direction) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -235,6 +271,9 @@ impl PaneOperator for Engine {
     }
 
     fn pane_zoom(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -357,6 +396,9 @@ impl PaneOperator for Engine {
     }
 
     fn pane_stack_add(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -373,6 +415,9 @@ impl PaneOperator for Engine {
     }
 
     fn pane_close_others(&mut self, ctx: &Context, mouse_pos: Option<(usize, usize)>) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -406,6 +451,9 @@ impl PaneOperator for Engine {
         split: Split,
         mouse_pos: Option<(usize, usize)>,
     ) -> bool {
+        if self.is_linux_layout_locked() {
+            return self.renderer.on_escape(ctx, &self.device, &self.queue);
+        }
         let dirty = self
             .renderer
             .chrome
@@ -428,6 +476,9 @@ impl PaneOperator for Engine {
         logical_mouse_x: f32,
         logical_mouse_y: f32,
     ) {
+        if self.is_linux_layout_locked() {
+            return;
+        }
         let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         if let Some(pane_state) = tab_bar.panes.get_mut(&tab_bar.state.selected) {
             let mut borders = Vec::new();
@@ -466,6 +517,10 @@ impl PaneOperator for Engine {
         logical_mouse_x: f32,
         logical_mouse_y: f32,
     ) -> bool {
+        if self.is_linux_layout_locked() {
+            self.pane_border_drag = None;
+            return false;
+        }
         let Some(ref mut drag) = self.pane_border_drag else {
             return false;
         };
@@ -528,6 +583,10 @@ impl PaneOperator for Engine {
     }
 
     fn pane_broadcast(&mut self, ctx: &Context) {
+        if self.is_linux_layout_locked() {
+            self.renderer.on_escape(ctx, &self.device, &self.queue);
+            return;
+        }
         self.renderer
             .chrome
             .pipeline
