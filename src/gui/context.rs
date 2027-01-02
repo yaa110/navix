@@ -294,6 +294,7 @@ impl Context {
         }
         #[cfg(target_os = "macos")]
         if matches!(self.mode, AppMode::Main) {
+            crate::gui::native_menu::update_main_menu_shortcuts(&self.config.keymap);
             use crate::gui::render::operators::TabOperator;
             let has_linux_tabs = engine.has_linux_tabs();
             if linux_docker_changed {

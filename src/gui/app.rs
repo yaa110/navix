@@ -105,7 +105,7 @@ impl ApplicationHandler for App {
         }
         #[cfg(target_os = "macos")]
         if matches!(self.mode, AppMode::Main)
-            && !native_menu::install_main_menu(ctx.event_loop_proxy.clone())
+            && !native_menu::install_main_menu(ctx.event_loop_proxy.clone(), &ctx.config.keymap)
         {
             warn!("failed to install macOS main menu items");
         }

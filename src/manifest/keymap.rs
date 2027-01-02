@@ -382,6 +382,26 @@ impl KeyBinding {
 }
 
 impl Keymap {
+    /// Returns the active direct single-chord [`KeyBinding`] for `target`, or
+    /// `None` when keymap mode is `Prefix`/`None` or the action is unbound.
+    pub fn direct_binding_for(&self, target: Action) -> Option<KeyBinding> {
+        if !matches!(self.spec.mapping, KeyMapping::Direct) {
+            return None;
+        }
+        self.bindings
+            .iter()
+            .find(|(binding, action)| {
+                mem::discriminant(*action) == mem::discriminant(&target)
+                    && !matches!(binding.key, KeyCode::Unidentified)
+            })
+            .map(|(binding, _)| binding.clone())
+    }
+
+    /// Returns `true` when `binding` is actively bound in `Direct` mode.
+    pub fn has_direct_binding(&self, binding: &KeyBinding) -> bool {
+        matches!(self.spec.mapping, KeyMapping::Direct) && self.bindings.contains_key(binding)
+    }
+
     /// Returns the human-readable shortcut for `target` from the active keymap,
     /// including the prefix key when in `Prefix` mode.
     pub fn shortcut_for(&self, target: Action) -> Option<String> {

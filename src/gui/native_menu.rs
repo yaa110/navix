@@ -1,27 +1,29 @@
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    panic,
-    panic::AssertUnwindSafe,
+    ffi::c_void,
+    mem,
+    panic::{self, AssertUnwindSafe},
     sync::{Mutex, OnceLock},
 };
 
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyObject, NSObject, ProtocolObject},
+    runtime::{AnyObject, Bool, NSObject, ProtocolObject, Sel},
     sel,
 };
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSApplication, NSApplicationDelegate,
-    NSApplicationTerminateReply, NSButton, NSImage, NSMenu, NSMenuItem, NSTextAlignment,
-    NSTextField, NSView,
+    NSApplicationTerminateReply, NSButton, NSEvent, NSEventModifierFlags, NSImage, NSMenu,
+    NSMenuDelegate, NSMenuItem, NSTextAlignment, NSTextField, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use tracing::error;
 use winit::{
     dpi::PhysicalPosition,
     event_loop::EventLoopProxy,
+    keyboard::{KeyCode, ModifiersState},
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 
@@ -37,7 +39,7 @@ use crate::{
             format_scale_factor, stepped_font_size, stepped_scale_factor,
         },
     },
-    manifest::TabBarPosition,
+    manifest::{KeyBinding, Keymap, TabBarPosition},
 };
 
 /// A deferred event produced by a native macOS menu.
@@ -271,13 +273,25 @@ impl NavixMenuTarget {
 struct MainMenuTargetIvars {
     proxy: EventLoopProxy,
     actions: Vec<Action>,
+    items: RefCell<Vec<(Retained<NSMenuItem>, Action)>>,
+    app_menu: RefCell<Option<Retained<NSMenu>>>,
+    hide_bound: Cell<bool>,
+    hide_others_bound: Cell<bool>,
 }
+
+const _: () = assert!(
+    mem::size_of::<Sel>() == mem::size_of::<*const c_void>()
+        && mem::align_of::<Sel>() == mem::align_of::<*const c_void>()
+);
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = MainMenuTargetIvars]
     struct NavixMainMenuTarget;
+
+    unsafe impl NSObjectProtocol for NavixMainMenuTarget {}
+    unsafe impl NSMenuDelegate for NavixMainMenuTarget {}
 
     impl NavixMainMenuTarget {
         #[unsafe(method(mainMenuItemClicked:))]
@@ -295,12 +309,72 @@ define_class!(
                 .push_back(NativeMenuEvent::Action(action));
             self.ivars().proxy.wake_up();
         }
+
+        /// Prevents AppKit from intercepting Navix shortcuts (keeping Keymap
+        /// Editor recording, Find bar, tab rename, Helix mode, and TUI apps
+        /// intact) while still rendering native right-aligned shortcut glyphs
+        /// on every menu item and preserving native macOS Hide (`⌘H` / `⌥⌘H`)
+        /// unless explicitly rebound in Navix.
+        #[unsafe(method(menuHasKeyEquivalent:forEvent:target:action:))]
+        fn menu_has_key_equivalent(
+            &self,
+            menu: &NSMenu,
+            event: &NSEvent,
+            target_out: *mut *const AnyObject,
+            action_out: *mut *const c_void,
+        ) -> Bool {
+            let is_app_menu = self
+                .ivars()
+                .app_menu
+                .borrow()
+                .as_ref()
+                .is_some_and(|am| std::ptr::eq(&**am, menu));
+            if !is_app_menu {
+                return Bool::NO;
+            }
+            let mods = event.modifierFlags() & NSEventModifierFlags::DeviceIndependentFlagsMask;
+            let is_h = event
+                .charactersIgnoringModifiers()
+                .is_some_and(|s| s.to_string().eq_ignore_ascii_case("h"));
+            if !is_h {
+                return Bool::NO;
+            }
+            let selector = if mods == NSEventModifierFlags::Command && !self.ivars().hide_bound.get()
+            {
+                Some(sel!(hide:))
+            } else if mods == (NSEventModifierFlags::Command | NSEventModifierFlags::Option)
+                && !self.ivars().hide_others_bound.get()
+            {
+                Some(sel!(hideOtherApplications:))
+            } else {
+                None
+            };
+            if let Some(selector) = selector {
+                let app = NSApplication::sharedApplication(self.mtm());
+                if !target_out.is_null() {
+                    unsafe { *target_out = (&*app as *const NSApplication).cast() };
+                }
+                if !action_out.is_null() {
+                    unsafe { action_out.cast::<Sel>().write(selector) };
+                }
+                Bool::YES
+            } else {
+                Bool::NO
+            }
+        }
     }
 );
 
 impl NavixMainMenuTarget {
     fn new(mtm: MainThreadMarker, proxy: EventLoopProxy, actions: Vec<Action>) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(MainMenuTargetIvars { proxy, actions });
+        let this = Self::alloc(mtm).set_ivars(MainMenuTargetIvars {
+            proxy,
+            actions,
+            items: RefCell::new(Vec::new()),
+            app_menu: RefCell::new(None),
+            hide_bound: Cell::new(false),
+            hide_others_bound: Cell::new(false),
+        });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -432,17 +506,126 @@ fn collect_menu_actions(entries: &[MainMenuEntry], out: &mut Vec<Action>) {
     }
 }
 
+fn binding_to_cocoa_key_equivalent(
+    binding: &KeyBinding,
+) -> Option<(&'static str, NSEventModifierFlags)> {
+    let key = match binding.key {
+        KeyCode::KeyA => "a",
+        KeyCode::KeyB => "b",
+        KeyCode::KeyC => "c",
+        KeyCode::KeyD => "d",
+        KeyCode::KeyE => "e",
+        KeyCode::KeyF => "f",
+        KeyCode::KeyG => "g",
+        KeyCode::KeyH => "h",
+        KeyCode::KeyI => "i",
+        KeyCode::KeyJ => "j",
+        KeyCode::KeyK => "k",
+        KeyCode::KeyL => "l",
+        KeyCode::KeyM => "m",
+        KeyCode::KeyN => "n",
+        KeyCode::KeyO => "o",
+        KeyCode::KeyP => "p",
+        KeyCode::KeyQ => "q",
+        KeyCode::KeyR => "r",
+        KeyCode::KeyS => "s",
+        KeyCode::KeyT => "t",
+        KeyCode::KeyU => "u",
+        KeyCode::KeyV => "v",
+        KeyCode::KeyW => "w",
+        KeyCode::KeyX => "x",
+        KeyCode::KeyY => "y",
+        KeyCode::KeyZ => "z",
+        KeyCode::Digit0 | KeyCode::Numpad0 => "0",
+        KeyCode::Digit1 | KeyCode::Numpad1 => "1",
+        KeyCode::Digit2 | KeyCode::Numpad2 => "2",
+        KeyCode::Digit3 | KeyCode::Numpad3 => "3",
+        KeyCode::Digit4 | KeyCode::Numpad4 => "4",
+        KeyCode::Digit5 | KeyCode::Numpad5 => "5",
+        KeyCode::Digit6 | KeyCode::Numpad6 => "6",
+        KeyCode::Digit7 | KeyCode::Numpad7 => "7",
+        KeyCode::Digit8 | KeyCode::Numpad8 => "8",
+        KeyCode::Digit9 | KeyCode::Numpad9 => "9",
+        KeyCode::Equal => "=",
+        KeyCode::NumpadAdd => "+",
+        KeyCode::Minus | KeyCode::NumpadSubtract => "-",
+        KeyCode::Comma => ",",
+        KeyCode::Period | KeyCode::NumpadDecimal => ".",
+        KeyCode::Slash | KeyCode::NumpadDivide => "/",
+        KeyCode::Backslash => "\\",
+        KeyCode::BracketLeft => "[",
+        KeyCode::BracketRight => "]",
+        KeyCode::Semicolon => ";",
+        KeyCode::Quote => "'",
+        KeyCode::Backquote => "`",
+        KeyCode::Enter | KeyCode::NumpadEnter => "\r",
+        KeyCode::Tab => "\t",
+        KeyCode::Space => " ",
+        KeyCode::Backspace => "\u{0008}",
+        KeyCode::Delete => "\u{f728}",
+        KeyCode::Escape => "\u{001b}",
+        KeyCode::ArrowUp => "\u{f700}",
+        KeyCode::ArrowDown => "\u{f701}",
+        KeyCode::ArrowLeft => "\u{f702}",
+        KeyCode::ArrowRight => "\u{f703}",
+        KeyCode::F1 => "\u{f704}",
+        KeyCode::F2 => "\u{f705}",
+        KeyCode::F3 => "\u{f706}",
+        KeyCode::F4 => "\u{f707}",
+        KeyCode::F5 => "\u{f708}",
+        KeyCode::F6 => "\u{f709}",
+        KeyCode::F7 => "\u{f70a}",
+        KeyCode::F8 => "\u{f70b}",
+        KeyCode::F9 => "\u{f70c}",
+        KeyCode::F10 => "\u{f70d}",
+        KeyCode::F11 => "\u{f70e}",
+        KeyCode::F12 => "\u{f70f}",
+        KeyCode::Home => "\u{f729}",
+        KeyCode::End => "\u{f72b}",
+        KeyCode::PageUp => "\u{f72c}",
+        KeyCode::PageDown => "\u{f72d}",
+        _ => return None,
+    };
+
+    let mut mask = NSEventModifierFlags::empty();
+    if binding.modifiers.meta_key() {
+        mask |= NSEventModifierFlags::Command;
+    }
+    if binding.modifiers.control_key() {
+        mask |= NSEventModifierFlags::Control;
+    }
+    if binding.modifiers.alt_key() {
+        mask |= NSEventModifierFlags::Option;
+    }
+    if binding.modifiers.shift_key() {
+        mask |= NSEventModifierFlags::Shift;
+    }
+    Some((key, mask))
+}
+
+fn apply_item_shortcut(item: &NSMenuItem, binding: Option<&KeyBinding>) {
+    if let Some((key, mask)) = binding.and_then(binding_to_cocoa_key_equivalent) {
+        item.setKeyEquivalent(&NSString::from_str(key));
+        item.setKeyEquivalentModifierMask(mask);
+    } else {
+        item.setKeyEquivalent(&NSString::new());
+        item.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
+    }
+}
+
 fn populate_main_submenu(
     mtm: MainThreadMarker,
     menu: &NSMenu,
     entries: &[MainMenuEntry],
     target_obj: &AnyObject,
+    delegate: &ProtocolObject<dyn NSMenuDelegate>,
+    tracked_items: &mut Vec<(Retained<NSMenuItem>, Action)>,
     next_tag: &mut isize,
 ) {
     let empty_key = NSString::new();
     for entry in entries {
         match entry {
-            MainMenuEntry::Item(title, _) => {
+            MainMenuEntry::Item(title, action) => {
                 let ns_title = NSString::from_str(title);
                 let item = unsafe {
                     NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -456,6 +639,7 @@ fn populate_main_submenu(
                 item.setTag(*next_tag);
                 *next_tag += 1;
                 menu.addItem(&item);
+                tracked_items.push((item, *action));
             },
             MainMenuEntry::Submenu(title, children) => {
                 let ns_title = NSString::from_str(title);
@@ -468,7 +652,16 @@ fn populate_main_submenu(
                     )
                 };
                 let submenu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns_title);
-                populate_main_submenu(mtm, &submenu, children, target_obj, next_tag);
+                submenu.setDelegate(Some(delegate));
+                populate_main_submenu(
+                    mtm,
+                    &submenu,
+                    children,
+                    target_obj,
+                    delegate,
+                    tracked_items,
+                    next_tag,
+                );
                 item.setSubmenu(Some(&submenu));
                 menu.addItem(&item);
             },
@@ -480,8 +673,8 @@ fn populate_main_submenu(
 }
 
 /// Installs Navix's standard macOS application menu bar (Navix, File, Edit,
-/// View, Tab, Pane, Window, Help).
-pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
+/// View, Tab, Pane, Window, Help) and populates live shortcuts from `keymap`.
+pub fn install_main_menu(proxy: EventLoopProxy, keymap: &Keymap) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
@@ -499,6 +692,7 @@ pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
         .itemWithTitle(&NSString::from_str("Settings…"))
         .is_some()
     {
+        update_main_menu_shortcuts(keymap);
         return true;
     }
 
@@ -519,11 +713,22 @@ pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
 
     let target = NavixMainMenuTarget::new(mtm, proxy, actions);
     let target_obj: &AnyObject = &target;
+    let delegate: &ProtocolObject<dyn NSMenuDelegate> = ProtocolObject::from_ref(&*target);
     let empty_key = NSString::new();
     let mut next_tag = 0isize;
+    let mut tracked_items: Vec<(Retained<NSMenuItem>, Action)> = Vec::new();
+
+    // Track the stock Quit item so rebinding `quit` updates its displayed shortcut too.
+    for i in 0..app_menu.numberOfItems() {
+        if let Some(existing) = app_menu.itemAtIndex(i)
+            && existing.action() == Some(sel!(terminate:))
+        {
+            tracked_items.push((existing, Action::Quit));
+        }
+    }
 
     let mut index = app_menu.numberOfItems().min(2);
-    for (title, _) in app_entries {
+    for (title, action) in app_entries {
         let title = NSString::from_str(title);
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -537,9 +742,11 @@ pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
         item.setTag(next_tag);
         next_tag += 1;
         app_menu.insertItem_atIndex(&item, index);
+        tracked_items.push((item, action));
         index += 1;
     }
     app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), index);
+    app_menu.setDelegate(Some(delegate));
 
     // Replace any extra default top-level menus (keep index 0 = App menu).
     while main_menu.numberOfItems() > 1 {
@@ -557,7 +764,16 @@ pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
             )
         };
         let submenu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns_title);
-        populate_main_submenu(mtm, &submenu, entries, target_obj, &mut next_tag);
+        submenu.setDelegate(Some(delegate));
+        populate_main_submenu(
+            mtm,
+            &submenu,
+            entries,
+            target_obj,
+            delegate,
+            &mut tracked_items,
+            &mut next_tag,
+        );
         top_item.setSubmenu(Some(&submenu));
         main_menu.addItem(&top_item);
         if *title == "Window" {
@@ -567,8 +783,43 @@ pub fn install_main_menu(proxy: EventLoopProxy) -> bool {
         }
     }
 
+    *target.ivars().app_menu.borrow_mut() = Some(app_menu);
+    *target.ivars().items.borrow_mut() = tracked_items;
     MAIN_MENU_TARGET.with(|slot| *slot.borrow_mut() = Some(target));
+    update_main_menu_shortcuts(keymap);
     true
+}
+
+/// Refreshes displayed macOS top-bar menu shortcuts to match the current
+/// [`Keymap`] (called on startup and after any config or keymap reload).
+pub fn update_main_menu_shortcuts(keymap: &Keymap) {
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    MAIN_MENU_TARGET.with(|slot| {
+        let guard = slot.borrow();
+        let Some(target) = guard.as_ref() else {
+            return;
+        };
+        target
+            .ivars()
+            .hide_bound
+            .set(keymap.has_direct_binding(&KeyBinding {
+                key: KeyCode::KeyH,
+                modifiers: ModifiersState::META,
+            }));
+        target
+            .ivars()
+            .hide_others_bound
+            .set(keymap.has_direct_binding(&KeyBinding {
+                key: KeyCode::KeyH,
+                modifiers: ModifiersState::META | ModifiersState::ALT,
+            }));
+        for (item, action) in target.ivars().items.borrow().iter() {
+            let binding = keymap.direct_binding_for(*action);
+            apply_item_shortcut(item, binding.as_ref());
+        }
+    });
 }
 
 /// `NSMenuItemImageVisibilityVisible` from the macOS 27 AppKit SDK.
@@ -1249,5 +1500,72 @@ mod tests {
         assert!(font.step(1));
         assert_eq!(font, NativeStepperValue::FontSize(15.0));
         assert_eq!(font.display(), "15");
+    }
+
+    #[test]
+    fn cocoa_key_equivalents_map_direct_bindings_and_clear_in_prefix_mode() {
+        use objc2_app_kit::NSEventModifierFlags;
+        use winit::keyboard::{KeyCode, ModifiersState};
+
+        use super::binding_to_cocoa_key_equivalent;
+        use crate::manifest::{KeyBinding, KeyMapping, Keymap};
+
+        let direct = Keymap::with_mapping(KeyMapping::Direct);
+        let new_tab = direct
+            .direct_binding_for(Action::TabNew(None))
+            .expect("TabNew bound in Direct mode");
+        let (key, mask) = binding_to_cocoa_key_equivalent(&new_tab).expect("mappable key");
+        assert_eq!(key, "t");
+        assert_eq!(mask, NSEventModifierFlags::Command);
+
+        let new_linux = direct
+            .direct_binding_for(Action::TabNewLinux)
+            .expect("TabNewLinux bound in Direct mode");
+        let (lkey, lmask) = binding_to_cocoa_key_equivalent(&new_linux).expect("mappable key");
+        assert_eq!(lkey, "l");
+        assert_eq!(
+            lmask,
+            NSEventModifierFlags::Command | NSEventModifierFlags::Shift
+        );
+
+        let arrow = KeyBinding {
+            key: KeyCode::ArrowUp,
+            modifiers: ModifiersState::META | ModifiersState::ALT,
+        };
+        assert_eq!(
+            binding_to_cocoa_key_equivalent(&arrow),
+            Some((
+                "\u{f700}",
+                NSEventModifierFlags::Command | NSEventModifierFlags::Option
+            ))
+        );
+
+        assert_eq!(
+            binding_to_cocoa_key_equivalent(&KeyBinding {
+                key: KeyCode::Backspace,
+                modifiers: ModifiersState::META,
+            }),
+            Some(("\u{0008}", NSEventModifierFlags::Command))
+        );
+        assert_eq!(
+            binding_to_cocoa_key_equivalent(&KeyBinding {
+                key: KeyCode::Delete,
+                modifiers: ModifiersState::META,
+            }),
+            Some(("\u{f728}", NSEventModifierFlags::Command))
+        );
+
+        assert!(!direct.has_direct_binding(&KeyBinding {
+            key: KeyCode::KeyH,
+            modifiers: ModifiersState::META,
+        }));
+        assert!(direct.has_direct_binding(&new_tab));
+
+        let prefix = Keymap::with_mapping(KeyMapping::Prefix);
+        assert!(prefix.direct_binding_for(Action::TabNew(None)).is_none());
+        assert!(!prefix.has_direct_binding(&new_tab));
+
+        let disabled = Keymap::with_mapping(KeyMapping::None);
+        assert!(disabled.direct_binding_for(Action::TabNew(None)).is_none());
     }
 }
