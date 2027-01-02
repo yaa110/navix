@@ -566,6 +566,8 @@ impl<H: Host> App<H> {
                     for (path, val) in outcome.updated_fields {
                         self.file_values.insert(path.clone(), val);
                         self.edited.remove(&path);
+                        self.unset.remove(&path);
+                        self.errors.remove(&path);
                     }
                     Some((outcome.message, false))
                 },
@@ -1538,11 +1540,17 @@ impl<H: Host> App<H> {
         let active_cat = self.current_row();
         let mut items = Vec::with_capacity(self.cats.len());
         for (ci, cat) in self.cats.iter().enumerate() {
-            let count = cat
+            let field_count = cat
                 .fields
                 .iter()
                 .filter(|fi| self.visible.contains(&SelectableItem::Field(**fi)))
                 .count();
+            let action_count = self
+                .visible
+                .iter()
+                .filter(|item| matches!(item, SelectableItem::Action { category, .. } if *category == ci))
+                .count();
+            let count = field_count + action_count;
             let dirty = cat
                 .fields
                 .iter()
