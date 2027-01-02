@@ -191,26 +191,13 @@ impl TabText {
                     queue,
                     font_system,
                     index,
+                    tab.is_linux,
                     (
                         [tab_x, y, tab_w, TAB_HEIGHT * scale_factor],
                         scale_factor,
                         pinned_color,
                     ),
                 );
-                if tab.is_linux {
-                    self.render_lucide_icon(
-                        &mut vertices,
-                        atlas,
-                        queue,
-                        font_system,
-                        TAB_LINUX_ICON_GLYPH,
-                        "linux",
-                        tab_x + 7.0 * scale_factor,
-                        y + (TAB_HEIGHT * 0.5) * scale_factor,
-                        11.0 * scale_factor,
-                        pinned_color,
-                    );
-                }
                 if tab.has_bell {
                     self.render_lucide_icon(
                         &mut vertices,
@@ -462,26 +449,13 @@ impl TabText {
                     queue,
                     font_system,
                     drag_index,
+                    tab.is_linux,
                     (
                         [drag_x, drag_y, tab_w, TAB_HEIGHT * scale_factor],
                         scale_factor,
                         pinned_color,
                     ),
                 );
-                if tab.is_linux {
-                    self.render_lucide_icon(
-                        &mut vertices,
-                        atlas,
-                        queue,
-                        font_system,
-                        TAB_LINUX_ICON_GLYPH,
-                        "linux",
-                        drag_x + 7.0 * scale_factor,
-                        drag_y + (TAB_HEIGHT * 0.5) * scale_factor,
-                        11.0 * scale_factor,
-                        pinned_color,
-                    );
-                }
                 if tab.has_bell {
                     self.render_lucide_icon(
                         &mut vertices,
@@ -639,6 +613,7 @@ impl TabText {
         self.count > 0
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_pinned_glyph(
         &mut self,
         vertices: &mut Vec<TextVertex>,
@@ -646,13 +621,20 @@ impl TabText {
         queue: &Queue,
         font_system: &mut FontSystem,
         index: usize,
+        is_linux: bool,
         layout: ([f32; 4], f32, [f32; 4]),
     ) {
         let tab_bounds = layout.0;
         let scale_factor = layout.1;
         let color = layout.2;
 
-        let (text, font, size) = if index < 9 {
+        let (text, font, size) = if is_linux {
+            (
+                TAB_LINUX_ICON_GLYPH.to_string(),
+                &FONT_ICON,
+                TAB_PINNED_ICON_FONT_SIZE * scale_factor,
+            )
+        } else if index < 9 {
             (
                 char::from_u32(0x2780 + index as u32).unwrap().to_string(),
                 &FONT_UI,

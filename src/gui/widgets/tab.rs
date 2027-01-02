@@ -39,6 +39,8 @@ pub const TAB_PINNED_NUMBER_FONT_SIZE: f32 = 11.0;
 pub const TAB_PINNED_OVERFLOW_GLYPH: &str = "\u{e345}";
 /// Fixed Lucide `package` icon rendered before every Linux Machine tab title.
 pub const TAB_LINUX_ICON_GLYPH: &str = "\u{e129}";
+/// Default title for Linux Machine tabs before the guest shell sets an OSC title.
+pub const TAB_LINUX_DEFAULT_TITLE: &str = "Linux Machine";
 pub const TAB_PINNED_SCROLL_THRESHOLD_RATIO: f32 = 1.0 / 3.0;
 pub const TAB_PINNED_WIDTH: f32 = 60.0;
 pub const TAB_TITLE_CAP_HEIGHT: f32 = TAB_FONT_SIZE * 0.73;
@@ -130,6 +132,17 @@ pub struct Tab {
     /// Temporary horizontal offset (logical px) for smooth Chrome-style tab
     /// swap and drop-settle glide animations. Always `0.0` when idle.
     pub visual_offset_x: f32,
+}
+
+impl Tab {
+    /// Default fallback title for this tab when the shell has not set an OSC title.
+    pub fn default_title(&self) -> &'static str {
+        if self.is_linux {
+            TAB_LINUX_DEFAULT_TITLE
+        } else {
+            env!("CARGO_PKG_NAME")
+        }
+    }
 }
 
 /// Layout bounds for the tab bar.
@@ -841,7 +854,7 @@ impl TabBar {
                 tab.last_shell_title_key = key;
                 let raw = sb.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let next = if raw.is_empty() {
-                    env!("CARGO_PKG_NAME").to_owned()
+                    tab.default_title().to_owned()
                 } else {
                     raw
                 };
@@ -1484,5 +1497,13 @@ mod empty_area_tests {
             left.hit_test(50.0, 45.0, true, false),
             HitObject::Tab(1, false)
         ));
+    }
+
+    #[test]
+    fn linux_tab_default_title_is_linux_machine() {
+        let mut bar = single_tab_bar(TabBarPosition::Top);
+        assert_eq!(bar.tabs[0].default_title(), env!("CARGO_PKG_NAME"));
+        bar.tabs[0].is_linux = true;
+        assert_eq!(bar.tabs[0].default_title(), "Linux Machine");
     }
 }

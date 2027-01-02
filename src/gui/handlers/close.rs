@@ -243,7 +243,7 @@ impl CloseHandler {
         target: CloseTarget,
     ) -> bool {
         let is_settings = target_is_settings(engine, target);
-        let busy = target_is_busy(engine, target);
+        let busy = target_is_busy(ctx, engine, target);
         if should_confirm_close(ctx.config.terminal.close_confirmation, is_settings, busy) {
             if engine.toast.is_some() {
                 engine.hide_toast(ctx);
@@ -441,12 +441,27 @@ fn pane_is_busy(pty: Option<&PtyHandle>) -> bool {
     pty.is_some_and(PtyHandle::is_busy)
 }
 
-fn tab_is_busy(engine: &Engine, tab_id: TabId) -> bool {
+fn linux_tab_in_error(ctx: &Context, is_linux: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        is_linux
+            && crate::linux_vm::client::is_vm_in_error_or_unreachable(
+                &ctx.config.linux_machine.resolved_storage_path(),
+            )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (ctx, is_linux);
+        false
+    }
+}
+
+fn tab_is_busy(ctx: &Context, engine: &Engine, tab_id: TabId) -> bool {
     let bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
     let Some(tab) = bar.tabs.iter().find(|tab| tab.id == tab_id) else {
         return false;
     };
-    if tab.is_settings {
+    if tab.is_settings || linux_tab_in_error(ctx, tab.is_linux) {
         return false;
     }
     let Some(pane_state) = bar.panes.get(&tab_id) else {
@@ -459,12 +474,12 @@ fn tab_is_busy(engine: &Engine, tab_id: TabId) -> bool {
         .any(|pane| pane_is_busy(pane.pty.as_ref()))
 }
 
-fn pane_target_is_busy(engine: &Engine, target: PaneCloseTarget) -> bool {
+fn pane_target_is_busy(ctx: &Context, engine: &Engine, target: PaneCloseTarget) -> bool {
     let bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
     let Some(tab) = bar.tabs.iter().find(|tab| tab.id == target.tab_id) else {
         return false;
     };
-    if tab.is_settings {
+    if tab.is_settings || linux_tab_in_error(ctx, tab.is_linux) {
         return false;
     }
     let Some(pane_state) = bar.panes.get(&target.tab_id) else {
@@ -523,13 +538,13 @@ fn target_is_settings(engine: &Engine, target: CloseTarget) -> bool {
     }
 }
 
-fn target_is_busy(engine: &Engine, target: CloseTarget) -> bool {
+fn target_is_busy(ctx: &Context, engine: &Engine, target: CloseTarget) -> bool {
     match target {
-        CloseTarget::Pane(target) => pane_target_is_busy(engine, target),
-        CloseTarget::Tab(tab_id) => tab_is_busy(engine, tab_id),
+        CloseTarget::Pane(target) => pane_target_is_busy(ctx, engine, target),
+        CloseTarget::Tab(tab_id) => tab_is_busy(ctx, engine, tab_id),
         CloseTarget::Window => {
             let bar = &engine.renderer.chrome.pipeline.bindings.tab_bar;
-            bar.tabs.iter().any(|tab| tab_is_busy(engine, tab.id))
+            bar.tabs.iter().any(|tab| tab_is_busy(ctx, engine, tab.id))
                 || engine
                     .floating_pane_pty
                     .as_ref()

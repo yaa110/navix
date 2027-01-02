@@ -387,7 +387,7 @@ impl TabOperator for Engine {
             return false;
         };
 
-        let tab_title = title.unwrap_or_else(|| ctx.config.linux_machine.linux.display_name());
+        let tab_title = title.unwrap_or(crate::gui::widgets::TAB_LINUX_DEFAULT_TITLE);
         let pane = PaneState::new_linux(ctx, shell, guest_cwd);
 
         let bindings = &mut self.renderer.chrome.pipeline.bindings;
@@ -467,7 +467,7 @@ impl TabOperator for Engine {
             return false;
         };
 
-        let distro_title = ctx.config.linux_machine.linux.display_name().to_owned();
+        let default_title = crate::gui::widgets::TAB_LINUX_DEFAULT_TITLE.to_owned();
         let tab_bar = &mut self.renderer.chrome.pipeline.bindings.tab_bar;
         let mut restarted_any = false;
         let linux_ids: Vec<TabId> = tab_bar
@@ -480,7 +480,7 @@ impl TabOperator for Engine {
         for tab in &mut tab_bar.tabs {
             if tab.is_linux {
                 if !tab.custom_title {
-                    tab.title = distro_title.clone();
+                    tab.title = default_title.clone();
                     tab.last_shell_title_key = (0, 0);
                 }
                 restarted_any = true;

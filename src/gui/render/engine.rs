@@ -506,7 +506,7 @@ impl Engine {
             if trimmed.is_empty() {
                 tab.custom_title = false;
                 tab.last_shell_title_key = (0, 0);
-                tab.title = fallback_shell.unwrap_or_else(|| env!("CARGO_PKG_NAME").to_owned());
+                tab.title = fallback_shell.unwrap_or_else(|| tab.default_title().to_owned());
             } else {
                 tab.custom_title = true;
                 tab.title = trimmed.to_owned();

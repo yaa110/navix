@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
@@ -174,7 +174,8 @@ fn run_status_ui_loop(
         let _ = client::adopt_parent_if_running(paths, pid);
     }
 
-    let mut retry_button_rect = Rect::default();
+    let mut buttons = ErrorButtonRects::default();
+    let mut copied_until: Option<Instant> = None;
     loop {
         let status = if let Some(ref err) = last_error {
             VmStatus {
@@ -210,9 +211,16 @@ fn run_status_ui_loop(
         if status.state == VmPhase::Ready {
             return Ok(true);
         }
+        if status.state != VmPhase::Error {
+            copied_until = None;
+        }
+        let copied_active = copied_until.is_some_and(|until| Instant::now() < until);
+        if !copied_active {
+            copied_until = None;
+        }
 
         term.draw(|f| {
-            retry_button_rect = render_status_screen(f, &status);
+            buttons = render_status_screen(f, &status, copied_active);
         })?;
 
         if event::poll(Duration::from_millis(120))? {
@@ -221,24 +229,83 @@ fn run_status_ui_loop(
                     KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('R')
                         if status.state == VmPhase::Error =>
                     {
+                        copied_until = None;
                         last_error = trigger_retry(conf_path, conf, paths, gui_pid)
                             .err()
                             .map(|e| format!("{e:#}"));
+                    },
+                    KeyCode::Char('c') | KeyCode::Char('C')
+                        if status.state == VmPhase::Error
+                            && crate::utils::clipboard::write_text(
+                                &format_error_for_clipboard(&status),
+                            ) =>
+                    {
+                        copied_until = Some(Instant::now() + Duration::from_secs(2));
                     },
                     _ => {},
                 },
                 Event::Mouse(m)
                     if status.state == VmPhase::Error
-                        && matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
-                        && rect_contains(retry_button_rect, m.column, m.row) =>
+                        && matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) =>
                 {
-                    last_error = trigger_retry(conf_path, conf, paths, gui_pid)
-                        .err()
-                        .map(|e| format!("{e:#}"));
+                    if rect_contains(buttons.retry, m.column, m.row) {
+                        copied_until = None;
+                        last_error = trigger_retry(conf_path, conf, paths, gui_pid)
+                            .err()
+                            .map(|e| format!("{e:#}"));
+                    } else if rect_contains(buttons.copy, m.column, m.row)
+                        && crate::utils::clipboard::write_text(&format_error_for_clipboard(&status))
+                    {
+                        copied_until = Some(Instant::now() + Duration::from_secs(2));
+                    }
                 },
                 _ => {},
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ErrorButtonRects {
+    retry: Rect,
+    copy: Rect,
+}
+
+fn format_error_for_clipboard(status: &VmStatus) -> String {
+    match status
+        .error
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(detail) => format!("{}\n{detail}", status.message),
+        None => status.message.clone(),
+    }
+}
+
+fn error_button_layout(area: Rect) -> ErrorButtonRects {
+    if area.width < 8 || area.height == 0 {
+        return ErrorButtonRects::default();
+    }
+    let gap = if area.width >= 20 { 2u16 } else { 1u16 };
+    let max_each = area.width.saturating_sub(gap) / 2;
+    let btn_w = 14u16.min(max_each);
+    let total_w = btn_w * 2 + gap;
+    let start_x = area.x + area.width.saturating_sub(total_w) / 2;
+    let height = 3.min(area.height);
+    ErrorButtonRects {
+        retry: Rect {
+            x: start_x,
+            y: area.y,
+            width: btn_w,
+            height,
+        },
+        copy: Rect {
+            x: start_x + btn_w + gap,
+            y: area.y,
+            width: btn_w,
+            height,
+        },
     }
 }
 
@@ -259,7 +326,11 @@ fn trigger_retry(
     Ok(())
 }
 
-fn render_status_screen(f: &mut ratatui::Frame, status: &VmStatus) -> Rect {
+fn render_status_screen(
+    f: &mut ratatui::Frame,
+    status: &VmStatus,
+    copied_active: bool,
+) -> ErrorButtonRects {
     let area = f.area();
     let card_w = area.width.clamp(36, 76);
     let card_h = if status.state == VmPhase::Error {
@@ -327,14 +398,8 @@ fn render_status_screen(f: &mut ratatui::Frame, status: &VmStatus) -> Rect {
             chunks[1],
         );
 
-        let btn_w = 16u16.min(chunks[3].width);
-        let btn_rect = Rect {
-            x: chunks[3].x + chunks[3].width.saturating_sub(btn_w) / 2,
-            y: chunks[3].y,
-            width: btn_w,
-            height: 3.min(chunks[3].height),
-        };
-        let btn = Paragraph::new(Line::from(Span::styled(
+        let buttons = error_button_layout(chunks[3]);
+        let retry_btn = Paragraph::new(Line::from(Span::styled(
             "Retry",
             Style::default()
                 .fg(Color::Black)
@@ -348,8 +413,26 @@ fn render_status_screen(f: &mut ratatui::Frame, status: &VmStatus) -> Rect {
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(Color::Cyan)),
         );
-        f.render_widget(btn, btn_rect);
-        return btn_rect;
+        f.render_widget(retry_btn, buttons.retry);
+
+        let (copy_label, copy_color) = if copied_active {
+            ("Copied!", Color::Green)
+        } else {
+            ("Copy", Color::Gray)
+        };
+        let copy_btn = Paragraph::new(Line::from(Span::styled(
+            copy_label,
+            Style::default().fg(copy_color).add_modifier(Modifier::BOLD),
+        )))
+        .alignment(Alignment::Center)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(copy_color)),
+        );
+        f.render_widget(copy_btn, buttons.copy);
+        return buttons;
     }
 
     let chunks = Layout::default()
@@ -410,7 +493,7 @@ fn render_status_screen(f: &mut ratatui::Frame, status: &VmStatus) -> Rect {
         chunks[2],
     );
 
-    Rect::default()
+    ErrorButtonRects::default()
 }
 
 fn stage_hint(phase: VmPhase) -> &'static str {
@@ -566,5 +649,44 @@ impl Drop for RawModeGuard {
             libc::signal(libc::SIGWINCH, self.prev_sigwinch);
         }
         let _ = disable_raw_mode();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::layout::Rect;
+
+    use super::{error_button_layout, format_error_for_clipboard};
+    use crate::linux_vm::protocol::{VmPhase, VmStatus};
+
+    #[test]
+    fn error_buttons_sit_side_by_side_without_overlapping() {
+        let area = Rect::new(4, 10, 60, 3);
+        let buttons = error_button_layout(area);
+        assert_eq!(buttons.retry.height, 3);
+        assert_eq!(buttons.copy.height, 3);
+        assert!(buttons.retry.x >= area.x);
+        assert!(buttons.retry.x + buttons.retry.width < buttons.copy.x);
+        assert!(buttons.copy.x + buttons.copy.width <= area.x + area.width);
+    }
+
+    #[test]
+    fn clipboard_error_format_includes_headline_and_detail() {
+        let status = VmStatus {
+            state: VmPhase::Error,
+            message: "Ubuntu Server VM failed to start".to_owned(),
+            progress: None,
+            error: Some("network unreachable".to_owned()),
+            distro: "Ubuntu Server".to_owned(),
+            version: None,
+            docker_ready: false,
+            docker_error: None,
+            boot_seq: 0,
+            mount_errors: Vec::new(),
+        };
+        assert_eq!(
+            format_error_for_clipboard(&status),
+            "Ubuntu Server VM failed to start\nnetwork unreachable"
+        );
     }
 }

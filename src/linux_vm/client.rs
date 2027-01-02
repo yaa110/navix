@@ -6,7 +6,7 @@ use std::{
         fd::AsRawFd,
         unix::net::{UnixListener, UnixStream},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         Mutex, OnceLock,
@@ -61,6 +61,19 @@ pub fn is_vm_ready() -> bool {
 
 pub fn set_vm_ready(ready: bool) {
     VM_READY.store(ready, Ordering::Release);
+}
+
+/// Returns `true` when the Linux VM is in `VmPhase::Error` or unreachable
+/// (so closing a failed Linux Machine tab skips the busy-close confirmation).
+pub fn is_vm_in_error_or_unreachable(storage_dir: &Path) -> bool {
+    if VM_READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let paths = active_paths(storage_dir.to_path_buf());
+    match query_status_with_timeout(&paths, Duration::from_millis(50)) {
+        Ok(status) => status.state == VmPhase::Error,
+        Err(_) => true,
+    }
 }
 
 fn pending_events() -> &'static Mutex<VecDeque<LinuxVmEvent>> {
@@ -231,9 +244,13 @@ pub fn is_daemon_reachable(paths: &VmPaths) -> bool {
 }
 
 pub fn query_status(paths: &VmPaths) -> Result<VmStatus> {
+    query_status_with_timeout(paths, Duration::from_secs(2))
+}
+
+fn query_status_with_timeout(paths: &VmPaths, timeout: Duration) -> Result<VmStatus> {
     let mut stream = UnixStream::connect(&paths.socket_path)?;
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
     write_json(&mut stream, &DaemonRequest::Status)?;
     let resp: DaemonResponse = read_json(&mut stream)?;
     let status = resp
