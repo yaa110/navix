@@ -1,0 +1,14 @@
+crates/settings/src/app.rs
+  h_20fc4d483d1064 569-570,1543,1548-1553
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9fc0150079350a27e3461e7ba07964216b4ff923",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
