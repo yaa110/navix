@@ -1,0 +1,22 @@
+src/gui/render/operators/tab.rs
+  h_20fc4d483d1064 65,876-916
+src/gui/app.rs
+  h_20fc4d483d1064 299-300,311
+src/settings_host.rs
+  h_20fc4d483d1064 400
+src/gui/widgets/tab.rs
+  h_20fc4d483d1064 745-758
+src/tests/linux_vm.rs
+  h_20fc4d483d1064 605-606,649-650,1010-1046
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e36225cebe230638e87e2354001f0b266ee99867",
+  "prompts": {},
+  "humans": {
+    "h_20fc4d483d1064": {
+      "author": "Navid <3187511+yaa110@users.noreply.github.com>"
+    }
+  }
+}
